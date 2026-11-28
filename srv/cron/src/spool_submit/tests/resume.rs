@@ -34,6 +34,7 @@ async fn restored_saga_past_submit_does_not_resubmit() {
         direction: Direction::Forward,
         step: STEP_INSERT_SUBMITTED,
         attempt: 2,
+        skipped: 0,
         settled: Some(SettledAction {
             direction: Direction::Forward,
             step: STEP_SUBMIT,
@@ -112,6 +113,7 @@ async fn restored_saga_without_batch_id_compensates_instead_of_resubmitting() {
         direction: Direction::Forward,
         step: STEP_SUBMIT,
         attempt: 1,
+        skipped: 0,
         settled: Some(SettledAction {
             direction: Direction::Forward,
             step: STEP_SUBMIT - 1,

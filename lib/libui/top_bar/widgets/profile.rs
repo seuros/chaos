@@ -15,6 +15,7 @@ pub(in crate::top_bar) fn new(source: Source) -> BarWidget {
             FormFactor::Desktop => Some("desktop"),
             FormFactor::Server => Some("server"),
             FormFactor::Tablet => Some("tablet"),
+            FormFactor::Phone => Some("phone"),
             FormFactor::Other => Some("other"),
             FormFactor::Unknown => None,
         } {

@@ -42,13 +42,14 @@ const SAGA_SCOPE: u16 = 0;
 pub(super) enum Direction {
     Forward,
     Compensating,
+    Stuck,
 }
 
 impl Direction {
     fn kind(self) -> Kind {
         match self {
             Self::Forward => Kind::Forward,
-            Self::Compensating => Kind::Compensate,
+            Self::Compensating | Self::Stuck => Kind::Compensate,
         }
     }
 
@@ -65,6 +66,28 @@ impl Direction {
 pub(super) enum SettledOutcome {
     Success,
     Failure,
+    Skipped,
+    Stuck,
+}
+
+impl SettledOutcome {
+    fn of(outcome: Outcome) -> Self {
+        match outcome {
+            Outcome::Success => Self::Success,
+            Outcome::Failure => Self::Failure,
+            Outcome::Skipped => Self::Skipped,
+            Outcome::Stuck => Self::Stuck,
+        }
+    }
+
+    fn outcome(self) -> Outcome {
+        match self {
+            Self::Success => Outcome::Success,
+            Self::Failure => Outcome::Failure,
+            Self::Skipped => Outcome::Skipped,
+            Self::Stuck => Outcome::Stuck,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,10 +105,7 @@ impl SettledAction {
             direction: Direction::of(action.kind()),
             step: action.step(),
             attempt: action.attempt().raw(),
-            outcome: match settlement.outcome {
-                Outcome::Success => SettledOutcome::Success,
-                Outcome::Failure => SettledOutcome::Failure,
-            },
+            outcome: SettledOutcome::of(settlement.outcome),
         }
     }
 
@@ -93,10 +113,7 @@ impl SettledAction {
         let key = ActionKey::new(id, self.step, self.direction.kind());
         Some(Settlement {
             action: Action::new(key, AttemptId::from_raw(self.attempt)?),
-            outcome: match self.outcome {
-                SettledOutcome::Success => Outcome::Success,
-                SettledOutcome::Failure => Outcome::Failure,
-            },
+            outcome: self.outcome.outcome(),
         })
     }
 }
@@ -107,6 +124,8 @@ pub(crate) struct SagaState {
     pub(super) direction: Direction,
     pub(super) step: usize,
     pub(super) attempt: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(super) skipped: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) settled: Option<SettledAction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -122,12 +141,14 @@ impl SagaState {
         let (direction, step) = match snapshot.progress() {
             Progress::Forward(step) => (Direction::Forward, step),
             Progress::Compensating(step) => (Direction::Compensating, step),
+            Progress::Stuck(step) => (Direction::Stuck, step),
             Progress::Complete | Progress::Aborted => return None,
         };
         Some(Self {
             direction,
             step,
             attempt: snapshot.issued(),
+            skipped: snapshot.skipped(),
             settled: snapshot.settled().map(SettledAction::of),
             poll: run.poll.clone(),
             poll_cron_id: run.poll_cron_id.clone(),
@@ -139,13 +160,18 @@ impl SagaState {
         let progress = match self.direction {
             Direction::Forward => Progress::Forward(self.step),
             Direction::Compensating => Progress::Compensating(self.step),
+            Direction::Stuck => Progress::Stuck(self.step),
         };
         let settled = match self.settled {
             Some(settled) => Some(settled.settlement(id)?),
             None => None,
         };
-        Snapshot::new(id, SAGA_SCOPE, progress, self.attempt, settled)
+        Snapshot::new(id, SAGA_SCOPE, progress, self.attempt, self.skipped, settled)
     }
+}
+
+fn is_zero(bits: &u64) -> bool {
+    *bits == 0
 }
 
 pub(super) struct SubmitRun {
@@ -178,10 +204,14 @@ impl SubmitRun {
         let state: SagaState = serde_json::from_str(saga_json)
             .map_err(|e| format!("decode saga for {manifest_id}: {e}"))?;
         let id = SagaId::from_bytes(manifest_id.as_bytes());
-        let saga = state
+        let mut saga = state
             .snapshot(id)
             .and_then(|snapshot| Saga::restored(snapshot, SAGA_SCOPE))
             .ok_or_else(|| format!("saga for {manifest_id} does not fit {STEPS} steps"))?;
+        if matches!(saga.progress(), Progress::Stuck(_)) {
+            saga.unstick()
+                .map_err(|refusal| format!("saga for {manifest_id} stays parked: {refusal}"))?;
+        }
         let mut run = Self::with_saga(saga, state.poll, row.batch_id.clone());
         run.poll_cron_id = state.poll_cron_id;
         run.error = state.error;
@@ -212,6 +242,7 @@ pub(super) async fn drive<E: SubmitEffects>(
     mut run: SubmitRun,
 ) -> Result<SubmitReceipt, String> {
     let mut compensation_failures = 0;
+    let mut stall = None;
     while let Some(action) = run
         .saga
         .next_action()
@@ -233,12 +264,12 @@ pub(super) async fn drive<E: SubmitEffects>(
                 ));
             }
             Ticket::Fresh(claim) => match execute(effects, &mut run, action).await {
-                Ok(()) => {
+                Ok(outcome) => {
                     let now = run.now();
                     if let Err(refusal) = run.ledger.complete(claim, now) {
                         warn!(step = action.step(), %refusal, "submit saga ledger kept no record");
                     }
-                    Outcome::Success
+                    outcome
                 }
                 Err(error) => {
                     if let Err(refusal) = run.ledger.abandon(claim) {
@@ -246,17 +277,16 @@ pub(super) async fn drive<E: SubmitEffects>(
                     }
                     if action.kind() == Kind::Forward {
                         run.error = Some(error);
+                        Outcome::Failure
                     } else {
                         compensation_failures += 1;
                         if compensation_failures > COMPENSATION_RETRIES {
-                            persist(effects, &run).await?;
-                            return Err(format!(
-                                "submit saga compensation stalled at step {}: {error}",
-                                action.step()
-                            ));
+                            stall = Some(error);
+                            Outcome::Stuck
+                        } else {
+                            Outcome::Failure
                         }
                     }
-                    Outcome::Failure
                 }
             },
         };
@@ -266,6 +296,10 @@ pub(super) async fn drive<E: SubmitEffects>(
         persist(effects, &run).await?;
     }
     match run.saga.progress() {
+        Progress::Stuck(step) => Err(format!(
+            "submit saga compensation stalled at step {step}: {}",
+            stall.unwrap_or_default()
+        )),
         Progress::Complete => {
             let batch_id = run
                 .batch_id
@@ -299,48 +333,50 @@ async fn execute<E: SubmitEffects>(
     effects: &mut E,
     run: &mut SubmitRun,
     action: Action,
-) -> Result<(), String> {
+) -> Result<Outcome, String> {
     match (action.kind(), action.step()) {
-        (Kind::Forward, STEP_INSERT_QUEUED) => effects.insert_queued().await,
+        (Kind::Forward, STEP_INSERT_QUEUED) => effects.insert_queued().await?,
         (Kind::Forward, STEP_SUBMIT) => {
             if run.batch_id.is_none() {
                 run.batch_id = Some(effects.submit().await?);
             }
-            Ok(())
         }
         (Kind::Forward, STEP_INSERT_SUBMITTED) => {
             let batch_id = run
                 .batch_id
                 .as_deref()
                 .ok_or_else(|| "submit saga lost its batch id".to_string())?;
-            effects.insert_submitted(batch_id).await
+            effects.insert_submitted(batch_id).await?;
         }
         (Kind::Forward, STEP_CREATE_POLL_ROW) => {
-            if let Some(poll) = &run.poll {
-                let job = effects.create_poll_row(poll).await?;
-                run.poll_cron_id = Some(job.id.clone());
-                run.poll_job = Some(job);
-            }
-            Ok(())
+            let Some(poll) = &run.poll else {
+                return Ok(Outcome::Skipped);
+            };
+            let job = effects.create_poll_row(poll).await?;
+            run.poll_cron_id = Some(job.id.clone());
+            run.poll_job = Some(job);
         }
         (Kind::Forward, STEP_RETIRE_POLL_ROWS) => {
-            if let Some(keep) = &run.poll_cron_id {
-                run.replaced_poll_rows = effects.retire_poll_rows(keep).await?;
-            }
-            Ok(())
+            let Some(keep) = &run.poll_cron_id else {
+                return Ok(Outcome::Skipped);
+            };
+            run.replaced_poll_rows = effects.retire_poll_rows(keep).await?;
         }
         (Kind::Compensate, STEP_INSERT_QUEUED | STEP_INSERT_SUBMITTED) => {
             let error = run.error.as_deref().unwrap_or("submit saga aborted");
-            effects.mark_failed(error).await
+            effects.mark_failed(error).await?;
         }
-        (Kind::Compensate, STEP_SUBMIT) => match run.batch_id.as_deref() {
-            Some(batch_id) => effects.cancel(batch_id).await,
-            None => Ok(()),
-        },
-        (Kind::Compensate, STEP_CREATE_POLL_ROW) => match run.poll_cron_id.as_deref() {
-            Some(job_id) => effects.delete_poll_row(job_id).await,
-            None => Ok(()),
-        },
-        _ => Ok(()),
+        (Kind::Compensate, STEP_SUBMIT) => {
+            if let Some(batch_id) = run.batch_id.as_deref() {
+                effects.cancel(batch_id).await?;
+            }
+        }
+        (Kind::Compensate, STEP_CREATE_POLL_ROW) => {
+            if let Some(job_id) = run.poll_cron_id.as_deref() {
+                effects.delete_poll_row(job_id).await?;
+            }
+        }
+        _ => {}
     }
+    Ok(Outcome::Success)
 }

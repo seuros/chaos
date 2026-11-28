@@ -248,7 +248,7 @@ chaos-test-fixtures = { path = "tests/fixtures" }
 chaos-test-process = { path = "tests/process" }
 core_test_support = { path = "sys/kern/kern/tests/common" }
 mcp_test_support = { path = "srv/mcpd/tests/common" }
-mcp-host = { version = "0.28.5", default-features = false, features = ["stdio", "macros"] }
+mcp-host = { version = "0.28.6", default-features = false, features = ["stdio", "macros"] }
 
 # External
 agent-client-protocol = { version = "3", default-features = false }
@@ -269,7 +269,7 @@ ctor = "1"
 derive_more = "2"
 diffy = "0.5.2"
 dotenvy = "0.15.7"
-encoding_rs = "0.8.42"
+encoding_rs = "0.8.44"
 env-flags = "0.1.1"
 flate2 = "1"
 futures = { version = "0.3", default-features = false }
@@ -279,25 +279,25 @@ http = "1"
 icu_decimal = "2"
 icu_locale_core = "2"
 icu_provider = { version = "2", features = ["sync"] }
-ignore = "0.4.34"
+ignore = "0.4.35"
 image = { version = "^0.25.10", default-features = false }
 mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts"] }
 include_dir = "0.7.4"
-jiff = { version = "0.2.38", features = ["serde"] }
+jiff = { version = "0.2.46", features = ["serde"] }
 indexmap = "2"
 insta = "1"
 inventory = "0.3.25"
 itertools = "0.15"
-landlock = "0.4.7"
+landlock = "0.4.8"
 libc = "0.2.191"
 log = "0.4"
-lsd-protocol = "113.0.2"
+lsd-protocol = "113.1.0"
 lru = "0.19"
 mime_guess = "2"
 mimalloc = { version = "0.1", default-features = false }
 minijinja = { version = "3", features = ["serde"] }
-mlua = { version = "0.12.2", features = ["lua54", "vendored", "async", "serialize", "send"] }
+mlua = { version = "0.12.3", features = ["lua54", "vendored", "async", "serialize", "send"] }
 model2vec-rs = { version = "=0.3.0", default-features = false, features = ["local-only", "fancy-regex"] }
 multimap = "0.10.1"
 notify = "8"
@@ -342,7 +342,7 @@ seccompiler = "0.5"
 serde = "1"
 serde_json = "1"
 serde_path_to_error = "0.1.20"
-state-machines = { version = "0.35", features = ["dynamic", "async", "runtime-send"] }
+state-machines = { version = "0.36", features = ["dynamic", "async", "runtime-send"] }
 breaker-machines = { version = "0.27", features = ["async"] }
 chrono-machines = "0.13"
 deadline-machines = { version = "0.6", features = ["tokio", "tokio-util"] }
@@ -352,12 +352,12 @@ custody-machines = { version = "0.1.1", features = ["keyring"] }
 suspect-machines = "0.7"
 outbox-machines = "0.10"
 dedup-machines = { version = "0.8", features = ["std"] }
-batch-machines = "0.7"
-saga-machines = "0.7"
+batch-machines = "0.8"
+saga-machines = "0.9"
 supervisor-machines = "0.7"
 flow-machines = "0.4"
 journal-machines = "0.9"
-vitals-machines = { version = "0.4", features = ["probe"] }
+vitals-machines = { version = "0.6", features = ["probe"] }
 feedback-machines = "0.8"
 serial_test = "4"
 sha1 = "0.11"
@@ -398,10 +398,10 @@ tokio-stream = "0.1.19"
 tokio-test = "0.4"
 tokio-util = "0.7.20"
 toml = "1"
-toml_edit = "0.25.17"
+toml_edit = "0.25.21"
 tracing = "0.1.44"
 tracing-test = "0.2.6"
-tree-sitter = "0.27.1"
+tree-sitter = "0.27.2"
 tree-sitter-bash = "0.25"
 tui-input = { version = "0.15.5", default-features = false, features = ["crossterm"] }
 tui-tree-widget = "0.24.1"

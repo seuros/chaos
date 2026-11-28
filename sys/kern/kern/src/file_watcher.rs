@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use notify::Event;
 use notify::EventKind;
+use notify::EventKindMask;
 use notify::RecommendedWatcher;
 use notify::RecursiveMode;
 use notify::Watcher;
@@ -147,9 +148,12 @@ impl FileWatcher {
     pub(crate) fn new(_codex_home: PathBuf) -> notify::Result<Self> {
         let (raw_tx, raw_rx) = mpsc::unbounded_channel();
         let raw_tx_clone = raw_tx;
-        let watcher = notify::recommended_watcher(move |res| {
-            let _ = raw_tx_clone.send(res);
-        })?;
+        let watcher = RecommendedWatcher::new(
+            move |res| {
+                let _ = raw_tx_clone.send(res);
+            },
+            notify::Config::default().with_event_kinds(EventKindMask::CORE),
+        )?;
         let inner = FileWatcherInner {
             watcher,
             watched_paths: HashMap::new(),

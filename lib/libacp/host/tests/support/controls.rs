@@ -1,5 +1,5 @@
 use super::*;
-use protocol::schema::v1::{SetSessionConfigOptionRequest, SetSessionModeRequest};
+use protocol::v1::schema::{SetSessionConfigOptionRequest, SetSessionModeRequest};
 
 #[tokio::test]
 async fn unsupported_controls_do_not_invalidate_the_session() {

@@ -6,13 +6,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use agent_client_protocol::schema::ProtocolVersion;
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::ConnectionTo;
+use agent_client_protocol::v1::schema::{
     CancelNotification, InitializeRequest, InitializeResponse, RequestPermissionOutcome,
     RequestPermissionRequest, RequestPermissionResponse, SessionNotification,
 };
-use agent_client_protocol::{
-    Agent, Client, ConnectionTo, JsonRpcNotification, JsonRpcRequest, Lines,
-};
+use agent_client_protocol::{Agent, Client, JsonRpcNotification, JsonRpcRequest, Lines};
 use futures::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -299,7 +298,7 @@ impl AcpConnection {
         let (ready, pending) = oneshot::channel();
         let task = tokio::spawn(async move {
             let result = Client
-                .builder()
+                .v1()
                 .name("acp-guest")
                 .with_connection_builder(services.builder())
                 .on_receive_notification(

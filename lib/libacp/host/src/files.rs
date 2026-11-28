@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use protocol::JsonRpcRequest;
-use protocol::schema::v1::{ReadTextFileRequest, WriteTextFileRequest};
+use protocol::v1::schema::{ReadTextFileRequest, WriteTextFileRequest};
 
 use crate::state::{Slot, error, invalid};
 use crate::{ClientHandle, MAX_EDITOR_TEXT_BYTES, protocol};

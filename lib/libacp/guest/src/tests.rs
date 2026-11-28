@@ -1,5 +1,5 @@
 use super::*;
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     CancelNotification, NewSessionRequest, PromptRequest, SessionId,
 };
 use serde_json::{Value, json};
@@ -322,7 +322,7 @@ async fn malformed_json_closes_the_transport() {
 
 #[tokio::test]
 async fn oversized_outgoing_request_is_not_sent_or_retried() {
-    use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
+    use agent_client_protocol::v1::schema::{ContentBlock, TextContent};
     let options = ConnectionOptions {
         max_message_bytes: 1024,
         ..Default::default()

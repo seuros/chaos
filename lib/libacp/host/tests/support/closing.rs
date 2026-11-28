@@ -1,5 +1,5 @@
 use super::*;
-use protocol::schema::v1::CloseSessionRequest;
+use protocol::v1::schema::CloseSessionRequest;
 
 #[tokio::test]
 async fn close_cancels_pending_prompt_joins_once_and_releases_admission() {

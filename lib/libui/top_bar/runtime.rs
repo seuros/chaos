@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use chaos_kern::PersistenceStatus;
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::widgets::WidgetRef;
@@ -68,7 +68,7 @@ impl Runtime {
         mut activity: Option<watch::Receiver<crate::activity::Snapshot>>,
     ) -> Self {
         let sampled_at = tokio::time::Instant::now();
-        let (_, next) = refresh(&mut widgets, &Zoned::now());
+        let (_, next) = refresh(&mut widgets, &ZonedDateTime::now());
         let mut next = next.map(|delay| sampled_at + delay);
         let widgets = Arc::new(Mutex::new(widgets));
         let state = Arc::clone(&widgets);
@@ -121,7 +121,7 @@ impl Runtime {
                     &mut state
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner),
-                    &Zoned::now(),
+                    &ZonedDateTime::now(),
                 );
                 next = delay.map(|delay| sampled_at + delay);
                 if changed || widgets_added {
@@ -181,7 +181,7 @@ async fn wait_for<F: std::future::Future>(future: Option<F>) -> F::Output {
     }
 }
 
-fn refresh(widgets: &mut [BarWidget], now: &Zoned) -> (bool, Option<Duration>) {
+fn refresh(widgets: &mut [BarWidget], now: &ZonedDateTime) -> (bool, Option<Duration>) {
     let mut changed = false;
     let mut next = None;
     for widget in widgets {

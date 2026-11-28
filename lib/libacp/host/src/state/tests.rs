@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::HostError;
-use crate::protocol::schema::v1::{PromptRequest, PromptResponse};
+use crate::protocol::v1::schema::{PromptRequest, PromptResponse};
 
 #[derive(Default)]
 struct Native {

@@ -4,7 +4,7 @@ use acp_host::{SessionContext, protocol};
 use chaos_ipc::protocol::{Op, ReviewRequest, ReviewTarget};
 use chaos_kern::Process;
 use chaos_kern::custom_prompts::args::{expand_custom_prompt, parse_slash_name};
-use protocol::schema::v1::{
+use protocol::v1::schema::{
     AvailableCommand, AvailableCommandInput, AvailableCommandsUpdate, ContentBlock, ContentChunk,
     SessionConfigOptionValue, SessionUpdate, SetSessionConfigOptionRequest, TextContent,
     UnstructuredCommandInput,

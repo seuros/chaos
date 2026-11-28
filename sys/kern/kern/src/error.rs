@@ -456,8 +456,8 @@ impl std::fmt::Display for UsageLimitReachedError {
 }
 
 fn format_retry_timestamp(resets_at: &Timestamp) -> String {
-    let local_reset = resets_at.to_zoned(jiff::tz::TimeZone::system());
-    let local_now = now_for_retry().to_zoned(jiff::tz::TimeZone::system());
+    let local_reset = resets_at.to_zoned_datetime(jiff::tz::TimeZone::system());
+    let local_now = now_for_retry().to_zoned_datetime(jiff::tz::TimeZone::system());
     if local_reset.date() == local_now.date() {
         local_reset.strftime("%-I:%M %p").to_string()
     } else {

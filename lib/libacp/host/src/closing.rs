@@ -1,7 +1,7 @@
 use std::sync::{Arc, PoisonError};
 
 use crate::protocol;
-use crate::protocol::schema::v1::SessionId;
+use crate::protocol::v1::schema::SessionId;
 use crate::state::{Slot, State, error};
 
 /// Own the admission gate before spawning the asynchronous close operation.

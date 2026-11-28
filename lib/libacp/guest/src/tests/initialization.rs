@@ -88,7 +88,7 @@ async fn incompatible_version_fails_and_closes_the_transport() {
     std::assert_matches!(
         result.err(),
         Some(GuestError::Protocol(protocol::Error {
-            code: protocol::ErrorCode::InvalidRequest,
+            code: protocol::ErrorCode::INVALID_REQUEST,
             ..
         }))
     );

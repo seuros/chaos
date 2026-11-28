@@ -1,5 +1,5 @@
 use super::*;
-use protocol::schema::v1::*;
+use protocol::v1::schema::*;
 use std::sync::Mutex;
 
 #[derive(Debug, Default)]

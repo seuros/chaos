@@ -1,6 +1,6 @@
 use std::sync::PoisonError;
 
-use protocol::schema::v1::ClientCapabilities;
+use protocol::v1::schema::ClientCapabilities;
 
 use super::{State, invalid};
 use crate::{HostError, protocol};

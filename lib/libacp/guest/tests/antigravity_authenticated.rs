@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use acp_guest::protocol::schema::v1::{
+use acp_guest::protocol::v1::schema::{
     ContentBlock, LoadSessionRequest, McpServer, McpServerStdio, NewSessionRequest,
     PermissionOptionKind, PromptRequest, RequestPermissionOutcome, RequestPermissionRequest,
     RequestPermissionResponse, SelectedPermissionOutcome, SessionId, SessionNotification,
@@ -126,7 +126,7 @@ fn safe_shape(value: &serde_json::Value, depth: usize) -> serde_json::Value {
 
 #[tokio::test]
 async fn fixture_permission_requires_exact_routing_and_allow_once() {
-    use acp_guest::protocol::schema::v1::{PermissionOption, ToolCallUpdate, ToolCallUpdateFields};
+    use acp_guest::protocol::v1::schema::{PermissionOption, ToolCallUpdate, ToolCallUpdateFields};
     use serde_json::json;
 
     let raw = json!({"arguments":{}});

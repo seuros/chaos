@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use acp_guest::protocol::schema::v1::AuthenticateRequest;
+use acp_guest::protocol::v1::schema::AuthenticateRequest;
 use acp_guest::{AcpConnection, ConnectionOptions};
 mod support;
 

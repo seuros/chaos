@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use acp_guest::protocol::schema::v1::{
+use acp_guest::protocol::v1::schema::{
     ContentBlock, NewSessionRequest, PromptRequest, SessionUpdate, StopReason, TextContent,
 };
 use acp_guest::{AcpConnection, ConnectionOptions, GuestError};

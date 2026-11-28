@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use protocol::schema::ProtocolVersion;
-use protocol::schema::v1::{
+use protocol::v1::schema::{
     AgentCapabilities, AuthenticateRequest, CancelNotification, CloseSessionRequest,
     CloseSessionResponse, ContentBlock, DeleteSessionRequest, Implementation, InitializeRequest,
     InitializeResponse, ListSessionsRequest, LoadSessionRequest, LoadSessionResponse,
@@ -93,7 +93,7 @@ impl AgentServer {
             .session_capabilities(session_capabilities);
         let info = self.info.clone();
         let builder = Agent
-            .builder()
+            .v1()
             .name("acp-host")
             .on_receive_request(
                 async move |request: DeleteSessionRequest, responder, cx| {

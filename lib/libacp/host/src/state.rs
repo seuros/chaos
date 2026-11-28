@@ -5,12 +5,13 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use flow_machines::CreditWindow;
 
-use protocol::schema::v1::{
+use protocol::Client;
+use protocol::v1::ConnectionTo;
+use protocol::v1::schema::{
     ClientCapabilities, PermissionOption, PermissionOptionKind, RequestId,
     RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse, SessionId,
     SessionNotification, SessionUpdate, ToolCallUpdate,
 };
-use protocol::{Client, ConnectionTo};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 

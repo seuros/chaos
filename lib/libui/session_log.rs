@@ -71,7 +71,7 @@ impl SessionLogger {
 fn now_ts() -> String {
     // RFC3339 for readability; consumers can parse as needed.
     Timestamp::now()
-        .to_zoned(jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
         .to_string()
 }
@@ -94,7 +94,7 @@ pub fn maybe_init(config: &Config) {
         let filename = format!(
             "session-{}.jsonl",
             Timestamp::now()
-                .to_zoned(jiff::tz::TimeZone::UTC)
+                .to_zoned_datetime(jiff::tz::TimeZone::UTC)
                 .strftime("%Y%m%dT%H%M%SZ")
         );
         p.push(filename);

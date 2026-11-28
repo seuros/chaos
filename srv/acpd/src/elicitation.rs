@@ -4,7 +4,7 @@ use chaos_ipc::protocol::ElicitationAction as NativeAction;
 use chaos_ipc::request_user_input::{
     RequestUserInputAnswer, RequestUserInputEvent, RequestUserInputResponse,
 };
-use protocol::schema::v1::{
+use protocol::v1::schema::{
     CreateElicitationRequest, ElicitationAction, ElicitationFormMode, ElicitationMode,
     ElicitationSessionScope, ElicitationUrlMode,
 };

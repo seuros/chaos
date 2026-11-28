@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
 
-use protocol::schema::v1::{
+use protocol::v1::schema::{
     AvailableCommand, DeleteSessionRequest, DeleteSessionResponse, ListSessionsRequest,
     ListSessionsResponse, LoadSessionRequest, NewSessionRequest, PromptCapabilities, PromptRequest,
     PromptResponse, ResumeSessionRequest, SessionCapabilities, SessionConfigOption, SessionId,

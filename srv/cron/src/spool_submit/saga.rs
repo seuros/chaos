@@ -166,7 +166,14 @@ impl SagaState {
             Some(settled) => Some(settled.settlement(id)?),
             None => None,
         };
-        Snapshot::new(id, SAGA_SCOPE, progress, self.attempt, self.skipped, settled)
+        Snapshot::new(
+            id,
+            SAGA_SCOPE,
+            progress,
+            self.attempt,
+            self.skipped,
+            settled,
+        )
     }
 }
 

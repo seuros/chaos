@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use acp_host::protocol::schema::v1::{
+use acp_host::protocol::v1::schema::{
     ContentBlock, ContentChunk, NewSessionRequest, PromptRequest, PromptResponse, SessionUpdate,
     StopReason, TextContent,
 };

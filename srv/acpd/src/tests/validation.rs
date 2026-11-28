@@ -1,5 +1,5 @@
 use super::*;
-use acp_host::protocol::schema::v1::McpServer;
+use acp_host::protocol::v1::schema::McpServer;
 use chaos_kern::config::types::McpServerConfig;
 use core_test_support::responses::ev_function_call;
 

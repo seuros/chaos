@@ -26,7 +26,7 @@ agents may replay history before acknowledging a load.
 
 ```rust,no_run
 use acp_guest::{AcpConnection, ConnectionOptions};
-use acp_guest::protocol::schema::v1::NewSessionRequest;
+use acp_guest::protocol::v1::schema::NewSessionRequest;
 
 # async fn example(
 #   reader: impl tokio::io::AsyncRead + Unpin + Send + 'static,

@@ -1,5 +1,5 @@
 use super::*;
-use protocol::schema::v1::LoadSessionRequest;
+use protocol::v1::schema::LoadSessionRequest;
 
 struct SavedBackend(Arc<Observations>);
 struct Replay(Arc<Observations>);
@@ -146,7 +146,7 @@ async fn settings_and_prompts_cannot_enter_a_partially_replayed_session() {
     );
     assert!(
         client
-            .request(protocol::schema::v1::SetSessionModeRequest::new(
+            .request(protocol::v1::schema::SetSessionModeRequest::new(
                 "durable-id",
                 "plan"
             ))

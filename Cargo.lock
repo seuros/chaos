@@ -28,7 +28,7 @@ dependencies = [
  "flow-machines",
  "futures",
  "serde_json",
- "state-machines 0.36.1",
+ "state-machines",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -138,12 +138,13 @@ dependencies = [
 
 [[package]]
 name = "agent-client-protocol"
-version = "3.6.0"
+version = "5.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89b41f18aeb4a6d1a463b994cb880cc562cdea7d616ea3e22f9c6f2a438fc4f6"
+checksum = "e2889673b9bc92e57857cb780f5431b684840c78a95a8edaa4afc00293d10dda"
 dependencies = [
  "agent-client-protocol-derive",
  "agent-client-protocol-schema",
+ "anyhow",
  "futures",
  "futures-concurrency",
  "rustc-hash",
@@ -155,9 +156,9 @@ dependencies = [
 
 [[package]]
 name = "agent-client-protocol-derive"
-version = "3.6.0"
+version = "5.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d2d255cb5d3afa4760084fbcaf87c7d214d316328546cd777d8736a8af6e368"
+checksum = "28022fad62329e9d350c3ddf818b6966b91196ef948e772d9a4d27f441f955f3"
 dependencies = [
  "quote",
  "syn 3.0.9",
@@ -165,12 +166,13 @@ dependencies = [
 
 [[package]]
 name = "agent-client-protocol-schema"
-version = "1.13.0"
+version = "1.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7c7cee33b16d162a617d5ea7292471c542ab31b416a2c089228aa8a6d4d18fe"
+checksum = "650e76dae0c8d3e772acb35184e6dd4defa0e15e130c96bf4c4586597f1f2d91"
 dependencies = [
  "anyhow",
  "derive_more",
+ "indexmap 2.14.2",
  "serde",
  "serde_json",
  "serde_with",
@@ -333,10 +335,11 @@ dependencies = [
 
 [[package]]
 name = "ansi-to-tui"
-version = "8.0.1"
+version = "9.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e42366bb9d958f042bf58f0a85e1b2d091997c1257ca49bddd7e4827aadc65fd"
+checksum = "818397e178e5f9b7a55c5256f319be4a326c778d0af6184152a876a1a97aca84"
 dependencies = [
+ "lru 0.18.5",
  "nom 8.0.0",
  "ratatui-core",
  "simdutf8",
@@ -689,7 +692,7 @@ version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19e739587d0770e8766cf952f42b26622354395bbc83fc15ebf1a76cd2052013"
 dependencies = [
- "state-machines 0.35.0",
+ "state-machines",
 ]
 
 [[package]]
@@ -848,7 +851,7 @@ checksum = "731b0922da71ca9ef5d7c14a9f1aea723b6f229a2b153b8fcffdf07bf803ff7c"
 dependencies = [
  "chrono-machines",
  "periscope-machines",
- "state-machines 0.35.0",
+ "state-machines",
 ]
 
 [[package]]
@@ -1072,7 +1075,7 @@ dependencies = [
  "futures",
  "serde",
  "serde_json",
- "state-machines 0.36.1",
+ "state-machines",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -1112,7 +1115,7 @@ dependencies = [
  "core-foundation",
  "libc",
  "rama",
- "state-machines 0.36.1",
+ "state-machines",
 ]
 
 [[package]]
@@ -1171,7 +1174,7 @@ dependencies = [
  "base64 0.23.1",
  "chaos-ipc",
  "chaos-kern",
- "jiff",
+ "jiff 1.0.3",
  "serde_json",
 ]
 
@@ -1184,7 +1187,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
- "state-machines 0.36.1",
+ "state-machines",
  "toml 1.1.8+spec-1.1.0",
 ]
 
@@ -1347,7 +1350,7 @@ dependencies = [
  "crossterm",
  "image",
  "insta",
- "jiff",
+ "jiff 1.0.3",
  "libui",
  "pretty_assertions",
  "pulldown-cmark",
@@ -1359,7 +1362,7 @@ dependencies = [
  "serde_json",
  "serial_test",
  "shlex 2.0.1",
- "state-machines 0.36.1",
+ "state-machines",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -1420,7 +1423,7 @@ dependencies = [
  "chaos_journald",
  "dedup-machines",
  "inventory",
- "jiff",
+ "jiff 1.0.3",
  "mcp-host",
  "saga-machines",
  "schemars 1.2.3",
@@ -1479,7 +1482,7 @@ dependencies = [
  "chaos-ipc",
  "chaos-pty",
  "futures",
- "jiff",
+ "jiff 1.0.3",
  "pretty_assertions",
  "regex",
  "schemars 1.2.3",
@@ -1606,7 +1609,7 @@ dependencies = [
  "chaos_journald",
  "dedup-machines",
  "hmac 0.13.0",
- "jiff",
+ "jiff 1.0.3",
  "journal-machines",
  "lease-machines",
  "lsd-protocol",
@@ -1645,7 +1648,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
- "state-machines 0.36.1",
+ "state-machines",
  "strum",
  "strum_macros",
  "sys-locale",
@@ -1741,7 +1744,7 @@ dependencies = [
  "indexmap 2.14.2",
  "insta",
  "inventory",
- "jiff",
+ "jiff 1.0.3",
  "landlock",
  "lease-machines",
  "libc",
@@ -1767,7 +1770,7 @@ dependencies = [
  "shlex 2.0.1",
  "similar 3.2.1",
  "sqlx",
- "state-machines 0.36.1",
+ "state-machines",
  "suspect-machines",
  "syntect",
  "tempfile",
@@ -1809,7 +1812,7 @@ dependencies = [
  "chaos-proc",
  "chaos-ration",
  "chaos-vfs",
- "jiff",
+ "jiff 1.0.3",
  "rama",
  "rama-http-types",
  "sqlx",
@@ -1916,7 +1919,7 @@ dependencies = [
  "chaos-abi",
  "chaos-ipc",
  "chaos-vfs",
- "jiff",
+ "jiff 1.0.3",
  "rama",
  "serde",
  "serde_json",
@@ -1938,14 +1941,14 @@ dependencies = [
  "chrono-machines",
  "core_test_support",
  "deadline-machines",
- "jiff",
+ "jiff 1.0.3",
  "pretty_assertions",
  "rama",
  "rand 0.10.4",
  "serde",
  "serde_json",
  "sha2 0.11.1",
- "state-machines 0.36.1",
+ "state-machines",
  "tempfile",
  "tiny_http",
  "tokio",
@@ -1978,7 +1981,7 @@ dependencies = [
  "chaos-libration",
  "chaos-services",
  "chaos-test-fixtures",
- "jiff",
+ "jiff 1.0.3",
  "lsd-protocol",
  "pretty_assertions",
  "rama",
@@ -2005,7 +2008,7 @@ dependencies = [
  "chaos-realpath",
  "chaos-test-fixtures",
  "globset",
- "jiff",
+ "jiff 1.0.3",
  "pretty_assertions",
  "rama",
  "serde",
@@ -2036,7 +2039,7 @@ dependencies = [
  "chaos-dispatch",
  "chaos-ipc",
  "chaos-sysctl",
- "jiff",
+ "jiff 1.0.3",
  "log",
  "outbox-machines",
  "owo-colors",
@@ -2045,7 +2048,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
- "state-machines 0.36.1",
+ "state-machines",
  "strum",
  "strum_macros",
  "tempfile",
@@ -2199,7 +2202,7 @@ dependencies = [
  "chaos-ipc",
  "chaos-kern",
  "chaos-snitch",
- "state-machines 0.36.1",
+ "state-machines",
  "tokio",
  "tokio-util",
 ]
@@ -2229,7 +2232,7 @@ dependencies = [
  "chaos-wchar",
  "gethostname",
  "http",
- "jiff",
+ "jiff 1.0.3",
  "opentelemetry-appender-tracing",
  "opentelemetry-http",
  "opentelemetry-otlp",
@@ -2262,7 +2265,7 @@ dependencies = [
  "mcp-host",
  "serde",
  "serde_json",
- "state-machines 0.36.1",
+ "state-machines",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -2303,7 +2306,7 @@ dependencies = [
 name = "chaos-sysinfo"
 version = "47.17.2"
 dependencies = [
- "jiff",
+ "jiff 1.0.3",
  "libc",
  "pretty_assertions",
  "rama",
@@ -2454,7 +2457,7 @@ dependencies = [
  "chaos-snitch",
  "chaos-test-fixtures",
  "chrono-machines",
- "jiff",
+ "jiff 1.0.3",
  "journal-machines",
  "lease-machines",
  "libc",
@@ -4548,7 +4551,7 @@ dependencies = [
  "bstr",
  "gix-error",
  "itoa",
- "jiff",
+ "jiff 0.2.46",
 ]
 
 [[package]]
@@ -5363,14 +5366,15 @@ checksum = "c55c0689200ba712a0c4360a54ec8bac72ba928bc3229e558b1ebb1ea01a49d7"
 
 [[package]]
 name = "harfrust"
-version = "0.12.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c03d949a14aa089bbb282f7dd76a498a7f684428e4257202efc119ec010376f9"
+checksum = "865dcc4105d51c323d8fedbb2d75b5e9c8ecddf5613f74c82f851d0afbc97114"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
  "read-fonts",
  "smallvec",
+ "yoke",
 ]
 
 [[package]]
@@ -6217,9 +6221,25 @@ version = "0.2.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
 dependencies = [
- "jiff-core",
- "jiff-static",
- "jiff-tzdb-platform",
+ "jiff-core 0.1.8",
+ "jiff-static 0.2.46",
+ "jiff-tzdb-platform 0.1.3",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+ "windows-link",
+]
+
+[[package]]
+name = "jiff"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
+dependencies = [
+ "jiff-core 1.0.2",
+ "jiff-static 1.0.3",
+ "jiff-tzdb-platform 1.0.0",
  "log",
  "portable-atomic",
  "portable-atomic-util",
@@ -6237,15 +6257,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "jiff-core"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d44c923edf2bf456a982253f1a9ee1f6e89e421dffd0065d9b9a581da0def58f"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "jiff-static"
 version = "0.2.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c7b1af7547d47354bc438d797e3854601bde8f8d185780c5ba4ab27afa54f1ba"
 dependencies = [
- "jiff-core",
+ "jiff-core 0.1.8",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4996f71e569e3a3e32b925c28ef8f0027dc30bb1d594b33eeda409eea185f5c8"
+dependencies = [
+ "jiff-core 1.0.2",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
 ]
 
 [[package]]
@@ -6255,12 +6296,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fa8377070c6bae868759445e5a77f66d84f0b72f3a054bfb00e6d038b8282da7"
 
 [[package]]
+name = "jiff-tzdb"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc"
+
+[[package]]
 name = "jiff-tzdb-platform"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "875a5a69ac2bab1a891711cf5eccbec1ce0341ea805560dcd90b7a2e925132e8"
 dependencies = [
- "jiff-tzdb",
+ "jiff-tzdb 0.1.9",
+]
+
+[[package]]
+name = "jiff-tzdb-platform"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e"
+dependencies = [
+ "jiff-tzdb 1.0.0",
 ]
 
 [[package]]
@@ -6558,7 +6614,7 @@ dependencies = [
  "image",
  "insta",
  "itertools 0.15.0",
- "jiff",
+ "jiff 1.0.3",
  "libc",
  "mcp-guest",
  "mermaid-rs-renderer",
@@ -6575,7 +6631,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shlex 2.0.1",
- "state-machines 0.36.1",
+ "state-machines",
  "strum",
  "strum_macros",
  "supports-hyperlinks",
@@ -6817,7 +6873,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
- "state-machines 0.36.1",
+ "state-machines",
 ]
 
 [[package]]
@@ -6833,7 +6889,7 @@ dependencies = [
  "rand 0.10.4",
  "serde",
  "serde_json",
- "state-machines 0.35.0",
+ "state-machines",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
@@ -6856,7 +6912,7 @@ dependencies = [
  "fair-machines",
  "fluent-uri",
  "ignore",
- "jiff",
+ "jiff 0.2.46",
  "mcp-host-macros",
  "mcp-wire",
  "parking_lot 0.13.0",
@@ -6867,7 +6923,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shed-machines",
- "state-machines 0.35.0",
+ "state-machines",
  "strum",
  "subtle",
  "supervisor-machines",
@@ -6897,7 +6953,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "998ae7830ef6d65c51adc4e627d8789c47c26e968657acf2047801bf6f69a0a1"
 dependencies = [
  "fluent-uri",
- "jiff",
+ "jiff 0.2.46",
  "regex",
  "serde",
  "serde_json",
@@ -7301,9 +7357,9 @@ checksum = "61807f77802ff30975e01f4f071c8ba10c022052f98b3294119f3e615d13e5be"
 
 [[package]]
 name = "notify"
-version = "8.2.1"
+version = "9.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82f812702fbc75d35416d3f884e04925be7e9498f4eceea2e24ba34559284674"
+checksum = "5482d5bd11b91a337521980e5d52fe115bdccfb4c217099daaf0abd69159dc4e"
 dependencies = [
  "bitflags 2.13.2",
  "inotify",
@@ -7316,13 +7372,14 @@ dependencies = [
  "objc2-core-services",
  "walkdir",
  "windows-sys 0.61.2",
+ "xxhash-rust",
 ]
 
 [[package]]
 name = "notify-types"
-version = "2.2.0"
+version = "2.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a437a9308232ce794b1e7fdf540d38ea37efc3c73492640c13b4c8568b8f108"
+checksum = "cbd044e85df3d939d8e32a1c35a3b737c7d0a4eeb7acd737bd207644e00f4e5f"
 dependencies = [
  "bitflags 2.13.2",
 ]
@@ -8656,9 +8713,9 @@ checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
 name = "qrcode"
-version = "0.14.1"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
+checksum = "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d"
 
 [[package]]
 name = "quantette"
@@ -8990,7 +9047,7 @@ dependencies = [
  "http-range-header",
  "httpdate",
  "iri-string",
- "jiff",
+ "jiff 0.2.46",
  "memchr",
  "mime_guess",
  "multer",
@@ -9073,7 +9130,7 @@ dependencies = [
  "base64 0.23.1",
  "const_format",
  "httpdate",
- "jiff",
+ "jiff 0.2.46",
  "rama-core",
  "rama-http-types",
  "rama-macros",
@@ -9248,7 +9305,7 @@ dependencies = [
  "bytes",
  "flume",
  "hex",
- "jiff",
+ "jiff 0.2.46",
  "md5",
  "nom 8.0.0",
  "parking_lot 0.12.5",
@@ -9710,13 +9767,16 @@ dependencies = [
 
 [[package]]
 name = "read-fonts"
-version = "0.41.0"
+version = "0.46.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "046a7d674daf459825b32f5062056d6882db0d2f5a479fbd76ccfc870ac18709"
+checksum = "bdaa4fffe9ff3ca2c353fa9729792805b9b3e324695ff5a081f860612e81b330"
 dependencies = [
  "bytemuck",
+ "foldhash 0.2.0",
  "font-types",
  "once_cell",
+ "smallvec",
+ "yoke",
 ]
 
 [[package]]
@@ -9794,9 +9854,9 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "resvg"
-version = "0.49.0"
+version = "0.50.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1572844b6727a1bf842190e9947641a68ac44bed83f50afb4bd1407a2564bee8"
+checksum = "77bb4b284cf8a5c8ae721594af53387fb755d2196fddb32b2acfb4fa9251fa0c"
 dependencies = [
  "bytemuck",
  "log",
@@ -10288,7 +10348,7 @@ dependencies = [
  "hex",
  "indexmap 1.9.3",
  "indexmap 2.14.2",
- "jiff",
+ "jiff 0.2.46",
  "schemars 0.9.0",
  "schemars 1.2.3",
  "serde_core",
@@ -10538,12 +10598,15 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
 name = "skrifa"
-version = "0.44.0"
+version = "0.49.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "819ab7d62b1d3e72d9d9dea5650bac30424f9111364bb94928dbf5ecad1baa68"
+checksum = "a7459fb60888ad9a5f367dd293fa2fb9df142cb451aa6bfd6cd66a7d6a9b739d"
 dependencies = [
  "bytemuck",
+ "once_cell",
  "read-fonts",
+ "smallvec",
+ "yoke",
 ]
 
 [[package]]
@@ -10819,32 +10882,12 @@ dependencies = [
 
 [[package]]
 name = "state-machines"
-version = "0.35.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2fb3f0428a4a79e7929cacf1186fea42291446987807a5136daae4161c13fcf"
-dependencies = [
- "state-machines-core 0.15.0",
- "state-machines-macro",
-]
-
-[[package]]
-name = "state-machines"
 version = "0.36.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ba08a54d7f9b31cbfb98d8018ad923183973792129730ec90b678db6d5bcada1"
 dependencies = [
- "state-machines-core 0.16.0",
+ "state-machines-core",
  "state-machines-macro",
-]
-
-[[package]]
-name = "state-machines-core"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d027fb20a763004675f678951c6c9537d9dbc2b26056c37d41cefb014e55daf"
-dependencies = [
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -10963,9 +11006,9 @@ checksum = "f08c56a0062f3fbff925963e44ff867107a4068a6b10211ba84d01cfb8017d7b"
 
 [[package]]
 name = "svgtypes"
-version = "0.16.1"
+version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "695b5790b3131dafa99b3bbfd25a216edb3d216dad9ca208d4657bfb8f2abc3d"
+checksum = "9f12b12995e3638c70618c1facb1ce65302f6a6f706b675f07c58a5d7391120e"
 dependencies = [
  "kurbo",
  "siphasher",
@@ -12106,9 +12149,9 @@ dependencies = [
 
 [[package]]
 name = "usvg"
-version = "0.49.0"
+version = "0.50.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d09b73ee83641d390ad7ffd9000f347b16eb128e437675b6ff277ea5c7fcf22c"
+checksum = "bdb896f04730b97805bbc3191fc57e4bf03face0f14577dd42e783c4d8c98802"
 dependencies = [
  "base64 0.23.1",
  "data-url",
@@ -12940,6 +12983,12 @@ name = "xmlwriter"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "yansi"

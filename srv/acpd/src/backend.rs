@@ -6,7 +6,7 @@ use chaos_ipc::protocol::{InitialHistory, ResumedHistory, SessionSource};
 use chaos_kern::config::Config;
 use chaos_kern::models_manager::CollaborationModesConfig;
 use chaos_kern::{AuthManager, ProcessTable};
-use protocol::schema::v1::{
+use protocol::v1::schema::{
     DeleteSessionRequest, DeleteSessionResponse, ListSessionsRequest, ListSessionsResponse,
     LoadSessionRequest, McpServer, NewSessionRequest, ResumeSessionRequest, SessionCapabilities,
     SessionDeleteCapabilities, SessionListCapabilities, SessionResumeCapabilities,

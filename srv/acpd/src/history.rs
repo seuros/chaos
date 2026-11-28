@@ -5,7 +5,7 @@ use chaos_ipc::ProcessId;
 use chaos_ipc::protocol::{EventMsg, RolloutItem, SessionSource};
 use chaos_kern::config::Config;
 use chaos_kern::{ProcessSortKey, RolloutRecorder, journal_client_for, parse_cursor, runtime_db};
-use protocol::schema::v1::{ListSessionsResponse, SessionId, SessionInfo};
+use protocol::v1::schema::{ListSessionsResponse, SessionId, SessionInfo};
 
 use crate::{internal, invalid};
 

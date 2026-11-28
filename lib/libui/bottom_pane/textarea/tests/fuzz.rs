@@ -20,7 +20,7 @@ pub(crate) fn rotating_stress() {
             .parse()
             .expect("CHAOS_TEXTAREA_FUZZ_SEED must be a u64"),
         Err(std::env::VarError::NotPresent) => jiff::Timestamp::now()
-            .to_zoned(jiff::tz::TimeZone::UTC)
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
             .strftime("%Y%m%d")
             .to_string()
             .parse()

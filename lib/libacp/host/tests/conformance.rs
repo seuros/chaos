@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use acp_host::protocol::schema::v1::*;
+use acp_host::protocol::v1::schema::*;
 use acp_host::{
     AgentBackend, AgentServer, AgentSession, HostError, SessionContext, SessionInfo, protocol,
 };

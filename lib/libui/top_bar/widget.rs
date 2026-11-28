@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 use std::time::Duration;
 
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -81,7 +81,7 @@ impl Content {
     }
 }
 
-type Refresh = dyn FnMut(&mut Content, &Zoned) -> Update + Send + Sync;
+type Refresh = dyn FnMut(&mut Content, &ZonedDateTime) -> Update + Send + Sync;
 
 pub(super) struct BarWidget {
     id: &'static str,
@@ -107,7 +107,7 @@ impl BarWidget {
     /// Attach a cached-state update, never a timer or blocking data collector.
     pub(super) fn with_refresh(
         mut self,
-        refresh: impl FnMut(&mut Content, &Zoned) -> Update + Send + Sync + 'static,
+        refresh: impl FnMut(&mut Content, &ZonedDateTime) -> Update + Send + Sync + 'static,
     ) -> Self {
         self.updater = Some(Box::new(refresh));
         self
@@ -118,7 +118,7 @@ impl BarWidget {
         id: &'static str,
         side: Side,
         priority: u8,
-        sample: fn(&Zoned) -> (Content, Duration),
+        sample: fn(&ZonedDateTime) -> (Content, Duration),
     ) -> Self {
         Self::text(id, side, priority, Content::default()).with_refresh(move |cached, now| {
             let (content, delay) = sample(now);
@@ -180,7 +180,7 @@ impl BarWidget {
         self.content.tone = tone;
     }
 
-    pub(super) fn refresh(&mut self, now: &Zoned) -> Update {
+    pub(super) fn refresh(&mut self, now: &ZonedDateTime) -> Update {
         match &mut self.updater {
             Some(refresh) => refresh(&mut self.content, now),
             None => Update::default(),

@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use acp_guest::protocol::schema::v1::NewSessionRequest;
+use acp_guest::protocol::v1::schema::NewSessionRequest;
 use acp_guest::{AcpConnection, ConnectionOptions, GuestError};
 
 mod support;

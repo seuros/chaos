@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use acp_host::{SessionContext, protocol};
 use chaos_ipc::protocol::EventMsg;
-use protocol::schema::v1::{
+use protocol::v1::schema::{
     ContentBlock, ContentChunk, SessionUpdate, TextContent, ToolCall, ToolCallStatus,
     ToolCallUpdate, ToolCallUpdateFields, ToolKind, UsageUpdate,
 };

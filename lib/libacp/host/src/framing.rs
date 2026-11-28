@@ -7,7 +7,7 @@ use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_util::codec::{FramedRead, FramedWrite, LinesCodec, LinesCodecError};
 
-use crate::protocol::schema::v1::{RequestId, SessionId};
+use crate::protocol::v1::schema::{RequestId, SessionId};
 use crate::state::State;
 
 pub(crate) fn incoming<R: AsyncRead + Unpin>(

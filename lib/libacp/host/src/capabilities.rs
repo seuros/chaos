@@ -1,4 +1,4 @@
-use protocol::schema::v1::{
+use protocol::v1::schema::{
     ClientCapabilities, SessionConfigKind, SessionConfigOption, SessionUpdate,
 };
 

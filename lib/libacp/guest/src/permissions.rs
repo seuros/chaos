@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use protocol::Responder;
-use protocol::schema::v1::{RequestPermissionOutcome, RequestPermissionResponse, SessionId};
+use protocol::v1::Responder;
+use protocol::v1::schema::{RequestPermissionOutcome, RequestPermissionResponse, SessionId};
 use tokio::sync::watch;
 
 use crate::protocol;

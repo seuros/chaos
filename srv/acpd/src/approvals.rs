@@ -5,7 +5,7 @@ use chaos_ipc::protocol::{
     ApplyPatchApprovalRequestEvent, ExecApprovalRequestEvent, Op, ReviewDecision,
 };
 use chaos_kern::Process;
-use protocol::schema::v1::{
+use protocol::v1::schema::{
     PermissionOption, PermissionOptionKind, RequestPermissionOutcome, ToolCallStatus,
     ToolCallUpdate, ToolKind,
 };

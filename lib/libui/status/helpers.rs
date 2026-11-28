@@ -128,8 +128,8 @@ pub fn format_directory_display(directory: &Path, max_width: Option<usize>) -> S
 }
 
 pub fn format_reset_timestamp(dt: Timestamp, captured_at: Timestamp) -> String {
-    let local_dt = dt.to_zoned(jiff::tz::TimeZone::system());
-    let local_captured_at = captured_at.to_zoned(jiff::tz::TimeZone::system());
+    let local_dt = dt.to_zoned_datetime(jiff::tz::TimeZone::system());
+    let local_captured_at = captured_at.to_zoned_datetime(jiff::tz::TimeZone::system());
     let time = local_dt.strftime("%H:%M").to_string();
     if local_dt.strftime("%Y-%m-%d").to_string()
         == local_captured_at.strftime("%Y-%m-%d").to_string()

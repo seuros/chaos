@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use acp_guest::{AcpConnection, ConnectionOptions};
-use protocol::schema::v1::{
+use protocol::v1::schema::{
     CancelNotification, ContentBlock, ContentChunk, NewSessionRequest, PermissionOption,
     PermissionOptionKind, PromptRequest, PromptResponse, RequestPermissionOutcome, SessionId,
     SessionNotification, SessionUpdate, StopReason, TextContent,

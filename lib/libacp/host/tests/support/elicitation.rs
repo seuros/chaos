@@ -1,5 +1,5 @@
 use super::*;
-use protocol::schema::v1::{
+use protocol::v1::schema::{
     CreateElicitationRequest, CreateElicitationResponse, ElicitationAction,
     ElicitationCapabilities, ElicitationFormCapabilities, ElicitationFormMode,
     ElicitationSessionScope,
@@ -129,7 +129,7 @@ async fn absent_elicitation_capability_never_dispatches_a_ui_request() {
 struct UrlUi(mpsc::UnboundedSender<String>);
 impl acp_guest::ElicitationHandler for UrlUi {
     fn capabilities(&self) -> ElicitationCapabilities {
-        ElicitationCapabilities::new().url(protocol::schema::v1::ElicitationUrlCapabilities::new())
+        ElicitationCapabilities::new().url(protocol::v1::schema::ElicitationUrlCapabilities::new())
     }
     fn create(
         &self,
@@ -137,13 +137,13 @@ impl acp_guest::ElicitationHandler for UrlUi {
     ) -> protocol::BoxFuture<'_, protocol::Result<CreateElicitationResponse>> {
         Box::pin(async {
             Ok(CreateElicitationResponse::new(ElicitationAction::Accept(
-                protocol::schema::v1::ElicitationAcceptAction::new(),
+                protocol::v1::schema::ElicitationAcceptAction::new(),
             )))
         })
     }
     fn complete(
         &self,
-        notification: protocol::schema::v1::CompleteElicitationNotification,
+        notification: protocol::v1::schema::CompleteElicitationNotification,
     ) -> protocol::BoxFuture<'_, protocol::Result<()>> {
         self.0
             .send(notification.elicitation_id.to_string())
@@ -154,7 +154,7 @@ impl acp_guest::ElicitationHandler for UrlUi {
 
 fn url_request(id: &SessionId, url_id: &str) -> CreateElicitationRequest {
     CreateElicitationRequest::new(
-        protocol::schema::v1::ElicitationUrlMode::new(
+        protocol::v1::schema::ElicitationUrlMode::new(
             ElicitationSessionScope::new(id.clone()),
             url_id.to_string(),
             "https://example.invalid",
@@ -237,7 +237,7 @@ async fn url_ids_are_connection_bound_unique_and_completed_only_once() {
     assert_eq!(observed.recv().await.unwrap(), "late");
     assert!(context.client().complete_elicitation("late").is_err());
     client
-        .request(protocol::schema::v1::CloseSessionRequest::new(id))
+        .request(protocol::v1::schema::CloseSessionRequest::new(id))
         .await
         .unwrap();
     assert!(context.client().complete_elicitation("on-close").is_err());

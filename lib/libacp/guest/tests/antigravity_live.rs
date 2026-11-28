@@ -10,7 +10,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use acp_guest::protocol::schema::v1::{ErrorCode, NewSessionRequest};
+use acp_guest::protocol::v1::schema::{ErrorCode, NewSessionRequest};
 use acp_guest::{AcpConnection, ConnectionOptions, GuestError};
 use tokio::process::{Child, Command};
 

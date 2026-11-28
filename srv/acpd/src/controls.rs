@@ -1,6 +1,6 @@
 use acp_host::{SessionContext, SessionInfo, protocol};
 use chaos_kern::Process;
-use protocol::schema::v1::{
+use protocol::v1::schema::{
     ConfigOptionUpdate, CurrentModeUpdate, SessionConfigKind, SessionConfigOption,
     SessionConfigOptionCategory, SessionConfigOptionValue, SessionConfigSelect,
     SessionConfigSelectOption, SessionMode, SessionModeState, SessionUpdate,

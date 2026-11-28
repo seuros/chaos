@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::{ConnectionOptions, permissions::PendingPermissions, protocol};
 use dedup_machines::{Claim, ClaimId, HashDedup};
-use protocol::schema::v1::*;
+use protocol::v1::schema::*;
 use protocol::{Agent, Client};
 use tokio::sync::Semaphore;
 use tokio::time::Instant;
@@ -192,8 +192,10 @@ impl Services {
             .elicitation(self.elicitation.clone())
     }
 
-    pub fn builder(self) -> protocol::Builder<Client, impl protocol::HandleDispatchFrom<Agent>> {
-        let builder = service!(Client.builder(), self, ReadTextFileRequest, read);
+    pub fn builder(
+        self,
+    ) -> protocol::v1::Builder<Client, impl protocol::HandleDispatchFrom<Agent>> {
+        let builder = service!(Client.v1(), self, ReadTextFileRequest, read);
         let builder = service!(builder, self, WriteTextFileRequest, write);
         let builder = service!(builder, self, CreateTerminalRequest, create_terminal);
         let builder = service!(builder, self, TerminalOutputRequest, output);

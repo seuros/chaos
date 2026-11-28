@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use protocol::schema::v1::{LoadSessionRequest, ResumeSessionRequest, SessionId};
-use protocol::{Client, ConnectionTo};
+use protocol::Client;
+use protocol::v1::ConnectionTo;
+use protocol::v1::schema::{LoadSessionRequest, ResumeSessionRequest, SessionId};
 use tokio::sync::OwnedSemaphorePermit;
 
 use crate::state::{State, error, invalid};

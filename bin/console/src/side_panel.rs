@@ -111,7 +111,7 @@ fn format_timestamp(ts: i64, ts_nanos: i64) -> String {
     Timestamp::from_second(ts)
         .ok()
         .map(|dt| {
-            dt.to_zoned(jiff::tz::TimeZone::UTC)
+            dt.to_zoned_datetime(jiff::tz::TimeZone::UTC)
                 .strftime("%H:%M:%S")
                 .to_string()
         })

@@ -2,7 +2,7 @@ use chaos_snitch::tracing::subscriber as tracing_subscriber;
 use std::time::Duration;
 
 use acp_guest::{AcpConnection, ConnectionOptions};
-use acp_host::protocol::schema::v1::{
+use acp_host::protocol::v1::schema::{
     ContentBlock, NewSessionRequest, PromptRequest, StopReason, TextContent,
 };
 use chaos_ipc::protocol::ApprovalPolicy;
@@ -196,7 +196,7 @@ async fn sdk_continued_turns_and_two_native_sessions() {
         while let Ok(update) = updates.try_recv() {
             if matches!(
                 update.update,
-                acp_host::protocol::schema::v1::SessionUpdate::AvailableCommandsUpdate(_)
+                acp_host::protocol::v1::schema::SessionUpdate::AvailableCommandsUpdate(_)
             ) {
                 assert!(update.session_id == first || update.session_id == second);
                 continue;

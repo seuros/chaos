@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 
 use super::super::{BarWidget, Content, Side};
 
@@ -10,7 +10,7 @@ pub(in crate::top_bar) fn new() -> BarWidget {
     BarWidget::timed("clock", Side::Right, 220, sample)
 }
 
-fn sample(now: &Zoned) -> (Content, Duration) {
+fn sample(now: &ZonedDateTime) -> (Content, Duration) {
     let until_minute = Duration::from_secs((60 - now.second()) as u64)
         - Duration::from_nanos(now.subsec_nanosecond() as u64);
     (

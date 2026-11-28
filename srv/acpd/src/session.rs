@@ -8,7 +8,7 @@ use chaos_ipc::ProcessId;
 use chaos_ipc::protocol::{EventMsg, Op};
 use chaos_ipc::user_input::UserInput;
 use chaos_kern::{Process, ProcessTable};
-use protocol::schema::v1::{ContentBlock, PromptRequest, PromptResponse, StopReason};
+use protocol::v1::schema::{ContentBlock, PromptRequest, PromptResponse, StopReason};
 use tokio_util::sync::CancellationToken;
 
 use crate::{approvals, internal, invalid, projection::Projection};
@@ -341,7 +341,7 @@ impl AgentSession for NativeSession {
     fn info(&self) -> protocol::BoxFuture<'_, protocol::Result<acp_host::SessionInfo>> {
         Box::pin(async move {
             let mut info = crate::controls::info(&self.process).await;
-            info.id = Some(protocol::schema::v1::SessionId::new(self.id.to_string()));
+            info.id = Some(protocol::v1::schema::SessionId::new(self.id.to_string()));
             Ok(info)
         })
     }
@@ -357,7 +357,7 @@ impl AgentSession for NativeSession {
 
     fn set_config_option(
         &self,
-        request: protocol::schema::v1::SetSessionConfigOptionRequest,
+        request: protocol::v1::schema::SetSessionConfigOptionRequest,
         _context: SessionContext,
     ) -> protocol::BoxFuture<'_, protocol::Result<acp_host::SessionInfo>> {
         Box::pin(crate::controls::set(&self.process, request))

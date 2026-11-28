@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use acp_host::protocol::{self, schema::v1::McpServer};
+use acp_host::protocol::{self, v1::schema::McpServer};
 use chaos_kern::config::Config;
 use chaos_kern::config::types::McpServerTransportConfig;
 

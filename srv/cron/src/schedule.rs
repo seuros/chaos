@@ -5,7 +5,7 @@
 use anyhow::Context;
 use jiff::Timestamp;
 use jiff::ToSpan;
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use jiff::civil::Time;
 use jiff::tz::TimeZone;
 use schemars::JsonSchema;
@@ -116,13 +116,13 @@ impl Schedule {
     }
 }
 
-fn candidate_at(zdt: &Zoned, hour: u8, minute: u8) -> anyhow::Result<Zoned> {
+fn candidate_at(zdt: &ZonedDateTime, hour: u8, minute: u8) -> anyhow::Result<ZonedDateTime> {
     let time = Time::new(hour as i8, minute as i8, 0, 0).context("invalid hour/minute")?;
     Ok(zdt.with().time(time).build()?)
 }
 
-fn next_daily(after: Timestamp, hour: u8, minute: u8) -> anyhow::Result<Zoned> {
-    let zdt = after.to_zoned(TimeZone::UTC);
+fn next_daily(after: Timestamp, hour: u8, minute: u8) -> anyhow::Result<ZonedDateTime> {
+    let zdt = after.to_zoned_datetime(TimeZone::UTC);
     let mut candidate = candidate_at(&zdt, hour, minute)?;
     if candidate.timestamp() <= after {
         candidate = candidate_at(&candidate.checked_add(1.day())?, hour, minute)?;
@@ -135,8 +135,8 @@ fn next_weekly(
     weekday: jiff::civil::Weekday,
     hour: u8,
     minute: u8,
-) -> anyhow::Result<Zoned> {
-    let zdt = after.to_zoned(TimeZone::UTC);
+) -> anyhow::Result<ZonedDateTime> {
+    let zdt = after.to_zoned_datetime(TimeZone::UTC);
     let day_offset = zdt.weekday().until(weekday);
     let mut candidate = candidate_at(&zdt.checked_add((day_offset as i64).days())?, hour, minute)?;
     if candidate.timestamp() <= after {

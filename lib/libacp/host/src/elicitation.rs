@@ -1,7 +1,7 @@
 use crate::state::invalid;
 use crate::{ClientHandle, protocol};
 use dedup_machines::{Claim, ClaimId, HashDedup};
-use protocol::schema::v1::{
+use protocol::v1::schema::{
     CompleteElicitationNotification, CreateElicitationRequest, CreateElicitationResponse,
     ElicitationAction, ElicitationId, ElicitationMode, ElicitationScope, SessionId,
 };

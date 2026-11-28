@@ -1,10 +1,11 @@
 use std::sync::{Arc, PoisonError};
 
-use protocol::schema::v1::{
+use protocol::Client;
+use protocol::v1::ConnectionTo;
+use protocol::v1::schema::{
     AvailableCommandsUpdate, ConfigOptionUpdate, CurrentModeUpdate, SessionId, SessionUpdate,
     SetSessionConfigOptionRequest,
 };
-use protocol::{Client, ConnectionTo};
 use tokio::sync::OwnedSemaphorePermit;
 
 use crate::state::{ClientHandle, Slot, State, Turn, TurnGuard, error, invalid};

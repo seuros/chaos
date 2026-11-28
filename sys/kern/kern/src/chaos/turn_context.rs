@@ -288,14 +288,14 @@ pub(super) fn local_time_context() -> (String, String) {
     match time_zone.iana_name() {
         Some(timezone) => (
             Timestamp::now()
-                .to_zoned(time_zone.clone())
+                .to_zoned_datetime(time_zone.clone())
                 .strftime("%Y-%m-%d")
                 .to_string(),
             timezone.to_owned(),
         ),
         None => (
             Timestamp::now()
-                .to_zoned(TimeZone::UTC)
+                .to_zoned_datetime(TimeZone::UTC)
                 .strftime("%Y-%m-%d")
                 .to_string(),
             "Etc/UTC".to_string(),

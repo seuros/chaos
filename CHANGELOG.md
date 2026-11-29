@@ -9,6 +9,19 @@ should. The build identifies its source commit rather than a patch level.
 
 ## [Unreleased]
 
+## [47.18.0] - 2026-11-29
+
+### Changed
+- **Breaking:** MCP server config takes `headers` instead of `http_headers`.
+- MCP servers receive the sandbox state as its own notification and are no
+  longer offered sampling.
+- Built against ACP SDK 5, jiff 1, notify 9 and the current machine crates.
+
+### Fixed
+- A batch submission whose rollback stalls resumes rolling back after a
+  restart.
+- Batch submissions without polling no longer record poll steps as done.
+
 ## [47.17.2] - 2026-11-26
 
 ### Changed

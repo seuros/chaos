@@ -82,6 +82,7 @@ pub fn openai_auth(
         )]
         .into_iter()
         .collect(),
+        ..Default::default()
     }
 }
 

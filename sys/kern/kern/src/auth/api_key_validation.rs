@@ -64,6 +64,11 @@ pub fn validate_provider_api_key(
             "a Moonshot API key (sk-…), not a coding subscription or another provider's key",
             has_unscoped_sk_prefix(api_key),
         ),
+        "unleashed" => (
+            "Unleashed API",
+            "an Unleashed API key (ulk_…)",
+            has_key_prefix(api_key, "ulk_"),
+        ),
         "xai" => (
             "xAI",
             "an xAI API key (xai-…)",

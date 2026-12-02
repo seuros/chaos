@@ -23,6 +23,8 @@ pub use crate::auth::storage::AuthCredentialsStoreMode;
 pub use crate::auth::storage::AuthDotJson;
 use crate::auth::storage::AuthStorageBackend;
 pub use crate::auth::storage::CredentialSubjectFingerprint;
+pub use crate::auth::storage::DEFAULT_ACCOUNT_LABEL;
+pub use crate::auth::storage::ProviderAccountSummary;
 pub use crate::auth::storage::ProviderAuthRecord;
 use crate::auth::storage::create_auth_storage;
 use crate::auth::storage::create_auth_storage_at;
@@ -41,11 +43,15 @@ pub use api_key_validation::ApiKeyValidationError;
 pub use api_key_validation::validate_provider_api_key;
 pub use permissions::disconnect_all_provider_accounts;
 pub use permissions::disconnect_provider_account;
+pub use permissions::disconnect_provider_account_label;
 pub use permissions::enforce_login_restrictions;
+pub use permissions::list_provider_accounts;
 pub use permissions::login_with_api_key;
 pub use permissions::login_with_chatgpt_auth_tokens;
 pub use permissions::login_with_provider_api_key;
+pub use permissions::login_with_provider_api_key_account;
 pub use permissions::login_with_xai_oauth_tokens;
+pub use permissions::switch_provider_account;
 pub use policies::UnauthorizedRecovery;
 pub use policies::UnauthorizedRecoveryStepResult;
 pub use tokens::AuthManager;
@@ -388,6 +394,7 @@ impl ChaosAuth {
     pub fn create_dummy_chatgpt_auth_for_testing() -> Self {
         let mut auth_dot_json = AuthDotJson {
             providers: Default::default(),
+            ..Default::default()
         };
         auth_dot_json.set_provider_record(
             DEFAULT_AUTH_PROVIDER_ID,
@@ -535,9 +542,7 @@ impl AuthDotJson {
             refresh_token: String::new(),
             account_id: Some(external.chatgpt_account_id.clone()),
         };
-        let mut auth = Self {
-            providers: Default::default(),
-        };
+        let mut auth = Self::default();
         auth.set_provider_record(
             DEFAULT_AUTH_PROVIDER_ID,
             ProviderAuthRecord {

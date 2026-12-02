@@ -8,6 +8,7 @@ use crate::auth::DEFAULT_AUTH_PROVIDER_ID;
 use crate::auth::load_auth;
 use crate::auth::logout;
 use crate::auth::storage::AuthDotJson;
+use crate::auth::storage::ProviderAccountSummary;
 use crate::auth::storage::ProviderAuthRecord;
 use crate::config::Config;
 use crate::model_provider_info::XAI_PROVIDER_ID;
@@ -196,27 +197,119 @@ pub fn login_with_provider_api_key(
     api_key: &str,
     auth_credentials_store_mode: AuthCredentialsStoreMode,
 ) -> std::io::Result<()> {
+    login_with_provider_api_key_account(
+        chaos_home,
+        provider_id,
+        /*label*/ None,
+        api_key,
+        auth_credentials_store_mode,
+    )
+}
+
+/// Like [`login_with_provider_api_key`], but stores the key as the account
+/// named `label`. A provider's first account becomes active; later labels are
+/// kept in standby until selected with [`switch_provider_account`]. Without a
+/// label the active account is replaced.
+pub fn login_with_provider_api_key_account(
+    chaos_home: &Path,
+    provider_id: &str,
+    label: Option<&str>,
+    api_key: &str,
+    auth_credentials_store_mode: AuthCredentialsStoreMode,
+) -> std::io::Result<()> {
     use chaos_ipc::api::AuthMode as ApiAuthMode;
 
     let api_key = api_key.trim();
     super::validate_provider_api_key(provider_id, api_key)
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err))?;
+    let label = label.map(validate_account_label).transpose()?;
 
-    let mut auth_dot_json = super::load_auth_dot_json(chaos_home, auth_credentials_store_mode)?
-        .unwrap_or(AuthDotJson {
-            providers: Default::default(),
-        });
-    auth_dot_json.set_provider_record(
-        provider_id,
-        ProviderAuthRecord {
-            credential_subject: None,
-            auth_mode: Some(ApiAuthMode::ApiKey),
-            api_key: Some(api_key.to_string()),
-            tokens: None,
-            last_refresh: None,
-        },
-    );
+    let mut auth_dot_json =
+        super::load_auth_dot_json(chaos_home, auth_credentials_store_mode)?.unwrap_or_default();
+    let record = ProviderAuthRecord {
+        credential_subject: None,
+        auth_mode: Some(ApiAuthMode::ApiKey),
+        api_key: Some(api_key.to_string()),
+        tokens: None,
+        last_refresh: None,
+    };
+    match label {
+        Some(label) => auth_dot_json.upsert_provider_account(provider_id, label, record),
+        None => auth_dot_json.set_provider_record(provider_id, record),
+    }
     super::save_auth(chaos_home, &auth_dot_json, auth_credentials_store_mode)
+}
+
+fn validate_account_label(label: &str) -> std::io::Result<&str> {
+    let label = label.trim();
+    if label.is_empty()
+        || label.len() > 64
+        || !label
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "account label must be 1-64 characters of letters, digits, '-', '_' or '.'",
+        ));
+    }
+    Ok(label)
+}
+
+/// List the accounts stored for a provider, active first.
+pub fn list_provider_accounts(
+    chaos_home: &Path,
+    provider_id: &str,
+    auth_credentials_store_mode: AuthCredentialsStoreMode,
+) -> std::io::Result<Vec<ProviderAccountSummary>> {
+    Ok(
+        super::load_auth_dot_json(chaos_home, auth_credentials_store_mode)?
+            .map(|auth| auth.provider_accounts(provider_id))
+            .unwrap_or_default(),
+    )
+}
+
+/// Make the account named `label` the active one for a provider.
+/// Returns `false` when the provider has no account with that label.
+pub fn switch_provider_account(
+    chaos_home: &Path,
+    provider_id: &str,
+    label: &str,
+    auth_credentials_store_mode: AuthCredentialsStoreMode,
+) -> std::io::Result<bool> {
+    let Some(mut auth_dot_json) =
+        super::load_auth_dot_json(chaos_home, auth_credentials_store_mode)?
+    else {
+        return Ok(false);
+    };
+    if !auth_dot_json.switch_provider_account(provider_id, label) {
+        return Ok(false);
+    }
+    super::save_auth(chaos_home, &auth_dot_json, auth_credentials_store_mode)?;
+    Ok(true)
+}
+
+/// Remove a single named account. Removing the active account promotes
+/// another one if any remain. Returns `false` for an unknown label.
+pub fn disconnect_provider_account_label(
+    chaos_home: &Path,
+    provider_id: &str,
+    label: &str,
+    auth_credentials_store_mode: AuthCredentialsStoreMode,
+) -> std::io::Result<bool> {
+    let Some(mut auth_dot_json) =
+        super::load_auth_dot_json(chaos_home, auth_credentials_store_mode)?
+    else {
+        return Ok(false);
+    };
+    if !auth_dot_json.remove_provider_account(provider_id, label) {
+        return Ok(false);
+    }
+    if auth_dot_json.normalized_provider_records().is_empty() {
+        return logout(chaos_home, auth_credentials_store_mode);
+    }
+    super::save_auth(chaos_home, &auth_dot_json, auth_credentials_store_mode)?;
+    Ok(true)
 }
 
 /// Writes or updates the xAI OAuth record inside `auth.json`.
@@ -238,10 +331,8 @@ pub fn login_with_xai_oauth_tokens(
         crate::token_data::parse_jwt_subject(identity_token).map_err(std::io::Error::other)?;
     let id_token = crate::token_data::parse_chatgpt_jwt_claims(identity_token)
         .map_err(std::io::Error::other)?;
-    let mut auth_dot_json = super::load_auth_dot_json(chaos_home, auth_credentials_store_mode)?
-        .unwrap_or(AuthDotJson {
-            providers: Default::default(),
-        });
+    let mut auth_dot_json =
+        super::load_auth_dot_json(chaos_home, auth_credentials_store_mode)?.unwrap_or_default();
     auth_dot_json.set_provider_record(
         XAI_PROVIDER_ID,
         ProviderAuthRecord {

@@ -77,5 +77,6 @@ fn openai_record_preserves_optional_credentials_and_refresh() {
 fn missing_openai_record_panics() {
     openai_record(&AuthDotJson {
         providers: Default::default(),
+        ..Default::default()
     });
 }

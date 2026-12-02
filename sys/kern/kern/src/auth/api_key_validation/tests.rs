@@ -21,6 +21,7 @@ fn accepts_known_provider_key_formats() {
         ("moonshotai", "sk-MoonshotKey123"),
         ("moonshotai", "sk-opaque_test-key"),
         ("moonshotai-coding", "sk-kimi-test-key"),
+        ("unleashed", "ulk_test-key"),
         ("xai", "xai-test-key"),
     ] {
         assert_eq!(
@@ -38,6 +39,7 @@ fn rejects_other_provider_keys_without_treating_all_sk_keys_as_openai() {
         ("anthropic", "sk-ant-api03-anthropic-secret"),
         ("charm", "sk-hyper-hyper-secret"),
         ("moonshotai-coding", "sk-kimi-coding-secret"),
+        ("unleashed", "ulk_unleashed-secret"),
         ("xai", "xai-xai-secret"),
     ];
     for provider in [
@@ -46,6 +48,7 @@ fn rejects_other_provider_keys_without_treating_all_sk_keys_as_openai() {
         "charm",
         "moonshotai",
         "moonshotai-coding",
+        "unleashed",
         "xai",
     ] {
         for (owner, key) in keys {
@@ -81,6 +84,8 @@ fn rejects_incomplete_keys_oauth_tokens_and_wrong_formats() {
         ("moonshotai-coding", "sk-MoonshotKey123"),
         ("moonshotai-coding", "sk-kimi-"),
         ("moonshotai-coding", "SK-KIMI-uppercase-key"),
+        ("unleashed", "ulk_"),
+        ("unleashed", "sk-not-unleashed"),
         ("xai", "xai-"),
     ] {
         std::assert_matches!(

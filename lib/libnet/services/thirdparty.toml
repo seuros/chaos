@@ -50,6 +50,12 @@ env_key_instructions = "Create a Kimi Code API key at https://www.kimi.com/code/
 wire_api             = "responses"
 native_server_side_tools = ["web_search"]
 
+[unleashed]
+name                 = "Unleashed API"
+base_url             = "https://api.unleashedapi.com/v1"
+wire_api             = "chat_completions"
+auth.methods         = ["api_key"]
+
 [xai]
 name                 = "xAI"
 model_family         = "xai"

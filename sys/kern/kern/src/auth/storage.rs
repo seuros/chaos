@@ -3,6 +3,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use sha2::Digest;
 use sha2::Sha256;
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::fs::File;
@@ -53,10 +54,30 @@ pub struct ProviderAuthRecord {
 }
 
 /// Expected structure for $CHAOS_HOME/auth.json.
-#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 pub struct AuthDotJson {
+    /// The active account for each provider. Every credential lookup and
+    /// refresh path reads and writes this map.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub providers: HashMap<String, ProviderAuthRecord>,
+
+    /// Inactive accounts per provider, keyed by label.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub standby: HashMap<String, BTreeMap<String, ProviderAuthRecord>>,
+
+    /// Label of the active account per provider. Absent means
+    /// `DEFAULT_ACCOUNT_LABEL`.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub active_labels: HashMap<String, String>,
+}
+
+pub const DEFAULT_ACCOUNT_LABEL: &str = "default";
+
+/// One stored account of a provider, as listed to the user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProviderAccountSummary {
+    pub label: String,
+    pub active: bool,
 }
 
 pub(super) fn get_auth_file(chaos_home: &Path) -> PathBuf {
@@ -460,6 +481,129 @@ impl AuthDotJson {
 
     pub fn clear_provider_record(&mut self, provider_id: &str) {
         self.providers.remove(provider_id);
+        self.standby.remove(provider_id);
+        self.active_labels.remove(provider_id);
+    }
+
+    fn active_label(&self, provider_id: &str) -> String {
+        self.active_labels
+            .get(provider_id)
+            .cloned()
+            .unwrap_or_else(|| DEFAULT_ACCOUNT_LABEL.to_string())
+    }
+
+    /// All accounts stored for a provider, active first, then by label.
+    pub fn provider_accounts(&self, provider_id: &str) -> Vec<ProviderAccountSummary> {
+        let mut accounts = Vec::new();
+        if self.providers.contains_key(provider_id) {
+            accounts.push(ProviderAccountSummary {
+                label: self.active_label(provider_id),
+                active: true,
+            });
+        }
+        if let Some(standby) = self.standby.get(provider_id) {
+            accounts.extend(standby.keys().map(|label| ProviderAccountSummary {
+                label: label.clone(),
+                active: false,
+            }));
+        }
+        accounts
+    }
+
+    /// Store `record` under `label`, replacing the account with that label if
+    /// one exists. The first account of a provider becomes active; later ones
+    /// are held in standby until selected.
+    pub fn upsert_provider_account(
+        &mut self,
+        provider_id: &str,
+        label: &str,
+        record: ProviderAuthRecord,
+    ) {
+        let has_active = self.providers.contains_key(provider_id);
+        if !has_active || self.active_label(provider_id) == label {
+            self.set_provider_record(provider_id, record);
+            self.set_active_label(provider_id, label);
+            return;
+        }
+        let mut record = record;
+        record.credential_subject = self
+            .standby
+            .get(provider_id)
+            .and_then(|accounts| accounts.get(label))
+            .and_then(|existing| existing.credential_subject.clone());
+        record.ensure_credential_subject();
+        self.standby
+            .entry(provider_id.to_string())
+            .or_default()
+            .insert(label.to_string(), record);
+    }
+
+    fn set_active_label(&mut self, provider_id: &str, label: &str) {
+        if label == DEFAULT_ACCOUNT_LABEL {
+            self.active_labels.remove(provider_id);
+        } else {
+            self.active_labels
+                .insert(provider_id.to_string(), label.to_string());
+        }
+    }
+
+    /// Make the account stored under `label` the active one. Returns `false`
+    /// if the provider has no such account.
+    pub fn switch_provider_account(&mut self, provider_id: &str, label: &str) -> bool {
+        if self.providers.contains_key(provider_id) && self.active_label(provider_id) == label {
+            return true;
+        }
+        let Some(chosen) = self
+            .standby
+            .get_mut(provider_id)
+            .and_then(|accounts| accounts.remove(label))
+        else {
+            return false;
+        };
+        let previous_label = self.active_label(provider_id);
+        if let Some(previous) = self.providers.insert(provider_id.to_string(), chosen) {
+            self.standby
+                .entry(provider_id.to_string())
+                .or_default()
+                .insert(previous_label, previous);
+        }
+        self.set_active_label(provider_id, label);
+        true
+    }
+
+    /// Remove one account. Removing the active account promotes the first
+    /// standby account by label. Returns `false` if the label is unknown.
+    pub fn remove_provider_account(&mut self, provider_id: &str, label: &str) -> bool {
+        let is_active =
+            self.providers.contains_key(provider_id) && self.active_label(provider_id) == label;
+        if is_active {
+            self.providers.remove(provider_id);
+            self.active_labels.remove(provider_id);
+            let next = self
+                .standby
+                .get(provider_id)
+                .and_then(|accounts| accounts.keys().next().cloned());
+            if let Some(next) = next {
+                self.switch_provider_account(provider_id, &next);
+            }
+        } else {
+            let removed = self
+                .standby
+                .get_mut(provider_id)
+                .and_then(|accounts| accounts.remove(label))
+                .is_some();
+            if !removed {
+                return false;
+            }
+        }
+        if self
+            .standby
+            .get(provider_id)
+            .is_some_and(BTreeMap::is_empty)
+        {
+            self.standby.remove(provider_id);
+        }
+        true
     }
 
     pub fn normalized_provider_records(&self) -> HashMap<String, ProviderAuthRecord> {
@@ -471,8 +615,15 @@ impl AuthDotJson {
     }
 
     pub fn normalized(&self) -> Self {
+        let mut standby = self.standby.clone();
+        standby.retain(|_, accounts| !accounts.is_empty());
+        for record in standby.values_mut().flat_map(BTreeMap::values_mut) {
+            record.ensure_credential_subject();
+        }
         Self {
             providers: self.normalized_provider_records(),
+            standby,
+            active_labels: self.active_labels.clone(),
         }
     }
 }

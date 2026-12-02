@@ -35,6 +35,7 @@ fn normalized_auth_serialization_omits_legacy_openai_api_key_when_none() {
         )]
         .into_iter()
         .collect(),
+        ..Default::default()
     };
 
     let serialized = serde_json::to_value(auth.normalized()).expect("serialize normalized auth");
@@ -132,6 +133,7 @@ fn duplicate_credential_subjects_produce_the_same_opaque_identity() {
 fn replacing_provider_credentials_preserves_local_subject() {
     let mut auth = AuthDotJson {
         providers: Default::default(),
+        ..Default::default()
     };
     let record = |api_key: &str| ProviderAuthRecord {
         credential_subject: None,
@@ -180,6 +182,7 @@ async fn file_storage_load_returns_auth_dot_json() -> anyhow::Result<()> {
         )]
         .into_iter()
         .collect(),
+        ..Default::default()
     };
 
     storage
@@ -208,6 +211,7 @@ async fn file_storage_save_persists_auth_dot_json() -> anyhow::Result<()> {
         )]
         .into_iter()
         .collect(),
+        ..Default::default()
     };
 
     let file = get_auth_file(chaos_home.path());
@@ -266,6 +270,7 @@ fn file_storage_delete_removes_auth_file() -> anyhow::Result<()> {
         )]
         .into_iter()
         .collect(),
+        ..Default::default()
     };
     let storage = create_auth_storage_at(dir.path().to_path_buf(), AuthCredentialsStoreMode::File);
     storage.save(&auth_dot_json)?;
@@ -297,6 +302,7 @@ fn ephemeral_storage_save_load_delete_is_in_memory_only() -> anyhow::Result<()> 
         )]
         .into_iter()
         .collect(),
+        ..Default::default()
     };
 
     storage.save(&auth_dot_json)?;
@@ -351,6 +357,7 @@ fn keyring_auth_storage_load_returns_deserialized_auth() -> anyhow::Result<()> {
         )]
         .into_iter()
         .collect(),
+        ..Default::default()
     };
     storage.save(&expected)?;
 
@@ -393,6 +400,7 @@ fn keyring_auth_storage_save_persists_and_removes_fallback_file() -> anyhow::Res
         )]
         .into_iter()
         .collect(),
+        ..Default::default()
     };
 
     storage.save(&auth)?;
@@ -493,6 +501,7 @@ fn api_key_auth(key: &str) -> AuthDotJson {
         )]
         .into_iter()
         .collect(),
+        ..Default::default()
     }
 }
 
@@ -607,5 +616,83 @@ fn invalid_auth_home_env_is_an_error_not_a_fallback() -> anyhow::Result<()> {
             "missing CHAOS_AUTH_HOME must not fall back ({mode:?})"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn provider_accounts_swap_between_active_and_standby() -> anyhow::Result<()> {
+    let key_of = |auth: &AuthDotJson| {
+        auth.provider_record("unleashed")
+            .and_then(|record| record.api_key)
+    };
+    let record = |key: &str| ProviderAuthRecord {
+        credential_subject: None,
+        auth_mode: Some(AuthMode::ApiKey),
+        api_key: Some(key.to_string()),
+        tokens: None,
+        last_refresh: None,
+    };
+    let summary = |label: &str, active| ProviderAccountSummary {
+        label: label.to_string(),
+        active,
+    };
+
+    let mut auth = AuthDotJson::default();
+    auth.upsert_provider_account("unleashed", "personal", record("ulk_a"));
+    auth.upsert_provider_account("unleashed", "work", record("ulk_b"));
+    auth.upsert_provider_account("unleashed", "alt", record("ulk_c"));
+    assert_eq!(key_of(&auth).as_deref(), Some("ulk_a"));
+    assert_eq!(
+        auth.provider_accounts("unleashed"),
+        vec![
+            summary("personal", true),
+            summary("alt", false),
+            summary("work", false)
+        ]
+    );
+
+    // Re-connecting an existing label rotates its key in place.
+    let work_subject = auth.standby["unleashed"]["work"].credential_subject.clone();
+    auth.upsert_provider_account("unleashed", "work", record("ulk_b2"));
+    assert_eq!(
+        auth.standby["unleashed"]["work"].credential_subject,
+        work_subject
+    );
+
+    assert!(auth.switch_provider_account("unleashed", "work"));
+    assert_eq!(key_of(&auth).as_deref(), Some("ulk_b2"));
+    assert!(!auth.switch_provider_account("unleashed", "nope"));
+    assert_eq!(
+        auth.provider_accounts("unleashed"),
+        vec![
+            summary("work", true),
+            summary("alt", false),
+            summary("personal", false)
+        ]
+    );
+
+    // Removing the active account promotes the first standby label.
+    assert!(auth.remove_provider_account("unleashed", "work"));
+    assert_eq!(key_of(&auth).as_deref(), Some("ulk_c"));
+    assert!(auth.remove_provider_account("unleashed", "personal"));
+    assert!(!auth.remove_provider_account("unleashed", "personal"));
+    assert!(auth.remove_provider_account("unleashed", "alt"));
+    assert_eq!(auth.normalized(), AuthDotJson::default());
+
+    // Files written before multi-account support still load.
+    let legacy: AuthDotJson =
+        serde_json::from_value(json!({ "providers": { "openai": { "api_key": "sk-x" } } }))?;
+    assert_eq!(
+        legacy.provider_accounts("openai"),
+        vec![summary(DEFAULT_ACCOUNT_LABEL, true)]
+    );
+
+    let home = tempdir()?;
+    let storage = FileAuthStorage::new(home.path().into());
+    let mut auth = AuthDotJson::default();
+    auth.upsert_provider_account("unleashed", "a", record("ulk_a"));
+    auth.upsert_provider_account("unleashed", "b", record("ulk_b"));
+    storage.save(&auth)?;
+    assert_eq!(storage.load()?, Some(auth.normalized()));
     Ok(())
 }

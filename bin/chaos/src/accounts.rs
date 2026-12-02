@@ -13,8 +13,11 @@ use chaos_kern::auth::CLIENT_ID;
 use chaos_kern::auth::ProviderAuthRecord;
 use chaos_kern::auth::disconnect_all_provider_accounts;
 use chaos_kern::auth::disconnect_provider_account;
+use chaos_kern::auth::disconnect_provider_account_label;
+use chaos_kern::auth::list_provider_accounts;
 use chaos_kern::auth::load_auth_dot_json;
-use chaos_kern::auth::login_with_provider_api_key;
+use chaos_kern::auth::login_with_provider_api_key_account;
+use chaos_kern::auth::switch_provider_account;
 use chaos_kern::config::Config;
 use chaos_kern::config::ConfigOverrides;
 use chaos_kern::config::load_config_or_exit as kern_load_config_or_exit;
@@ -240,6 +243,7 @@ pub async fn run_connect_with_chatgpt_account(cli_config_overrides: CliConfigOve
 pub async fn run_connect_with_api_key(
     cli_config_overrides: CliConfigOverrides,
     api_key: String,
+    label: Option<String>,
 ) -> ! {
     let config = load_config_or_exit(cli_config_overrides).await;
     let _login_log_guards = init_accounts_file_logging(&config);
@@ -264,14 +268,20 @@ pub async fn run_connect_with_api_key(
     }
 
     let provider_name = config.model_provider.name.clone();
-    match login_with_provider_api_key(
+    match login_with_provider_api_key_account(
         &config.chaos_home,
         &config.model_provider_id,
+        label.as_deref(),
         &api_key,
         config.cli_auth_credentials_store_mode,
     ) {
         Ok(_) => {
-            eprintln!("Successfully connected {provider_name} with an API key");
+            match label.as_deref() {
+                Some(label) => eprintln!(
+                    "Successfully connected {provider_name} account `{label}` with an API key"
+                ),
+                None => eprintln!("Successfully connected {provider_name} with an API key"),
+            }
             std::process::exit(0);
         }
         Err(e) => {
@@ -1073,8 +1083,80 @@ pub async fn run_login_status(cli_config_overrides: CliConfigOverrides) -> ! {
     run_accounts_status(cli_config_overrides).await
 }
 
-pub async fn run_disconnect(cli_config_overrides: CliConfigOverrides, all: bool) -> ! {
+pub async fn run_accounts_list(cli_config_overrides: CliConfigOverrides) -> ! {
     let config = load_config_or_exit(cli_config_overrides).await;
+    let provider_name = provider_display_name(&config, &config.model_provider_id);
+    match list_provider_accounts(
+        &config.chaos_home,
+        &config.model_provider_id,
+        config.cli_auth_credentials_store_mode,
+    ) {
+        Ok(accounts) if accounts.is_empty() => {
+            eprintln!("No stored accounts for {provider_name}");
+            std::process::exit(0);
+        }
+        Ok(accounts) => {
+            println!("{provider_name}:");
+            for account in accounts {
+                let marker = if account.active { "*" } else { " " };
+                println!("  {marker} {}", account.label);
+            }
+            std::process::exit(0);
+        }
+        Err(e) => {
+            eprintln!("Error listing {provider_name} accounts: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+pub async fn run_accounts_use(cli_config_overrides: CliConfigOverrides, label: String) -> ! {
+    let config = load_config_or_exit(cli_config_overrides).await;
+    let provider_name = provider_display_name(&config, &config.model_provider_id);
+    match switch_provider_account(
+        &config.chaos_home,
+        &config.model_provider_id,
+        &label,
+        config.cli_auth_credentials_store_mode,
+    ) {
+        Ok(true) => {
+            eprintln!("{provider_name} now uses account `{label}`");
+            std::process::exit(0);
+        }
+        Ok(false) => {
+            eprintln!("{provider_name} has no account `{label}`; see `chaos accounts list`");
+            std::process::exit(1);
+        }
+        Err(e) => {
+            eprintln!("Error switching {provider_name} account: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+pub async fn run_disconnect(
+    cli_config_overrides: CliConfigOverrides,
+    all: bool,
+    label: Option<String>,
+) -> ! {
+    let config = load_config_or_exit(cli_config_overrides).await;
+    if let Some(label) = label {
+        let provider_name = provider_display_name(&config, &config.model_provider_id);
+        match disconnect_provider_account_label(
+            &config.chaos_home,
+            &config.model_provider_id,
+            &label,
+            config.cli_auth_credentials_store_mode,
+        ) {
+            Ok(true) => eprintln!("Disconnected {provider_name} account `{label}`"),
+            Ok(false) => eprintln!("{provider_name} has no account `{label}`"),
+            Err(e) => {
+                eprintln!("Error disconnecting {provider_name} account `{label}`: {e}");
+                std::process::exit(1);
+            }
+        }
+        std::process::exit(0);
+    }
     let removal_result = if all {
         disconnect_all_provider_accounts(&config.chaos_home, config.cli_auth_credentials_store_mode)
     } else {
@@ -1123,7 +1205,7 @@ pub async fn run_disconnect(cli_config_overrides: CliConfigOverrides, all: bool)
 }
 
 pub async fn run_logout(cli_config_overrides: CliConfigOverrides) -> ! {
-    run_disconnect(cli_config_overrides, /*all*/ true).await
+    run_disconnect(cli_config_overrides, /*all*/ true, /*label*/ None).await
 }
 
 async fn load_config_or_exit(cli_config_overrides: CliConfigOverrides) -> Config {

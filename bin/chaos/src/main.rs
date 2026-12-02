@@ -9,8 +9,10 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use chaos_argv::Arg0DispatchPaths;
 use chaos_argv::arg0_dispatch_or_else;
 use chaos_boot::accounts::read_api_key_from_stdin;
+use chaos_boot::accounts::run_accounts_list;
 use chaos_boot::accounts::run_accounts_status;
 use chaos_boot::accounts::run_accounts_usage;
+use chaos_boot::accounts::run_accounts_use;
 use chaos_boot::accounts::run_connect_with_api_key;
 use chaos_boot::accounts::run_connect_with_chatgpt_account;
 use chaos_boot::accounts::run_connect_with_device_code;
@@ -308,6 +310,10 @@ struct AccountsCommand {
     #[usage(long = "with-api-key")]
     with_api_key: bool,
 
+    /// Name the account being connected, so a provider can hold several (e.g. `--label work`).
+    #[usage(long = "label", value_name = "LABEL")]
+    label: Option<String>,
+
     /// Connect the selected provider with a subscription account using device authorization.
     #[usage(long = "device-auth")]
     use_device_code: bool,
@@ -330,6 +336,16 @@ enum AccountsSubcommand {
     /// Show provider account status.
     Status,
 
+    /// List the accounts stored for the selected provider.
+    List,
+
+    /// Make a stored account the active one for the selected provider.
+    Use {
+        /// Label of the account to activate.
+        #[usage(value_name = "LABEL")]
+        label: String,
+    },
+
     /// Print subscription usage for the selected provider.
     Usage {
         /// Emit the stable machine-readable JSON response.
@@ -342,6 +358,10 @@ enum AccountsSubcommand {
         /// Disconnect every stored provider account instead of only the active provider.
         #[usage(long = "all")]
         all: bool,
+
+        /// Disconnect only the account with this label.
+        #[usage(long = "label", value_name = "LABEL", conflicts = "all")]
+        label: Option<String>,
     },
 }
 
@@ -546,8 +566,14 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
                 Some(AccountsSubcommand::Usage { json }) => {
                     run_accounts_usage(accounts_cli.config_overrides, json).await;
                 }
-                Some(AccountsSubcommand::Disconnect { all }) => {
-                    run_disconnect(accounts_cli.config_overrides, all).await;
+                Some(AccountsSubcommand::List) => {
+                    run_accounts_list(accounts_cli.config_overrides).await;
+                }
+                Some(AccountsSubcommand::Use { label }) => {
+                    run_accounts_use(accounts_cli.config_overrides, label).await;
+                }
+                Some(AccountsSubcommand::Disconnect { all, label }) => {
+                    run_disconnect(accounts_cli.config_overrides, all, label).await;
                 }
                 None => {
                     if accounts_cli.use_device_code {
@@ -559,7 +585,12 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
                         .await;
                     } else if accounts_cli.with_api_key {
                         let api_key = read_api_key_from_stdin();
-                        run_connect_with_api_key(accounts_cli.config_overrides, api_key).await;
+                        run_connect_with_api_key(
+                            accounts_cli.config_overrides,
+                            api_key,
+                            accounts_cli.label,
+                        )
+                        .await;
                     } else {
                         run_connect_with_chatgpt_account(accounts_cli.config_overrides).await;
                     }
@@ -568,7 +599,12 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
         }
         Some(Subcommand::Logout(mut logout_cli)) => {
             prepend_root_flags!(logout_cli, root_config_overrides);
-            run_disconnect(logout_cli.config_overrides, /*all*/ true).await;
+            run_disconnect(
+                logout_cli.config_overrides,
+                /*all*/ true,
+                /*label*/ None,
+            )
+            .await;
         }
         Some(Subcommand::Completion(completion_cli)) => {
             print_completion(completion_cli);

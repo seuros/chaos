@@ -762,6 +762,7 @@ pub(crate) async fn persist_tokens_async(
         }
         let mut auth = AuthDotJson {
             providers: Default::default(),
+            ..Default::default()
         };
         auth.set_provider_record(
             DEFAULT_AUTH_PROVIDER_ID,

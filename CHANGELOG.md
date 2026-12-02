@@ -9,6 +9,15 @@ should. The build identifies its source commit rather than a patch level.
 
 ## [Unreleased]
 
+## [47.18.1] - 2026-12-02
+
+### Added
+- Unleashed API provider (`unleashed`), connected with a stored API key.
+- A provider can hold several accounts: `chaos accounts --with-api-key
+  --label NAME`, `chaos accounts list`, `chaos accounts use NAME` and
+  `chaos accounts disconnect --label NAME`. Existing stored credentials
+  keep working unchanged.
+
 ## [47.18.0] - 2026-11-29
 
 ### Changed

@@ -20,6 +20,7 @@ async fn http_workflows_tasks_and_apps_use_the_same_isolated_owner() {
             &cli(&["--mcp", "--body-limit", "4096"]),
             "test-token",
             home.path(),
+            Default::default(),
         )
         .unwrap(),
     );

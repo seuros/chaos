@@ -308,6 +308,10 @@ pub async fn run_main(
             &serve_cli,
             &bearer_token,
             &config.chaos_home,
+            chaos_mcpd::OperatorLoginCallback {
+                port: config.mcp_oauth_callback_port,
+                url: config.mcp_oauth_callback_url.clone(),
+            },
         )?)
     } else {
         None

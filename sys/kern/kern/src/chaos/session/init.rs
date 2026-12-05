@@ -659,6 +659,7 @@ impl Session {
             sess.services.model_client.set_invocation_sink(sink)?;
         }
         sess.services.model_client.bind_session(&sess);
+        crate::mcp_admin::follow(Arc::downgrade(&sess), config.chaos_home.clone());
         if let Some(network_policy_decider_session) = network_policy_decider_session {
             let mut guard = network_policy_decider_session.write().await;
             *guard = Arc::downgrade(&sess);

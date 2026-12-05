@@ -34,6 +34,30 @@ chaos mcp get my-server     # Show config for a server
 chaos mcp remove my-server  # Remove a server
 ```
 
+### OAuth
+
+```bash
+chaos mcp login my-api      # Browser login; tokens go to the vault
+chaos mcp logout my-api     # Forget them
+```
+
+`chaos mcp add --url` logs in right away when the server advertises OAuth.
+Tokens are tied to the server URL and refresh on their own; every session in
+a process shares one set. `mcp_oauth_callback_port` fixes the loopback port;
+`mcp_oauth_callback_url` advertises another redirect for a proxy or tunnel.
+A server's `oauth` block (`clientId`, `callbackPort`) names a pre-registered
+client. A session whose server is not logged in says so at startup.
+
+### Operator administration
+
+`chaos serve --mcp --operator-token` adds operator tools on `/mcp` for global
+servers: `mcp_list`, `mcp_login`, `mcp_login_complete`, `mcp_login_status`,
+`mcp_login_cancel`, `mcp_logout`, `mcp_set_enabled`, `mcp_remove`. Changes are
+audited with the operator as actor; running sessions reconnect or reload on
+their own. `mcp_login` returns a URL to approve in any browser. On the serve
+host the redirect completes the login; elsewhere it fails to load, so pass the
+address the browser ended on to `mcp_login_complete`.
+
 ### Storage
 
 Manage global servers with `chaos mcp ...`; project-local definitions use `.mcp.json`.

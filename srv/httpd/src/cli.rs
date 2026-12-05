@@ -67,8 +67,9 @@ pub struct ServeCli {
     #[usage(long = "monitor-token", env = "CHAOS_MONITOR_TOKEN")]
     pub monitor_token: Option<String>,
 
-    /// Operator token for project trust administration over MCP. Requires --mcp and must
-    /// differ from the bearer and recovery tokens; without it the trust tools are not served.
+    /// Operator token for project trust and MCP server administration over MCP. Requires
+    /// --mcp and must differ from the bearer and recovery tokens; without it the operator
+    /// tools are not served.
     /// Falls back to `CHAOS_OPERATOR_TOKEN` env var.
     #[cfg(feature = "mcpd")]
     #[usage(long = "operator-token", env = "CHAOS_OPERATOR_TOKEN")]

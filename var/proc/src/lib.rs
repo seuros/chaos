@@ -28,7 +28,7 @@ pub use runtime::{
     MAX_RECOVERY_CHECKPOINT_BYTES, MAX_RECOVERY_CHECKPOINTS, RecoveryCheckpoint,
     RecoveryCheckpointCommit, RecoveryCheckpointNote, RecoveryCheckpointWrite,
 };
-pub use runtime::{ProjectTrustAudit, ProjectTrustChange, ProjectTrustRecord};
+pub use runtime::{McpServerEvent, ProjectTrustAudit, ProjectTrustChange, ProjectTrustRecord};
 
 /// Low-level storage engine: useful for focused tests.
 ///

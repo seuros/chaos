@@ -2,6 +2,8 @@ use super::*;
 use mcp_host::{AUTHENTICATED_PRINCIPAL_KEY, AuthenticatedPrincipal, HTTP_BEARER_PRINCIPAL_SOURCE};
 use pretty_assertions::assert_eq;
 
+use crate::operator::OPERATOR_PRINCIPAL;
+
 fn home() -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     chaos_kern::test_support::bootstrap_sqlite(home.path()).unwrap();
@@ -71,7 +73,11 @@ async fn every_trust_tool_refuses_without_the_operator_principal() {
         ),
         (
             set_handler,
-            json!({"project_path": project.path().to_string_lossy(), "decision": "trusted", "expect": "none"}),
+            json!({
+                "project_path": project.path().to_string_lossy(),
+                "decision": "trusted",
+                "expect": "none"
+            }),
         ),
         (export_handler, json!({})),
         (plan_handler, json!({"manifest": {}, "digest": "x"})),

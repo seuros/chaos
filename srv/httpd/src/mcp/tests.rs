@@ -129,6 +129,7 @@ async fn mount() -> (tempfile::TempDir, Arc<crate::ServerState>) {
             ]),
             "test-token",
             home.path(),
+            Default::default(),
         )
         .unwrap(),
     );
@@ -492,6 +493,14 @@ async fn authenticated_factory_lists_tools_resources_tasks_and_independent_sessi
         "trust_export",
         "trust_plan",
         "trust_apply",
+        "mcp_list",
+        "mcp_login",
+        "mcp_login_complete",
+        "mcp_login_status",
+        "mcp_login_cancel",
+        "mcp_logout",
+        "mcp_set_enabled",
+        "mcp_remove",
     ] {
         assert!(
             tools
@@ -527,6 +536,31 @@ async fn authenticated_factory_lists_tools_resources_tasks_and_independent_sessi
     assert_ne!(listed["result"]["isError"], true, "{listed}");
     assert!(
         listed["result"]["structuredContent"]["entries"].is_array(),
+        "{listed}"
+    );
+    let response = service
+        .serve(post(
+            Some(&ids[0]),
+            json!({"jsonrpc":"2.0","id":6,"method":"tools/call",
+                   "params":{"name":"mcp_list","arguments":{}}}),
+        ))
+        .await
+        .unwrap();
+    let refused = answer(response).await;
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    let response = service
+        .serve(post_as(
+            "operator-token",
+            Some(&operator),
+            json!({"jsonrpc":"2.0","id":6,"method":"tools/call",
+                   "params":{"name":"mcp_list","arguments":{}}}),
+        ))
+        .await
+        .unwrap();
+    let listed = answer(response).await;
+    assert_ne!(listed["result"]["isError"], true, "{listed}");
+    assert!(
+        listed["result"]["structuredContent"]["servers"].is_array(),
         "{listed}"
     );
 
@@ -676,7 +710,7 @@ async fn sdk_bounds_sessions_and_streams_without_treating_disconnect_as_delete()
 }
 
 #[tokio::test]
-async fn trust_tools_are_absent_without_an_operator_token() {
+async fn operator_tools_are_absent_without_an_operator_token() {
     let (home, mut state) = server_state(4096, false).await;
     let kernel = chaos_mcpd::build_server(
         state.config.clone(),
@@ -686,8 +720,16 @@ async fn trust_tools_are_absent_without_an_operator_token() {
     )
     .await
     .unwrap();
-    Arc::get_mut(&mut state).unwrap().mcp =
-        Some(McpEndpoint::new(kernel, &cli(&["--mcp"]), "test-token", home.path()).unwrap());
+    Arc::get_mut(&mut state).unwrap().mcp = Some(
+        McpEndpoint::new(
+            kernel,
+            &cli(&["--mcp"]),
+            "test-token",
+            home.path(),
+            Default::default(),
+        )
+        .unwrap(),
+    );
     let service = crate::api::http_service(state.clone());
     let session = open_session(&service, "test-token").await;
     let response = service
@@ -706,5 +748,24 @@ async fn trust_tools_are_absent_without_an_operator_token() {
             .any(|tool| tool["name"].as_str().unwrap().starts_with("trust_")),
         "{tools}"
     );
+    for operator_only in [
+        "mcp_list",
+        "mcp_login",
+        "mcp_login_complete",
+        "mcp_login_status",
+        "mcp_login_cancel",
+        "mcp_logout",
+        "mcp_set_enabled",
+        "mcp_remove",
+    ] {
+        assert!(
+            !tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["name"] == operator_only),
+            "{operator_only} in {tools}"
+        );
+    }
     state.shutdown_sessions().await;
 }

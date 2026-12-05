@@ -491,6 +491,65 @@ async fn global_mcp_server_upsert_and_delete_are_per_server() {
 }
 
 #[tokio::test]
+async fn operator_mcp_changes_are_audited_with_their_actor() -> anyhow::Result<()> {
+    let chaos_home = test_support::unique_temp_dir();
+    tokio::fs::create_dir_all(&chaos_home).await?;
+    let runtime = StateRuntime::init(chaos_home, "openai".to_string()).await?;
+    let mut docs: McpServerConfig = serde_json::from_value(serde_json::json!({
+        "command": "docs-server",
+    }))?;
+
+    docs.enabled = false;
+    assert!(
+        runtime
+            .change_global_mcp_server("docs", Some(&docs), McpServerEvent::Disabled, "op:alice")
+            .await?
+    );
+    assert_eq!(runtime.get_global_mcp_server("docs").await?, Some(docs));
+    runtime
+        .record_mcp_server_event("docs", McpServerEvent::LoggedIn, "op:alice")
+        .await?;
+    assert!(
+        runtime
+            .change_global_mcp_server("docs", None, McpServerEvent::Removed, "op:bob")
+            .await?
+    );
+    assert!(
+        !runtime
+            .change_global_mcp_server("docs", None, McpServerEvent::Removed, "op:bob")
+            .await?,
+        "removing nothing changes and records nothing"
+    );
+    assert_eq!(runtime.get_global_mcp_server("docs").await?, None);
+
+    let events = sqlx::query(
+        "SELECT event, subject FROM configuration_events \
+         WHERE event LIKE 'mcp_server_%' ORDER BY id",
+    )
+    .fetch_all(runtime.pool())
+    .await?
+    .into_iter()
+    .map(|row| {
+        let subject: String = row.get("subject");
+        let subject: serde_json::Value = serde_json::from_str(&subject).unwrap_or_default();
+        (
+            row.get::<String, _>("event"),
+            subject["server"].as_str().unwrap_or_default().to_owned(),
+            subject["actor"].as_str().unwrap_or_default().to_owned(),
+        )
+    })
+    .collect::<Vec<_>>();
+    let expected = [
+        ("mcp_server_disabled", "op:alice"),
+        ("mcp_server_logged_in", "op:alice"),
+        ("mcp_server_removed", "op:bob"),
+    ]
+    .map(|(event, actor)| (event.to_owned(), "docs".to_owned(), actor.to_owned()));
+    assert_eq!(events, expected);
+    Ok(())
+}
+
+#[tokio::test]
 async fn journal_entries_are_append_only() {
     let chaos_home = test_support::unique_temp_dir();
     tokio::fs::create_dir_all(&chaos_home)

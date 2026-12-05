@@ -74,6 +74,7 @@ mod background_tasks;
 mod internal_tasks;
 pub mod landlock;
 pub mod mcp;
+pub mod mcp_admin;
 mod mcp_manage_tools;
 mod mcp_registry;
 mod mcp_tool_approval_templates;

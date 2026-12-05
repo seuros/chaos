@@ -16,7 +16,6 @@ use chaos_kern::config::upsert_global_mcp_server;
 use chaos_kern::mcp::McpManager;
 use chaos_kern::mcp::auth::McpOAuthLoginSupport;
 use chaos_kern::mcp::auth::discover_auth_statuses;
-use chaos_kern::mcp::auth::discover_supported_scopes;
 use chaos_kern::mcp::auth::oauth_login_support;
 use chaos_kern::mcp::auth::resolve_oauth_scopes;
 use chaos_kern::mcp::oauth;
@@ -201,23 +200,6 @@ async fn perform_oauth_login(config: &Config, request: LoginRequest) -> Result<(
     .await
 }
 
-/// Pre-registered client settings from the `oauth` block other MCP clients
-/// write (`clientId`, `callbackPort`).
-fn configured_client(server: &McpServerConfig) -> (Option<String>, Option<u16>) {
-    let Some(oauth) = &server.oauth else {
-        return (None, None);
-    };
-    let client_id = oauth
-        .get("clientId")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned);
-    let callback_port = oauth
-        .get("callbackPort")
-        .and_then(serde_json::Value::as_u64)
-        .and_then(|port| u16::try_from(port).ok());
-    (client_id, callback_port)
-}
-
 async fn run_add(config_overrides: &CliConfigOverrides, add_args: AddArgs) -> Result<()> {
     // Validate any provided overrides even though they are not currently applied.
     let overrides = config_overrides
@@ -383,34 +365,9 @@ async fn run_login(config_overrides: &CliConfigOverrides, login_args: LoginArgs)
         bail!("No MCP server named '{name}' found.");
     };
 
-    let url = match &server.transport {
-        McpServerTransportConfig::StreamableHttp { url, .. } => url.clone(),
-        _ => bail!("OAuth login is only supported for streamable HTTP servers."),
-    };
-
     let explicit_scopes = (!scopes.is_empty()).then_some(scopes);
-    let discovered_scopes = if explicit_scopes.is_none() && server.scopes.is_none() {
-        discover_supported_scopes(&server.transport).await
-    } else {
-        None
-    };
-    let resolved_scopes =
-        resolve_oauth_scopes(explicit_scopes, server.scopes.clone(), discovered_scopes);
-
-    let (client_id, callback_port) = configured_client(server);
-    perform_oauth_login(
-        &config,
-        LoginRequest {
-            server_name: name.clone(),
-            url,
-            scopes: resolved_scopes.scopes,
-            resource: server.oauth_resource.clone(),
-            client_id,
-            callback_port,
-            callback_url: None,
-        },
-    )
-    .await?;
+    let request = LoginRequest::for_server(&name, server, explicit_scopes).await?;
+    perform_oauth_login(&config, request).await?;
     println!("Successfully logged in to MCP server '{name}'.");
     Ok(())
 }

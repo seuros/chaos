@@ -7,7 +7,11 @@ impl ChatWidget {
     }
 
     pub(crate) fn on_list_mcp_tools(&mut self, ev: McpListToolsResponseEvent) {
-        self.add_to_history(history_cell::new_mcp_tools_output(&self.config, ev));
+        if self.take_mcp_picker_request() {
+            self.open_mcp_picker(ev);
+        } else {
+            self.add_to_history(history_cell::new_mcp_tools_output(&self.config, ev));
+        }
     }
 
     pub(crate) fn on_list_custom_prompts(&mut self, ev: ListCustomPromptsResponseEvent) {

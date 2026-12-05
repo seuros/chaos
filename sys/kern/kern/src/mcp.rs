@@ -65,6 +65,7 @@ pub async fn collect_mcp_snapshot(config: &Config) -> McpListToolsResponseEvent 
             resources: HashMap::new(),
             resource_templates: HashMap::new(),
             auth_statuses: HashMap::new(),
+            servers: HashMap::new(),
         };
     }
 
@@ -216,6 +217,10 @@ fn build_mcp_snapshot(
         .iter()
         .map(|(name, entry)| (name.clone(), entry.auth_status))
         .collect();
+    let servers = auth_status_entries
+        .iter()
+        .map(|(name, entry)| (name.clone(), server_summary(&entry.config)))
+        .collect();
 
     let tools = tools
         .into_iter()
@@ -313,5 +318,20 @@ fn build_mcp_snapshot(
         resources,
         resource_templates,
         auth_statuses,
+        servers,
+    }
+}
+
+fn server_summary(config: &McpServerConfig) -> chaos_ipc::protocol::McpServerSummary {
+    let (transport, url) = match &config.transport {
+        crate::config::types::McpServerTransportConfig::Stdio { .. } => ("stdio", None),
+        crate::config::types::McpServerTransportConfig::StreamableHttp { url, .. } => {
+            ("http", Some(url.clone()))
+        }
+    };
+    chaos_ipc::protocol::McpServerSummary {
+        transport: transport.to_owned(),
+        url,
+        enabled: config.enabled,
     }
 }

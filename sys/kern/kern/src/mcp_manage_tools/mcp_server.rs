@@ -42,6 +42,21 @@ impl McpManageServer {
     }
 }
 
+/// Enable, disable or remove a server in the project's `.mcp.json`.
+pub fn project_server_action(
+    path: &Path,
+    params: McpServerActionParams,
+) -> Result<serde_json::Value, String> {
+    execute_server_action(path, params)
+}
+
+/// The servers the project's `.mcp.json` defines; empty without one.
+pub fn project_server_names(path: &Path) -> Vec<String> {
+    load_dot_mcp_json(path)
+        .map(|doc| doc.mcp_servers.into_keys().collect())
+        .unwrap_or_default()
+}
+
 pub(super) fn execute_server_action(
     path: &Path,
     params: McpServerActionParams,

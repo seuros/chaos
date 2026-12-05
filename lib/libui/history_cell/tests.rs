@@ -404,6 +404,7 @@ async fn mcp_tools_output_masks_sensitive_values() {
                 ("http".to_string(), json!({"tools": {}})),
             ]),
             server_versions: HashMap::new(),
+            servers: HashMap::new(),
         },
     );
     let rendered = render_lines(&cell.display_lines(120)).join("\n");
@@ -454,6 +455,7 @@ async fn mcp_tools_output_uses_runtime_status() {
                 server_statuses: statuses.clone(),
                 server_capabilities: HashMap::new(),
                 server_versions: HashMap::new(),
+                servers: HashMap::new(),
             },
         );
         render_lines(&cell.display_lines(120)).join("\n")
@@ -517,6 +519,7 @@ async fn mcp_tools_output_uses_resource_capability() {
                 server_statuses: statuses.clone(),
                 server_capabilities: capabilities,
                 server_versions: HashMap::new(),
+                servers: HashMap::new(),
             },
         );
         render_lines(&cell.display_lines(120)).join("\n")
@@ -591,6 +594,7 @@ async fn mcp_tools_output_uses_tools_capability_and_version() {
                     .map(|value| ("docs".to_string(), value.to_string()))
                     .into_iter()
                     .collect(),
+                servers: HashMap::new(),
             },
         );
         let rendered = render_lines(&cell.display_lines(120)).join("\n");

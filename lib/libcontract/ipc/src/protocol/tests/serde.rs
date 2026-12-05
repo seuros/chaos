@@ -22,6 +22,10 @@ fn mcp_list_tools_response_round_trips_runtime_statuses() -> Result<()> {
             "starting": {"state": "starting"},
             "failed": {"state": "failed", "error": "executable not found"},
             "cancelled": {"state": "cancelled"}
+        },
+        "servers": {
+            "ready": {"transport": "http", "url": "https://ready.example/mcp", "enabled": true},
+            "tools_only": {"transport": "stdio", "enabled": false}
         }
     });
     let event: McpListToolsResponseEvent = serde_json::from_value(value.clone())?;
@@ -36,6 +40,7 @@ fn mcp_list_tools_response_round_trips_runtime_statuses() -> Result<()> {
     assert!(legacy.server_statuses.is_empty());
     assert!(legacy.server_capabilities.is_empty());
     assert!(legacy.server_versions.is_empty());
+    assert!(legacy.servers.is_empty());
     Ok(())
 }
 

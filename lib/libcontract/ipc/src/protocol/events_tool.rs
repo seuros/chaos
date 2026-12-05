@@ -163,6 +163,18 @@ pub struct McpListToolsResponseEvent {
     pub resource_templates: std::collections::HashMap<String, Vec<McpResourceTemplate>>,
     /// Authentication status for each configured MCP server.
     pub auth_statuses: std::collections::HashMap<String, McpAuthStatus>,
+    /// How each configured MCP server is reached and whether it is on.
+    #[serde(default)]
+    pub servers: std::collections::HashMap<String, McpServerSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+pub struct McpServerSummary {
+    /// `stdio` or `http`.
+    pub transport: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    pub enabled: bool,
 }
 
 /// A single tool entry in the all-tools response.

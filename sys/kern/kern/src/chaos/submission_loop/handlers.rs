@@ -10,6 +10,7 @@ pub(crate) use approvals::{
     resolve_elicitation,
 };
 pub(crate) use mcp::refresh_mcp_servers;
+pub(crate) use mcp::reset_mcp_server;
 pub(crate) use permissions::update_permissions;
 pub(crate) use session::{
     clean_background_terminals, interrupt, override_turn_context, reload_user_config, review,

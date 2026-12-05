@@ -324,11 +324,9 @@ impl ProcessTable {
     /// refresh its MCP server registry using the canonical session path.
     pub async fn reload_project_mcp_for_process(&self, process_id: ProcessId) -> ChaosResult<()> {
         let process = self.state.get_process(process_id).await?;
-        let turn_context = process.chaos.session.new_default_turn().await;
-        process
-            .chaos
-            .session
-            .reload_project_mcp_layer_and_refresh(turn_context.as_ref())
+        let session = &process.chaos.session;
+        session
+            .with_turn(async |turn| session.reload_project_mcp_layer_and_refresh(turn).await)
             .await;
         Ok(())
     }

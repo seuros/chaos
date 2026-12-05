@@ -429,3 +429,63 @@ async fn required_startup_failure_preserves_active_tools() -> anyhow::Result<()>
     server.verify().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+#[serial(process_env)]
+async fn the_reset_op_reconnects_one_server_or_reports_why_not() -> anyhow::Result<()> {
+    skip_if_no_network!(Ok(()));
+    chaos_vault::testing::isolate();
+    let server = responses::start_mock_server().await;
+    let home = Arc::new(tempdir()?);
+    chaos_kern::test_support::bootstrap_sqlite(home.path())?;
+    let logs = tempdir()?;
+    let pids = logs.path().join("target-pids");
+    let config = serde_json::from_value(json!({
+        "command": stdio_server_bin()?,
+        "env": {"MCP_TEST_PID_FILE": pids},
+    }))?;
+    upsert_global_mcp_server(home.path(), "target", &config).await?;
+    let fixture = test_chaos().with_home(home).build(&server).await?;
+    let started =
+        |count: usize| std::fs::read_to_string(&pids).is_ok_and(|log| log.lines().count() >= count);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !started(1) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "target never started"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
+    fixture
+        .process
+        .submit(Op::ResetMcpServer {
+            name: "target".into(),
+        })
+        .await?;
+    let EventMsg::McpServersRefreshed(refreshed) = wait_for_event(&fixture.process, |event| {
+        matches!(event, EventMsg::McpServersRefreshed(_))
+    })
+    .await
+    else {
+        unreachable!("event guard guarantees McpServersRefreshed");
+    };
+    assert_eq!(refreshed.ready, ["target"]);
+    assert!(started(2), "a reset starts a new server process");
+
+    fixture
+        .process
+        .submit(Op::ResetMcpServer {
+            name: "nowhere".into(),
+        })
+        .await?;
+    let EventMsg::Error(error) = wait_for_event(&fixture.process, |event| {
+        matches!(event, EventMsg::Error(_))
+    })
+    .await
+    else {
+        unreachable!("event guard guarantees Error");
+    };
+    assert!(error.message.contains("nowhere"), "{}", error.message);
+    Ok(())
+}

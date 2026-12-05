@@ -152,7 +152,18 @@ impl Logins {
         actor: &str,
     ) -> anyhow::Result<LoginStatus> {
         let config = global_server(&self.home, server).await?;
-        let mut request = LoginRequest::for_server(server, &config, scopes).await?;
+        self.start_for(server, &config, scopes, actor).await
+    }
+
+    /// [`Self::start`] for a server as a session sees it, global or project.
+    pub async fn start_for(
+        &self,
+        server: &str,
+        config: &crate::config::types::McpServerConfig,
+        scopes: Option<Vec<String>>,
+        actor: &str,
+    ) -> anyhow::Result<LoginStatus> {
+        let mut request = LoginRequest::for_server(server, config, scopes).await?;
         request.callback_port = request.callback_port.or(self.callback_port);
         request.callback_url.clone_from(&self.callback_url);
         let pending = oauth::begin_login(request).await?;

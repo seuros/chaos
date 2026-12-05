@@ -312,6 +312,10 @@ pub enum Op {
     /// Request MCP servers to reinitialize and refresh cached tool lists.
     RefreshMcpServers { config: McpServerRefreshConfig },
 
+    /// Reconnect one MCP server in this session, keeping its configuration
+    /// and credentials. Reply is delivered via `EventMsg::McpServersRefreshed`.
+    ResetMcpServer { name: String },
+
     /// Reload user config layer overrides for the active session.
     ///
     /// This updates runtime config-derived behavior (for example app
@@ -388,6 +392,7 @@ impl Op {
             Self::ListMcpTools => "list_mcp_tools",
             Self::ListAllTools => "list_all_tools",
             Self::RefreshMcpServers { .. } => "refresh_mcp_servers",
+            Self::ResetMcpServer { .. } => "reset_mcp_server",
             Self::ReloadUserConfig => "reload_user_config",
             Self::ListCustomPrompts => "list_custom_prompts",
             Self::Compact => "compact",

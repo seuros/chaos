@@ -108,6 +108,14 @@ pub enum AppEvent {
     /// the session's MCP registry using the canonical session path.
     ReloadProjectMcpForProcess(ProcessId),
 
+    /// Open the actions for one MCP server from the `/mcp` picker.
+    OpenMcpServerActions {
+        server: String,
+    },
+
+    /// Log in, log out, enable, disable or remove an MCP server.
+    McpAdmin(McpAdminRequest),
+
     /// Kick off an asynchronous file search for the given query (text after
     /// the `@`). Previous searches may be cancelled by the app layer so there
     /// is at most one in-flight search.
@@ -374,4 +382,25 @@ pub enum ExitMode {
     /// This skips `Op::Shutdown`, so any in-flight work may be dropped and
     /// cleanup that normally runs before `ShutdownComplete` can be missed.
     Immediate,
+}
+
+/// What `/mcp` asked for one server.
+#[derive(Debug, Clone)]
+pub struct McpAdminRequest {
+    pub server: String,
+    pub action: McpAdminAction,
+    /// The project `.mcp.json` defining the server; `None` for a global one.
+    pub project: Option<PathBuf>,
+    /// The session the request came from, to reload after project edits.
+    pub process_id: Option<ProcessId>,
+    /// The server as the session sees it, for logging in.
+    pub config: Option<chaos_kern::config::types::McpServerConfig>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpAdminAction {
+    Login,
+    Logout,
+    SetEnabled(bool),
+    Remove,
 }

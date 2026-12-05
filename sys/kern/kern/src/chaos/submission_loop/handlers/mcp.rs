@@ -3,6 +3,23 @@ use crate::chaos::Session;
 use chaos_ipc::protocol::{ChaosErrorInfo, ErrorEvent, Event, EventMsg, McpServerRefreshConfig};
 use std::sync::Arc;
 
+/// Reconnect one server; the session reports it as `McpServersRefreshed`.
+pub async fn reset_mcp_server(sess: &Arc<Session>, sub_id: String, name: String) {
+    let result = sess
+        .with_turn(async |turn| sess.reset_mcp_server(turn, &name).await)
+        .await;
+    if let Err(err) = result {
+        sess.send_event_raw(Event {
+            id: sub_id,
+            msg: EventMsg::Error(ErrorEvent {
+                message: format!("could not reconnect MCP server `{name}`: {err:#}"),
+                chaos_error_info: Some(ChaosErrorInfo::Other),
+            }),
+        })
+        .await;
+    }
+}
+
 pub async fn refresh_mcp_servers(
     sess: &Arc<Session>,
     sub_id: String,

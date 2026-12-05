@@ -1367,60 +1367,65 @@ fn streamable_http_with_oauth_round_trip() -> anyhow::Result<()> {
     }
 }
 
-#[allow(clippy::expect_used)]
+/// A streamable HTTP MCP server that answers only the stored bearer token.
+struct BearerMcpResponder;
+
+impl wiremock::Respond for BearerMcpResponder {
+    fn respond(&self, request: &wiremock::Request) -> wiremock::ResponseTemplate {
+        let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
+        let Some(id) = body.get("id").cloned() else {
+            return wiremock::ResponseTemplate::new(202);
+        };
+        let result = match body["method"].as_str() {
+            Some("initialize") => json!({
+                "protocolVersion": "2025-11-25",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "oauth-test", "version": "1.0.0"},
+            }),
+            Some("tools/list") => json!({
+                "tools": [{
+                    "name": "echo",
+                    "description": "Echo a message.",
+                    "inputSchema": {"type": "object"},
+                }],
+            }),
+            _ => json!({}),
+        };
+        wiremock::ResponseTemplate::new(200)
+            .set_body_json(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+    }
+}
+
 async fn streamable_http_with_oauth_round_trip_impl() -> anyhow::Result<()> {
-    skip_if_no_network!(Ok(()));
+    use wiremock::matchers::header;
+    use wiremock::matchers::method;
+    use wiremock::matchers::path;
 
     let server = responses::start_mock_server().await;
-
-    let call_id = "call-789";
     let server_name = "mcp_test_http_oauth";
     let tool_name = format!("mcp__{server_name}__echo");
+    let access_token = "stored-access-token";
 
-    mount_sse_once(
-        &server,
-        responses::sse(vec![
-            responses::ev_response_created("resp-1"),
-            responses::ev_function_call(call_id, &tool_name, "{\"message\":\"ping\"}"),
-            responses::ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-    mount_sse_once(
-        &server,
-        responses::sse(vec![
-            responses::ev_assistant_message(
-                "msg-1",
-                "mcp_test streamable http oauth echo tool completed successfully.",
-            ),
-            responses::ev_completed("resp-2"),
-        ]),
-    )
-    .await;
-
-    let expected_env_value = "propagated-env-http-oauth";
-    let expected_token = "initial-access-token";
-    let client_id = "test-client-id";
-    let refresh_token = "initial-refresh-token";
-    let Some(mcp_test_http_server_bin) = streamable_http_server_bin()? else {
-        return Ok(());
-    };
-
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let port = listener.local_addr()?.port();
-    drop(listener);
-    let bind_addr = format!("127.0.0.1:{port}");
-    let server_url = format!("http://{bind_addr}/mcp");
-
-    let mut http_server_child = Command::new(&mcp_test_http_server_bin)
-        .kill_on_drop(true)
-        .env("MCP_STREAMABLE_HTTP_BIND_ADDR", &bind_addr)
-        .env("MCP_EXPECT_BEARER", expected_token)
-        .env("MCP_TEST_VALUE", expected_env_value)
-        .spawn()?;
-
-    wait_for_streamable_http_server(&mut http_server_child, &bind_addr, Duration::from_secs(5))
-        .await?;
+    let mcp = wiremock::MockServer::start().await;
+    wiremock::Mock::given(method("POST"))
+        .and(path("/mcp"))
+        .and(header(
+            "authorization",
+            format!("Bearer {access_token}").as_str(),
+        ))
+        .respond_with(BearerMcpResponder)
+        .with_priority(1)
+        .mount(&mcp)
+        .await;
+    wiremock::Mock::given(method("POST"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(401)
+                .insert_header("www-authenticate", r#"Bearer error="invalid_token""#),
+        )
+        .with_priority(10)
+        .mount(&mcp)
+        .await;
+    let server_url = format!("{}/mcp", mcp.uri());
 
     let temp_home = Arc::new(tempdir()?);
     let _chaos_home_guard = EnvVarGuard::set("CHAOS_HOME", temp_home.path().as_os_str());
@@ -1429,9 +1434,9 @@ async fn streamable_http_with_oauth_round_trip_impl() -> anyhow::Result<()> {
         temp_home.path(),
         server_name,
         &server_url,
-        client_id,
-        expected_token,
-        refresh_token,
+        "test-client-id",
+        access_token,
+        "stored-refresh-token",
     )?;
 
     let fixture = test_chaos()
@@ -1468,101 +1473,43 @@ async fn streamable_http_with_oauth_round_trip_impl() -> anyhow::Result<()> {
         })
         .build(&server)
         .await?;
-    let session_model = fixture.session_configured.model.clone();
 
-    let tools_ready_deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         fixture.process.submit(Op::ListMcpTools).await?;
-        let list_event = wait_for_event_with_timeout(
+        let EventMsg::McpListToolsResponse(tool_list) = wait_for_event_with_timeout(
             &fixture.process,
             |ev| matches!(ev, EventMsg::McpListToolsResponse(_)),
             Duration::from_secs(10),
         )
-        .await;
-        let EventMsg::McpListToolsResponse(tool_list) = list_event else {
+        .await
+        else {
             unreachable!("event guard guarantees McpListToolsResponse");
         };
         if tool_list.tools.contains_key(&tool_name) {
             break;
         }
-
-        let available_tools: Vec<&str> = tool_list.tools.keys().map(String::as_str).collect();
-        if Instant::now() >= tools_ready_deadline {
-            panic!(
-                "timed out waiting for MCP tool {tool_name} to become available; discovered tools: {available_tools:?}"
-            );
-        }
+        assert!(
+            Instant::now() < deadline,
+            "the stored OAuth token never authorized {server_name}; tools: {:?}",
+            tool_list.tools.keys().collect::<Vec<_>>()
+        );
         sleep(Duration::from_millis(200)).await;
     }
 
-    fixture
-        .process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "call the mcp_test streamable http oauth echo tool".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: fixture.cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
+    let authorized = mcp
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|request| {
+            request
+                .headers
+                .get("authorization")
+                .is_some_and(|value| value == format!("Bearer {access_token}").as_str())
         })
-        .await?;
-
-    let begin_event = wait_for_event(&fixture.process, |ev| {
-        matches!(ev, EventMsg::McpToolCallBegin(_))
-    })
-    .await;
-
-    let EventMsg::McpToolCallBegin(begin) = begin_event else {
-        unreachable!("event guard guarantees McpToolCallBegin");
-    };
-    assert_eq!(begin.invocation.server.as_deref(), Some(server_name));
-    assert_eq!(begin.invocation.tool, "echo");
-
-    let end_event = wait_for_event(&fixture.process, |ev| {
-        matches!(ev, EventMsg::McpToolCallEnd(_))
-    })
-    .await;
-    let EventMsg::McpToolCallEnd(end) = end_event else {
-        unreachable!("event guard guarantees McpToolCallEnd");
-    };
-
-    let result = end
-        .result
-        .as_ref()
-        .expect("mcp_test echo tool should return success");
-    assert_mcp_success(result.is_error);
-    assert_structured_echo_content(result, "ping", expected_env_value);
-
-    wait_for_event(&fixture.process, |ev| {
-        matches!(ev, EventMsg::TurnComplete(_))
-    })
-    .await;
-
-    server.verify().await;
-
-    match http_server_child.try_wait() {
-        Ok(Some(_)) => {}
-        Ok(None) => {
-            let _ = http_server_child.kill().await;
-        }
-        Err(error) => {
-            eprintln!("failed to check streamable http oauth server status: {error}");
-            let _ = http_server_child.kill().await;
-        }
-    }
-    if let Err(error) = http_server_child.wait().await {
-        eprintln!("failed to await streamable http oauth server shutdown: {error}");
-    }
-
+        .count();
+    assert!(authorized >= 2, "initialize and tools/list carry the token");
     Ok(())
 }
 

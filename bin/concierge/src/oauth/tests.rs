@@ -36,7 +36,12 @@ async fn stored_credentials_belong_to_one_url() {
             .is_none()
     );
     assert!(load(home.path(), "other", url).unwrap().is_none());
-    assert!(authorizer(home.path(), "docs", url).unwrap().is_some());
+    let first = authorizer(home.path(), "docs", url).unwrap().unwrap();
+    let second = authorizer(home.path(), "docs", url).unwrap().unwrap();
+    assert!(Arc::ptr_eq(&first, &second));
+    save(home.path(), "docs", &credentials(url)).unwrap();
+    let after_login = authorizer(home.path(), "docs", url).unwrap().unwrap();
+    assert!(!Arc::ptr_eq(&first, &after_login));
 
     assert!(delete(home.path(), "docs").unwrap());
     assert!(!delete(home.path(), "docs").unwrap());

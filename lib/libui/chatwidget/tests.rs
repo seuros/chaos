@@ -232,6 +232,14 @@ pub(crate) async fn reflex_suite() {
 }
 
 #[cfg(test)]
+mod mcp_picker;
+
+#[cfg(test)]
+pub(crate) async fn mcp_picker_suite() {
+    mcp_picker::run().await;
+}
+
+#[cfg(test)]
 pub(crate) async fn clamp_suite() {
     clamp::run().await;
 }
@@ -2278,6 +2286,8 @@ pub(super) async fn make_chatwidget_manual(
         current_status: StatusIndicatorState::working(),
         retry_status_header: None,
         pending_status_indicator_restore: false,
+        mcp_picker_pending: false,
+        mcp_snapshot: None,
         suppress_queue_autosend: false,
         process_id: None,
         process_name: None,

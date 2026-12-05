@@ -254,6 +254,24 @@ impl Session {
             })
     }
 
+    /// Run `job` in the active turn, or in a temporary one that is removed
+    /// afterwards so internal work does not leave turns registered.
+    pub(crate) async fn with_turn<T>(&self, job: impl AsyncFnOnce(&TurnContext) -> T) -> T {
+        let (turn_context, temporary) =
+            match self.active_turn_context_and_cancellation_token().await {
+                Some((turn, _)) => (turn, false),
+                None => (self.new_default_turn().await, true),
+            };
+        let output = job(&turn_context).await;
+        if temporary {
+            self.permission_actor
+                .remove_turn(turn_context.sub_id.clone())
+                .await
+                .unwrap_or_else(|_| panic!("permission actor stopped while removing a turn"));
+        }
+        output
+    }
+
     pub(crate) async fn new_default_turn(&self) -> Arc<TurnContext> {
         self.new_default_turn_with_sub_id(self.next_internal_sub_id())
             .await

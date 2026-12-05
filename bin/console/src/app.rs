@@ -103,6 +103,7 @@ mod inspector;
 mod interactive_requests;
 mod key_handling;
 mod log_panel;
+mod mcp_admin;
 mod pending_interactive_replay;
 mod process_routing;
 mod resize_reflow;
@@ -389,6 +390,8 @@ pub(crate) struct App {
     pub(crate) auth_manager: Arc<AuthManager>,
     /// Config is stored here so we can recreate ChatWidgets as needed.
     pub(crate) config: Config,
+    /// OAuth logins started from `/mcp`; one pending per server.
+    pub(crate) mcp_logins: Arc<chaos_kern::mcp_admin::Logins>,
     pub(crate) active_profile: Option<String>,
     cli_kv_overrides: Vec<(String, TomlValue)>,
     harness_overrides: ConfigOverrides,

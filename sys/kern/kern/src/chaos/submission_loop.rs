@@ -460,6 +460,10 @@ pub(crate) async fn submission_loop(
                     handlers::refresh_mcp_servers(&sess, sub.id.clone(), config).await;
                     false
                 }
+                Op::ResetMcpServer { name } => {
+                    handlers::reset_mcp_server(&sess, sub.id.clone(), name).await;
+                    false
+                }
                 Op::ReloadUserConfig => {
                     handlers::reload_user_config(&sess).await;
                     false

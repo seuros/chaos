@@ -1187,6 +1187,12 @@ impl App {
             AppEvent::AllToolsReceived(ev) => {
                 self.on_all_tools_received(tui, ev);
             }
+            AppEvent::OpenMcpServerActions { server } => {
+                self.chat_widget.open_mcp_server_actions(&server);
+            }
+            AppEvent::McpAdmin(request) => {
+                self.run_mcp_admin(request);
+            }
             AppEvent::ReloadProjectMcpForProcess(process_id) => {
                 if let Err(err) = self.server.reload_project_mcp_for_process(process_id).await {
                     tracing::warn!(

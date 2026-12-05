@@ -358,6 +358,11 @@ impl App {
             app_event_tx,
             chat_widget,
             auth_manager: auth_manager.clone(),
+            mcp_logins: Arc::new(chaos_kern::mcp_admin::Logins::new(
+                config.chaos_home.clone(),
+                config.mcp_oauth_callback_port,
+                config.mcp_oauth_callback_url.clone(),
+            )),
             config,
             active_profile,
             cli_kv_overrides,

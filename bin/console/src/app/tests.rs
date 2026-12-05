@@ -1747,6 +1747,11 @@ async fn make_test_app() -> App {
         app_event_tx,
         chat_widget,
         auth_manager,
+        mcp_logins: Arc::new(chaos_kern::mcp_admin::Logins::new(
+            config.chaos_home.clone(),
+            None,
+            None,
+        )),
         config,
         active_profile: None,
         cli_kv_overrides: Vec::new(),
@@ -1848,6 +1853,11 @@ async fn make_test_app_with_channels() -> (
             app_event_tx,
             chat_widget,
             auth_manager,
+            mcp_logins: Arc::new(chaos_kern::mcp_admin::Logins::new(
+                config.chaos_home.clone(),
+                None,
+                None,
+            )),
             config,
             active_profile: None,
             cli_kv_overrides: Vec::new(),

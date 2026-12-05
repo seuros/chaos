@@ -21,6 +21,8 @@ use serde::Deserialize;
 pub use mcp_add_server::McpAddServerParams;
 pub use mcp_add_server::add_server_to_dot_mcp_json;
 pub use mcp_server::McpServerActionParams;
+pub use mcp_server::project_server_action;
+pub use mcp_server::project_server_names;
 
 pub const DOT_MCP_JSON: &str = ".mcp.json";
 

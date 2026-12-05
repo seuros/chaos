@@ -4,6 +4,7 @@
 //! collaboration-mode picker, approvals/permissions, and review popups.
 
 pub(super) mod approvals;
+pub(super) mod mcp;
 pub(super) mod model_selection;
 pub(super) mod rate_limit;
 pub(super) mod reasoning;

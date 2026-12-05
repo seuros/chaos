@@ -319,6 +319,10 @@ pub struct ChatWidget {
     retry_status_header: Option<String>,
     // Set when commentary output completes; once stream queues go idle we restore the status row.
     pending_status_indicator_restore: bool,
+    /// `/mcp` asked for a snapshot to build its picker from.
+    mcp_picker_pending: bool,
+    /// The snapshot the `/mcp` picker shows, for its per-server actions.
+    mcp_snapshot: Option<McpListToolsResponseEvent>,
     suppress_queue_autosend: bool,
     process_id: Option<ProcessId>,
     process_name: Option<String>,
@@ -480,6 +484,8 @@ impl ChatWidget {
             current_status: StatusIndicatorState::working(),
             retry_status_header: None,
             pending_status_indicator_restore: false,
+            mcp_picker_pending: false,
+            mcp_snapshot: None,
             suppress_queue_autosend: false,
             process_id: None,
             process_name: None,

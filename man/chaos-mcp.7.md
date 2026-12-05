@@ -87,6 +87,11 @@ with FreeChaOS, Claude Code, and other MCP-aware tools:
 
 ### In-session management
 
+In the console, `/mcp` lists the session's servers with connection and sign-in
+state; pick one to log in (browser), log out, reconnect, enable, disable or
+remove it. Global servers change in the registry, project servers in
+`.mcp.json`. "Tools and resources" prints the full listing.
+
 Use the native MCP management tools rather than editing `.mcp.json`.
 Read `chaos://mcp` before and after changes to check startup and authentication.
 Server reconnects preserve conversation identity, not expired server leases.

@@ -386,6 +386,7 @@ pub fn new_mcp_tools_output(
         server_statuses,
         server_capabilities,
         server_versions,
+        servers: _,
     } = snapshot;
     let mut lines: Vec<Line<'static>> = vec![
         "/mcp".fg(crate::theme::annotation_color()).into(),

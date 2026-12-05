@@ -510,7 +510,6 @@ impl Session {
 
     /// Catch up with an operator change to this home's MCP servers.
     pub(crate) async fn apply_mcp_change(self: &Arc<Self>, change: &crate::mcp_admin::McpChange) {
-        let turn_context = self.new_default_turn().await;
         match change {
             crate::mcp_admin::McpChange::Credentials(server) => {
                 if !self
@@ -521,14 +520,17 @@ impl Session {
                 {
                     return;
                 }
-                if let Err(error) = self.reset_mcp_server(&turn_context, server).await {
+                let result = self
+                    .with_turn(async |turn| self.reset_mcp_server(turn, server).await)
+                    .await;
+                if let Err(error) = result {
                     warn!(
                         "failed to reconnect MCP server `{server}` after new credentials: {error:#}"
                     );
                 }
             }
             crate::mcp_admin::McpChange::Registry => {
-                self.reload_project_mcp_layer_and_refresh(&turn_context)
+                self.with_turn(async |turn| self.reload_project_mcp_layer_and_refresh(turn).await)
                     .await;
             }
         }

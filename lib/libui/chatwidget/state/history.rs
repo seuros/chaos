@@ -468,7 +468,7 @@ impl ChatWidget {
         if mcp_manager.effective_servers(&self.config).is_empty() {
             self.add_to_history(history_cell::empty_mcp_output());
         } else {
-            self.submit_op(Op::ListMcpTools);
+            self.request_mcp_picker();
         }
     }
 

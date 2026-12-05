@@ -4,8 +4,8 @@
 use super::board::{self, Board, Change};
 use super::view::{Patch, prepend, replace};
 use super::widgets::{
-    self, Attention, Dashboard, Entry, Feed, Instruments, Machine, Machines, Map, Session,
-    Sessions, Summary,
+    self, Attention, Dashboard, Entry, Feed, Instruments, Machine, Machines, Map, McpServers,
+    Session, Sessions, Summary,
 };
 use super::{board as lock, now_ms};
 use crate::ServerState;
@@ -33,12 +33,23 @@ pub(super) fn dashboard(state: &ServerState, host: &Option<String>) -> Patch {
         machines: machines(state, host)?,
         summary: summary_from(state, &board, host),
         machine: Machine::from(&board, host.is_some()),
+        mcp_servers: mcp_servers(state, host),
         instruments: Instruments::from(&board, now),
         map: Map::from(&board, now),
         attention: Attention::from(&board, now),
         sessions: Sessions::from(&board),
         feed: Feed::from(&board),
     })
+}
+
+fn mcp_servers(state: &ServerState, host: &Option<String>) -> McpServers {
+    let watch = &state.monitor.mcp;
+    McpServers::from(
+        &watch.servers(),
+        &watch.login_statuses(),
+        host.as_deref(),
+        jiff::Timestamp::now().as_second(),
+    )
 }
 
 /// `host`: the machine this view holds, so its processes need no `@ host`.
@@ -153,6 +164,7 @@ pub(super) fn tick(state: &ServerState, host: &Option<String>) -> Vec<Patch> {
         replace(&summary_from(state, &board, host)),
         replace(&Attention::from(&board, now)),
         replace(&Instruments::from(&board, now)),
+        replace(&mcp_servers(state, host)),
     ];
     if pruned {
         patches.push(replace(&Sessions::from(&board)));

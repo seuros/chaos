@@ -300,6 +300,11 @@ pub async fn run_main(
     );
 
     let config = Arc::new(config);
+    let logins = Arc::new(chaos_kern::mcp_admin::Logins::new(
+        config.chaos_home.clone(),
+        config.mcp_oauth_callback_port,
+        config.mcp_oauth_callback_url.clone(),
+    ));
     #[cfg(feature = "mcpd")]
     let mcp = if serve_cli.mcp {
         let handle = chaos_mcpd::build_server(config.clone(), arg0_paths).await?;
@@ -308,10 +313,7 @@ pub async fn run_main(
             &serve_cli,
             &bearer_token,
             &config.chaos_home,
-            chaos_mcpd::OperatorLoginCallback {
-                port: config.mcp_oauth_callback_port,
-                url: config.mcp_oauth_callback_url.clone(),
-            },
+            Arc::clone(&logins),
         )?)
     } else {
         None
@@ -377,15 +379,19 @@ pub async fn run_main(
         max_concurrent: serve_cli.max_concurrent,
         timeout: Duration::from_secs(serve_cli.timeout),
         body_limit: serve_cli.body_limit,
-        monitor: monitor::MonitorState::new(monitor::Access {
-            token: monitor_token,
-            loopback_bind,
-        }),
+        monitor: monitor::MonitorState::new(
+            monitor::Access {
+                token: monitor_token,
+                loopback_bind,
+            },
+            logins,
+        ),
         sessions,
         #[cfg(feature = "mcpd")]
         mcp,
     });
     state.monitor.follow_activity();
+    state.monitor.mcp.follow(state.config.chaos_home.clone());
     state
         .monitor
         .follow_fleet(&state.config.chaos_home, &state.config.storage_url)

@@ -82,3 +82,74 @@ fn a_failed_mcp_server_is_news_once_not_every_heartbeat() {
         vec![("vein".into(), "failed".into(), false)]
     );
 }
+
+mod mcp_servers {
+    use chaos_ipc::protocol::McpAuthStatus;
+    use chaos_kern::mcp_admin::{LoginState, LoginStatus, ServerEntry};
+
+    use crate::monitor::view::Widget;
+    use crate::monitor::widgets::McpServers;
+
+    fn server(name: &str, enabled: bool, auth: McpAuthStatus) -> ServerEntry {
+        ServerEntry {
+            name: name.into(),
+            transport: "http",
+            url: Some(format!("https://{name}.example/mcp")),
+            enabled,
+            auth,
+        }
+    }
+
+    fn login(state: LoginState) -> LoginStatus {
+        LoginStatus {
+            login_id: "login-1".into(),
+            server: "play".into(),
+            state,
+            error: None,
+            authorization_url: "https://auth.example/authorize?state=secret-state".into(),
+            expires_at: 1_000 + 150,
+        }
+    }
+
+    #[test]
+    fn shows_auth_state_and_pending_logins_without_their_urls() {
+        let html = McpServers::from(
+            &[
+                server("play", true, McpAuthStatus::NotLoggedIn),
+                server("docs", true, McpAuthStatus::OAuth),
+                server("old", false, McpAuthStatus::OAuth),
+            ],
+            &[login(LoginState::Pending)],
+            None,
+            1_000,
+        )
+        .render()
+        .unwrap();
+
+        assert!(!html.contains(" hidden"), "{html}");
+        assert!(html.contains(r#"data-tone="ask">not logged in<"#), "{html}");
+        assert!(html.contains(r#"data-tone="good">oauth<"#), "{html}");
+        assert!(html.contains(r#"data-tone="quiet">off<"#), "{html}");
+        assert!(html.contains("waiting for approval"), "{html}");
+        assert!(html.contains("2m30s left"), "{html}");
+        assert!(
+            !html.contains("secret-state"),
+            "a viewer must not get the URL"
+        );
+        assert!(
+            !html.contains("auth.example"),
+            "a viewer must not get the URL"
+        );
+    }
+
+    #[test]
+    fn hides_for_other_machines_and_when_empty() {
+        let servers = [server("play", true, McpAuthStatus::OAuth)];
+        let elsewhere = McpServers::from(&servers, &[], Some("not-this-host"), 0);
+        assert!(!elsewhere.shown);
+        assert!(elsewhere.render().unwrap().contains(" hidden"));
+        let empty = McpServers::from(&[], &[], None, 0).render().unwrap();
+        assert!(empty.contains(r#"id="w-mcp-servers""#));
+        assert!(empty.contains(" hidden"));
+    }
+}

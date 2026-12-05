@@ -129,7 +129,7 @@ async fn mount() -> (tempfile::TempDir, Arc<crate::ServerState>) {
             ]),
             "test-token",
             home.path(),
-            Default::default(),
+            state.monitor.mcp.logins(),
         )
         .unwrap(),
     );
@@ -726,7 +726,7 @@ async fn operator_tools_are_absent_without_an_operator_token() {
             &cli(&["--mcp"]),
             "test-token",
             home.path(),
-            Default::default(),
+            state.monitor.mcp.logins(),
         )
         .unwrap(),
     );

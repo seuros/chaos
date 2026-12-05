@@ -18,29 +18,23 @@ use crate::operator::{Fut, any_object, failed, object, parse, structured};
 
 pub(crate) struct McpOperator {
     home: PathBuf,
-    logins: Logins,
-}
-
-/// Where OAuth logins started by the operator send the browser back.
-#[derive(Debug, Clone, Default)]
-pub struct OperatorLoginCallback {
-    pub port: Option<u16>,
-    pub url: Option<String>,
+    logins: Arc<Logins>,
 }
 
 /// Register the operator MCP administration tools on an HTTP MCP server.
-/// Call this only for a server behind the operator credential.
+/// Call this only for a server behind the operator credential. `logins` is
+/// shared with whatever else watches them, such as the monitor pane.
 pub fn register_operator_mcp_tools(
     handle: &McpServerHandle,
     chaos_home: &Path,
-    callback: OperatorLoginCallback,
+    logins: Arc<Logins>,
 ) -> std::io::Result<()> {
     tool_router()
         .register_all(
             handle.server.tool_registry(),
             Arc::new(McpOperator {
                 home: chaos_home.to_path_buf(),
-                logins: Logins::new(chaos_home.to_path_buf(), callback.port, callback.url),
+                logins,
             }),
         )
         .map_err(std::io::Error::other)

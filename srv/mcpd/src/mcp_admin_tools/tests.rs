@@ -10,7 +10,7 @@ fn operator_server() -> (tempfile::TempDir, McpOperator) {
     chaos_kern::test_support::bootstrap_sqlite(home.path()).unwrap();
     let server = McpOperator {
         home: home.path().to_path_buf(),
-        logins: Logins::new(home.path().to_path_buf(), None, None),
+        logins: Arc::new(Logins::new(home.path().to_path_buf(), None, None)),
     };
     (home, server)
 }

@@ -11,11 +11,13 @@ mod attention;
 mod instruments;
 mod map;
 mod mcp;
+mod servers;
 
 pub(super) use attention::Attention;
 pub(super) use instruments::Instruments;
 pub(super) use map::Map;
 use mcp::McpChip;
+pub(super) use servers::McpServers;
 
 #[cfg(test)]
 mod tests;
@@ -400,6 +402,7 @@ pub(super) struct Dashboard {
     pub machines: Machines,
     pub summary: Summary,
     pub machine: Machine,
+    pub mcp_servers: McpServers,
     pub instruments: Instruments,
     pub map: Map,
     pub attention: Attention,

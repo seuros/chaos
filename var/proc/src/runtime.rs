@@ -133,6 +133,35 @@ fn project_trust_conflict(change: &ProjectTrustChange, found: Option<TrustLevel>
     )
 }
 
+/// What an operator did to an MCP server, recorded as a configuration event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpServerEvent {
+    Enabled,
+    Disabled,
+    Removed,
+    LoggedIn,
+    LoggedOut,
+}
+
+impl McpServerEvent {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Enabled => "mcp_server_enabled",
+            Self::Disabled => "mcp_server_disabled",
+            Self::Removed => "mcp_server_removed",
+            Self::LoggedIn => "mcp_server_logged_in",
+            Self::LoggedOut => "mcp_server_logged_out",
+        }
+    }
+}
+
+fn mcp_server_subject(name: &str, actor: &str) -> anyhow::Result<String> {
+    Ok(serde_json::to_string(&serde_json::json!({
+        "server": name,
+        "actor": actor,
+    }))?)
+}
+
 /// Who made a batch of project trust changes, recorded with every change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectTrustAudit {
@@ -532,6 +561,65 @@ WHERE name = ?
         Ok(result.rows_affected() > 0)
     }
 
+    async fn change_global_mcp_server(
+        &self,
+        name: &str,
+        config: Option<&McpServerConfig>,
+        event: McpServerEvent,
+        actor: &str,
+    ) -> anyhow::Result<bool> {
+        let mut tx = self.pool().begin().await?;
+        let changed = match config {
+            Some(config) => sqlx::query(
+                "INSERT INTO global_mcp_servers (name, config_json, created_at, updated_at) \
+                 VALUES (?, ?, UNIXEPOCH(), UNIXEPOCH()) \
+                 ON CONFLICT(name) DO UPDATE SET config_json = excluded.config_json, \
+                 updated_at = UNIXEPOCH()",
+            )
+            .bind(name)
+            .bind(serde_json::to_string(config)?)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected(),
+            None => sqlx::query("DELETE FROM global_mcp_servers WHERE name = ?")
+                .bind(name)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected(),
+        } > 0;
+        if changed {
+            sqlx::query(
+                "INSERT INTO configuration_events (id, event, subject, created_at) \
+                 VALUES (?, ?, ?, UNIXEPOCH())",
+            )
+            .bind(Uuid::now_v7().to_string())
+            .bind(event.as_str())
+            .bind(mcp_server_subject(name, actor)?)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(changed)
+    }
+
+    async fn record_mcp_server_event(
+        &self,
+        name: &str,
+        event: McpServerEvent,
+        actor: &str,
+    ) -> anyhow::Result<()> {
+        sqlx::query(
+            "INSERT INTO configuration_events (id, event, subject, created_at) \
+             VALUES (?, ?, ?, UNIXEPOCH())",
+        )
+        .bind(Uuid::now_v7().to_string())
+        .bind(event.as_str())
+        .bind(mcp_server_subject(name, actor)?)
+        .execute(self.pool())
+        .await?;
+        Ok(())
+    }
+
     async fn replace_global_mcp_servers(
         &self,
         servers: &std::collections::BTreeMap<String, McpServerConfig>,
@@ -733,6 +821,21 @@ impl RuntimeDbHandle {
         /// Persist a clamp wiretap exchange.
         pub async fn record_clamp_exchange(&self, rec: &ClampExchangeRecord) -> anyhow::Result<()>;
         pub async fn delete_global_mcp_server(&self, name: &str) -> anyhow::Result<bool>;
+        /// Write (`Some`) or delete (`None`) a global server and record `event`
+        /// by `actor` in one transaction; `false` when there was nothing to delete.
+        pub async fn change_global_mcp_server(
+            &self,
+            name: &str,
+            config: Option<&McpServerConfig>,
+            event: McpServerEvent,
+            actor: &str,
+        ) -> anyhow::Result<bool>;
+        pub async fn record_mcp_server_event(
+            &self,
+            name: &str,
+            event: McpServerEvent,
+            actor: &str,
+        ) -> anyhow::Result<()>;
         pub async fn replace_global_mcp_servers(
             &self,
             servers: &std::collections::BTreeMap<String, McpServerConfig>,
@@ -1314,6 +1417,66 @@ WHERE name = $1
         .execute(&self.pool)
         .await?;
         Ok(result.rows_affected() > 0)
+    }
+
+    async fn change_global_mcp_server(
+        &self,
+        name: &str,
+        config: Option<&McpServerConfig>,
+        event: McpServerEvent,
+        actor: &str,
+    ) -> anyhow::Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        let changed = match config {
+            Some(config) => sqlx::query(
+                "INSERT INTO global_mcp_servers (name, config_json, created_at, updated_at) \
+                 VALUES ($1, $2, EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT, \
+                 EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT) \
+                 ON CONFLICT (name) DO UPDATE SET config_json = EXCLUDED.config_json, \
+                 updated_at = EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT",
+            )
+            .bind(name)
+            .bind(serde_json::to_value(config)?)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected(),
+            None => sqlx::query("DELETE FROM global_mcp_servers WHERE name = $1")
+                .bind(name)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected(),
+        } > 0;
+        if changed {
+            sqlx::query(
+                "INSERT INTO configuration_events (id, event, subject, created_at) \
+                 VALUES ($1, $2, $3, EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT)",
+            )
+            .bind(Uuid::now_v7().to_string())
+            .bind(event.as_str())
+            .bind(mcp_server_subject(name, actor)?)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(changed)
+    }
+
+    async fn record_mcp_server_event(
+        &self,
+        name: &str,
+        event: McpServerEvent,
+        actor: &str,
+    ) -> anyhow::Result<()> {
+        sqlx::query(
+            "INSERT INTO configuration_events (id, event, subject, created_at) \
+             VALUES ($1, $2, $3, EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT)",
+        )
+        .bind(Uuid::now_v7().to_string())
+        .bind(event.as_str())
+        .bind(mcp_server_subject(name, actor)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     async fn replace_global_mcp_servers(

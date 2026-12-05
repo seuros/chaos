@@ -16,9 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::McpServerHandle;
-
-/// The principal the `chaos serve --operator-token` credential authenticates as.
-pub const OPERATOR_PRINCIPAL: &str = "chaos-operator";
+use crate::operator::{Fut, any_object, failed, object, parse, structured};
 
 pub(crate) struct TrustOperator {
     home: PathBuf,
@@ -40,53 +38,8 @@ pub fn register_operator_trust_tools(
         .map_err(std::io::Error::other)
 }
 
-/// The recorded actor for a call, or a refusal unless the caller authenticated
-/// as the operator.
 fn operator_actor(ctx: &ExecutionContext<'_>) -> Result<String, ToolError> {
-    match ctx.authenticated_principal() {
-        Some(principal)
-            if principal.source == mcp_host::HTTP_BEARER_PRINCIPAL_SOURCE
-                && principal.subject == OPERATOR_PRINCIPAL =>
-        {
-            Ok(format!(
-                "{OPERATOR_PRINCIPAL} (serve --mcp session {})",
-                ctx.session_id()
-            ))
-        }
-        _ => Err(ToolError::Execution(
-            "project trust is an operator decision: this endpoint requires the operator token"
-                .to_string(),
-        )),
-    }
-}
-
-fn structured(value: impl serde::Serialize) -> Result<ToolOutput, ToolError> {
-    let value = serde_json::to_value(value).map_err(|err| ToolError::Execution(err.to_string()))?;
-    ToolOutput::structured(value).map_err(|err| ToolError::Execution(err.to_string()))
-}
-
-fn failed(err: anyhow::Error) -> ToolError {
-    ToolError::Execution(format!("{err:#}"))
-}
-
-fn parse<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, ToolError> {
-    serde_json::from_value(params).map_err(|err| ToolError::InvalidArguments(err.to_string()))
-}
-
-type Fut<'a> =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Result<ToolOutput, ToolError>> + Send + 'a>>;
-
-fn object(properties: Value, required: &[&str]) -> Value {
-    json!({
-        "type": "object",
-        "properties": properties,
-        "required": required,
-        "additionalProperties": false
-    })
-}
-
-fn any_object() -> Value {
-    json!({"type": "object"})
+    crate::operator::actor(ctx, "project trust is an operator decision")
 }
 
 // trust_list
@@ -261,13 +214,17 @@ struct ApplyParams {
 
 fn manifest_schema(apply: bool) -> Value {
     let mut properties = json!({
-        "manifest": {"type": "object", "description": "The manifest exactly as exported and reviewed."},
+        "manifest": {
+            "type": "object",
+            "description": "The manifest exactly as exported and reviewed."
+        },
         "digest": {"type": "string", "description": "The digest you reviewed."}
     });
     if apply {
         properties["allow_held"] = json!({
             "type": "boolean",
-            "description": "Commit even if some entries are held (a partial apply). Default false: any held entry refuses the apply."
+            "description": "Commit even if some entries are held (a partial apply). \
+                Default false: any held entry refuses the apply."
         });
     }
     object(properties, &["manifest", "digest"])

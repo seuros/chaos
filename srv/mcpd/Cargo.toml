@@ -41,6 +41,7 @@ dedup-machines = { workspace = true }
 
 [dev-dependencies]
 chaos-proc = { workspace = true }
+chaos-vault = { workspace = true, features = ["testing"] }
 core_test_support = { workspace = true }
 mcp-host = { workspace = true }
 mcp_test_support = { workspace = true }

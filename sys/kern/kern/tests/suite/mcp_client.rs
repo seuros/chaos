@@ -1564,6 +1564,173 @@ async fn wait_for_streamable_http_server(
     }
 }
 
+/// After an operator login completes, a session already running picks up
+/// the server's tools without restarting.
+#[test]
+#[serial(process_env)]
+fn operator_login_reaches_a_running_session() -> anyhow::Result<()> {
+    std::thread::Builder::new()
+        .name("operator_login_reaches_a_running_session".to_string())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| -> anyhow::Result<()> {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()?
+                .block_on(operator_login_reaches_a_running_session_impl())
+        })?
+        .join()
+        .map_err(|_| anyhow::anyhow!("operator_login_reaches_a_running_session panicked"))?
+}
+
+async fn tool_listed(fixture: &core_test_support::test_chaos::TestChaos, tool: &str) -> bool {
+    let Ok(()) = fixture.process.submit(Op::ListMcpTools).await.map(|_| ()) else {
+        return false;
+    };
+    let EventMsg::McpListToolsResponse(list) = wait_for_event_with_timeout(
+        &fixture.process,
+        |ev| matches!(ev, EventMsg::McpListToolsResponse(_)),
+        Duration::from_secs(10),
+    )
+    .await
+    else {
+        unreachable!("event guard guarantees McpListToolsResponse");
+    };
+    list.tools.contains_key(tool)
+}
+
+async fn operator_login_reaches_a_running_session_impl() -> anyhow::Result<()> {
+    use wiremock::matchers::header;
+    use wiremock::matchers::method;
+    use wiremock::matchers::path;
+
+    let server = responses::start_mock_server().await;
+    let server_name = "play";
+    let tool_name = format!("mcp__{server_name}__echo");
+
+    let mcp = wiremock::MockServer::start().await;
+    let origin = mcp.uri();
+    let server_url = format!("{origin}/mcp");
+    let json_route = |route: &str, body: Value| {
+        wiremock::Mock::given(method(if route.starts_with("/.well-known") {
+            "GET"
+        } else {
+            "POST"
+        }))
+        .and(path(route))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(body))
+    };
+    json_route(
+        "/.well-known/oauth-protected-resource/mcp",
+        json!({"resource": server_url, "authorization_servers": [origin]}),
+    )
+    .mount(&mcp)
+    .await;
+    json_route(
+        "/.well-known/oauth-authorization-server",
+        json!({
+            "issuer": origin,
+            "authorization_endpoint": format!("{origin}/authorize"),
+            "token_endpoint": format!("{origin}/token"),
+            "registration_endpoint": format!("{origin}/register"),
+            "code_challenge_methods_supported": ["S256"],
+        }),
+    )
+    .mount(&mcp)
+    .await;
+    json_route("/register", json!({"client_id": "client-1"}))
+        .mount(&mcp)
+        .await;
+    json_route(
+        "/token",
+        json!({"access_token": "access-1", "expires_in": 3600}),
+    )
+    .mount(&mcp)
+    .await;
+    wiremock::Mock::given(method("POST"))
+        .and(path("/mcp"))
+        .and(header("authorization", "Bearer access-1"))
+        .respond_with(BearerMcpResponder)
+        .with_priority(1)
+        .mount(&mcp)
+        .await;
+    wiremock::Mock::given(method("POST"))
+        .and(path("/mcp"))
+        .respond_with(wiremock::ResponseTemplate::new(401))
+        .with_priority(10)
+        .mount(&mcp)
+        .await;
+
+    let home = Arc::new(tempdir()?);
+    let _chaos_home_guard = EnvVarGuard::set("CHAOS_HOME", home.path().as_os_str());
+    chaos_vault::testing::isolate();
+    chaos_kern::test_support::bootstrap_sqlite(home.path())?;
+    let config = McpServerConfig {
+        transport: McpServerTransportConfig::StreamableHttp {
+            url: server_url.clone(),
+            bearer_token: None,
+            bearer_token_env_var: None,
+            http_headers: None,
+            env_http_headers: None,
+        },
+        enabled: true,
+        required: false,
+        disabled_reason: None,
+        startup_timeout_sec: Some(Duration::from_secs(5)),
+        tool_timeout_sec: None,
+        enabled_tools: None,
+        disabled_tools: None,
+        scopes: None,
+        oauth_resource: None,
+        r#type: None,
+        oauth: None,
+    };
+    chaos_kern::config::upsert_global_mcp_server(home.path(), server_name, &config).await?;
+    let fixture = test_chaos()
+        .with_home(home.clone())
+        .with_config(move |session| {
+            let mut servers = session.mcp_servers.get().clone();
+            servers.insert(server_name.to_string(), config);
+            session
+                .mcp_servers
+                .set(servers)
+                .expect("test mcp servers should accept any configuration");
+        })
+        .build(&server)
+        .await?;
+    assert!(
+        !tool_listed(&fixture, &tool_name).await,
+        "nobody is logged in yet"
+    );
+
+    let logins = chaos_kern::mcp_admin::Logins::new(home.path().to_path_buf(), None, None);
+    let login = logins.start(server_name, None, "op:test").await?;
+    let params: HashMap<String, String> = url::Url::parse(&login.authorization_url)?
+        .query_pairs()
+        .into_owned()
+        .collect();
+    let status = logins
+        .complete(
+            &login.login_id,
+            &format!(
+                "{}?code=c&state={}",
+                params["redirect_uri"], params["state"]
+            ),
+        )
+        .await?;
+    assert_eq!(status.state, chaos_kern::mcp_admin::LoginState::Succeeded);
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !tool_listed(&fixture, &tool_name).await {
+        assert!(
+            Instant::now() < deadline,
+            "the running session never reconnected {server_name}"
+        );
+        sleep(Duration::from_millis(200)).await;
+    }
+    Ok(())
+}
+
 fn write_oauth_tokens(
     home: &Path,
     server_name: &str,

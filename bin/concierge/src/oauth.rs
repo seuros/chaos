@@ -15,6 +15,7 @@ use anyhow::Context;
 use anyhow::Result;
 use chaos_snitch::tracing::warn;
 use chaos_vault::LocalSecretsBackend;
+pub use mcp_guest::oauth::Callback;
 use mcp_guest::oauth::ClientCredentials;
 use mcp_guest::oauth::ClientRegistration;
 use mcp_guest::oauth::LoopbackListener;
@@ -28,11 +29,16 @@ use mcp_guest::oauth::random_state;
 use serde::Deserialize;
 use serde::Serialize;
 
+use chaos_sysctl::types::McpServerConfig;
+use chaos_sysctl::types::McpServerTransportConfig;
+
 use crate::auth::OAuthProviderError;
+use crate::auth::discover_supported_scopes;
+use crate::auth::resolve_oauth_scopes;
 
 const KEY_PREFIX: &str = "chaos-mcp-oauth/";
 const CLIENT_NAME: &str = "Chaos";
-const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
+pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// What a login leaves in the vault for one server.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -175,13 +181,65 @@ pub struct LoginRequest {
     pub callback_url: Option<String>,
 }
 
-/// Run the authorization code flow and store the tokens. `open` is handed
-/// the page the user approves access on.
-pub async fn login(
-    chaos_home: PathBuf,
-    request: LoginRequest,
-    open: impl FnOnce(&url::Url),
-) -> Result<()> {
+impl LoginRequest {
+    /// The login for `server_name` as configured: its client from the shared
+    /// `oauth` block, then scopes from `explicit`, the config, or discovery.
+    pub async fn for_server(
+        server_name: &str,
+        server: &McpServerConfig,
+        explicit: Option<Vec<String>>,
+    ) -> Result<Self> {
+        let McpServerTransportConfig::StreamableHttp { url, .. } = &server.transport else {
+            anyhow::bail!("OAuth login is only supported for streamable HTTP servers.");
+        };
+        let discovered = if explicit.is_none() && server.scopes.is_none() {
+            discover_supported_scopes(&server.transport).await
+        } else {
+            None
+        };
+        let scopes = resolve_oauth_scopes(explicit, server.scopes.clone(), discovered).scopes;
+        let oauth = server.oauth.as_ref();
+        Ok(Self {
+            server_name: server_name.to_owned(),
+            url: url.clone(),
+            scopes,
+            resource: server.oauth_resource.clone(),
+            client_id: oauth
+                .and_then(|oauth| oauth.get("clientId"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+            callback_port: oauth
+                .and_then(|oauth| oauth.get("callbackPort"))
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|port| u16::try_from(port).ok()),
+            callback_url: None,
+        })
+    }
+}
+
+/// A login waiting for the user to approve it in a browser.
+pub struct PendingLogin {
+    server_name: String,
+    url: String,
+    client: OAuthClient,
+    pkce: Pkce,
+    state: String,
+    redirect_uri: String,
+    authorization_url: url::Url,
+    listener: LoopbackListener,
+}
+
+impl std::fmt::Debug for PendingLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingLogin")
+            .field("server_name", &self.server_name)
+            .field("redirect_uri", &self.redirect_uri)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Discover the server, register a client and listen for the redirect.
+pub async fn begin_login(request: LoginRequest) -> Result<PendingLogin> {
     let discovery = mcp_guest::oauth::discover(&request.url, None)
         .await
         .map_err(oauth_error)?;
@@ -211,26 +269,71 @@ pub async fn login(
     let authorization_url = client
         .authorization_url(&redirect_uri, &pkce, &state, &request.scopes)
         .map_err(oauth_error)?;
-    open(&authorization_url);
+    Ok(PendingLogin {
+        server_name: request.server_name,
+        url: request.url,
+        client,
+        pkce,
+        state,
+        redirect_uri,
+        authorization_url,
+        listener,
+    })
+}
 
-    let callback = tokio::time::timeout(LOGIN_TIMEOUT, listener.accept(&state))
-        .await
-        .context("timed out waiting for the browser to finish authorization")?
-        .map_err(oauth_error)?;
-    let tokens = client
-        .exchange(&callback, &redirect_uri, &pkce)
-        .await
-        .map_err(oauth_error)?;
+impl PendingLogin {
+    pub fn server_name(&self) -> &str {
+        &self.server_name
+    }
 
-    save(
-        &chaos_home,
-        &request.server_name,
-        &StoredCredentials {
-            url: request.url,
-            client,
-            tokens,
-        },
-    )
+    /// The page the user approves access on.
+    pub fn authorization_url(&self) -> &url::Url {
+        &self.authorization_url
+    }
+
+    /// Wait for the browser to come back to the loopback listener.
+    pub async fn wait(&self) -> Result<Callback> {
+        self.listener.accept(&self.state).await.map_err(oauth_error)
+    }
+
+    /// The redirect address the user copied from a browser that could not
+    /// reach the listener, such as one on another machine.
+    pub fn callback_from_redirect(&self, redirect: &str) -> Result<Callback> {
+        Callback::from_redirect(redirect, &self.state).map_err(oauth_error)
+    }
+
+    /// Trade the callback for tokens and store them.
+    pub async fn finish(&self, chaos_home: &Path, callback: &Callback) -> Result<()> {
+        let tokens = self
+            .client
+            .exchange(callback, &self.redirect_uri, &self.pkce)
+            .await
+            .map_err(oauth_error)?;
+        save(
+            chaos_home,
+            &self.server_name,
+            &StoredCredentials {
+                url: self.url.clone(),
+                client: self.client.clone(),
+                tokens,
+            },
+        )
+    }
+}
+
+/// Run the authorization code flow and store the tokens. `open` is handed
+/// the page the user approves access on.
+pub async fn login(
+    chaos_home: PathBuf,
+    request: LoginRequest,
+    open: impl FnOnce(&url::Url),
+) -> Result<()> {
+    let pending = begin_login(request).await?;
+    open(pending.authorization_url());
+    let callback = tokio::time::timeout(LOGIN_TIMEOUT, pending.wait())
+        .await
+        .context("timed out waiting for the browser to finish authorization")??;
+    pending.finish(&chaos_home, &callback).await
 }
 
 /// Provider refusals stay recognisable to `should_retry_without_scopes`.

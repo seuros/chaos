@@ -9,3 +9,4 @@
 //! - **Routing** — dispatch tool calls and resource requests to the correct server.
 
 pub mod auth;
+pub mod oauth;

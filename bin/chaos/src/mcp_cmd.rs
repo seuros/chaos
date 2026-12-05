@@ -15,12 +15,12 @@ use chaos_kern::config::types::McpServerTransportConfig;
 use chaos_kern::config::upsert_global_mcp_server;
 use chaos_kern::mcp::McpManager;
 use chaos_kern::mcp::auth::McpOAuthLoginSupport;
-use chaos_kern::mcp::auth::ResolvedMcpOAuthScopes;
-use chaos_kern::mcp::auth::compute_auth_statuses;
+use chaos_kern::mcp::auth::discover_auth_statuses;
 use chaos_kern::mcp::auth::discover_supported_scopes;
 use chaos_kern::mcp::auth::oauth_login_support;
 use chaos_kern::mcp::auth::resolve_oauth_scopes;
-use chaos_kern::mcp::oauth_types::OAuthCredentialsStoreMode;
+use chaos_kern::mcp::oauth;
+use chaos_kern::mcp::oauth::LoginRequest;
 use chaos_pwd::find_chaos_home;
 
 /// Subcommands:
@@ -186,31 +186,36 @@ impl McpCli {
     }
 }
 
-/// Report unsupported OAuth login until mcp-guest gains OAuth support.
-#[allow(clippy::too_many_arguments)]
-async fn perform_oauth_login(
-    _name: &str,
-    _url: &str,
-    _store_mode: OAuthCredentialsStoreMode,
-    _http_headers: Option<HashMap<String, String>>,
-    _env_http_headers: Option<HashMap<String, String>>,
-    _resolved_scopes: &ResolvedMcpOAuthScopes,
-    _oauth_resource: Option<&str>,
-    _callback_port: Option<u16>,
-    _callback_url: Option<&str>,
-) -> Result<()> {
-    // TODO(oauth): implement when mcp-guest gains OAuth support
-    bail!("OAuth login is not yet implemented in this build")
+async fn perform_oauth_login(config: &Config, request: LoginRequest) -> Result<()> {
+    let request = LoginRequest {
+        callback_port: request.callback_port.or(config.mcp_oauth_callback_port),
+        callback_url: config.mcp_oauth_callback_url.clone(),
+        ..request
+    };
+    oauth::login(config.chaos_home.clone(), request, |url| {
+        println!("Authorize Chaos in your browser:\n\n  {url}\n");
+        if webbrowser::open(url.as_str()).is_err() {
+            println!("Could not open a browser; open the URL above.");
+        }
+    })
+    .await
 }
 
-/// Stub: delete stored OAuth tokens for an MCP server.
-fn delete_oauth_tokens(
-    _server_name: &str,
-    _url: &str,
-    _store_mode: OAuthCredentialsStoreMode,
-) -> Result<bool> {
-    // TODO(oauth): implement when mcp-guest gains OAuth support
-    Ok(false)
+/// Pre-registered client settings from the `oauth` block other MCP clients
+/// write (`clientId`, `callbackPort`).
+fn configured_client(server: &McpServerConfig) -> (Option<String>, Option<u16>) {
+    let Some(oauth) = &server.oauth else {
+        return (None, None);
+    };
+    let client_id = oauth
+        .get("clientId")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let callback_port = oauth
+        .get("callbackPort")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|port| u16::try_from(port).ok());
+    (client_id, callback_port)
 }
 
 async fn run_add(config_overrides: &CliConfigOverrides, add_args: AddArgs) -> Result<()> {
@@ -311,15 +316,13 @@ async fn run_add(config_overrides: &CliConfigOverrides, add_args: AddArgs) -> Re
                 oauth_config.discovered_scopes.clone(),
             );
             perform_oauth_login(
-                &name,
-                &oauth_config.url,
-                config.mcp_oauth_credentials_store_mode,
-                oauth_config.http_headers,
-                oauth_config.env_http_headers,
-                &resolved_scopes,
-                /*oauth_resource*/ None,
-                config.mcp_oauth_callback_port,
-                config.mcp_oauth_callback_url.as_deref(),
+                &config,
+                LoginRequest {
+                    server_name: name.clone(),
+                    url: oauth_config.url,
+                    scopes: resolved_scopes.scopes,
+                    ..LoginRequest::default()
+                },
             )
             .await?;
             println!("Successfully logged in.");
@@ -380,13 +383,8 @@ async fn run_login(config_overrides: &CliConfigOverrides, login_args: LoginArgs)
         bail!("No MCP server named '{name}' found.");
     };
 
-    let (url, http_headers, env_http_headers) = match &server.transport {
-        McpServerTransportConfig::StreamableHttp {
-            url,
-            http_headers,
-            env_http_headers,
-            ..
-        } => (url.clone(), http_headers.clone(), env_http_headers.clone()),
+    let url = match &server.transport {
+        McpServerTransportConfig::StreamableHttp { url, .. } => url.clone(),
         _ => bail!("OAuth login is only supported for streamable HTTP servers."),
     };
 
@@ -399,16 +397,18 @@ async fn run_login(config_overrides: &CliConfigOverrides, login_args: LoginArgs)
     let resolved_scopes =
         resolve_oauth_scopes(explicit_scopes, server.scopes.clone(), discovered_scopes);
 
+    let (client_id, callback_port) = configured_client(server);
     perform_oauth_login(
-        &name,
-        &url,
-        config.mcp_oauth_credentials_store_mode,
-        http_headers,
-        env_http_headers,
-        &resolved_scopes,
-        server.oauth_resource.as_deref(),
-        config.mcp_oauth_callback_port,
-        config.mcp_oauth_callback_url.as_deref(),
+        &config,
+        LoginRequest {
+            server_name: name.clone(),
+            url,
+            scopes: resolved_scopes.scopes,
+            resource: server.oauth_resource.clone(),
+            client_id,
+            callback_port,
+            callback_url: None,
+        },
     )
     .await?;
     println!("Successfully logged in to MCP server '{name}'.");
@@ -434,12 +434,14 @@ async fn run_logout(config_overrides: &CliConfigOverrides, logout_args: LogoutAr
         .get(&name)
         .ok_or_else(|| anyhow!("No MCP server named '{name}' found in configuration."))?;
 
-    let url = match &server.transport {
-        McpServerTransportConfig::StreamableHttp { url, .. } => url.clone(),
-        _ => bail!("OAuth logout is only supported for streamable_http transports."),
-    };
+    if !matches!(
+        server.transport,
+        McpServerTransportConfig::StreamableHttp { .. }
+    ) {
+        bail!("OAuth logout is only supported for streamable_http transports.");
+    }
 
-    match delete_oauth_tokens(&name, &url, config.mcp_oauth_credentials_store_mode) {
+    match oauth::delete(&config.chaos_home, &name) {
         Ok(true) => println!("Removed OAuth credentials for '{name}'."),
         Ok(false) => println!("No OAuth credentials stored for '{name}'."),
         Err(err) => return Err(anyhow!("failed to delete OAuth credentials: {err}")),
@@ -463,8 +465,7 @@ async fn run_list(config_overrides: &CliConfigOverrides, list_args: ListArgs) ->
 
     let mut entries: Vec<_> = mcp_servers.iter().collect();
     entries.sort_by_key(|(a, _)| *a);
-    let auth_statuses =
-        compute_auth_statuses(mcp_servers.iter(), config.mcp_oauth_credentials_store_mode).await;
+    let auth_statuses = discover_auth_statuses(mcp_servers.iter(), &config.chaos_home).await;
 
     if list_args.json {
         let json_entries: Vec<_> = entries

@@ -262,7 +262,7 @@ impl Session {
             }
         };
 
-        let (mcp_servers, store_mode) = {
+        let mcp_servers = {
             let mut state = self.state.lock().await;
             let mut config = (*state.session_configuration.original_config_do_not_use).clone();
             config.config_layer_stack = config.config_layer_stack.with_project_mcp_layer(layer);
@@ -271,13 +271,12 @@ impl Session {
                 return;
             }
             let mcp_servers = config.mcp_servers.get().clone();
-            let store_mode = config.mcp_oauth_credentials_store_mode;
             state.session_configuration.original_config_do_not_use = Arc::new(config);
-            (mcp_servers, store_mode)
+            mcp_servers
         };
 
         match self
-            .refresh_mcp_servers_inner(turn_context, mcp_servers, store_mode)
+            .refresh_mcp_servers_inner(turn_context, mcp_servers)
             .await
         {
             Ok(event) => {

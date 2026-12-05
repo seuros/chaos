@@ -10,7 +10,6 @@ use chaos_ipc::protocol::SandboxPolicy;
 use chaos_sysctl::Constrained;
 use chaos_sysctl::types::McpServerConfig;
 use chaos_sysctl::types::MemoriesConfig;
-use chaos_sysctl::types::OAuthCredentialsStoreMode;
 
 /// Forward each `&self -> ReturnType` accessor on a config trait through `Arc<T>`
 /// to its inner `T` implementation, eliminating per-trait delegation boilerplate.
@@ -72,7 +71,6 @@ impl_config_arc_forward!(MementoConfig {
 pub trait ConciergeConfig: Send + Sync {
     fn chaos_home(&self) -> &Path;
     fn mcp_servers(&self) -> &Constrained<HashMap<String, McpServerConfig>>;
-    fn mcp_oauth_credentials_store_mode(&self) -> OAuthCredentialsStoreMode;
     fn mcp_oauth_callback_port(&self) -> Option<u16>;
     fn mcp_oauth_callback_url(&self) -> Option<&str>;
 }
@@ -80,7 +78,6 @@ pub trait ConciergeConfig: Send + Sync {
 impl_config_arc_forward!(ConciergeConfig {
     fn chaos_home(&self) -> &Path;
     fn mcp_servers(&self) -> &Constrained<HashMap<String, McpServerConfig>>;
-    fn mcp_oauth_credentials_store_mode(&self) -> OAuthCredentialsStoreMode;
     fn mcp_oauth_callback_port(&self) -> Option<u16>;
     fn mcp_oauth_callback_url(&self) -> Option<&str>;
 });

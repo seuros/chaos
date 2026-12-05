@@ -18,7 +18,6 @@ use crate::config_loader::ConfigLayerStack;
 use crate::config_loader::ConfigLayerStackOrdering;
 use crate::config_loader::ResidencyRequirement;
 
-use crate::mcp::oauth_types::OAuthCredentialsStoreMode;
 use crate::model_provider_info::ModelProviderInfo;
 use crate::protocol::ApprovalPolicy;
 use crate::protocol::SandboxPolicy;
@@ -546,15 +545,6 @@ pub struct Config {
     /// Definition for MCP servers that Chaos can reach out to for tool calls.
     pub mcp_servers: Constrained<HashMap<String, McpServerConfig>>,
 
-    /// Preferred store for MCP OAuth credentials.
-    /// keyring: Use an OS-specific keyring service.
-    ///          Credentials stored in the keyring will only be readable by Chaos
-    ///          unless the user explicitly grants access via OS-level keyring access.
-    /// file: `${CHAOS_HOME}/.credentials.json`
-    ///       This file will be readable to ChaOS and other applications running as the same user.
-    /// auto (default): keyring if available, otherwise file.
-    pub mcp_oauth_credentials_store_mode: OAuthCredentialsStoreMode,
-
     /// Optional fixed port to use for the local HTTP callback server used during MCP OAuth login.
     ///
     /// When unset, Chaos will bind to an ephemeral port chosen by the OS.
@@ -888,13 +878,6 @@ pub struct ConfigToml {
     /// auto: Use the keyring if available, otherwise use a file.
     #[serde(default)]
     pub cli_auth_credentials_store: Option<AuthCredentialsStoreMode>,
-
-    /// Preferred backend for storing MCP OAuth credentials.
-    /// keyring: Use an OS-specific keyring service.
-    /// file: Use a file in the Chaos home directory.
-    /// auto (default): Use the OS-specific keyring service if available, otherwise use a file.
-    #[serde(default)]
-    pub mcp_oauth_credentials_store: Option<OAuthCredentialsStoreMode>,
 
     /// Optional fixed port for the local HTTP callback server used during MCP OAuth login.
     /// When unset, Chaos will bind to an ephemeral port chosen by the OS.

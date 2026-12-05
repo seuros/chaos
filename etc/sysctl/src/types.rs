@@ -818,7 +818,8 @@ where
     let width = UnicodeWidthStr::width(icon);
     if width == 0 || width > MAX_TERMINAL_TITLE_ICON_WIDTH {
         return Err(D::Error::custom(format!(
-            "terminal title icons must occupy between 1 and {MAX_TERMINAL_TITLE_ICON_WIDTH} terminal cells"
+            "terminal title icons must occupy between 1 and \
+             {MAX_TERMINAL_TITLE_ICON_WIDTH} terminal cells"
         )));
     }
 
@@ -1042,19 +1043,6 @@ pub enum AuthCredentialsStoreMode {
     Auto,
     /// Store credentials in memory only for the current process.
     Ephemeral,
-}
-
-/// Determine where Chaos should store and read MCP OAuth credentials.
-#[derive(Debug, Default, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum OAuthCredentialsStoreMode {
-    /// `Keyring` when available; otherwise, `File`.
-    #[default]
-    Auto,
-    /// CHAOS_HOME/.credentials.json
-    File,
-    /// Keyring when available, otherwise fail.
-    Keyring,
 }
 
 // ===== Realtime config =====

@@ -1279,6 +1279,7 @@ dependencies = [
  "toml_edit",
  "usage-rs",
  "vt100",
+ "webbrowser",
  "zeroize",
 ]
 
@@ -1315,10 +1316,15 @@ dependencies = [
  "chaos-ipc",
  "chaos-snitch",
  "chaos-sysctl",
+ "chaos-vault",
  "futures",
  "mcp-guest",
  "pretty_assertions",
+ "serde",
+ "serde_json",
+ "tempfile",
  "tokio",
+ "url",
 ]
 
 [[package]]
@@ -6868,9 +6874,9 @@ dependencies = [
 
 [[package]]
 name = "mcp-guest"
-version = "0.17.4"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ae1de17f329a10e799facf7669bad404fab672bdcc5d07edea87992673f625b"
+checksum = "075875261661c644c7a0cbd1028835eca09f239693618a07e894e4e344bd2795"
 dependencies = [
  "base64 0.23.1",
  "chrono-machines",
@@ -6879,6 +6885,7 @@ dependencies = [
  "rand 0.10.4",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "state-machines",
  "thiserror 2.0.21",
  "tokio",

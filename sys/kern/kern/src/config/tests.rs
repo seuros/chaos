@@ -696,25 +696,6 @@ fn config_honors_explicit_keyring_auth_store_mode() -> std::io::Result<()> {
 }
 
 #[test]
-fn config_defaults_to_auto_oauth_store_mode() -> std::io::Result<()> {
-    let chaos_home = TempDir::new()?;
-    let cfg = ConfigToml::default();
-
-    let config = Config::load_from_base_config_with_overrides(
-        cfg,
-        ConfigOverrides::default(),
-        chaos_home.path().to_path_buf(),
-    )?;
-
-    assert_eq!(
-        config.mcp_oauth_credentials_store_mode,
-        OAuthCredentialsStoreMode::Auto,
-    );
-
-    Ok(())
-}
-
-#[test]
 fn feedback_enabled_defaults_to_true() -> std::io::Result<()> {
     let chaos_home = TempDir::new()?;
     let cfg = ConfigToml {
@@ -933,28 +914,6 @@ fn cli_override_takes_precedence_over_profile_sandbox_mode() -> std::io::Result<
     Ok(())
 }
 
-#[test]
-fn config_honors_explicit_file_oauth_store_mode() -> std::io::Result<()> {
-    let chaos_home = TempDir::new()?;
-    let cfg = ConfigToml {
-        mcp_oauth_credentials_store: Some(OAuthCredentialsStoreMode::File),
-        ..Default::default()
-    };
-
-    let config = Config::load_from_base_config_with_overrides(
-        cfg,
-        ConfigOverrides::default(),
-        chaos_home.path().to_path_buf(),
-    )?;
-
-    assert_eq!(
-        config.mcp_oauth_credentials_store_mode,
-        OAuthCredentialsStoreMode::File,
-    );
-
-    Ok(())
-}
-
 struct PrecedenceTestFixture {
     cwd: TempDir,
     chaos_home: TempDir,
@@ -1036,7 +995,6 @@ fn expected_precedence_fixture_config_baseline(fixture: &PrecedenceTestFixture) 
         cwd: fixture.cwd(),
         cli_auth_credentials_store_mode: Default::default(),
         mcp_servers: Constrained::allow_any(HashMap::new()),
-        mcp_oauth_credentials_store_mode: Default::default(),
         mcp_oauth_callback_port: None,
         mcp_oauth_callback_url: None,
         model_providers: fixture.model_provider_map.clone(),

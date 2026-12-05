@@ -448,14 +448,11 @@ pub async fn mcp_json_from_config(
     startup_statuses: Option<&HashMap<String, McpStartupStatus>>,
 ) -> Result<String, String> {
     let servers = config.mcp_servers.get();
-    let auth_statuses = crate::mcp::auth::compute_auth_statuses(
-        servers.iter(),
-        config.mcp_oauth_credentials_store_mode,
-    )
-    .await
-    .into_iter()
-    .map(|(name, entry)| (name, entry.auth_status))
-    .collect();
+    let auth_statuses = crate::mcp::auth::compute_auth_statuses(servers.iter(), &config.chaos_home)
+        .await
+        .into_iter()
+        .map(|(name, entry)| (name, entry.auth_status))
+        .collect();
     mcp_json_from_servers(
         revision,
         servers,

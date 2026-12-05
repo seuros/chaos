@@ -272,11 +272,8 @@ impl Session {
         let auth_and_mcp_fut = async move {
             let auth = auth_manager_clone.auth().await;
             let mcp_servers = mcp_manager_for_mcp.effective_servers(&config_for_mcp);
-            let auth_statuses = compute_auth_statuses(
-                mcp_servers.iter(),
-                config_for_mcp.mcp_oauth_credentials_store_mode,
-            )
-            .await;
+            let auth_statuses =
+                compute_auth_statuses(mcp_servers.iter(), &config_for_mcp.chaos_home).await;
             (auth, mcp_servers, auth_statuses)
         }
         .instrument(info_span!(
@@ -747,7 +744,6 @@ impl Session {
         let (mcp_connection_manager, cancel_token) = McpConnectionManager::new(
             &mcp_servers,
             &mcp_client_identities,
-            config.mcp_oauth_credentials_store_mode,
             auth_statuses.clone(),
             &session_configuration.approval_policy,
             sess.mcp_tx_event(),

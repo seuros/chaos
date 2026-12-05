@@ -1,6 +1,8 @@
 pub mod auth;
 pub mod oauth_types;
 
+pub use chaos_concierge::oauth;
+
 #[cfg(test)]
 mod snapshot_tests;
 
@@ -21,7 +23,7 @@ use serde_json::Value;
 
 use crate::config::Config;
 use crate::config::types::McpServerConfig;
-use crate::mcp::auth::compute_auth_statuses;
+use crate::mcp::auth::discover_auth_statuses;
 use chaos_mcp_runtime::manager::McpClientIdentity;
 use chaos_mcp_runtime::manager::McpConnectionManager;
 use chaos_mcp_runtime::manager::SandboxState;
@@ -66,8 +68,7 @@ pub async fn collect_mcp_snapshot(config: &Config) -> McpListToolsResponseEvent 
         };
     }
 
-    let auth_status_entries =
-        compute_auth_statuses(mcp_servers.iter(), config.mcp_oauth_credentials_store_mode).await;
+    let auth_status_entries = discover_auth_statuses(mcp_servers.iter(), &config.chaos_home).await;
 
     let (tx_event, rx_event) = unbounded();
     drop(rx_event);
@@ -105,7 +106,6 @@ pub async fn collect_mcp_snapshot(config: &Config) -> McpListToolsResponseEvent 
     let (mcp_connection_manager, cancel_token) = McpConnectionManager::new(
         &mcp_servers,
         &client_identities,
-        config.mcp_oauth_credentials_store_mode,
         auth_status_entries.clone(),
         &config.permissions.approval_policy,
         tx_event,

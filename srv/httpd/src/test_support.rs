@@ -52,7 +52,14 @@ pub(crate) async fn server_state_with(
         max_concurrent: 1,
         timeout: Duration::from_secs(1),
         body_limit,
-        monitor: monitor::MonitorState::new(monitor_access),
+        monitor: monitor::MonitorState::new(
+            monitor_access,
+            Arc::new(chaos_kern::mcp_admin::Logins::new(
+                home.path().to_path_buf(),
+                None,
+                None,
+            )),
+        ),
         sessions: retained_sessions
             .then(|| Arc::new(SessionManager::new(4, Duration::from_secs(60)))),
         #[cfg(feature = "mcpd")]

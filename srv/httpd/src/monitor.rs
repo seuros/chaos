@@ -18,6 +18,7 @@ use view::replace;
 
 mod board;
 mod follow;
+mod servers;
 mod stream;
 mod view;
 mod widgets;
@@ -52,6 +53,7 @@ pub(crate) enum MonitorEventKind {
 
 pub(crate) struct MonitorState {
     access: Access,
+    pub(crate) mcp: servers::McpWatch,
     started_at: Instant,
     tx: broadcast::Sender<MonitorEvent>,
     board: Arc<Mutex<Board>>,
@@ -65,11 +67,12 @@ impl std::fmt::Debug for MonitorState {
 }
 
 impl MonitorState {
-    pub(crate) fn new(access: Access) -> Self {
+    pub(crate) fn new(access: Access, logins: Arc<chaos_kern::mcp_admin::Logins>) -> Self {
         let (tx, _rx) = broadcast::channel(MONITOR_EVENT_CAPACITY);
         let (changes, _rx) = broadcast::channel(CHANGE_CAPACITY);
         Self {
             access,
+            mcp: servers::McpWatch::new(logins),
             started_at: Instant::now(),
             tx,
             board: Arc::default(),

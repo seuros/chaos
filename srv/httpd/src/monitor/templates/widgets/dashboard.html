@@ -4,6 +4,7 @@
     {% with summary = dashboard.summary %}{% include "widgets/summary.html" %}{% endwith %}
     {% with instruments = dashboard.instruments %}{% include "widgets/instruments.html" %}{% endwith %}
     {% with machine = dashboard.machine %}{% include "widgets/machine.html" %}{% endwith %}
+    {% with mcp_servers = dashboard.mcp_servers %}{% include "widgets/mcp_servers.html" %}{% endwith %}
   </div>
   <div class="stage">
     {% with map = dashboard.map %}{% include "widgets/map.html" %}{% endwith %}

@@ -1,0 +1,4 @@
+.mcp-server-row, .mcp-login-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1); margin-bottom: var(--space-2); }
+.mcp-server-name { color: var(--text); margin-right: var(--space-1); }
+.mcp-server-transport, .mcp-login-left { color: var(--muted); }
+.mcp-server-row[data-enabled="false"] .mcp-server-name { color: var(--muted); }

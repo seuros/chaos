@@ -53,7 +53,7 @@ pub use crate::exec_approval::ExecApprovalElicitRequestParams;
 pub use crate::exec_approval::ExecApprovalResponse;
 pub use crate::factory::McpServerHandle;
 pub use crate::factory::build_server;
-pub use crate::mcp_admin_tools::{OperatorLoginCallback, register_operator_mcp_tools};
+pub use crate::mcp_admin_tools::register_operator_mcp_tools;
 pub use crate::operator::OPERATOR_PRINCIPAL;
 pub use crate::patch_approval::PatchApprovalElicitRequestMeta;
 pub use crate::patch_approval::PatchApprovalElicitRequestParams;

@@ -1,0 +1,19 @@
+{% import "partials/ui.html" as ui %}
+<section id="w-mcp-servers" class="widget mcp-servers"{% if not mcp_servers.shown or not (mcp_servers.servers or mcp_servers.logins) %} hidden{% endif %}>
+  <h2 class="widget-title">MCP servers</h2>
+  {% for server in mcp_servers.servers %}
+  <p class="mcp-server-row" data-enabled="{{ server.enabled | flag }}">
+    <span class="mcp-server-name">{{ server.name }}</span>
+    <span class="mcp-server-transport">{{ server.transport }}</span>
+    {% if server.enabled %}{{ ui.badge(server.auth, server.tone) }}{% else %}{{ ui.badge("off", "quiet") }}{% endif %}
+  </p>
+  {% endfor %}
+  {% for login in mcp_servers.logins %}
+  <p class="mcp-login-row">
+    <span class="mcp-server-name">{{ login.server }}</span>
+    {{ ui.badge(login.state, login.tone) }}
+    {% if login.left %}<span class="mcp-login-left">{{ login.left }} left</span>{% endif %}
+  </p>
+  {% endfor %}
+  {% if mcp_servers.logins %}<p class="widget-foot">Logins are approved and finished with the operator tools.</p>{% endif %}
+</section>

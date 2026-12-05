@@ -82,14 +82,49 @@ pub struct ServerEntry {
     pub auth: McpAuthStatus,
 }
 
-/// Every global server, with its auth state.
+/// Every global server, with its auth state. Asks each HTTP server without
+/// credentials whether it takes OAuth.
 pub async fn list(home: &Path) -> anyhow::Result<Vec<ServerEntry>> {
     let servers = registry(home).await?.list_global_mcp_servers().await?;
     let auth = discover_auth_statuses(servers.iter(), home).await;
-    Ok(servers
+    Ok(entries(&servers, &auth))
+}
+
+fn entries(
+    servers: &std::collections::BTreeMap<String, McpServerConfig>,
+    auth: &std::collections::HashMap<String, crate::mcp::auth::McpAuthStatusEntry>,
+) -> Vec<ServerEntry> {
+    servers
         .iter()
         .map(|(name, config)| entry(name, config, auth.get(name).map(|e| e.auth_status)))
-        .collect())
+        .collect()
+}
+
+/// Wakes when this home's MCP servers or credentials change.
+pub struct Changes {
+    home: PathBuf,
+    receiver: broadcast::Receiver<ChangeEvent>,
+}
+
+impl Changes {
+    /// Wait for the next change; `false` once no more can come.
+    pub async fn changed(&mut self) -> bool {
+        loop {
+            match self.receiver.recv().await {
+                Ok(event) if event.home == self.home => return true,
+                Ok(_) => {}
+                Err(broadcast::error::RecvError::Lagged(_)) => return true,
+                Err(broadcast::error::RecvError::Closed) => return false,
+            }
+        }
+    }
+}
+
+pub fn subscribe(home: &Path) -> Changes {
+    Changes {
+        home: home.to_path_buf(),
+        receiver: CHANGES.subscribe(),
+    }
 }
 
 /// Turn a global server on or off.

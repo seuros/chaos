@@ -8,7 +8,6 @@ use crate::async_breaker::breaker_policy;
 use crate::async_breaker::tokio_clock;
 use crate::config::types::McpServerConfig;
 use crate::mcp::auth::compute_auth_statuses;
-use crate::mcp::oauth_types::OAuthCredentialsStoreMode;
 use crate::protocol::McpServerRefreshConfig;
 use breaker_machines::AsyncCircuitBreaker;
 use breaker_machines::CircuitError;
@@ -564,10 +563,9 @@ impl Session {
         &self,
         turn_context: &TurnContext,
         mcp_servers: HashMap<String, McpServerConfig>,
-        store_mode: OAuthCredentialsStoreMode,
     ) -> anyhow::Result<McpServersRefreshedEvent> {
         let config = self.get_config().await;
-        let auth_statuses = compute_auth_statuses(mcp_servers.iter(), store_mode).await;
+        let auth_statuses = compute_auth_statuses(mcp_servers.iter(), &config.chaos_home).await;
         let permission_snapshot = self.permission_snapshot(turn_context).await;
         let sandbox_state = SandboxState {
             vfs_policy: permission_snapshot.effective_vfs_policy(),
@@ -588,7 +586,6 @@ impl Session {
         let (refreshed_manager, cancel_token) = McpConnectionManager::new(
             &mcp_servers,
             &client_identities,
-            store_mode,
             auth_statuses,
             &approval_policy,
             self.mcp_tx_event(),
@@ -677,10 +674,7 @@ impl Session {
         turn_context: &TurnContext,
         refresh_config: McpServerRefreshConfig,
     ) -> anyhow::Result<McpServersRefreshedEvent> {
-        let McpServerRefreshConfig {
-            mcp_servers,
-            mcp_oauth_credentials_store_mode,
-        } = refresh_config;
+        let McpServerRefreshConfig { mcp_servers } = refresh_config;
 
         let mcp_servers =
             match serde_json::from_value::<HashMap<String, McpServerConfig>>(mcp_servers) {
@@ -691,18 +685,7 @@ impl Session {
                     ));
                 }
             };
-        let store_mode = match serde_json::from_value::<OAuthCredentialsStoreMode>(
-            mcp_oauth_credentials_store_mode,
-        ) {
-            Ok(mode) => mode,
-            Err(err) => {
-                return Err(anyhow::anyhow!(
-                    "failed to parse MCP OAuth refresh config: {err}"
-                ));
-            }
-        };
-
-        self.refresh_mcp_servers_inner(turn_context, mcp_servers, store_mode)
+        self.refresh_mcp_servers_inner(turn_context, mcp_servers)
             .await
     }
 

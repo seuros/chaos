@@ -28,7 +28,6 @@ use chaos_ipc::permissions::VfsPolicy;
 use chaos_ipc::product::OS_NAME;
 use chaos_sysctl::types::McpServerConfig;
 use chaos_sysctl::types::McpServerTransportConfig;
-use chaos_sysctl::types::OAuthCredentialsStoreMode;
 use futures::future::BoxFuture;
 use futures::future::FutureExt;
 use futures::future::Shared;
@@ -374,7 +373,6 @@ impl AsyncManagedClient {
         server_name: String,
         config: McpServerConfig,
         client_identity: McpClientIdentity,
-        store_mode: OAuthCredentialsStoreMode,
         cancel_token: CancellationToken,
         tx_event: async_channel::Sender<chaos_ipc::protocol::Event>,
         notification_tx: Option<async_channel::Sender<McpServerNotification>>,
@@ -387,7 +385,6 @@ impl AsyncManagedClient {
             server_name: server_name.clone(),
             config: config.clone(),
             client_identity: client_identity.clone(),
-            store_mode,
             tx_event: tx_event.clone(),
             notification_tx: notification_tx.clone(),
             elicitation_requests: elicitation_requests.clone(),
@@ -703,9 +700,18 @@ pub(super) async fn make_managed_client(
 
                 if let Some(token) = resolved_bearer_token {
                     builder = builder.bearer_token(token);
+                } else if let Some(authorizer) =
+                    chaos_concierge::oauth::authorizer(&chaos_home, &server_name, &url)?
+                {
+                    builder = builder.authorizer(authorizer);
                 }
 
-                builder.connect().await.map_err(|e| anyhow!("{e}"))
+                builder.connect().await.map_err(|error| match error {
+                    mcp_guest::GuestError::Unauthorized(challenge) => {
+                        anyhow!("Auth required: {challenge}")
+                    }
+                    other => anyhow!("{other}"),
+                })
             }
         }
     }

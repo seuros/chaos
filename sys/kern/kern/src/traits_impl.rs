@@ -6,7 +6,6 @@ use chaos_ipc::protocol::Event;
 use chaos_snitch::SessionTelemetry;
 use chaos_sysctl::Constrained;
 use chaos_sysctl::types::McpServerConfig;
-use chaos_sysctl::types::OAuthCredentialsStoreMode;
 use chaos_traits::AgentSpawnConfig;
 use chaos_traits::ConciergeConfig;
 use chaos_traits::EventEmitter;
@@ -56,10 +55,6 @@ impl ConciergeConfig for Config {
 
     fn mcp_servers(&self) -> &Constrained<HashMap<String, McpServerConfig>> {
         &self.mcp_servers
-    }
-
-    fn mcp_oauth_credentials_store_mode(&self) -> OAuthCredentialsStoreMode {
-        self.mcp_oauth_credentials_store_mode
     }
 
     fn mcp_oauth_callback_port(&self) -> Option<u16> {

@@ -1103,9 +1103,6 @@ async fn stdio_client_identity_survives_server_refresh() -> anyhow::Result<()> {
             .submit(Op::RefreshMcpServers {
                 config: McpServerRefreshConfig {
                     mcp_servers: serde_json::to_value(fixture.config.mcp_servers.get())?,
-                    mcp_oauth_credentials_store_mode: serde_json::to_value(
-                        fixture.config.mcp_oauth_credentials_store_mode,
-                    )?,
                 },
             })
             .await?;
@@ -1344,7 +1341,7 @@ async fn streamable_http_tool_call_round_trip() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// This test writes to a credentials file in CHAOS_HOME.
+/// This test stores OAuth tokens in the CHAOS_HOME vault.
 /// Ideally, we wouldn't need to serialize the test but it's much more cumbersome to wire CHAOS_HOME through the code.
 #[test]
 #[serial(process_env)]
@@ -1427,7 +1424,8 @@ async fn streamable_http_with_oauth_round_trip_impl() -> anyhow::Result<()> {
 
     let temp_home = Arc::new(tempdir()?);
     let _chaos_home_guard = EnvVarGuard::set("CHAOS_HOME", temp_home.path().as_os_str());
-    write_fallback_oauth_tokens(
+    chaos_vault::testing::isolate();
+    write_oauth_tokens(
         temp_home.path(),
         server_name,
         &server_url,
@@ -1439,10 +1437,6 @@ async fn streamable_http_with_oauth_round_trip_impl() -> anyhow::Result<()> {
     let fixture = test_chaos()
         .with_home(temp_home.clone())
         .with_config(move |config| {
-            // Keep OAuth credentials isolated to this test home because the
-            // full core suite runs in one process.
-            config.mcp_oauth_credentials_store_mode = serde_json::from_value(json!("file"))
-                .expect("`file` should deserialize as OAuthCredentialsStoreMode");
             let mut servers = config.mcp_servers.get().clone();
             servers.insert(
                 server_name.to_string(),
@@ -1623,7 +1617,7 @@ async fn wait_for_streamable_http_server(
     }
 }
 
-fn write_fallback_oauth_tokens(
+fn write_oauth_tokens(
     home: &Path,
     server_name: &str,
     server_url: &str,
@@ -1635,23 +1629,25 @@ fn write_fallback_oauth_tokens(
         .checked_add(Duration::from_secs(3600))
         .ok_or_else(|| anyhow::anyhow!("failed to compute expiry time"))?
         .duration_since(UNIX_EPOCH)?
-        .as_millis() as u64;
-
-    let store = serde_json::json!({
-        "stub": {
-            "server_name": server_name,
-            "server_url": server_url,
-            "client_id": client_id,
+        .as_secs();
+    let credentials = serde_json::from_value(serde_json::json!({
+        "url": server_url,
+        "client": {
+            "server": {
+                "issuer": "http://127.0.0.1",
+                "authorization_endpoint": "http://127.0.0.1/authorize",
+                "token_endpoint": "http://127.0.0.1/token",
+            },
+            "credentials": {"client_id": client_id},
+            "resource": server_url,
+        },
+        "tokens": {
             "access_token": access_token,
-            "expires_at": expires_at,
             "refresh_token": refresh_token,
-            "scopes": ["profile"],
-        }
-    });
-
-    let file_path = home.join(".credentials.json");
-    fs::write(&file_path, serde_json::to_vec(&store)?)?;
-    Ok(())
+            "expires_at": expires_at,
+        },
+    }))?;
+    chaos_kern::mcp::oauth::save(home, server_name, &credentials)
 }
 
 use chaos_kern::test_support::EnvVarGuard;

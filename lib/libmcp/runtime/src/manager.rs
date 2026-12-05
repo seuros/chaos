@@ -33,7 +33,6 @@ use chaos_mcp_protocol::REVIEW_RUN_SUBJECT_PREFIX;
 use chaos_mcp_protocol::REVIEWER_ATTEMPT_SUBJECT_PREFIX;
 use chaos_sysctl::Constrained;
 use chaos_sysctl::types::McpServerConfig;
-use chaos_sysctl::types::OAuthCredentialsStoreMode;
 use chaos_traits::McpCatalogSink;
 #[cfg(test)]
 use futures::FutureExt;
@@ -501,7 +500,6 @@ impl McpConnectionManager {
     pub async fn new(
         mcp_servers: &HashMap<String, McpServerConfig>,
         client_identities: &HashMap<String, McpClientIdentity>,
-        store_mode: OAuthCredentialsStoreMode,
         auth_entries: HashMap<String, McpAuthStatusEntry>,
         approval_policy: &Constrained<ApprovalPolicy>,
         tx_event: Sender<Event>,
@@ -544,7 +542,6 @@ impl McpConnectionManager {
                 server_name.clone(),
                 cfg,
                 client_identity,
-                store_mode,
                 cancel_token.clone(),
                 tx_event.clone(),
                 notification_tx.clone(),

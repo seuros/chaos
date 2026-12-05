@@ -1,12 +1,17 @@
 use std::collections::HashMap;
+use std::path::Path;
+use std::time::Duration;
 
 use anyhow::Result;
+use anyhow::anyhow;
 use chaos_ipc::protocol::McpAuthStatus;
 use chaos_snitch::tracing::warn;
 use chaos_sysctl::types::McpServerConfig;
 use chaos_sysctl::types::McpServerTransportConfig;
-use chaos_sysctl::types::OAuthCredentialsStoreMode;
 use futures::future::join_all;
+
+/// How long to wait for a server's OAuth metadata before calling it unknown.
+const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Error returned by an OAuth provider (e.g. invalid_scope).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,9 +89,22 @@ pub async fn oauth_login_support(transport: &McpServerTransportConfig) -> McpOAu
         return McpOAuthLoginSupport::Unsupported;
     }
 
-    // TODO(oauth): implement when mcp-guest gains OAuth support
-    let _ = (url, http_headers, env_http_headers);
-    McpOAuthLoginSupport::Unsupported
+    match tokio::time::timeout(DISCOVERY_TIMEOUT, mcp_guest::oauth::discover(url, None)).await {
+        Ok(Ok(discovery)) if discovery.advertised() => {
+            McpOAuthLoginSupport::Supported(McpOAuthLoginConfig {
+                url: url.clone(),
+                http_headers: http_headers.clone(),
+                env_http_headers: env_http_headers.clone(),
+                discovered_scopes: Some(discovery.scopes()),
+            })
+        }
+        Ok(Ok(_)) => McpOAuthLoginSupport::Unsupported,
+        Ok(Err(error)) => McpOAuthLoginSupport::Unknown(error.into()),
+        Err(_) => McpOAuthLoginSupport::Unknown(anyhow!(
+            "no OAuth metadata from {url} within {}s",
+            DISCOVERY_TIMEOUT.as_secs()
+        )),
+    }
 }
 
 pub async fn discover_supported_scopes(
@@ -143,9 +161,34 @@ pub struct McpAuthStatusEntry {
     pub auth_status: McpAuthStatus,
 }
 
+/// Auth status from local state alone: credentials in config or the vault.
+/// A server that might want a login reads as `Unsupported` until it says so.
 pub async fn compute_auth_statuses<'a, I>(
     servers: I,
-    store_mode: OAuthCredentialsStoreMode,
+    chaos_home: &Path,
+) -> HashMap<String, McpAuthStatusEntry>
+where
+    I: IntoIterator<Item = (&'a String, &'a McpServerConfig)>,
+{
+    auth_statuses(servers, chaos_home, false).await
+}
+
+/// Like [`compute_auth_statuses`], but asks each HTTP server without
+/// credentials whether it takes OAuth, so listings can say "not logged in".
+pub async fn discover_auth_statuses<'a, I>(
+    servers: I,
+    chaos_home: &Path,
+) -> HashMap<String, McpAuthStatusEntry>
+where
+    I: IntoIterator<Item = (&'a String, &'a McpServerConfig)>,
+{
+    auth_statuses(servers, chaos_home, true).await
+}
+
+async fn auth_statuses<'a, I>(
+    servers: I,
+    chaos_home: &Path,
+    discover: bool,
 ) -> HashMap<String, McpAuthStatusEntry>
 where
     I: IntoIterator<Item = (&'a String, &'a McpServerConfig)>,
@@ -154,7 +197,7 @@ where
         let name = name.clone();
         let config = config.clone();
         async move {
-            let auth_status = match compute_auth_status(&name, &config, store_mode).await {
+            let auth_status = match auth_status(&name, &config, chaos_home, discover).await {
                 Ok(status) => status,
                 Err(error) => {
                     warn!("failed to determine auth status for MCP server `{name}`: {error:?}");
@@ -172,27 +215,36 @@ where
     join_all(futures).await.into_iter().collect()
 }
 
-async fn compute_auth_status(
+async fn auth_status(
     server_name: &str,
     config: &McpServerConfig,
-    store_mode: OAuthCredentialsStoreMode,
+    chaos_home: &Path,
+    discover: bool,
 ) -> Result<McpAuthStatus> {
-    // TODO(oauth): implement when mcp-guest gains OAuth support
-    let _ = (server_name, store_mode);
-    match &config.transport {
-        McpServerTransportConfig::Stdio { .. } => Ok(McpAuthStatus::Unsupported),
-        McpServerTransportConfig::StreamableHttp {
-            bearer_token,
-            bearer_token_env_var,
-            ..
-        } => {
-            if bearer_token.is_some() || bearer_token_env_var.is_some() {
-                Ok(McpAuthStatus::BearerToken)
-            } else {
-                Ok(McpAuthStatus::Unsupported)
-            }
-        }
+    let McpServerTransportConfig::StreamableHttp {
+        url,
+        bearer_token,
+        bearer_token_env_var,
+        ..
+    } = &config.transport
+    else {
+        return Ok(McpAuthStatus::Unsupported);
+    };
+    if bearer_token.is_some() || bearer_token_env_var.is_some() {
+        return Ok(McpAuthStatus::BearerToken);
     }
+    if crate::oauth::load(chaos_home, server_name, url)?.is_some() {
+        return Ok(McpAuthStatus::OAuth);
+    }
+    if !discover {
+        return Ok(McpAuthStatus::Unsupported);
+    }
+    Ok(match oauth_login_support(&config.transport).await {
+        McpOAuthLoginSupport::Supported(_) => McpAuthStatus::NotLoggedIn,
+        McpOAuthLoginSupport::Unsupported | McpOAuthLoginSupport::Unknown(_) => {
+            McpAuthStatus::Unsupported
+        }
+    })
 }
 
 #[cfg(test)]

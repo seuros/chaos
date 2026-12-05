@@ -17,7 +17,7 @@ use crate::catalog::CatalogSource;
 use crate::chaos::Session;
 use crate::client_common::tools::ToolSpec;
 use crate::config::Config;
-use crate::mcp::auth::compute_auth_statuses;
+use crate::mcp::auth::discover_auth_statuses;
 use crate::mcp::collect_mcp_snapshot_from_registry;
 
 pub async fn list_models(sess: &Session, sub_id: String) {
@@ -235,7 +235,7 @@ pub async fn list_mcp_tools(sess: &Session, _config: &Arc<Config>, sub_id: Strin
     let mcp_servers = sess.services.mcp_manager.effective_servers(&config);
     let snapshot = collect_mcp_snapshot_from_registry(
         &sess.services.mcp_registry,
-        compute_auth_statuses(mcp_servers.iter(), config.mcp_oauth_credentials_store_mode).await,
+        discover_auth_statuses(mcp_servers.iter(), &config.chaos_home).await,
     )
     .await;
     let event = Event {

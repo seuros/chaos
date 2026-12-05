@@ -377,9 +377,6 @@ async fn required_startup_failure_preserves_active_tools() -> anyhow::Result<()>
                         "required": true,
                     },
                 }),
-                mcp_oauth_credentials_store_mode: serde_json::to_value(
-                    fixture.config.mcp_oauth_credentials_store_mode,
-                )?,
             },
         })
         .await?;

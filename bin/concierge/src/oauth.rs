@@ -1,9 +1,14 @@
 //! OAuth for remote MCP servers: the browser login, the vault entry it
 //! leaves behind, and the authorizer a connection refreshes it through.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::LazyLock;
+use std::sync::Mutex;
+use std::sync::PoisonError;
+use std::sync::Weak;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -18,6 +23,7 @@ use mcp_guest::oauth::OAuthClient;
 use mcp_guest::oauth::OAuthError;
 use mcp_guest::oauth::OAuthTokens;
 use mcp_guest::oauth::Pkce;
+use mcp_guest::oauth::TokenStore;
 use mcp_guest::oauth::random_state;
 use serde::Deserialize;
 use serde::Serialize;
@@ -57,43 +63,101 @@ pub fn load(chaos_home: &Path, server_name: &str, url: &str) -> Result<Option<St
 }
 
 pub fn save(chaos_home: &Path, server_name: &str, credentials: &StoredCredentials) -> Result<()> {
+    write(chaos_home, server_name, credentials)?;
+    forget_shared(chaos_home, server_name);
+    Ok(())
+}
+
+fn write(chaos_home: &Path, server_name: &str, credentials: &StoredCredentials) -> Result<()> {
     vault(chaos_home).save_credential(&key(server_name), &serde_json::to_string(credentials)?)
 }
 
 /// Forget the credentials for `server_name`; `false` when there were none.
 pub fn delete(chaos_home: &Path, server_name: &str) -> Result<bool> {
-    vault(chaos_home).delete_credential(&key(server_name))
+    let deleted = vault(chaos_home).delete_credential(&key(server_name))?;
+    forget_shared(chaos_home, server_name);
+    Ok(deleted)
 }
 
 /// The authorizer for a connection to `url`, when `server_name` is logged
-/// in. Refreshed tokens are written back to the vault.
+/// in. Connections in this process share one per server, so a refresh is
+/// spent once; refreshed tokens go back to the vault for everyone else.
 pub fn authorizer(
     chaos_home: &Path,
     server_name: &str,
     url: &str,
 ) -> Result<Option<Arc<OAuthAuthorizer>>> {
-    let Some(StoredCredentials {
-        url,
-        client,
-        tokens,
-    }) = load(chaos_home, server_name, url)?
-    else {
+    let key = (
+        chaos_home.to_path_buf(),
+        server_name.to_owned(),
+        url.to_owned(),
+    );
+    let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(authorizer) = shared.get(&key).and_then(Weak::upgrade) {
+        return Ok(Some(authorizer));
+    }
+    let Some(StoredCredentials { client, tokens, .. }) = load(chaos_home, server_name, url)? else {
         return Ok(None);
     };
-    let home = chaos_home.to_path_buf();
-    let name = server_name.to_owned();
-    let stored_client = client.clone();
-    let authorizer = OAuthAuthorizer::new(client, tokens).on_refresh(move |tokens| {
+    let store = VaultTokenStore {
+        home: key.0.clone(),
+        name: key.1.clone(),
+        url: key.2.clone(),
+        client: client.clone(),
+    };
+    let authorizer = Arc::new(OAuthAuthorizer::new(client, tokens).store(store));
+    shared.retain(|_, authorizer| authorizer.strong_count() > 0);
+    shared.insert(key, Arc::downgrade(&authorizer));
+    Ok(Some(authorizer))
+}
+
+type SharedKey = (PathBuf, String, String);
+
+static SHARED: LazyLock<Mutex<HashMap<SharedKey, Weak<OAuthAuthorizer>>>> =
+    LazyLock::new(Mutex::default);
+
+/// New credentials are not handed to connections already holding the old ones.
+fn forget_shared(chaos_home: &Path, server_name: &str) {
+    SHARED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .retain(|(home, name, _), _| !(home == chaos_home && name == server_name));
+}
+
+struct VaultTokenStore {
+    home: PathBuf,
+    name: String,
+    url: String,
+    client: OAuthClient,
+}
+
+impl TokenStore for VaultTokenStore {
+    fn load(&self) -> Option<OAuthTokens> {
+        match load(&self.home, &self.name, &self.url) {
+            Ok(stored) => stored.map(|stored| stored.tokens),
+            Err(error) => {
+                warn!(
+                    "failed to read OAuth tokens for MCP server `{}`: {error:#}",
+                    self.name
+                );
+                None
+            }
+        }
+    }
+
+    fn save(&self, tokens: &OAuthTokens) {
         let credentials = StoredCredentials {
-            url: url.clone(),
-            client: stored_client.clone(),
+            url: self.url.clone(),
+            client: self.client.clone(),
             tokens: tokens.clone(),
         };
-        if let Err(error) = save(&home, &name, &credentials) {
-            warn!("failed to store refreshed OAuth tokens for MCP server `{name}`: {error:#}");
+        if let Err(error) = write(&self.home, &self.name, &credentials) {
+            warn!(
+                "failed to store refreshed OAuth tokens for MCP server `{}`: {error:#}",
+                self.name
+            );
         }
-    });
-    Ok(Some(Arc::new(authorizer)))
+    }
 }
 
 /// One browser login.

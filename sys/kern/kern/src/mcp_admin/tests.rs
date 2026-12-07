@@ -125,7 +125,7 @@ async fn enable_disable_and_remove_are_audited_and_reach_sessions() {
 #[tokio::test]
 async fn enable_disable_and_remove_work_on_postgres() {
     let Some(home) = postgres_home() else {
-        eprintln!("skipping postgres MCP audit test; TEST_DATABASE_URL not set");
+        tracing::warn!("skipping postgres MCP audit test; TEST_DATABASE_URL not set");
         return;
     };
     registry_changes_are_audited_and_published(home.path()).await;

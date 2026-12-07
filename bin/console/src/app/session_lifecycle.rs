@@ -358,11 +358,14 @@ impl App {
             app_event_tx,
             chat_widget,
             auth_manager: auth_manager.clone(),
-            mcp_logins: Arc::new(chaos_kern::mcp_admin::Logins::new(
-                config.chaos_home.clone(),
-                config.mcp_oauth_callback_port,
-                config.mcp_oauth_callback_url.clone(),
-            )),
+            mcp_logins: Arc::new(
+                chaos_kern::mcp_admin::Logins::new(
+                    config.chaos_home.clone(),
+                    config.mcp_oauth_callback_port,
+                    config.mcp_oauth_callback_url.clone(),
+                )
+                .client_metadata_url(config.mcp_oauth_client_metadata_url.clone()),
+            ),
             config,
             active_profile,
             cli_kv_overrides,
@@ -644,7 +647,7 @@ fn spawn_graceful_signal_listener(app_event_tx: AppEventSender) {
                 let already = already_requested.swap(true, Ordering::SeqCst);
                 if already {
                     tracing::warn!(
-                        "received {signal_name} after pending shutdown; escalating to immediate exit"
+                        "received {signal_name} again during shutdown; exiting immediately"
                     );
                     app_event_tx.send(AppEvent::Exit(ExitMode::Immediate));
                 } else {

@@ -38,27 +38,30 @@ async fn add(home: &Path, name: &str, config: serde_json::Value) {
         .unwrap();
 }
 
-async fn events(home: &Path) -> Vec<(String, String, String)> {
-    let chaos_proc::RuntimeDbHandle::Sqlite(runtime) = registry(home).await.unwrap() else {
-        panic!("expected sqlite");
+/// The MCP server events recorded for `server`, oldest first.
+async fn events(home: &Path, server: &str) -> Vec<(String, String)> {
+    let query = "SELECT event, subject FROM configuration_events \
+                 WHERE event LIKE 'mcp_server_%' ORDER BY id";
+    let rows: Vec<(String, String)> = match registry(home).await.unwrap() {
+        chaos_proc::RuntimeDbHandle::Sqlite(runtime) => sqlx::query_as(query)
+            .fetch_all(runtime.pool())
+            .await
+            .unwrap(),
+        chaos_proc::RuntimeDbHandle::Postgres(_) => {
+            let url = std::env::var("TEST_DATABASE_URL").unwrap();
+            sqlx::query_as(query)
+                .fetch_all(&sqlx::PgPool::connect(&url).await.unwrap())
+                .await
+                .unwrap()
+        }
     };
-    sqlx::query_as::<_, (String, String)>(
-        "SELECT event, subject FROM configuration_events \
-         WHERE event LIKE 'mcp_server_%' ORDER BY id",
-    )
-    .fetch_all(runtime.pool())
-    .await
-    .unwrap()
-    .into_iter()
-    .map(|(event, subject)| {
-        let subject: serde_json::Value = serde_json::from_str(&subject).unwrap();
-        (
-            event,
-            subject["server"].as_str().unwrap().to_owned(),
-            subject["actor"].as_str().unwrap().to_owned(),
-        )
-    })
-    .collect()
+    rows.into_iter()
+        .filter_map(|(event, subject)| {
+            let subject: serde_json::Value = serde_json::from_str(&subject).unwrap();
+            (subject["server"] == server)
+                .then(|| (event, subject["actor"].as_str().unwrap().to_owned()))
+        })
+        .collect()
 }
 
 async fn next_change(changes: &mut broadcast::Receiver<ChangeEvent>, home: &Path) -> McpChange {
@@ -75,53 +78,57 @@ async fn next_change(changes: &mut broadcast::Receiver<ChangeEvent>, home: &Path
 
 use std::time::Duration;
 
-async fn registry_changes_are_audited_and_published(home: &Path, audited: bool) {
+/// The shared Postgres keeps rows across runs, so each run names its own server.
+async fn registry_changes_are_audited_and_published(home: &Path) {
+    let name = format!("docs-{}", uuid::Uuid::new_v4().simple());
+    let name = name.as_str();
     let mut changes = CHANGES.subscribe();
-    add(home, "docs", json!({"command": "docs-server"})).await;
+    add(home, name, json!({"command": "docs-server"})).await;
 
-    let entry = set_enabled(home, "docs", false, "op:alice").await.unwrap();
+    let entry = set_enabled(home, name, false, "op:alice").await.unwrap();
     assert!(!entry.enabled);
     assert_eq!(next_change(&mut changes, home).await, McpChange::Registry);
     let listed = list(home).await.unwrap();
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].transport, "stdio");
-    assert!(!listed[0].enabled);
+    let listed = listed.iter().find(|entry| entry.name == name).unwrap();
+    assert_eq!(listed.transport, "stdio");
+    assert!(!listed.enabled);
 
-    set_enabled(home, "docs", false, "op:alice").await.unwrap();
-    assert!(remove(home, "docs", "op:bob").await.unwrap());
+    set_enabled(home, name, false, "op:alice").await.unwrap();
+    assert!(remove(home, name, "op:bob").await.unwrap());
     assert_eq!(next_change(&mut changes, home).await, McpChange::Registry);
-    assert!(!remove(home, "docs", "op:bob").await.unwrap());
-    assert!(set_enabled(home, "docs", true, "op:alice").await.is_err());
-    assert!(list(home).await.unwrap().is_empty());
+    assert!(!remove(home, name, "op:bob").await.unwrap());
+    assert!(set_enabled(home, name, true, "op:alice").await.is_err());
+    assert!(
+        list(home)
+            .await
+            .unwrap()
+            .iter()
+            .all(|entry| entry.name != name)
+    );
 
-    if audited {
-        assert_eq!(
-            events(home).await,
-            [
-                ("mcp_server_disabled", "op:alice"),
-                ("mcp_server_removed", "op:bob")
-            ]
-            .map(|(event, actor)| (
-                event.to_owned(),
-                "docs".to_owned(),
-                actor.to_owned()
-            ))
-        );
-    }
+    assert_eq!(
+        events(home, name).await,
+        [
+            ("mcp_server_disabled", "op:alice"),
+            ("mcp_server_removed", "op:bob")
+        ]
+        .map(|(event, actor)| (event.to_owned(), actor.to_owned()))
+    );
 }
 
 #[tokio::test]
 async fn enable_disable_and_remove_are_audited_and_reach_sessions() {
     let home = sqlite_home().await;
-    registry_changes_are_audited_and_published(home.path(), true).await;
+    registry_changes_are_audited_and_published(home.path()).await;
 }
 
 #[tokio::test]
 async fn enable_disable_and_remove_work_on_postgres() {
     let Some(home) = postgres_home() else {
+        tracing::warn!("skipping postgres MCP audit test; TEST_DATABASE_URL not set");
         return;
     };
-    registry_changes_are_audited_and_published(home.path(), false).await;
+    registry_changes_are_audited_and_published(home.path()).await;
 }
 
 /// An authorization server and MCP resource at one origin.
@@ -283,12 +290,12 @@ async fn a_login_settles_once_by_browser_paste_or_cancel() {
     assert!(!logout(home.path(), "play", "op:bob").await.unwrap());
     assert!(oauth::load(home.path(), "play", &url).unwrap().is_none());
     assert_eq!(
-        events(home.path()).await,
+        events(home.path(), "play").await,
         [
             ("mcp_server_logged_in", "op:alice"),
             ("mcp_server_logged_in", "op:alice"),
             ("mcp_server_logged_out", "op:bob"),
         ]
-        .map(|(event, actor)| (event.to_owned(), "play".to_owned(), actor.to_owned()))
+        .map(|(event, actor)| (event.to_owned(), actor.to_owned()))
     );
 }

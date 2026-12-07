@@ -300,11 +300,14 @@ pub async fn run_main(
     );
 
     let config = Arc::new(config);
-    let logins = Arc::new(chaos_kern::mcp_admin::Logins::new(
-        config.chaos_home.clone(),
-        config.mcp_oauth_callback_port,
-        config.mcp_oauth_callback_url.clone(),
-    ));
+    let logins = Arc::new(
+        chaos_kern::mcp_admin::Logins::new(
+            config.chaos_home.clone(),
+            config.mcp_oauth_callback_port,
+            config.mcp_oauth_callback_url.clone(),
+        )
+        .client_metadata_url(config.mcp_oauth_client_metadata_url.clone()),
+    );
     #[cfg(feature = "mcpd")]
     let mcp = if serve_cli.mcp {
         let handle = chaos_mcpd::build_server(config.clone(), arg0_paths).await?;

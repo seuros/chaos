@@ -43,6 +43,10 @@ const KEY_PREFIX: &str = "chaos-mcp-oauth/";
 /// refresh token once between them.
 const REFRESH_LOCK: &str = "mcp-oauth.lock";
 const CLIENT_NAME: &str = "Chaos";
+/// Chaos's client metadata document; servers that take one need no
+/// registration. It lists only loopback redirects.
+pub const DEFAULT_CLIENT_METADATA_URL: &str =
+    "https://freechaos.github.io/oauth/client-metadata.json";
 pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// What a login leaves in the vault for one server.
@@ -211,6 +215,21 @@ pub struct LoginRequest {
     pub callback_port: Option<u16>,
     /// Redirect URI to advertise when a proxy forwards to the listener.
     pub callback_url: Option<String>,
+    /// A client metadata document of one's own, needed when `callback_url`
+    /// is not a loopback address the default document lists.
+    pub client_metadata_url: Option<String>,
+}
+
+impl LoginRequest {
+    /// The metadata document to identify with: the configured one, else the
+    /// default unless the redirect goes somewhere the default does not list.
+    fn client_metadata_url(&self) -> Option<&str> {
+        match (&self.client_metadata_url, &self.callback_url) {
+            (Some(url), _) => Some(url),
+            (None, None) => Some(DEFAULT_CLIENT_METADATA_URL),
+            (None, Some(_)) => None,
+        }
+    }
 }
 
 impl LoginRequest {
@@ -245,6 +264,7 @@ impl LoginRequest {
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|port| u16::try_from(port).ok()),
             callback_url: None,
+            client_metadata_url: None,
         })
     }
 }
@@ -270,7 +290,7 @@ impl std::fmt::Debug for PendingLogin {
     }
 }
 
-/// Discover the server, register a client and listen for the redirect.
+/// Discover the server, pick a client and listen for the redirect.
 pub async fn begin_login(request: LoginRequest) -> Result<PendingLogin> {
     let discovery = mcp_guest::oauth::discover(&request.url, None)
         .await
@@ -285,9 +305,15 @@ pub async fn begin_login(request: LoginRequest) -> Result<PendingLogin> {
     }
     let redirect_uri = listener.redirect_uri().to_owned();
 
-    let mut client = match &request.client_id {
-        Some(client_id) => discovery.client(ClientCredentials::public(client_id.clone())),
-        None => discovery
+    // MCP authorization's order: a pre-registered client, a metadata
+    // document when the server takes one, then dynamic registration.
+    let metadata_url = request
+        .client_metadata_url()
+        .filter(|_| discovery.supports_client_metadata_documents());
+    let mut client = match (&request.client_id, metadata_url) {
+        (Some(client_id), _) => discovery.client(ClientCredentials::public(client_id.clone())),
+        (None, Some(url)) => discovery.client(ClientCredentials::public(url.to_owned())),
+        (None, None) => discovery
             .register(&ClientRegistration::new(CLIENT_NAME, &redirect_uri))
             .await
             .map_err(oauth_error)?,

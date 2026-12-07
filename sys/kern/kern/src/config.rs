@@ -557,6 +557,12 @@ pub struct Config {
     /// to 127.0.0.1 (using `mcp_oauth_callback_port` when provided).
     pub mcp_oauth_callback_url: Option<String>,
 
+    /// Client metadata document URL to identify as during MCP OAuth login,
+    /// for servers that accept one. Defaults to Chaos's own document, which
+    /// lists only loopback redirects; set one that lists
+    /// `mcp_oauth_callback_url` when that is used.
+    pub mcp_oauth_client_metadata_url: Option<String>,
+
     /// Combined provider map (defaults plus user-defined providers).
     pub model_providers: HashMap<String, ModelProviderInfo>,
 
@@ -888,6 +894,12 @@ pub struct ConfigToml {
     /// of the local listener address. The local callback listener still binds
     /// to 127.0.0.1 (using `mcp_oauth_callback_port` when provided).
     pub mcp_oauth_callback_url: Option<String>,
+
+    /// Client metadata document URL to identify as during MCP OAuth login,
+    /// for servers that accept one. Defaults to Chaos's own document, which
+    /// lists only loopback redirects; set one that lists
+    /// `mcp_oauth_callback_url` when that is used.
+    pub mcp_oauth_client_metadata_url: Option<String>,
 
     /// User-defined provider entries that extend the built-in list. Built-in
     /// IDs cannot be overridden.

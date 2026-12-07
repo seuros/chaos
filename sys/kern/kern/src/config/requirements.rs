@@ -693,6 +693,7 @@ impl Config {
             mcp_servers,
             mcp_oauth_callback_port: cfg.mcp_oauth_callback_port,
             mcp_oauth_callback_url: cfg.mcp_oauth_callback_url.clone(),
+            mcp_oauth_client_metadata_url: cfg.mcp_oauth_client_metadata_url.clone(),
             model_providers,
             tool_output_token_limit: cfg.tool_output_token_limit,
             agent_max_threads,

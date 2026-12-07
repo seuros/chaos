@@ -47,7 +47,11 @@ one set, and processes on the same home take turns refreshing it.
 `mcp_oauth_callback_port` fixes the loopback port; `mcp_oauth_callback_url`
 advertises another redirect for a proxy or tunnel.
 A server's `oauth` block (`clientId`, `callbackPort`) names a pre-registered
-client. A session whose server is not logged in says so at startup, and picks
+client. Otherwise Chaos identifies by its client metadata document
+(`https://freechaos.github.io/oauth/client-metadata.json`) where the server
+accepts one, else registers. That document lists loopback redirects only; with
+`mcp_oauth_callback_url`, set `mcp_oauth_client_metadata_url` to a document
+listing it. A session whose server is not logged in says so at startup, and picks
 up a login made elsewhere on its next turn.
 
 ### Operator administration

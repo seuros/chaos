@@ -1325,6 +1325,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
+ "wiremock",
 ]
 
 [[package]]
@@ -6875,9 +6876,9 @@ dependencies = [
 
 [[package]]
 name = "mcp-guest"
-version = "0.20.0"
+version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01fd146a9d3c7bb3c5310279f39d194f6c775ab07675368b377cbc296c0f9769"
+checksum = "9e3af12741774e009e37aea1e78f400d4abd21bb660f60ea4dd128312e73e425"
 dependencies = [
  "base64 0.23.1",
  "chrono-machines",

@@ -69,3 +69,83 @@ async fn refreshes_take_turns_through_the_home_lock() {
         .await
         .expect("the lock is free once the first refresh is done");
 }
+
+/// An MCP server whose authorization server takes metadata documents when
+/// `cimd` is set; `registrations` is how many registrations it expects.
+async fn authorization_server(cimd: bool, registrations: u64) -> wiremock::MockServer {
+    use wiremock::Mock;
+    use wiremock::ResponseTemplate;
+    use wiremock::matchers::method;
+    use wiremock::matchers::path;
+
+    let server = wiremock::MockServer::start().await;
+    let origin = server.uri();
+    Mock::given(method("GET"))
+        .and(path("/.well-known/oauth-protected-resource/mcp"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "resource": format!("{origin}/mcp"),
+            "authorization_servers": [origin],
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/.well-known/oauth-authorization-server"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "issuer": origin,
+            "authorization_endpoint": format!("{origin}/authorize"),
+            "token_endpoint": format!("{origin}/token"),
+            "registration_endpoint": format!("{origin}/register"),
+            "code_challenge_methods_supported": ["S256"],
+            "client_id_metadata_document_supported": cimd,
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/register"))
+        .respond_with(
+            ResponseTemplate::new(201)
+                .set_body_json(serde_json::json!({"client_id": "registered"})),
+        )
+        .expect(registrations)
+        .mount(&server)
+        .await;
+    server
+}
+
+async fn client_id(server: &wiremock::MockServer, callback_url: Option<&str>) -> String {
+    let pending = begin_login(LoginRequest {
+        server_name: "docs".into(),
+        url: format!("{}/mcp", server.uri()),
+        callback_url: callback_url.map(str::to_owned),
+        ..LoginRequest::default()
+    })
+    .await
+    .unwrap();
+    pending
+        .authorization_url()
+        .query_pairs()
+        .find(|(key, _)| key == "client_id")
+        .unwrap()
+        .1
+        .into_owned()
+}
+
+#[tokio::test]
+async fn servers_taking_metadata_documents_need_no_registration() {
+    let server = authorization_server(true, 0).await;
+    assert_eq!(client_id(&server, None).await, DEFAULT_CLIENT_METADATA_URL);
+}
+
+#[tokio::test]
+async fn other_servers_and_custom_redirects_still_register() {
+    let server = authorization_server(false, 1).await;
+    assert_eq!(client_id(&server, None).await, "registered");
+
+    let server = authorization_server(true, 1).await;
+    let tunnel = Some("https://serve.example/callback");
+    assert_eq!(
+        client_id(&server, tunnel).await,
+        "registered",
+        "the default document does not list this redirect"
+    );
+}

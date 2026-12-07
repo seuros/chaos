@@ -997,6 +997,7 @@ fn expected_precedence_fixture_config_baseline(fixture: &PrecedenceTestFixture) 
         mcp_servers: Constrained::allow_any(HashMap::new()),
         mcp_oauth_callback_port: None,
         mcp_oauth_callback_url: None,
+        mcp_oauth_client_metadata_url: None,
         model_providers: fixture.model_provider_map.clone(),
         tool_output_token_limit: None,
         agent_max_threads: DEFAULT_AGENT_MAX_THREADS,

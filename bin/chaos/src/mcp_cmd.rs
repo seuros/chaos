@@ -189,6 +189,7 @@ async fn perform_oauth_login(config: &Config, request: LoginRequest) -> Result<(
     let request = LoginRequest {
         callback_port: request.callback_port.or(config.mcp_oauth_callback_port),
         callback_url: config.mcp_oauth_callback_url.clone(),
+        client_metadata_url: config.mcp_oauth_client_metadata_url.clone(),
         ..request
     };
     oauth::login(config.chaos_home.clone(), request, |url| {

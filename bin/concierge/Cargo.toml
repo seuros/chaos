@@ -24,6 +24,7 @@ chaos-vault = { workspace = true, features = ["testing"] }
 pretty_assertions = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
+wiremock = { workspace = true }
 
 [lints]
 workspace = true

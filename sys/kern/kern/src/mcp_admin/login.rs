@@ -129,6 +129,7 @@ pub struct Logins {
     home: PathBuf,
     callback_port: Option<u16>,
     callback_url: Option<String>,
+    client_metadata_url: Option<String>,
     logins: Mutex<HashMap<String, Arc<Login>>>,
 }
 
@@ -138,8 +139,16 @@ impl Logins {
             home,
             callback_port,
             callback_url,
+            client_metadata_url: None,
             logins: Mutex::default(),
         }
+    }
+
+    /// Identify with this client metadata document instead of the default.
+    #[must_use]
+    pub fn client_metadata_url(mut self, url: Option<String>) -> Self {
+        self.client_metadata_url = url;
+        self
     }
 
     /// Begin a login to a global server. Any login still pending for it is
@@ -166,6 +175,9 @@ impl Logins {
         let mut request = LoginRequest::for_server(server, config, scopes).await?;
         request.callback_port = request.callback_port.or(self.callback_port);
         request.callback_url.clone_from(&self.callback_url);
+        request
+            .client_metadata_url
+            .clone_from(&self.client_metadata_url);
         let pending = oauth::begin_login(request).await?;
 
         let now = jiff::Timestamp::now().as_second();

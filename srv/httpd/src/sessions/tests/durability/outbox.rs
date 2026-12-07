@@ -254,7 +254,19 @@ async fn delivery_claims_are_fenced_and_closed_history_cannot_be_rerouted() {
 
 // Both store clients report the database error in the ledger's structured `error`
 // field. Only the trigger on an outbox UPDATE setting delivered_at_ms raises this.
-struct AckFailure(Arc<Notify>);
+// Installed process-wide: a scoped subscriber misses callsites that other test
+// threads register first, since tracing-core caches their interest globally.
+struct AckFailure;
+
+static ACK_FAILED: Notify = Notify::const_new();
+
+fn ack_failures() -> &'static Notify {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| {
+        let _ = subscriber::registry().with(AckFailure).try_init();
+    });
+    &ACK_FAILED
+}
 
 impl subscriber::Layer<subscriber::Registry> for AckFailure {
     fn on_event(
@@ -267,7 +279,7 @@ impl subscriber::Layer<subscriber::Registry> for AckFailure {
                 if field.name() == "error"
                     && format!("{value:?}").contains("injected UPDATE failure on execution_outbox")
                 {
-                    self.0.notify_one();
+                    ACK_FAILED.notify_one();
                 }
             },
         );
@@ -326,12 +338,8 @@ async fn signed_webhook_retry_survives_lost_ack_and_never_follows_redirect_or_re
             .is_err()
     );
     fixture.db.fail_outbox(true).await;
-    // The worker runs on this test's thread. Install before spawning so even a
-    // fast rejection leaves a Notify permit; no other fixture shares this subscriber.
-    let ack_failed = Arc::new(Notify::new());
-    let observer = subscriber::registry()
-        .with(AckFailure(ack_failed.clone()))
-        .set_default();
+    // Install before spawning so even a fast rejection leaves a Notify permit.
+    let ack_failed = ack_failures();
     let worker = config().spawn(fixture.manager.clone());
     let mut bodies = Vec::new();
     for _ in 0..2 {
@@ -351,7 +359,6 @@ async fn signed_webhook_retry_survives_lost_ack_and_never_follows_redirect_or_re
     tokio::time::timeout(Duration::from_secs(5), ack_failed.notified())
         .await
         .expect("the database must reject the 204 delivery's acknowledgement before restart");
-    drop(observer);
     worker.abort();
     let _ = worker.await;
     assert!(deliveries(&fixture).await[0].delivered_at_ms.is_none());

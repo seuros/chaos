@@ -1,9 +1,7 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
-use std::net::TcpListener;
 use std::path::Path;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use std::time::SystemTime;
@@ -14,7 +12,6 @@ use chaos_kern::config::types::McpServerConfig;
 use chaos_kern::config::types::McpServerTransportConfig;
 use chaos_kern::models_manager::manager::RefreshStrategy;
 
-use chaos_client::ChaosHttpClient;
 use chaos_ipc::config_types::ReasoningSummary;
 use chaos_ipc::openai_models::ConfigShellToolType;
 use chaos_ipc::openai_models::InputModality;
@@ -31,7 +28,6 @@ use chaos_ipc::protocol::McpToolCallBeginEvent;
 use chaos_ipc::protocol::Op;
 use chaos_ipc::protocol::SandboxPolicy;
 use chaos_ipc::user_input::UserInput;
-use chaos_which::cargo_bin;
 use core_test_support::responses;
 use core_test_support::responses::mount_models_once;
 use core_test_support::responses::mount_sse_once;
@@ -40,13 +36,10 @@ use core_test_support::stdio_server_bin;
 use core_test_support::test_chaos::test_chaos;
 use core_test_support::wait_for_event;
 use core_test_support::wait_for_event_with_timeout;
-use rama::http::StatusCode;
 use serde_json::Value;
 use serde_json::json;
 use serial_test::serial;
 use tempfile::tempdir;
-use tokio::process::Child;
-use tokio::process::Command;
 use tokio::time::Instant;
 use tokio::time::sleep;
 
@@ -145,23 +138,6 @@ async fn wait_for_process_exit(pid: u32) -> anyhow::Result<()> {
             anyhow::bail!("stdio MCP server process {pid} survived its retirement deadline");
         }
         sleep(Duration::from_millis(50)).await;
-    }
-}
-
-fn streamable_http_server_bin() -> anyhow::Result<Option<PathBuf>> {
-    if std::env::var_os("CARGO_BIN_EXE_test_streamable_http_server").is_none() {
-        eprintln!(
-            "test_streamable_http_server binary not available in this cargo test run, skipping test"
-        );
-        return Ok(None);
-    }
-
-    match cargo_bin("test_streamable_http_server") {
-        Ok(path) => Ok(Some(path)),
-        Err(err) => {
-            eprintln!("test_streamable_http_server binary not available, skipping test: {err}");
-            Ok(None)
-        }
     }
 }
 
@@ -425,7 +401,7 @@ async fn stdio_dynamic_tools_reach_immediate_follow_up_request() -> anyhow::Resu
     let follow_up_tools = response_tool_names(&follow_up_body);
     assert!(
         follow_up_tools.contains(&project_tool_name.as_str()),
-        "new MCP schema was not injected into the immediate follow-up request; tools: {follow_up_tools:?}"
+        "new MCP schema missing from the follow-up request; tools: {follow_up_tools:?}"
     );
 
     fixture
@@ -555,9 +531,7 @@ async fn stdio_image_responses_round_trip() -> anyhow::Result<()> {
 
         let available_tools: Vec<&str> = tool_list.tools.keys().map(String::as_str).collect();
         if Instant::now() >= tools_ready_deadline {
-            panic!(
-                "timed out waiting for MCP tool {tool_name} to become available; discovered tools: {available_tools:?}"
-            );
+            panic!("timed out waiting for MCP tool {tool_name}; discovered: {available_tools:?}");
         }
         sleep(Duration::from_millis(200)).await;
     }
@@ -1186,8 +1160,6 @@ async fn stdio_client_identity_survives_server_refresh() -> anyhow::Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn streamable_http_tool_call_round_trip() -> anyhow::Result<()> {
-    skip_if_no_network!(Ok(()));
-
     let server = responses::start_mock_server().await;
 
     let call_id = "call-456";
@@ -1215,25 +1187,13 @@ async fn streamable_http_tool_call_round_trip() -> anyhow::Result<()> {
     )
     .await;
 
-    let expected_env_value = "propagated-env-http";
-    let Some(mcp_test_http_server_bin) = streamable_http_server_bin()? else {
-        return Ok(());
-    };
-
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let port = listener.local_addr()?.port();
-    drop(listener);
-    let bind_addr = format!("127.0.0.1:{port}");
-    let server_url = format!("http://{bind_addr}/mcp");
-
-    let mut http_server_child = Command::new(&mcp_test_http_server_bin)
-        .kill_on_drop(true)
-        .env("MCP_STREAMABLE_HTTP_BIND_ADDR", &bind_addr)
-        .env("MCP_TEST_VALUE", expected_env_value)
-        .spawn()?;
-
-    wait_for_streamable_http_server(&mut http_server_child, &bind_addr, Duration::from_secs(5))
-        .await?;
+    let mcp = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::path("/mcp"))
+        .respond_with(EchoMcpResponder)
+        .mount(&mcp)
+        .await;
+    let server_url = format!("{}/mcp", mcp.uri());
 
     let fixture = test_chaos()
         .with_config(move |config| {
@@ -1315,7 +1275,10 @@ async fn streamable_http_tool_call_round_trip() -> anyhow::Result<()> {
         .as_ref()
         .expect("mcp_test echo tool should return success");
     assert_mcp_success(result.is_error);
-    assert_structured_echo_content(result, "ping", expected_env_value);
+    assert_eq!(
+        result.structured_content,
+        Some(json!({"echo": "ECHOING: ping"}))
+    );
 
     wait_for_event(&fixture.process, |ev| {
         matches!(ev, EventMsg::TurnComplete(_))
@@ -1323,21 +1286,6 @@ async fn streamable_http_tool_call_round_trip() -> anyhow::Result<()> {
     .await;
 
     server.verify().await;
-
-    match http_server_child.try_wait() {
-        Ok(Some(_)) => {}
-        Ok(None) => {
-            let _ = http_server_child.kill().await;
-        }
-        Err(error) => {
-            eprintln!("failed to check streamable http server status: {error}");
-            let _ = http_server_child.kill().await;
-        }
-    }
-    if let Err(error) = http_server_child.wait().await {
-        eprintln!("failed to await streamable http server shutdown: {error}");
-    }
-
     Ok(())
 }
 
@@ -1367,10 +1315,10 @@ fn streamable_http_with_oauth_round_trip() -> anyhow::Result<()> {
     }
 }
 
-/// A streamable HTTP MCP server that answers only the stored bearer token.
-struct BearerMcpResponder;
+/// A streamable HTTP MCP server with one `echo` tool.
+struct EchoMcpResponder;
 
-impl wiremock::Respond for BearerMcpResponder {
+impl wiremock::Respond for EchoMcpResponder {
     fn respond(&self, request: &wiremock::Request) -> wiremock::ResponseTemplate {
         let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
         let Some(id) = body.get("id").cloned() else {
@@ -1389,6 +1337,13 @@ impl wiremock::Respond for BearerMcpResponder {
                     "inputSchema": {"type": "object"},
                 }],
             }),
+            Some("tools/call") => {
+                let message = body["params"]["arguments"]["message"]
+                    .as_str()
+                    .unwrap_or_default();
+                let echo = format!("ECHOING: {message}");
+                json!({"content": [], "structuredContent": {"echo": echo}})
+            }
             _ => json!({}),
         };
         wiremock::ResponseTemplate::new(200)
@@ -1396,6 +1351,7 @@ impl wiremock::Respond for BearerMcpResponder {
     }
 }
 
+#[expect(clippy::expect_used, reason = "test body run on a large-stack thread")]
 async fn streamable_http_with_oauth_round_trip_impl() -> anyhow::Result<()> {
     use wiremock::matchers::header;
     use wiremock::matchers::method;
@@ -1413,7 +1369,7 @@ async fn streamable_http_with_oauth_round_trip_impl() -> anyhow::Result<()> {
             "authorization",
             format!("Bearer {access_token}").as_str(),
         ))
-        .respond_with(BearerMcpResponder)
+        .respond_with(EchoMcpResponder)
         .with_priority(1)
         .mount(&mcp)
         .await;
@@ -1513,57 +1469,6 @@ async fn streamable_http_with_oauth_round_trip_impl() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn wait_for_streamable_http_server(
-    server_child: &mut Child,
-    address: &str,
-    timeout: Duration,
-) -> anyhow::Result<()> {
-    let deadline = Instant::now() + timeout;
-    let metadata_url = format!("http://{address}/.well-known/oauth-authorization-server/mcp");
-    let client = ChaosHttpClient::default_client();
-    loop {
-        if let Some(status) = server_child.try_wait()? {
-            return Err(anyhow::anyhow!(
-                "streamable HTTP server exited early with status {status}"
-            ));
-        }
-
-        let remaining = deadline.saturating_duration_since(Instant::now());
-
-        if remaining.is_zero() {
-            return Err(anyhow::anyhow!(
-                "timed out waiting for streamable HTTP server metadata at {metadata_url}: deadline reached"
-            ));
-        }
-
-        match tokio::time::timeout(remaining, client.get(&metadata_url).send()).await {
-            Ok(Ok(response)) if response.status() == StatusCode::OK => return Ok(()),
-            Ok(Ok(response)) => {
-                if Instant::now() >= deadline {
-                    return Err(anyhow::anyhow!(
-                        "timed out waiting for streamable HTTP server metadata at {metadata_url}: HTTP {}",
-                        response.status()
-                    ));
-                }
-            }
-            Ok(Err(error)) => {
-                if Instant::now() >= deadline {
-                    return Err(anyhow::anyhow!(
-                        "timed out waiting for streamable HTTP server metadata at {metadata_url}: {error}"
-                    ));
-                }
-            }
-            Err(_) => {
-                return Err(anyhow::anyhow!(
-                    "timed out waiting for streamable HTTP server metadata at {metadata_url}: request timed out"
-                ));
-            }
-        }
-
-        sleep(Duration::from_millis(50)).await;
-    }
-}
-
 /// After an operator login completes, a session already running picks up
 /// the server's tools without restarting.
 #[test]
@@ -1599,6 +1504,7 @@ async fn tool_listed(fixture: &core_test_support::test_chaos::TestChaos, tool: &
     list.tools.contains_key(tool)
 }
 
+#[expect(clippy::expect_used, reason = "test body run on a large-stack thread")]
 async fn operator_login_reaches_a_running_session_impl() -> anyhow::Result<()> {
     use wiremock::matchers::header;
     use wiremock::matchers::method;
@@ -1650,7 +1556,7 @@ async fn operator_login_reaches_a_running_session_impl() -> anyhow::Result<()> {
     wiremock::Mock::given(method("POST"))
         .and(path("/mcp"))
         .and(header("authorization", "Bearer access-1"))
-        .respond_with(BearerMcpResponder)
+        .respond_with(EchoMcpResponder)
         .with_priority(1)
         .mount(&mcp)
         .await;

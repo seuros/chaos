@@ -89,7 +89,6 @@ mod json_result;
 mod list_dir;
 #[path = "live_cli.rs"]
 mod live_cli;
-#[path = "mcp_client.rs"]
 mod mcp_client;
 mod mcp_management;
 #[path = "minion_jobs.rs"]

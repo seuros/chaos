@@ -38,6 +38,8 @@ pub(crate) struct SessionServices {
     pub(crate) tool_group_state: ToolGroupState,
     pub(crate) mcp_registry: McpRegistryActor,
     pub(crate) mcp_refresh: McpRefreshActor,
+    /// The access token last tried per server awaiting a login.
+    pub(crate) mcp_logins_tried: std::sync::Mutex<std::collections::HashMap<String, String>>,
     pub(crate) internal_task_store: InternalTaskStore,
     pub(crate) exec_manager: ExecProcessManager,
     pub(crate) hooks: Hooks,

@@ -660,6 +660,24 @@ async fn list_all_tools_uses_startup_snapshot_when_client_startup_fails() {
 }
 
 #[tokio::test]
+async fn only_servers_refused_for_a_login_await_one() {
+    let manager = manager_with_clients([
+        ("pending", pending_client(None)),
+        ("down", failed_client(None, "connection refused")),
+        (
+            "docs",
+            failed_client(None, r#"Auth required: Bearer error="invalid_token""#),
+        ),
+    ]);
+
+    let awaiting =
+        tokio::time::timeout(Duration::from_millis(10), manager.servers_awaiting_login())
+            .await
+            .expect("does not wait for pending clients");
+    assert_eq!(awaiting, ["docs"]);
+}
+
+#[tokio::test]
 async fn server_startup_statuses_report_pending_and_failed_without_blocking() {
     let manager = manager_with_clients([
         ("pending", pending_client(None)),

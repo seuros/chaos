@@ -18,12 +18,14 @@ use chaos_vault::LocalSecretsBackend;
 pub use mcp_guest::oauth::Callback;
 use mcp_guest::oauth::ClientCredentials;
 use mcp_guest::oauth::ClientRegistration;
+use mcp_guest::oauth::LockFuture;
 use mcp_guest::oauth::LoopbackListener;
 use mcp_guest::oauth::OAuthAuthorizer;
 use mcp_guest::oauth::OAuthClient;
 use mcp_guest::oauth::OAuthError;
 use mcp_guest::oauth::OAuthTokens;
 use mcp_guest::oauth::Pkce;
+use mcp_guest::oauth::StoreLock;
 use mcp_guest::oauth::TokenStore;
 use mcp_guest::oauth::random_state;
 use serde::Deserialize;
@@ -37,6 +39,9 @@ use crate::auth::discover_supported_scopes;
 use crate::auth::resolve_oauth_scopes;
 
 const KEY_PREFIX: &str = "chaos-mcp-oauth/";
+/// Held across one refresh, so processes sharing a home spend a rotating
+/// refresh token once between them.
+const REFRESH_LOCK: &str = "mcp-oauth.lock";
 const CLIENT_NAME: &str = "Chaos";
 pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -163,6 +168,33 @@ impl TokenStore for VaultTokenStore {
                 self.name
             );
         }
+    }
+
+    fn lock(&self) -> LockFuture<'_> {
+        let path = self.home.join(REFRESH_LOCK);
+        Box::pin(async move {
+            let locked = tokio::task::spawn_blocking(move || -> std::io::Result<std::fs::File> {
+                use std::os::unix::fs::OpenOptionsExt;
+                let file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .write(true)
+                    .mode(0o600)
+                    .open(path)?;
+                file.lock()?;
+                Ok(file)
+            })
+            .await
+            .map_err(std::io::Error::other)
+            .flatten();
+            match locked {
+                Ok(file) => Box::new(file) as StoreLock,
+                Err(error) => {
+                    warn!("refreshing MCP OAuth tokens without the refresh lock: {error}");
+                    Box::new(())
+                }
+            }
+        })
     }
 }
 

@@ -51,6 +51,7 @@ mod http;
 mod identity;
 mod images;
 mod oauth;
+mod pickup;
 mod stdio;
 
 fn assert_mcp_success(result_is_error: Option<bool>) {
@@ -145,4 +146,37 @@ impl wiremock::Respond for EchoMcpResponder {
         wiremock::ResponseTemplate::new(200)
             .set_body_json(json!({"jsonrpc": "2.0", "id": id, "result": result}))
     }
+}
+
+fn write_oauth_tokens(
+    home: &Path,
+    server_name: &str,
+    server_url: &str,
+    client_id: &str,
+    access_token: &str,
+    refresh_token: &str,
+) -> anyhow::Result<()> {
+    let expires_at = SystemTime::now()
+        .checked_add(Duration::from_secs(3600))
+        .ok_or_else(|| anyhow::anyhow!("failed to compute expiry time"))?
+        .duration_since(UNIX_EPOCH)?
+        .as_secs();
+    let credentials = serde_json::from_value(serde_json::json!({
+        "url": server_url,
+        "client": {
+            "server": {
+                "issuer": "http://127.0.0.1",
+                "authorization_endpoint": "http://127.0.0.1/authorize",
+                "token_endpoint": "http://127.0.0.1/token",
+            },
+            "credentials": {"client_id": client_id},
+            "resource": server_url,
+        },
+        "tokens": {
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "expires_at": expires_at,
+        },
+    }))?;
+    chaos_kern::mcp::oauth::save(home, server_name, &credentials)
 }

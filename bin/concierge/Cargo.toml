@@ -11,7 +11,7 @@ chaos-ipc = { workspace = true }
 chaos-sysctl = { workspace = true }
 chaos-vault = { workspace = true }
 mcp-guest = { workspace = true, features = ["oauth", "tls-ring"] }
-tokio = { workspace = true, features = ["sync", "time"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 chaos-snitch = { workspace = true }
 anyhow = { workspace = true }
 futures = { workspace = true }

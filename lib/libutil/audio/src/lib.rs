@@ -259,7 +259,7 @@ pub fn validate_wav_bytes(bytes: &[u8]) -> Result<Option<u64>, String> {
                     if chunk_len < 40 {
                         return Err("WAV extensible `fmt ` chunk is shorter than 40 bytes".into());
                     }
-                    if bits_per_sample == 0 || bits_per_sample % 8 != 0 {
+                    if bits_per_sample == 0 || !bits_per_sample.is_multiple_of(8) {
                         return Err(format!(
                             "WAV extensible `fmt ` chunk has invalid \
                              bits_per_sample ({bits_per_sample})"

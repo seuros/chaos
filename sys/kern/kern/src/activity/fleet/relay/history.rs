@@ -62,7 +62,7 @@ pub(crate) fn record(id: ProcessId, event: &EventMsg) {
         EventMsg::ShutdownComplete => {
             HISTORY
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .remove(&id);
             return;
         }
@@ -71,7 +71,9 @@ pub(crate) fn record(id: ProcessId, event: &EventMsg) {
     if std::env::var("CHAOS_MOBILE_OWNER").as_deref() != Ok("1") || text.is_empty() {
         return;
     }
-    let mut history = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
+    let mut history = HISTORY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if history.len() >= 128 && !history.contains_key(&id) {
         return;
     }
@@ -87,7 +89,7 @@ pub(crate) fn record(id: ProcessId, event: &EventMsg) {
 pub(super) fn snapshot(id: ProcessId) -> VecDeque<Entry> {
     HISTORY
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(&id)
         .cloned()
         .unwrap_or_default()

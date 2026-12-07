@@ -557,6 +557,7 @@ fn make_test_session_services(
             conversation_id,
         ),
         mcp_refresh: crate::mcp_registry::McpRefreshActor::spawn(),
+        mcp_logins_tried: Default::default(),
         internal_task_store: crate::internal_tasks::InternalTaskStore::default(),
         exec_manager: ExecProcessManager::new(config.background_terminal_max_timeout),
         hooks: Hooks::new(HooksConfig::default()),

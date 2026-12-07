@@ -575,6 +575,7 @@ impl Session {
                 conversation_id,
             ),
             mcp_refresh: crate::mcp_registry::McpRefreshActor::spawn(),
+            mcp_logins_tried: Default::default(),
             internal_task_store: crate::internal_tasks::InternalTaskStore::default(),
             exec_manager: crate::exec::ExecProcessManager::new(
                 config.background_terminal_max_timeout,

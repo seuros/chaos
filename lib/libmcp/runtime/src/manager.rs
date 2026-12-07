@@ -70,6 +70,7 @@ mod reset;
 use client::AsyncManagedClient;
 use client::ManagedClient;
 use elicitation::ElicitationRequestManager;
+use error::is_mcp_client_auth_required_error;
 use error::mcp_init_error_display;
 use error::startup_outcome_error_message;
 use error::transport_origin;
@@ -675,6 +676,22 @@ impl McpConnectionManager {
             Ok(Ok(_)) => true,
             Ok(Err(_)) | Err(_) => false,
         }
+    }
+
+    /// Servers whose startup failed because they need a login.
+    pub async fn servers_awaiting_login(&self) -> Vec<String> {
+        let mut servers = Vec::new();
+        for (server_name, client) in self.clients_snapshot() {
+            if client
+                .startup_complete
+                .load(std::sync::atomic::Ordering::Acquire)
+                && let Err(error) = client.client().await
+                && is_mcp_client_auth_required_error(&error)
+            {
+                servers.push(server_name.clone());
+            }
+        }
+        servers
     }
 
     /// Returns a non-blocking snapshot of every configured client's startup state.

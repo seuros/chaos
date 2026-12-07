@@ -48,3 +48,24 @@ async fn stored_credentials_belong_to_one_url() {
     assert!(load(home.path(), "docs", url).unwrap().is_none());
     assert!(authorizer(home.path(), "docs", url).unwrap().is_none());
 }
+
+#[tokio::test]
+async fn refreshes_take_turns_through_the_home_lock() {
+    let home = tempfile::tempdir().unwrap();
+    let url = "https://mcp.example/mcp";
+    let store = |name: &str| VaultTokenStore {
+        home: home.path().to_path_buf(),
+        name: name.to_owned(),
+        url: url.to_owned(),
+        client: credentials(url).client,
+    };
+    let (first, second) = (store("docs"), store("other"));
+
+    let held = first.lock().await;
+    let waiting = tokio::time::timeout(Duration::from_millis(200), second.lock()).await;
+    assert!(waiting.is_err(), "a second refresh waits for the first");
+    drop(held);
+    tokio::time::timeout(Duration::from_secs(5), second.lock())
+        .await
+        .expect("the lock is free once the first refresh is done");
+}

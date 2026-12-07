@@ -107,6 +107,7 @@ pub async fn user_turn(sess: &Arc<Session>, sub_id: String, op: Op, scope: crate
     sess.suspend_completion_wakes(WakePolicy::Enabled).await;
     match sess.steer_input(items, None).await {
         Err(SteerInputError::NoActiveTurn(items)) => {
+            sess.reconnect_new_logins(&current_context).await;
             sess.spawn_task(
                 Arc::clone(&current_context),
                 items,

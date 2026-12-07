@@ -7,6 +7,7 @@ use crate::SandboxState;
 use crate::async_breaker::breaker_policy;
 use crate::async_breaker::tokio_clock;
 use crate::config::types::McpServerConfig;
+use crate::config::types::McpServerTransportConfig;
 use crate::mcp::auth::compute_auth_statuses;
 use crate::protocol::McpServerRefreshConfig;
 use breaker_machines::AsyncCircuitBreaker;
@@ -532,6 +533,44 @@ impl Session {
             crate::mcp_admin::McpChange::Registry => {
                 self.with_turn(async |turn| self.reload_project_mcp_layer_and_refresh(turn).await)
                     .await;
+            }
+        }
+    }
+
+    /// Reconnect servers that are waiting on a login made outside this
+    /// session, such as `chaos mcp login` in another terminal, once the vault
+    /// holds credentials for them. Credentials already tried are not retried.
+    pub(crate) async fn reconnect_new_logins(self: &Arc<Self>, turn_context: &TurnContext) {
+        let registry = &self.services.mcp_registry;
+        let awaiting = registry.current_manager().servers_awaiting_login().await;
+        if awaiting.is_empty() {
+            return;
+        }
+        let configs = registry.configs_snapshot();
+        let chaos_home = self.get_config().await.chaos_home.clone();
+        for server in awaiting {
+            let Some(McpServerTransportConfig::StreamableHttp { url, .. }) =
+                configs.get(&server).map(|config| &config.transport)
+            else {
+                continue;
+            };
+            let Ok(Some(stored)) = chaos_concierge::oauth::load(&chaos_home, &server, url) else {
+                continue;
+            };
+            let token = stored.tokens.access_token;
+            {
+                let mut tried = self
+                    .services
+                    .mcp_logins_tried
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if tried.get(&server) == Some(&token) {
+                    continue;
+                }
+                tried.insert(server.clone(), token);
+            }
+            if let Err(error) = self.reset_mcp_server(turn_context, &server).await {
+                warn!("failed to reconnect MCP server `{server}` after a login: {error:#}");
             }
         }
     }

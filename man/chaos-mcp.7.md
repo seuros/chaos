@@ -42,11 +42,13 @@ chaos mcp logout my-api     # Forget them
 ```
 
 `chaos mcp add --url` logs in right away when the server advertises OAuth.
-Tokens are tied to the server URL and refresh on their own; every session in
-a process shares one set. `mcp_oauth_callback_port` fixes the loopback port;
-`mcp_oauth_callback_url` advertises another redirect for a proxy or tunnel.
+Tokens are tied to the server URL and refresh on their own; sessions share
+one set, and processes on the same home take turns refreshing it.
+`mcp_oauth_callback_port` fixes the loopback port; `mcp_oauth_callback_url`
+advertises another redirect for a proxy or tunnel.
 A server's `oauth` block (`clientId`, `callbackPort`) names a pre-registered
-client. A session whose server is not logged in says so at startup.
+client. A session whose server is not logged in says so at startup, and picks
+up a login made elsewhere on its next turn.
 
 ### Operator administration
 

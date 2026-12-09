@@ -9,6 +9,8 @@ should. The build identifies its source commit rather than a patch level.
 
 ## [Unreleased]
 
+## [47.19.0] - 2026-12-09
+
 ### Changed
 - Recall embeds a memory's whole text, not its first 512 tokens. After
   upgrading, Recall stays off until the `recall_reindex` operator tool of

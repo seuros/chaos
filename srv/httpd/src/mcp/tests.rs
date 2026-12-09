@@ -476,7 +476,7 @@ async fn authenticated_factory_lists_tools_resources_tasks_and_independent_sessi
     }
     assert_ne!(ids[0], ids[1]);
 
-    // The operator trust tools are listed, but only the operator token's
+    // The operator trust and import tools are listed, but only the operator token's
     // principal reaches them through the real transport.
     let response = service
         .serve(post(
@@ -501,6 +501,10 @@ async fn authenticated_factory_lists_tools_resources_tasks_and_independent_sessi
         "mcp_logout",
         "mcp_set_enabled",
         "mcp_remove",
+        "import_capabilities",
+        "import_session_status",
+        "import_session_append",
+        "import_memory",
     ] {
         assert!(
             tools

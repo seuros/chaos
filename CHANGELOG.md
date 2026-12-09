@@ -9,6 +9,11 @@ should. The build identifies its source commit rather than a patch level.
 
 ## [Unreleased]
 
+### Added
+- Operator import of another agent's sessions and memories over
+  `chaos serve --mcp` (chaos-import(7)). Imported sessions show up in
+  `chaos resume`.
+
 ## [47.18.1] - 2026-12-02
 
 ### Added

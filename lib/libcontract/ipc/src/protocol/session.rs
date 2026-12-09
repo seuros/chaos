@@ -125,6 +125,7 @@ pub enum SessionSource {
     Mcp,
     Api,
     Acp,
+    Imported,
     SubAgent(SubAgentSource),
     #[serde(other)]
     Unknown,
@@ -156,6 +157,7 @@ impl fmt::Display for SessionSource {
             SessionSource::Mcp => f.write_str("mcp"),
             SessionSource::Api => f.write_str("api"),
             SessionSource::Acp => f.write_str("acp"),
+            SessionSource::Imported => f.write_str("imported"),
             SessionSource::SubAgent(sub_source) => write!(f, "subagent_{sub_source}"),
             SessionSource::Unknown => f.write_str("unknown"),
         }

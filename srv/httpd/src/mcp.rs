@@ -119,10 +119,11 @@ impl McpEndpoint {
         logins: Arc<chaos_kern::mcp_admin::Logins>,
     ) -> anyhow::Result<Self> {
         let config = transport_config(cli, token)?;
-        // Trust administration exists only on this endpoint, behind its own
+        // Trust administration and imports exist only on this endpoint, behind its own
         // operator credential; the stdio server never registers it.
         if cli.operator_token.is_some() {
             chaos_mcpd::register_operator_trust_tools(&kernel, chaos_home)?;
+            chaos_mcpd::register_operator_import_tools(&kernel, chaos_home)?;
             chaos_mcpd::register_operator_mcp_tools(&kernel, chaos_home, logins)?;
         }
         let service = McpHttpService::new(Arc::clone(&kernel.server), config.clone())?;

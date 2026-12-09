@@ -104,6 +104,21 @@ fn runtime_for_mount(mount: Vfs, chaos_home: PathBuf) -> RecallRuntime {
     }))
 }
 
+/// Recall for an operator outside any session. It never downloads: the model
+/// must already be cached by a session that enabled recall.
+pub(crate) async fn cached_service(
+    chaos_home: PathBuf,
+    storage_home: &Path,
+) -> Result<Arc<RecallService>, String> {
+    let runtime = for_session(chaos_home, storage_home)
+        .ok_or_else(|| "Recall requires a PostgreSQL VFS mount with pgvector".to_owned())?;
+    runtime
+        .prepare(Err(
+            "operator imports never download it; enable recall in a session first".into(),
+        ))
+        .await
+}
+
 pub(crate) async fn prepare(session: &Session, turn: &TurnContext) -> Result<(), String> {
     let services = &session.services;
     let config = &turn.config;

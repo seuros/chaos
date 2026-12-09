@@ -2,8 +2,11 @@
 
 use chaos_ipc::protocol::SessionSource;
 
-pub const INTERACTIVE_SESSION_SOURCES: &[SessionSource] =
-    &[SessionSource::Cli, SessionSource::VSCode];
+pub const INTERACTIVE_SESSION_SOURCES: &[SessionSource] = &[
+    SessionSource::Cli,
+    SessionSource::VSCode,
+    SessionSource::Imported,
+];
 
 pub(crate) mod acp;
 pub(crate) mod error;

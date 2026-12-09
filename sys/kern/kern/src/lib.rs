@@ -31,6 +31,7 @@ pub use chaos::SteerInputError;
 mod distill_remote;
 mod process;
 mod recall;
+pub mod recall_admin;
 pub mod reflex;
 pub use process::Process;
 pub use process::ProcessConfigSnapshot;

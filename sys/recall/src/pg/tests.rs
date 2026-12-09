@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
@@ -6,6 +7,7 @@ use crate::store::EMBEDDING_DIM;
 const MODEL: &str = "integration-test-model";
 
 mod memory;
+mod reindex;
 mod timestamps;
 
 /// Explicitly ignored rather than silently reporting success without a database.
@@ -41,20 +43,10 @@ impl Fixture {
             .execute(&admin)
             .await
             .expect("create isolated test schema");
-        let search_path = format!("{schema},public");
+        let options: sqlx::postgres::PgConnectOptions = url.parse().expect("parse test URL");
         let pool = sqlx::postgres::PgPoolOptions::new()
             .max_connections(4)
-            .after_connect(move |conn, _| {
-                let search_path = search_path.clone();
-                Box::pin(async move {
-                    sqlx::query("SELECT set_config('search_path', $1, false)")
-                        .bind(search_path)
-                        .execute(conn)
-                        .await?;
-                    Ok(())
-                })
-            })
-            .connect(&url)
+            .connect_with(options.options([("search_path", format!("{schema},public"))]))
             .await
             .expect("connect scoped test pool");
         Self {
@@ -283,10 +275,10 @@ async fn migration_is_idempotent_and_has_an_independent_ledger() {
 #[ignore = "requires TEST_DATABASE_URL and pgvector"]
 async fn model_mismatch_and_invalid_batch_leave_storage_unchanged() {
     let fixture = Fixture::ready().await;
-    assert!(matches!(
+    assert_matches!(
         fixture.store.bind_model("different-model").await,
         Err(RecallError::ModelMismatch)
-    ));
+    );
     let valid = doc(RecallScope::Global, "valid");
     let mut invalid = doc(RecallScope::Global, "invalid");
     invalid.embedding[0] = f32::NAN;
@@ -299,10 +291,10 @@ async fn model_mismatch_and_invalid_batch_leave_storage_unchanged() {
     );
     let mut incompatible = doc(RecallScope::Global, "incompatible");
     incompatible.model_fingerprint = "different-model".into();
-    assert!(matches!(
+    assert_matches!(
         fixture.store.index_batch(vec![valid, incompatible]).await,
         Err(RecallError::ModelMismatch)
-    ));
+    );
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM recall_docs")
         .fetch_one(&fixture.store.pool)
         .await
@@ -315,16 +307,16 @@ async fn model_mismatch_and_invalid_batch_leave_storage_unchanged() {
         },
         query_vec: vector(),
     };
-    assert!(matches!(
+    assert_matches!(
         fixture.store.search(&request).await,
         Err(RecallError::ModelMismatch)
-    ));
-    assert!(matches!(
+    );
+    assert_matches!(
         fixture
             .store
             .lexical_search("RecallService", &request.filter)
             .await,
         Err(RecallError::ModelMismatch)
-    ));
+    );
     fixture.cleanup().await;
 }

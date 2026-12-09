@@ -25,7 +25,8 @@ UTC `created_at` survives upserts; `updated_at` follows content changes;
 Built on PostgreSQL’s battle-tested durability, transactions, and tooling—not
 another hand-rolled storage engine. One shared foundation for the whole ecosystem.
 
-No passive conversation ingestion. Model changes require explicit reindexing.
+No passive conversation ingestion. A model change needs an explicit reindex
+(`PgRecallStore::reindex`; operators run `recall_reindex` on `chaos serve`).
 
 Let the host own identity, journals, and consolidation. Let the kernel own recall.
 

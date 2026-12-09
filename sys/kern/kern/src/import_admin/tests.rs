@@ -230,3 +230,35 @@ async fn memory_needs_a_known_project_or_a_workspace() {
         .unwrap_err();
     assert!(err.to_string().contains("pass a workspace"), "{err:#}");
 }
+
+#[tokio::test]
+async fn a_memory_gets_its_own_directory_whatever_the_order() -> anyhow::Result<()> {
+    let home = sqlite_home().await;
+    let db = crate::user_settings::open(home.path()).await?;
+    let workspace = db.planning_create_workspace("imports").await?;
+    let parent = tempfile::tempdir()?;
+    let child = parent.path().join("child");
+    std::fs::create_dir(&child)?;
+    let project = |cwd: PathBuf| {
+        let db = &db;
+        let workspace = workspace.id.clone();
+        async move {
+            let (checkout, registered) = project_for(db, "install", &cwd, Some(&workspace)).await?;
+            anyhow::Ok((checkout.project_id, registered))
+        }
+    };
+
+    let (outer, registered) = project(parent.path().to_path_buf()).await?;
+    assert!(registered);
+    let (inner, registered) = project(child.clone()).await?;
+    assert!(registered);
+    assert_ne!(inner, outer);
+    assert_eq!(project(child).await?, (inner, false));
+    assert_eq!(project(parent.path().to_path_buf()).await?, (outer, false));
+
+    let err = project_for(&db, "install", Path::new("/"), Some(&workspace.id))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("home directory"), "{err:#}");
+    Ok(())
+}

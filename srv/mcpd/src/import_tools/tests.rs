@@ -54,7 +54,11 @@ fn append_params(cwd: &Path, process_id: &str, start_index: u64) -> Value {
         },
         "start_index": start_index,
         "items": [
-            {"kind": "user", "timestamp": "2026-12-01T10:00:01Z", "parts": [{"kind": "text", "text": "hi"}]},
+            {
+                "kind": "user",
+                "timestamp": "2026-12-01T10:00:01Z",
+                "parts": [{"kind": "text", "text": "hi"}]
+            },
             {"kind": "assistant", "timestamp": "2026-12-01T10:00:02Z", "text": "hello"}
         ]
     })
@@ -142,4 +146,26 @@ async fn the_operator_imports_and_resumes_a_session() {
     assert!(replay.contains("continues at index 2"), "{replay}");
     let second = append(2).await.unwrap();
     assert_eq!(second, json!({"exists": true, "next_index": 4}));
+}
+
+#[tokio::test]
+async fn a_refusal_is_a_bad_request_not_a_failure() {
+    let home = home();
+    let server = ImportOperator {
+        home: home.path().to_path_buf(),
+    };
+    let cwd = tempfile::tempdir().unwrap();
+    let err = call(
+        &server,
+        &session_as(operator()),
+        memory_handler,
+        json!({
+            "format": import_admin::FORMAT,
+            "memory": {"cwd": cwd.path(), "id": "m", "content": "c"}
+        }),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.starts_with("Invalid arguments:"), "{err}");
+    assert!(err.contains("pass a workspace"), "{err}");
 }

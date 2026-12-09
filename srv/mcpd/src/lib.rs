@@ -40,6 +40,7 @@ mod models_tool;
 mod operator;
 mod outgoing_message;
 mod patch_approval;
+mod recall_tools;
 mod session_state;
 mod telemetry;
 mod trust_tools;
@@ -60,6 +61,7 @@ pub use crate::operator::OPERATOR_PRINCIPAL;
 pub use crate::patch_approval::PatchApprovalElicitRequestMeta;
 pub use crate::patch_approval::PatchApprovalElicitRequestParams;
 pub use crate::patch_approval::PatchApprovalResponse;
+pub use crate::recall_tools::register_operator_recall_tools;
 pub use crate::trust_tools::register_operator_trust_tools;
 
 const DEFAULT_ANALYTICS_ENABLED: bool = true;

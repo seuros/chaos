@@ -29,15 +29,14 @@ pub fn register_operator_mcp_tools(
     chaos_home: &Path,
     logins: Arc<Logins>,
 ) -> std::io::Result<()> {
-    tool_router()
-        .register_all(
-            handle.server.tool_registry(),
-            Arc::new(McpOperator {
-                home: chaos_home.to_path_buf(),
-                logins,
-            }),
-        )
-        .map_err(std::io::Error::other)
+    crate::operator::register(
+        handle,
+        tool_router(),
+        McpOperator {
+            home: chaos_home.to_path_buf(),
+            logins,
+        },
+    )
 }
 
 fn operator_actor(ctx: &ExecutionContext<'_>) -> Result<String, ToolError> {

@@ -61,6 +61,23 @@ async fn real_model_smoke_test() {
     assert_eq!(same.len(), EMBEDDING_DIM);
     let norm: f32 = same.iter().map(|value| value * value).sum();
     assert!((norm - 1.0).abs() < 1e-5);
+
+    let filler = "the deploy runbook lists every host ".repeat(200);
+    let long = embedder
+        .embed(&filler, CancellationToken::new())
+        .await
+        .unwrap();
+    let with_tail = embedder
+        .embed(
+            &format!("{filler} rotate the staging database credentials"),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_ne!(
+        long, with_tail,
+        "text past 512 tokens must reach the vector"
+    );
 }
 
 #[tokio::test]

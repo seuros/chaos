@@ -520,6 +520,7 @@ pub(crate) fn fuse(
 }
 
 mod memory;
+mod reindex;
 
 #[cfg(test)]
 mod tests;

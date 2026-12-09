@@ -19,7 +19,7 @@ token, like chaos-trust(7).
 
 | Tool                    | Does                                                        |
 |-------------------------|-------------------------------------------------------------|
-| `import_capabilities`   | the format this chaos speaks and its batch limit            |
+| `import_capabilities`   | the format this chaos speaks, its batch and memory limits   |
 | `import_session_status` | whether a session exists and the next item index it expects |
 | `import_session_append` | append a batch at `start_index`; index 0 creates the session |
 | `import_memory`         | store a memory in the Recall scope of the project at `cwd`  |
@@ -31,9 +31,14 @@ token, like chaos-trust(7).
 - Imported sessions have source `imported` and appear in `chaos resume`. A
   session with a `parent` is that session's subagent.
 - `import_memory` needs PostgreSQL and a Recall model already cached by a
-  session. An unregistered directory is registered in `workspace` and bound to
-  this installation (chaos-planning(7)); without `workspace` it is refused.
-  Storing the same `id` again replaces the memory.
+  session, and takes up to `max_memory_bytes` (64 KiB). A memory goes to the
+  project bound to exactly its `cwd`, never an enclosing one. An unbound
+  directory is registered in `workspace` and bound to this installation
+  (chaos-planning(7)); without `workspace` it is refused, and the home
+  directory or anything above it is never registered. Storing the same `id`
+  again replaces the memory.
+- Refusals are invalid-argument errors, so they never trip the tool's
+  circuit breaker.
 
 ## SEE ALSO
 

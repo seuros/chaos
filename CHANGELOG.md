@@ -9,6 +9,11 @@ should. The build identifies its source commit rather than a patch level.
 
 ## [Unreleased]
 
+### Changed
+- Recall embeds a memory's whole text, not its first 512 tokens. After
+  upgrading, Recall stays off until the `recall_reindex` operator tool of
+  `chaos serve --operator-token` re-embeds what is stored.
+
 ### Added
 - Operator import of another agent's sessions and memories over
   `chaos serve --mcp` (chaos-import(7)). Imported sessions show up in

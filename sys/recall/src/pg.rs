@@ -215,6 +215,7 @@ fn decode_rows(rows: Vec<Row>) -> Result<Vec<SearchResult>, RecallError> {
 }
 
 mod memory;
+mod reindex;
 
 #[cfg(test)]
 pub(crate) mod tests;

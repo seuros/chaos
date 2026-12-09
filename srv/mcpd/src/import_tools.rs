@@ -5,7 +5,6 @@
 //! first and refuses to run against a format it was not built for.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use chaos_ipc::ProcessId;
 use chaos_kern::import_admin::{self, Item, Memory, SessionHeader};
@@ -21,24 +20,34 @@ pub(crate) struct ImportOperator {
     home: PathBuf,
 }
 
-/// Register the operator import tools on an HTTP MCP server. Call this only for
-/// a server behind the operator credential.
 pub fn register_operator_import_tools(
     handle: &McpServerHandle,
     chaos_home: &Path,
 ) -> std::io::Result<()> {
-    tool_router()
-        .register_all(
-            handle.server.tool_registry(),
-            Arc::new(ImportOperator {
-                home: chaos_home.to_path_buf(),
-            }),
-        )
-        .map_err(std::io::Error::other)
+    crate::operator::register(
+        handle,
+        tool_router(),
+        ImportOperator {
+            home: chaos_home.to_path_buf(),
+        },
+    )
 }
 
 fn operator_actor(ctx: &ExecutionContext<'_>) -> Result<String, ToolError> {
     crate::operator::actor(ctx, "importing history is an operator action")
+}
+
+/// A refusal is the caller's to fix, so it must not count against the tool's
+/// circuit breaker the way a broken chaos does.
+fn rejected(err: anyhow::Error) -> ToolError {
+    if err
+        .chain()
+        .any(<dyn std::error::Error>::is::<import_admin::Refused>)
+    {
+        ToolError::InvalidArguments(format!("{err:#}"))
+    } else {
+        failed(err)
+    }
 }
 
 fn format_schema() -> serde_json::Value {
@@ -107,7 +116,7 @@ fn status_handler<'a>(server: &'a ImportOperator, ctx: ExecutionContext<'a>) -> 
             structured(
                 import_admin::session_status(&server.home, &params.format, params.process_id)
                     .await
-                    .map_err(failed)?,
+                    .map_err(rejected)?,
             )
         },
     ))
@@ -200,7 +209,7 @@ fn append_handler<'a>(server: &'a ImportOperator, ctx: ExecutionContext<'a>) -> 
                     params.items,
                 )
                 .await
-                .map_err(failed)?,
+                .map_err(rejected)?,
             )
         },
     ))
@@ -265,7 +274,7 @@ fn memory_handler<'a>(server: &'a ImportOperator, ctx: ExecutionContext<'a>) -> 
                 params.memory,
             )
             .await
-            .map_err(failed)?,
+            .map_err(rejected)?,
         )
     }))
 }

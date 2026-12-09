@@ -1,11 +1,28 @@
 //! What every operator tool shares: the gate on the operator credential and
 //! the plumbing for structured results.
 
+use std::sync::Arc;
+
 use mcp_host::prelude::*;
+use mcp_host::registry::router::McpToolRouter;
 use serde_json::{Value, json};
+
+use crate::McpServerHandle;
 
 /// The principal the `chaos serve --operator-token` credential authenticates as.
 pub const OPERATOR_PRINCIPAL: &str = "chaos-operator";
+
+/// Register an operator tool family on an HTTP MCP server. Call this only for a
+/// server behind the operator credential.
+pub(crate) fn register<S: Send + Sync + 'static>(
+    handle: &McpServerHandle,
+    router: McpToolRouter<S>,
+    operator: S,
+) -> std::io::Result<()> {
+    router
+        .register_all(handle.server.tool_registry(), Arc::new(operator))
+        .map_err(std::io::Error::other)
+}
 
 /// The recorded actor for a call, or a refusal naming `what` unless the
 /// caller authenticated as the operator.

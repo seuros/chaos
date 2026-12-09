@@ -60,8 +60,9 @@ impl LocalEmbedder {
     fn load_sync(directory: &Path, concurrency: usize) -> Result<Self, RecallError> {
         let load = || -> anyhow::Result<Self> {
             let mut fingerprint = Sha256::new();
-            // Include the inference contract, not just weights.
-            fingerprint.update(b"chaos-recall/model2vec-0.3.0/l2/max-tokens-512/v1");
+            // Include the inference contract, not just weights. A text is pooled
+            // whole: a cut at 512 tokens left most of a long memory unsearchable.
+            fingerprint.update(b"chaos-recall/model2vec/l2/full-text/v2");
             let mut artifacts = Vec::new();
             for name in ["tokenizer.json", "model.safetensors", "config.json"] {
                 let path = directory.join(name);
@@ -74,7 +75,8 @@ impl LocalEmbedder {
             }
             let model =
                 StaticModel::from_bytes(&artifacts[0], &artifacts[1], &artifacts[2], Some(true))
-                    .context("load local potion-base-8M artifacts")?;
+                    .context("load local potion-base-8M artifacts")?
+                    .with_max_length(None);
             normalize_embedding(model.encode_single("recall model validation"))
                 .context("model must produce finite nonzero 256-dimensional embeddings")?;
             Ok(Self {

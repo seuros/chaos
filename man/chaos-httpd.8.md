@@ -34,8 +34,9 @@ endpoint also carries the operator's project trust tools (`trust_list`,
 `trust_show`, `trust_set`, `trust_export`, `trust_plan`, `trust_apply`) and MCP
 server administration tools (`mcp_list`, `mcp_login`, `mcp_logout`,
 `mcp_set_enabled`, `mcp_remove` and friends) and history import tools
-(`import_capabilities`, `import_session_append` and friends), which the stdio
-server never lists; see chaos-trust(7), chaos-mcp(7) and chaos-import(7).
+(`import_capabilities`, `import_session_append` and friends) and
+`recall_reindex`, which re-embeds Recall after a model change. The stdio server
+never lists them; see chaos-trust(7), chaos-mcp(7) and chaos-import(7).
 
 ## OPTIONS
 
@@ -51,7 +52,7 @@ server never lists; see chaos-trust(7), chaos-mcp(7) and chaos-import(7).
 | `--sessions` | `false` | Enable the experimental retained-session endpoints. |
 | `--session-scope` | unset | Durable IDs/outcomes in journald under a stable server namespace. Requires `--sessions`, forbids `--ephemeral`. |
 | `--monitor-token` | env `CHAOS_MONITOR_TOKEN` | Viewer-only token for `/monitor`; unset, the monitor is open. Must differ from the other tokens. |
-| `--operator-token` | env `CHAOS_OPERATOR_TOKEN` | Serve the project trust, MCP administration and import tools on `/mcp` (chaos-trust(7), chaos-mcp(7), chaos-import(7)). Requires `--mcp` and a nonempty token different from the bearer and recovery tokens; without it the tools are absent. |
+| `--operator-token` | env `CHAOS_OPERATOR_TOKEN` | Serve the project trust, MCP administration, import and Recall reindex tools on `/mcp` (chaos-trust(7), chaos-mcp(7), chaos-import(7)). Requires `--mcp` and a nonempty token different from the bearer and recovery tokens; without it the tools are absent. |
 | `--recovery-token` | env `CHAOS_RECOVERY_TOKEN` | Enable operator recovery mutations. Requires `--session-scope` and a nonempty token different from the ordinary bearer. |
 | `--session-recovery-only` | `false` | Drain legacy/changed-policy history without execution. Requires `--session-scope` and `--recovery-token`; every protected route also requires the operator header. |
 | `--session-webhook-url` | unset | Deliver durable terminal events to a trusted server-owned HTTPS URL (literal loopback HTTP allowed for development). Requires `--session-scope`. |

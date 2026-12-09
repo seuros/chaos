@@ -119,6 +119,26 @@ pub(crate) async fn cached_service(
         .await
 }
 
+/// Re-embed Recall under the cached model and bind it, for an operator after a
+/// model change. Like [`cached_service`], it never downloads.
+pub(crate) async fn reindex(chaos_home: PathBuf, storage_home: &Path) -> Result<u64, String> {
+    let mount = chaos_vfs::root_for(storage_home)
+        .ok()
+        .map(ChaosVfs::pool)
+        .filter(|pool| matches!(pool, Vfs::Postgres(_)))
+        .ok_or_else(|| "Recall requires a PostgreSQL VFS mount with pgvector".to_owned())?;
+    let cancellation = CancellationToken::new();
+    let directory = assets::ensure(
+        chaos_home.join("models").join("recall"),
+        Err("reindexing never downloads the model; enable recall in a session first".into()),
+        cancellation.clone(),
+    )
+    .await?;
+    RecallState::reindex(Some(mount), RecallConfig::new(directory), cancellation)
+        .await
+        .map_err(|error| error.to_string())
+}
+
 pub(crate) async fn prepare(session: &Session, turn: &TurnContext) -> Result<(), String> {
     let services = &session.services;
     let config = &turn.config;
@@ -146,7 +166,8 @@ pub(crate) async fn prepare(session: &Session, turn: &TurnContext) -> Result<(),
     runtime.prepare(route).await.map(|_| ()).map_err(|error| {
         format!(
             "Recall activation failed: {error}. Check local artifacts and PostgreSQL/pgvector \
-         permissions, then retry enable_tools. Model changes require explicit reindexing."
+         permissions, then retry enable_tools. After a model change, reindex with the \
+         recall_reindex operator tool of chaos serve."
         )
     })
 }

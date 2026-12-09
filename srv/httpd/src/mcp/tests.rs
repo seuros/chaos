@@ -505,6 +505,7 @@ async fn authenticated_factory_lists_tools_resources_tasks_and_independent_sessi
         "import_session_status",
         "import_session_append",
         "import_memory",
+        "recall_reindex",
     ] {
         assert!(
             tools

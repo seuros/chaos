@@ -124,6 +124,7 @@ impl McpEndpoint {
         if cli.operator_token.is_some() {
             chaos_mcpd::register_operator_trust_tools(&kernel, chaos_home)?;
             chaos_mcpd::register_operator_import_tools(&kernel, chaos_home)?;
+            chaos_mcpd::register_operator_recall_tools(&kernel, chaos_home)?;
             chaos_mcpd::register_operator_mcp_tools(&kernel, chaos_home, logins)?;
         }
         let service = McpHttpService::new(Arc::clone(&kernel.server), config.clone())?;

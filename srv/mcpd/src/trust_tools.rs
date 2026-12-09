@@ -7,7 +7,6 @@
 //! nor an agent can change which projects are trusted. The core lives in `chaos_kern::trust_admin`.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use chaos_kern::trust_admin::{self, Decision};
 use mcp_host::prelude::*;
@@ -22,20 +21,17 @@ pub(crate) struct TrustOperator {
     home: PathBuf,
 }
 
-/// Register the operator trust tools on an HTTP MCP server. Call this only for
-/// a server behind the operator credential.
 pub fn register_operator_trust_tools(
     handle: &McpServerHandle,
     chaos_home: &Path,
 ) -> std::io::Result<()> {
-    tool_router()
-        .register_all(
-            handle.server.tool_registry(),
-            Arc::new(TrustOperator {
-                home: chaos_home.to_path_buf(),
-            }),
-        )
-        .map_err(std::io::Error::other)
+    crate::operator::register(
+        handle,
+        tool_router(),
+        TrustOperator {
+            home: chaos_home.to_path_buf(),
+        },
+    )
 }
 
 fn operator_actor(ctx: &ExecutionContext<'_>) -> Result<String, ToolError> {

@@ -7,7 +7,7 @@
 //! index, so an interrupted import resumes where the journal stops.
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, bail, ensure};
+use anyhow::Context;
 use chaos_ipc::ProcessId;
 use chaos_ipc::product::CHAOS_VERSION;
 use chaos_ipc::protocol::RolloutItem;
@@ -16,14 +16,30 @@ use chaos_journald::{
     JournalEntry,
 };
 use chaos_proc::RuntimeDbHandle;
+use chaos_proc::planning::Checkout;
 use chaos_recall::{MemoryOptions, MemorySource, RecallScope};
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 pub const FORMAT: &str = "chaos-import/v1";
 pub const MAX_BATCH_ITEMS: usize = 2_000;
+pub const MAX_MEMORY_BYTES: usize = 64 * 1024;
 const LEASE_TTL_MS: u64 = 60_000;
 const OWNER: &str = "chaos-import";
+
+/// A request chaos will not honor as sent. Nothing is wrong with chaos, so a
+/// caller reports it as a bad request rather than a failure.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct Refused(pub String);
+
+macro_rules! refuse_unless {
+    ($condition:expr, $($message:tt)+) => {
+        if !$condition {
+            return Err(Refused(format!($($message)+)).into());
+        }
+    };
+}
 
 mod format;
 pub use format::{Item, Origin, Parent, Part, SessionHeader, ToolOutput};
@@ -33,6 +49,7 @@ pub struct Capabilities {
     pub format: &'static str,
     pub chaos_version: &'static str,
     pub max_batch_items: usize,
+    pub max_memory_bytes: usize,
 }
 
 pub fn capabilities() -> Capabilities {
@@ -40,11 +57,12 @@ pub fn capabilities() -> Capabilities {
         format: FORMAT,
         chaos_version: CHAOS_VERSION,
         max_batch_items: MAX_BATCH_ITEMS,
+        max_memory_bytes: MAX_MEMORY_BYTES,
     }
 }
 
 fn check_format(format: &str) -> anyhow::Result<()> {
-    ensure!(
+    refuse_unless!(
         format == FORMAT,
         "this chaos speaks {FORMAT}, the importer sent {format}; upgrade whichever is older"
     );
@@ -130,13 +148,13 @@ pub async fn append_session(
     items: Vec<Item>,
 ) -> anyhow::Result<SessionStatus> {
     check_format(format)?;
-    ensure!(!items.is_empty(), "a batch needs at least one item");
-    ensure!(
+    refuse_unless!(!items.is_empty(), "a batch needs at least one item");
+    refuse_unless!(
         items.len() <= MAX_BATCH_ITEMS,
         "a batch holds at most {MAX_BATCH_ITEMS} items, got {}",
         items.len()
     );
-    ensure!(
+    refuse_unless!(
         header.cwd.is_absolute(),
         "cwd must be absolute: {}",
         header.cwd.display()
@@ -195,13 +213,15 @@ async fn acquire(
         .acquire_lease(process_id, OWNER.to_string(), LEASE_TTL_MS)
         .await
         .map_err(|err| match remote_code(&err) {
-            Some(ErrorCode::NotFound) => anyhow::anyhow!(
+            Some(ErrorCode::NotFound) => Refused(format!(
                 "process {process_id} does not exist; its import must start at index 0"
-            ),
-            Some(ErrorCode::LeaseConflict) => anyhow::anyhow!(
+            ))
+            .into(),
+            Some(ErrorCode::LeaseConflict) => Refused(format!(
                 "process {process_id} is held by another writer; \
                  is it being imported or run right now?"
-            ),
+            ))
+            .into(),
             _ => anyhow::Error::new(err).context("acquire_lease failed"),
         })
 }
@@ -226,11 +246,11 @@ async fn append(
         Ok(_) => Ok(()),
         Err(err) if remote_code(&err) == Some(ErrorCode::SequenceConflict) => {
             let actual = status(journal, lease.process_id).await?;
-            bail!(
+            Err(Refused(format!(
                 "batch starts at index {start_index} but process {} continues at index {}",
-                lease.process_id,
-                actual.next_index
-            )
+                lease.process_id, actual.next_index
+            ))
+            .into())
         }
         Err(err) => Err(anyhow::Error::new(err).context("append_batch failed")),
     }
@@ -277,8 +297,8 @@ pub struct MemoryReceipt {
     pub registered: bool,
 }
 
-/// Store a memory in the Recall scope of the project checked out at `cwd`.
-/// An unknown directory is registered as a project in `workspace` and bound
+/// Store a memory in the Recall scope of the project bound to exactly `cwd`.
+/// An unbound directory is registered as a project in `workspace` and bound
 /// to this installation; without a workspace it is refused.
 pub async fn import_memory(
     home: &Path,
@@ -287,39 +307,16 @@ pub async fn import_memory(
     memory: Memory,
 ) -> anyhow::Result<MemoryReceipt> {
     check_format(format)?;
+    refuse_unless!(
+        memory.content.len() <= MAX_MEMORY_BYTES,
+        "memory {} is {} bytes; imports take at most {MAX_MEMORY_BYTES}",
+        memory.id,
+        memory.content.len()
+    );
     let storage = storage(home).await?;
     let installation = crate::user_settings::installation_id(home)?;
-    let (checkout, registered) = match storage
-        .db
-        .planning_checkout(&installation, &memory.cwd)
-        .await
-        .with_context(|| format!("cannot resolve {}", memory.cwd.display()))?
-    {
-        Some(checkout) => (checkout, false),
-        None => {
-            let workspace = workspace.with_context(|| {
-                format!(
-                    "{} is not a registered project; pass a workspace to register it",
-                    memory.cwd.display()
-                )
-            })?;
-            let name = memory
-                .cwd
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string())
-                .with_context(|| format!("{} has no directory name", memory.cwd.display()))?;
-            let project = storage
-                .db
-                .planning_register_project(workspace, &name)
-                .await
-                .with_context(|| format!("cannot register {name} in workspace {workspace}"))?;
-            let checkout = storage
-                .db
-                .planning_bind(&installation, &project.id, &memory.cwd)
-                .await?;
-            (checkout, true)
-        }
-    };
+    let (checkout, registered) =
+        project_for(&storage.db, &installation, &memory.cwd, workspace).await?;
     let service = crate::recall::cached_service(home.to_path_buf(), storage.db.chaos_home())
         .await
         .map_err(anyhow::Error::msg)?;
@@ -349,6 +346,53 @@ pub async fn import_memory(
         checkout: checkout.path,
         registered,
     })
+}
+
+/// The checkout bound to exactly `cwd`, registering one when there is none.
+/// A session in a subdirectory resolves to the nearest bound ancestor, but an
+/// import never files a memory there: the directory it was written in gets its
+/// own project, whatever order the memories arrive in. The home directory and
+/// its ancestors are never registered here, since binding one would claim
+/// every unbound directory beneath it.
+async fn project_for(
+    db: &RuntimeDbHandle,
+    installation: &str,
+    cwd: &Path,
+    workspace: Option<&str>,
+) -> anyhow::Result<(Checkout, bool)> {
+    let path = std::fs::canonicalize(cwd)
+        .map_err(|err| Refused(format!("cannot resolve {}: {err}", cwd.display())))?;
+    if let Some(checkout) = db
+        .planning_checkout(installation, &path)
+        .await?
+        .filter(|checkout| checkout.path == path)
+    {
+        return Ok((checkout, false));
+    }
+    let home = std::env::home_dir().and_then(|home| std::fs::canonicalize(home).ok());
+    refuse_unless!(
+        !home.is_some_and(|home| home.starts_with(&path)),
+        "{} holds the home directory; bind it to a project yourself",
+        path.display()
+    );
+    let workspace = workspace.ok_or_else(|| {
+        Refused(format!(
+            "{} is not a registered project; pass a workspace to register it",
+            path.display()
+        ))
+    })?;
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .ok_or_else(|| Refused(format!("{} has no directory name", path.display())))?;
+    let project = db
+        .planning_register_project(workspace, &name)
+        .await
+        .with_context(|| format!("cannot register {name} in workspace {workspace}"))?;
+    Ok((
+        db.planning_bind(installation, &project.id, &path).await?,
+        true,
+    ))
 }
 
 #[cfg(test)]

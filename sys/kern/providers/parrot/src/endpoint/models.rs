@@ -5,10 +5,13 @@ use crate::provider::Provider;
 use chaos_client::HttpTransport;
 use chaos_client::RequestTelemetry;
 use chaos_ipc::openai_models::ModelInfo;
-use chaos_ipc::openai_models::ModelsResponse;
+use chaos_ipc::openai_models::ReasoningEffort;
 use rama::http::HeaderMap;
 use rama::http::Method;
 use rama::http::header::ETAG;
+use rama::telemetry::tracing::warn;
+use serde::Deserialize;
+use serde_json::Value;
 use std::sync::Arc;
 
 pub struct ModelsClient<T: HttpTransport, A: AuthProvider> {
@@ -61,16 +64,81 @@ impl<T: HttpTransport, A: AuthProvider> ModelsClient<T, A> {
             .and_then(|value| value.to_str().ok())
             .map(ToString::to_string);
 
-        let ModelsResponse { models } = serde_json::from_slice::<ModelsResponse>(&resp.body)
-            .map_err(|e| {
-                ApiError::Stream(format!(
-                    "failed to decode models response: {e}; body: {}",
-                    String::from_utf8_lossy(&resp.body)
-                ))
-            })?;
+        let models = decode_catalog(&resp.body).map_err(|e| {
+            ApiError::Stream(format!(
+                "failed to decode models response: {e}; body: {}",
+                String::from_utf8_lossy(&resp.body)
+            ))
+        })?;
 
         Ok((models, header_etag))
     }
+}
+
+#[derive(Deserialize)]
+struct CatalogResponse {
+    models: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+struct CatalogEffort {
+    effort: String,
+    #[serde(rename = "description")]
+    _description: String,
+}
+
+fn is_known_effort(name: &str) -> bool {
+    ReasoningEffort::deserialize(serde::de::value::StrDeserializer::<serde_json::Error>::new(name))
+        .is_ok()
+}
+
+/// Only the provider's metadata may advertise efforts this client cannot send.
+fn decode_catalog(body: &[u8]) -> serde_json::Result<Vec<ModelInfo>> {
+    let response: CatalogResponse = serde_json::from_slice(body)?;
+    let mut models = Vec::with_capacity(response.models.len());
+    for mut wire in response.models {
+        let slug = wire
+            .get("slug")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let mut dropped_choice = false;
+        if let Some(Value::Array(choices)) = wire.get_mut("supported_reasoning_levels") {
+            let mut recognized = Vec::with_capacity(choices.len());
+            for choice in std::mem::take(choices) {
+                let entry = CatalogEffort::deserialize(&choice)?;
+                if is_known_effort(&entry.effort) {
+                    recognized.push(choice);
+                } else {
+                    warn!(model = %slug, effort = %entry.effort, "ignoring unknown catalog reasoning effort");
+                    dropped_choice = true;
+                }
+            }
+            *choices = recognized;
+        }
+        let mut dropped_default = false;
+        if let Some(default) = wire.get_mut("default_reasoning_level")
+            && let Some(name) = default.as_str()
+            && !is_known_effort(name)
+        {
+            warn!(model = %slug, effort = %name, "ignoring unknown catalog default reasoning effort");
+            *default = Value::Null;
+            dropped_default = true;
+        }
+
+        let mut info: ModelInfo = serde_json::from_value(wire)?;
+        let choices = &info.supported_reasoning_levels;
+        if choices.is_empty() && (dropped_choice || dropped_default) {
+            warn!(model = %info.slug, "skipping catalog model with no usable reasoning efforts");
+            continue;
+        }
+        if dropped_default {
+            // Match the runtime's lower-middle choice, without synthesizing `none`.
+            info.default_reasoning_level = Some(choices[(choices.len() - 1) / 2].effort);
+        }
+        models.push(info);
+    }
+    Ok(models)
 }
 
 #[cfg(test)]

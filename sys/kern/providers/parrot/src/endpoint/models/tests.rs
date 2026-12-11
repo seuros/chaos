@@ -5,6 +5,9 @@ use chaos_client::Response;
 use chaos_client::StreamResponse;
 use chaos_client::TransportError;
 use chaos_ipc::openai_models::InputModality;
+use chaos_ipc::openai_models::ModelPreset;
+use chaos_ipc::openai_models::ReasoningEffort;
+use chaos_ipc::openai_models::ReasoningEffortPreset;
 use chaos_test_fixtures::TEST_MODEL;
 use pretty_assertions::assert_eq;
 use rama::http::HeaderMap;
@@ -177,6 +180,78 @@ async fn parses_models_response() {
         models[2].input_modalities,
         [InputModality::Text, InputModality::Image]
     );
+}
+
+#[tokio::test]
+async fn keeps_models_and_known_choices_when_a_catalog_effort_is_unknown() {
+    let legacy = wire_model("legacy-model");
+    let mut astra = wire_model("gpt-6.3-astra");
+    astra["default_reasoning_level"] = json!("persistent");
+    astra["supported_reasoning_levels"] = json!([
+        {"effort": "low", "description": "low"},
+        {"effort": "medium", "description": "medium"},
+        {"effort": "persistent", "description": "persistent"},
+        {"effort": "high", "description": "high"},
+    ]);
+    let mut unknown_only = wire_model("unknown-only");
+    unknown_only["default_reasoning_level"] = json!("persistent");
+    unknown_only["supported_reasoning_levels"] =
+        json!([{"effort": "persistent", "description": "persistent"}]);
+    let mut legitimately_empty = wire_model("no-efforts");
+    legitimately_empty["default_reasoning_level"] = Value::Null;
+    legitimately_empty["supported_reasoning_levels"] = json!([]);
+    let client = ModelsClient::new(
+        CapturingTransport {
+            body: json!({"models": [legacy, unknown_only, astra, legitimately_empty]}),
+            ..Default::default()
+        },
+        provider("https://example.com/api/chaos"),
+        DummyAuth,
+    );
+
+    let (models, _) = client.list_models("0.99.0", HeaderMap::new()).await.unwrap();
+    assert_eq!(models.len(), 3);
+    assert_eq!(models[0].slug, "legacy-model");
+    assert_eq!(models[0].default_reasoning_level, Some(ReasoningEffort::Medium));
+    assert_eq!(models[1].slug, "gpt-6.3-astra");
+    assert_eq!(models[1].default_reasoning_level, Some(ReasoningEffort::Medium));
+    assert_eq!(ModelPreset::from(models[1].clone()).default_reasoning_effort, ReasoningEffort::Medium);
+    assert_eq!(
+        models[1].supported_reasoning_levels,
+        [
+            ReasoningEffortPreset {
+                effort: ReasoningEffort::Low,
+                description: "low".to_string(),
+            },
+            ReasoningEffortPreset {
+                effort: ReasoningEffort::Medium,
+                description: "medium".to_string(),
+            },
+            ReasoningEffortPreset {
+                effort: ReasoningEffort::High,
+                description: "high".to_string(),
+            },
+        ]
+    );
+    assert_eq!(models[2].slug, "no-efforts");
+    assert_eq!(models[2].default_reasoning_level, None);
+    assert!(models[2].supported_reasoning_levels.is_empty());
+}
+
+#[test]
+fn rejects_malformed_catalog_reasoning_efforts() {
+    for (field, invalid) in [
+        ("default_reasoning_level", json!(123)),
+        ("supported_reasoning_levels", json!(null)),
+        ("supported_reasoning_levels", json!([{"effort": 123, "description": "invalid"}])),
+        ("supported_reasoning_levels", json!([{"effort": "persistent", "description": 123}])),
+    ] {
+        let mut malformed = wire_model(TEST_MODEL);
+        malformed[field] = invalid;
+        let body = json!({"models": [malformed]}).to_string();
+        assert!(decode_catalog(body.as_bytes()).is_err(), "accepted malformed {field}");
+    }
+    assert!(serde_json::from_str::<ReasoningEffort>(r#""persistent""#).is_err());
 }
 
 #[tokio::test]

@@ -209,13 +209,25 @@ async fn keeps_models_and_known_choices_when_a_catalog_effort_is_unknown() {
         DummyAuth,
     );
 
-    let (models, _) = client.list_models("0.99.0", HeaderMap::new()).await.unwrap();
+    let (models, _) = client
+        .list_models("0.99.0", HeaderMap::new())
+        .await
+        .unwrap();
     assert_eq!(models.len(), 3);
     assert_eq!(models[0].slug, "legacy-model");
-    assert_eq!(models[0].default_reasoning_level, Some(ReasoningEffort::Medium));
+    assert_eq!(
+        models[0].default_reasoning_level,
+        Some(ReasoningEffort::Medium)
+    );
     assert_eq!(models[1].slug, "gpt-6.3-astra");
-    assert_eq!(models[1].default_reasoning_level, Some(ReasoningEffort::Medium));
-    assert_eq!(ModelPreset::from(models[1].clone()).default_reasoning_effort, ReasoningEffort::Medium);
+    assert_eq!(
+        models[1].default_reasoning_level,
+        Some(ReasoningEffort::Medium)
+    );
+    assert_eq!(
+        ModelPreset::from(models[1].clone()).default_reasoning_effort,
+        ReasoningEffort::Medium
+    );
     assert_eq!(
         models[1].supported_reasoning_levels,
         [
@@ -243,13 +255,22 @@ fn rejects_malformed_catalog_reasoning_efforts() {
     for (field, invalid) in [
         ("default_reasoning_level", json!(123)),
         ("supported_reasoning_levels", json!(null)),
-        ("supported_reasoning_levels", json!([{"effort": 123, "description": "invalid"}])),
-        ("supported_reasoning_levels", json!([{"effort": "persistent", "description": 123}])),
+        (
+            "supported_reasoning_levels",
+            json!([{"effort": 123, "description": "invalid"}]),
+        ),
+        (
+            "supported_reasoning_levels",
+            json!([{"effort": "persistent", "description": 123}]),
+        ),
     ] {
         let mut malformed = wire_model(TEST_MODEL);
         malformed[field] = invalid;
         let body = json!({"models": [malformed]}).to_string();
-        assert!(decode_catalog(body.as_bytes()).is_err(), "accepted malformed {field}");
+        assert!(
+            decode_catalog(body.as_bytes()).is_err(),
+            "accepted malformed {field}"
+        );
     }
     assert!(serde_json::from_str::<ReasoningEffort>(r#""persistent""#).is_err());
 }

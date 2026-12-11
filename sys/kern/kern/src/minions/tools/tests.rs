@@ -1489,11 +1489,12 @@ async fn clamped_antigravity_spawn_passes_gemini_models_through() {
         .await;
 
     for (requested, expected) in [
-        ("gemini-3.8-flash", "gemini-3.8-flash"),
+        ("gemini-4-hydrogen", "gemini-4-hydrogen"),
         (" Gemini-4-Neon \n", "gemini-4-neon"),
         ("google/gemini-4-neon", "gemini-4-neon"),
     ] {
         let mut config = (*turn.config).clone();
+        config.antigravity.model = Some("gemini-4-carbon-high".to_string());
         apply_requested_spawn_agent_model_overrides(
             &session,
             &turn,
@@ -1504,6 +1505,10 @@ async fn clamped_antigravity_spawn_passes_gemini_models_through() {
         .await
         .unwrap_or_else(|err| panic!("{requested:?} should pass through: {err:?}"));
         assert_eq!(config.model.as_deref(), Some(expected));
+        assert_eq!(
+            config.antigravity.model, None,
+            "an inherited [antigravity] model pin must not override {requested:?}"
+        );
         assert_eq!(config.model_reasoning_effort, Some(ReasoningEffort::Low));
         resolve_spawn_agent_transport(&session, &turn, &mut config).expect("gemini transport");
         assert!(config.clamp);
@@ -1517,7 +1522,7 @@ async fn clamped_antigravity_spawn_passes_gemini_models_through() {
         &session,
         &turn,
         &mut config,
-        Some("gemini-3.8-flash"),
+        Some("gemini-4-hydrogen"),
         None,
     )
     .await

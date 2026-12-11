@@ -372,6 +372,10 @@ async fn apply_requested_spawn_agent_model_overrides(
         if session.services.model_client.is_clamped()
             && session.services.model_client.clamp_backend() == ClampBackend::Antigravity
         {
+            // An inherited `[antigravity] model` pin is passed to `agy` ahead
+            // of the session model, so it would silently replace the model
+            // the caller asked for. An explicit request wins.
+            config.antigravity.model = None;
             let available_models = session
                 .services
                 .models_manager
@@ -438,7 +442,7 @@ fn antigravity_spawn_model(requested: &str) -> Result<String, FunctionCallError>
     } else {
         Err(FunctionCallError::RespondToModel(format!(
             "Model `{trimmed}` cannot run on the clamped Antigravity transport. \
-             Choose a Gemini model (for example `gemini-3.8-flash`), or bind an \
+             Choose a Gemini model (for example `gemini-4-hydrogen`), or bind an \
              explicit model_provider."
         )))
     }

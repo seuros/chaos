@@ -428,7 +428,11 @@ async fn apply_requested_spawn_agent_model_overrides(
 /// parent.
 fn antigravity_spawn_model(requested: &str) -> Result<String, FunctionCallError> {
     let trimmed = requested.trim();
-    let bare = trimmed.rsplit('/').next().unwrap_or(trimmed).to_ascii_lowercase();
+    let bare = trimmed
+        .rsplit('/')
+        .next()
+        .unwrap_or(trimmed)
+        .to_ascii_lowercase();
     if antigravity_accepts(&bare) {
         Ok(bare)
     } else {

@@ -88,8 +88,10 @@ struct CatalogEffort {
 }
 
 fn is_known_effort(name: &str) -> bool {
-    ReasoningEffort::deserialize(serde::de::value::StrDeserializer::<serde_json::Error>::new(name))
-        .is_ok()
+    ReasoningEffort::deserialize(serde::de::value::StrDeserializer::<serde_json::Error>::new(
+        name,
+    ))
+    .is_ok()
 }
 
 /// Only the provider's metadata may advertise efforts this client cannot send.

@@ -319,7 +319,10 @@ fn a_decoded_failure_keeps_its_refusal_and_its_runtime_notice() {
     let Err(ToolError::Execution(message)) = result else {
         panic!("a refusal must remain an execution error");
     };
-    assert!(message.starts_with("model is not in the catalog"), "{message}");
+    assert!(
+        message.starts_with("model is not in the catalog"),
+        "{message}"
+    );
     assert!(
         message.ends_with("[runtime notice]\nuser: use haiku instead"),
         "{message}"

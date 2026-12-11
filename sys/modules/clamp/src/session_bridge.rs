@@ -281,12 +281,12 @@ fn bridge_tool_result(
     match response_input_to_tool_output(output, prefer_structured, structured_output) {
         Ok(tool_output) => with_runtime_notices(tool_output, notices),
         Err(error) if notices.is_empty() => Err(error),
-        Err(ToolError::Execution(message)) => Err(ToolError::Execution(with_notice_text(
-            message, &notices,
-        ))),
-        Err(ToolError::Internal(message)) => Err(ToolError::Internal(with_notice_text(
-            message, &notices,
-        ))),
+        Err(ToolError::Execution(message)) => {
+            Err(ToolError::Execution(with_notice_text(message, &notices)))
+        }
+        Err(ToolError::Internal(message)) => {
+            Err(ToolError::Internal(with_notice_text(message, &notices)))
+        }
         Err(error) => Err(error),
     }
 }

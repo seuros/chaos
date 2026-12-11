@@ -364,6 +364,33 @@ async fn apply_requested_spawn_agent_model_overrides(
             return Ok(());
         }
 
+        // A clamped Antigravity session usually has no catalog either: OAuth
+        // lives inside `agy`, so there is no API key to refresh one, and the
+        // model list lives in the CLI. The parent passes its own Gemini slug
+        // through and lets `agy` refuse a name it does not know; a child gets
+        // the same treatment rather than being refused against an empty list.
+        if session.services.model_client.is_clamped()
+            && session.services.model_client.clamp_backend() == ClampBackend::Antigravity
+        {
+            // An inherited `[antigravity] model` pin is passed to `agy` ahead
+            // of the session model, so it would silently replace the model
+            // the caller asked for. An explicit request wins.
+            config.antigravity.model = None;
+            let available_models = session
+                .services
+                .models_manager
+                .list_models(RefreshStrategy::Offline)
+                .await;
+            if find_model(&available_models, requested_model, "spawn_agent").is_err() {
+                let model = antigravity_spawn_model(requested_model)?;
+                if let Some(effort) = requested_reasoning_effort {
+                    config.model_reasoning_effort = Some(effort);
+                }
+                config.model = Some(model);
+                return Ok(());
+            }
+        }
+
         let available_models = session
             .services
             .models_manager
@@ -399,6 +426,33 @@ async fn apply_requested_spawn_agent_model_overrides(
     Ok(())
 }
 
+/// The model name a clamped Antigravity child passes to `agy`: a Gemini slug,
+/// trimmed and without a provider prefix. The reasoning tier is not part of
+/// it; the transport adds it from the child's effort, as it does for the
+/// parent.
+fn antigravity_spawn_model(requested: &str) -> Result<String, FunctionCallError> {
+    let trimmed = requested.trim();
+    let bare = trimmed
+        .rsplit('/')
+        .next()
+        .unwrap_or(trimmed)
+        .to_ascii_lowercase();
+    if antigravity_accepts(&bare) {
+        Ok(bare)
+    } else {
+        Err(FunctionCallError::RespondToModel(format!(
+            "Model `{trimmed}` cannot run on the clamped Antigravity transport. \
+             Choose a Gemini model (for example `gemini-4-hydrogen`), or bind an \
+             explicit model_provider."
+        )))
+    }
+}
+
+fn antigravity_accepts(model: &str) -> bool {
+    let model = model.rsplit('/').next().unwrap_or(model);
+    model.len() > "gemini-".len() && model.to_ascii_lowercase().starts_with("gemini-")
+}
+
 /// Decide the child's model transport once every role, provider and model
 /// override has been applied.
 ///
@@ -413,7 +467,7 @@ async fn apply_requested_spawn_agent_model_overrides(
 /// - Parent clamped, same provider: child clamped on the parent's backend. On
 ///   Claude Code the child's model must be one the subprocess accepts;
 ///   anything else is refused rather than silently replaced by the
-///   subscription default.
+///   subscription default. On Antigravity it must be a Gemini slug.
 pub(crate) fn resolve_spawn_agent_transport(
     session: &Session,
     turn: &TurnContext,
@@ -432,6 +486,15 @@ pub(crate) fn resolve_spawn_agent_transport(
         return Err(FunctionCallError::RespondToModel(format!(
             "Model `{model}` cannot run on the clamped Claude Code transport. \
              Choose a Claude model, or bind an explicit model_provider."
+        )));
+    }
+    if backend == ClampBackend::Antigravity
+        && let Some(model) = config.model.as_deref()
+        && !antigravity_accepts(model)
+    {
+        return Err(FunctionCallError::RespondToModel(format!(
+            "Model `{model}` cannot run on the clamped Antigravity transport. \
+             Choose a Gemini model, or bind an explicit model_provider."
         )));
     }
     config.clamp = true;

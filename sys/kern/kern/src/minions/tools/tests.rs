@@ -1475,3 +1475,85 @@ async fn assert_spawn_transport_follows_live_parent_and_explicit_provider() {
         .expect_err("non-Claude model on the Claude Code transport must fail closed");
     std::assert_matches!(err, FunctionCallError::RespondToModel(_));
 }
+
+/// An OAuth Antigravity session has no model catalog: the list lives inside
+/// `agy`. A Gemini name the catalog lacks passes through to the child, the
+/// way the parent's own model does; anything else is refused with a reason.
+#[tokio::test]
+async fn clamped_antigravity_spawn_passes_gemini_models_through() {
+    let (session, turn) = make_session_and_context().await;
+    session
+        .services
+        .model_client
+        .set_clamped(true, Some(ClampBackend::Antigravity))
+        .await;
+
+    for (requested, expected) in [
+        ("gemini-4-hydrogen", "gemini-4-hydrogen"),
+        (" Gemini-4-Neon \n", "gemini-4-neon"),
+        ("google/gemini-4-neon", "gemini-4-neon"),
+    ] {
+        let mut config = (*turn.config).clone();
+        config.antigravity.model = Some("gemini-4-carbon-high".to_string());
+        apply_requested_spawn_agent_model_overrides(
+            &session,
+            &turn,
+            &mut config,
+            Some(requested),
+            Some(ReasoningEffort::Low),
+        )
+        .await
+        .unwrap_or_else(|err| panic!("{requested:?} should pass through: {err:?}"));
+        assert_eq!(config.model.as_deref(), Some(expected));
+        assert_eq!(
+            config.antigravity.model, None,
+            "an inherited [antigravity] model pin must not override {requested:?}"
+        );
+        assert_eq!(config.model_reasoning_effort, Some(ReasoningEffort::Low));
+        resolve_spawn_agent_transport(&session, &turn, &mut config).expect("gemini transport");
+        assert!(config.clamp);
+        assert_eq!(config.clamp_backend, ClampBackend::Antigravity);
+    }
+
+    // Without a requested effort the child keeps the inherited one.
+    let mut config = (*turn.config).clone();
+    let inherited = config.model_reasoning_effort;
+    apply_requested_spawn_agent_model_overrides(
+        &session,
+        &turn,
+        &mut config,
+        Some("gemini-4-hydrogen"),
+        None,
+    )
+    .await
+    .expect("gemini model without effort");
+    assert_eq!(config.model_reasoning_effort, inherited);
+
+    for requested in ["claude-opus-5-5", "gemini-", "  "] {
+        let mut config = (*turn.config).clone();
+        let err = apply_requested_spawn_agent_model_overrides(
+            &session,
+            &turn,
+            &mut config,
+            Some(requested),
+            None,
+        )
+        .await
+        .expect_err("a non-Gemini model must be refused on Antigravity");
+        let FunctionCallError::RespondToModel(message) = err else {
+            panic!("expected a respond-to-model error");
+        };
+        assert!(
+            message.contains("clamped Antigravity transport"),
+            "unexpected message for {requested:?}: {message}"
+        );
+    }
+
+    // A non-Gemini model set some other way (a role, say) is refused at the
+    // transport rather than handed to agy.
+    let mut config = (*turn.config).clone();
+    config.model = Some("claude-opus-5-5".to_string());
+    let err = resolve_spawn_agent_transport(&session, &turn, &mut config)
+        .expect_err("non-Gemini model on the Antigravity transport must fail closed");
+    std::assert_matches!(err, FunctionCallError::RespondToModel(_));
+}

@@ -240,9 +240,10 @@ impl Tool for BridgeTool {
             .map_err(|err| ToolError::Execution(err.to_string()))?;
             match response {
                 ClampBridgeResponse::ToolResult {
-                    output,
+                    mut output,
                     structured_output,
                     notices,
+                    success,
                 } => {
                     if matches!(self.spec.name.as_str(), "enable_tools" | "disable_tools") {
                         self.state.refresh().await.map_err(|err| {
@@ -251,12 +252,13 @@ impl Tool for BridgeTool {
                             ))
                         })?;
                     }
-                    response_input_to_tool_output(
+                    ClampBridgeResponse::restore_native_success(&mut output, success);
+                    bridge_tool_result(
                         *output,
                         self.spec.output_schema.is_some(),
                         structured_output,
+                        notices,
                     )
-                    .and_then(|tool_output| with_runtime_notices(tool_output, notices))
                 }
                 ClampBridgeResponse::Error { message } => Err(ToolError::Execution(message)),
                 ClampBridgeResponse::Tools { .. } => Err(ToolError::Internal(
@@ -265,6 +267,32 @@ impl Tool for BridgeTool {
             }
         })
     }
+}
+
+/// Turn a decoded bridge result into the MCP result, keeping steered notices
+/// on both outcomes. The kernel has already drained them from the turn, so a
+/// failure that dropped them would lose the user's message for good.
+fn bridge_tool_result(
+    output: ResponseInputItem,
+    prefer_structured: bool,
+    structured_output: Option<Value>,
+    notices: Vec<String>,
+) -> Result<ToolOutput, ToolError> {
+    match response_input_to_tool_output(output, prefer_structured, structured_output) {
+        Ok(tool_output) => with_runtime_notices(tool_output, notices),
+        Err(error) if notices.is_empty() => Err(error),
+        Err(ToolError::Execution(message)) => {
+            Err(ToolError::Execution(with_notice_text(message, &notices)))
+        }
+        Err(ToolError::Internal(message)) => {
+            Err(ToolError::Internal(with_notice_text(message, &notices)))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn with_notice_text(message: String, notices: &[String]) -> String {
+    format!("{message}\n\n[runtime notice]\n{}", notices.join("\n\n"))
 }
 
 /// Attach text steered into the running turn to the tool result the external

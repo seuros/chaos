@@ -294,6 +294,41 @@ fn failed_native_and_mcp_results_remain_execution_errors() {
     assert!(matches!(mcp, Err(ToolError::Execution(message)) if message == "MCP denied"));
 }
 
+/// A refusal decoded off the socket stays an error and still carries the
+/// steered text the kernel drained into it.
+#[test]
+fn a_decoded_failure_keeps_its_refusal_and_its_runtime_notice() {
+    let response = ClampBridgeResponse::ToolResult {
+        success: Some(false),
+        output: Box::new(native_text_result("model is not in the catalog", false)),
+        structured_output: None,
+        notices: vec!["user: use haiku instead".into()],
+    };
+    let wire = serde_json::to_string(&response).expect("encode");
+    let ClampBridgeResponse::ToolResult {
+        mut output,
+        structured_output,
+        notices,
+        success,
+    } = serde_json::from_str(&wire).expect("decode")
+    else {
+        unreachable!()
+    };
+    ClampBridgeResponse::restore_native_success(&mut output, success);
+    let result = bridge_tool_result(*output, true, structured_output, notices);
+    let Err(ToolError::Execution(message)) = result else {
+        panic!("a refusal must remain an execution error");
+    };
+    assert!(
+        message.starts_with("model is not in the catalog"),
+        "{message}"
+    );
+    assert!(
+        message.ends_with("[runtime notice]\nuser: use haiku instead"),
+        "{message}"
+    );
+}
+
 #[test]
 fn mcp_results_match_the_declared_call_result_envelope() {
     let result = chaos_ipc::mcp::CallToolResult {

@@ -240,9 +240,10 @@ impl Tool for BridgeTool {
             .map_err(|err| ToolError::Execution(err.to_string()))?;
             match response {
                 ClampBridgeResponse::ToolResult {
-                    output,
+                    mut output,
                     structured_output,
                     notices,
+                    success,
                 } => {
                     if matches!(self.spec.name.as_str(), "enable_tools" | "disable_tools") {
                         self.state.refresh().await.map_err(|err| {
@@ -251,6 +252,7 @@ impl Tool for BridgeTool {
                             ))
                         })?;
                     }
+                    ClampBridgeResponse::restore_native_success(&mut output, success);
                     response_input_to_tool_output(
                         *output,
                         self.spec.output_schema.is_some(),

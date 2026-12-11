@@ -52,6 +52,34 @@ async fn session_bridge_reads_fixture_through_kernel_tool_dispatch() {
     );
 }
 
+/// A refused tool call must still read as a failure after the socket. The
+/// native payload serializes only its body, so without the transported flag
+/// the external model receives the refusal as a successful result.
+#[tokio::test]
+async fn session_bridge_keeps_a_tool_failure_a_failure() {
+    let (_home, workspace, session) = session_bridge_fixture().await;
+    let missing = workspace.path().join("no-such-file.txt");
+    let bridge = ClampSessionBridge::spawn(Arc::downgrade(&session))
+        .await
+        .expect("bridge");
+    let result = bridge_test_request(
+        bridge.socket_path(),
+        ClampBridgeRequest::CallTool {
+            token: bridge.token().to_string(),
+            name: "read_file".into(),
+            arguments: json!({"file_path": missing, "offset": 1, "limit": 5}),
+        },
+    )
+    .await;
+    bridge.shutdown().await.expect("stop bridge");
+    match result.expect("read response") {
+        ClampBridgeResponse::ToolResult { success, .. } => {
+            assert_eq!(success, Some(false), "a failed read crossed as success")
+        }
+        other => panic!("bridge did not return a tool result: {other:?}"),
+    }
+}
+
 /// A plan attached after the turn started (by the operator CLI or a previous
 /// tool call) must reach the clamped model's tool list, as it reaches the
 /// prompt. The task's turn context is the one captured at turn start.

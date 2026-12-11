@@ -208,6 +208,7 @@ async fn handle_request(
                         return ClampBridgeResponse::Error { message: err };
                     }
                     ClampBridgeResponse::ToolResult {
+                        success: ClampBridgeResponse::native_success(&output),
                         output: Box::new(output),
                         structured_output,
                         notices: take_steered_notices(&session).await,

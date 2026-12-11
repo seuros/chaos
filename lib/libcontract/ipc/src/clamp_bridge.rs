@@ -101,14 +101,20 @@ mod tests {
         else {
             unreachable!()
         };
-        let ResponseInputItem::FunctionCallOutput { output: payload, .. } = output.as_ref() else {
+        let ResponseInputItem::FunctionCallOutput {
+            output: payload, ..
+        } = output.as_ref()
+        else {
             unreachable!()
         };
         // The payload alone loses the flag: this is the bug the field exists for.
         assert_eq!(payload.success, None);
         assert_eq!(success, Some(false));
         ClampBridgeResponse::restore_native_success(&mut output, success);
-        let ResponseInputItem::FunctionCallOutput { output: payload, .. } = *output else {
+        let ResponseInputItem::FunctionCallOutput {
+            output: payload, ..
+        } = *output
+        else {
             unreachable!()
         };
         assert_eq!(payload.success, Some(false));

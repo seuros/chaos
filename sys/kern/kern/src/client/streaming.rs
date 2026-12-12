@@ -623,7 +623,27 @@ impl ModelClientSession {
                 RequestRouteTelemetry::for_endpoint(RESPONSES_ENDPOINT),
             );
             let compression = self.responses_request_compression(client_setup.auth.as_ref());
-            let options = self.build_responses_options(turn_metadata_header, compression);
+            let mut options = self.build_responses_options(turn_metadata_header, compression);
+            if !prompt.turn_audio_attachments.is_empty() {
+                if !client_setup
+                    .auth
+                    .as_ref()
+                    .is_some_and(ChaosAuth::is_chatgpt_auth)
+                    || client_setup.api_provider.base_url.trim_end_matches('/')
+                        != chaos_services::openai::CHATGPT_BACKEND_BASE
+                    || client_setup.api_provider.egress.is_some()
+                {
+                    return Err(ChaosErr::Fatal(
+                        "local audio requires a direct ChatGPT subscription connection".into(),
+                    ));
+                }
+                for clip in &prompt.turn_audio_attachments {
+                    options.audio_clips.push((
+                        clip.nonce.clone(),
+                        format!("data:{};base64,{}", clip.mime_type, clip.data_base64),
+                    ));
+                }
+            }
             let turn_request = self.build_http_turn_request(
                 &client_setup.api_provider,
                 prompt,
@@ -1633,10 +1653,15 @@ impl ModelClientSession {
                 }
             };
         }
-        if !prompt.turn_audio_attachments.is_empty() {
+        if !prompt.turn_audio_attachments.is_empty()
+            && (!self.client.supports_local_audio_route()
+                || !model_info
+                    .input_modalities
+                    .contains(&chaos_ipc::openai_models::InputModality::Audio)
+                || crate::flags::CHAOS_RS_SSE_FIXTURE.is_some())
+        {
             return Err(ChaosErr::Fatal(
-                "local audio attachments are currently only supported on Antigravity (Gemini) clamp"
-                    .into(),
+                "local audio requires an audio-capable ChatGPT Responses model".into(),
             ));
         }
 
@@ -1686,7 +1711,8 @@ impl ModelClientSession {
 
         // Advertising WS v2 selects Responses, not a probe for an older wire
         // format. A rejected upgrade must surface instead of trying another API.
-        if self.client.state.provider.wire_api == WireApi::Auto
+        if prompt.turn_audio_attachments.is_empty()
+            && self.client.state.provider.wire_api == WireApi::Auto
             && (self.sample_token_limit.is_some()
                 || self.client.state.responses_websocket.is_none())
             && !self.client.has_invocation_sink()?

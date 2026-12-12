@@ -16,6 +16,15 @@ fn provider_rebinding_isolates_transports_and_shares_only_session_accounting() {
     assert!(!Arc::ptr_eq(&second.state, &third.state));
     assert_eq!(second.state.provider_id, "second");
     assert_eq!(third.state.provider_id, "third");
+    assert!(!second.supports_local_audio_route());
+    let openai = second
+        .for_provider(
+            "openai",
+            &crate::ModelProviderInfo::create_openai_provider(None),
+        )
+        .expect("switch to the built-in subscription provider");
+    assert!(openai.supports_local_audio_route());
+    drop(openai);
     assert!(Arc::ptr_eq(
         &root.state.pending_submissions,
         &second.state.pending_submissions

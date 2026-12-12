@@ -42,6 +42,62 @@ async fn canceling_kernel_stream_releases_provider_even_when_no_more_events_arri
 }
 
 #[test]
+fn local_audio_requires_the_builtin_responses_route_or_gemini_clamp() {
+    use crate::WireApi;
+    use crate::config::ClampBackend;
+
+    let supports = |id: &str, url: Option<&str>, wire, clamp: Option<ClampBackend>| {
+        let mut provider = crate::ModelProviderInfo::create_openai_provider(url.map(String::from));
+        provider.wire_api = wire;
+        let mut settings = crate::config::ClampSettings::default();
+        if let Some(backend) = clamp {
+            settings.backend = backend;
+        }
+        crate::client::ModelClient::new(
+            None,
+            chaos_ipc::ProcessId::new(),
+            id.into(),
+            provider,
+            chaos_ipc::protocol::SessionSource::Exec,
+            chaos_ipc::protocol::ApprovalPolicy::Headless,
+            None,
+            false,
+            None,
+            clamp.is_some(),
+            settings,
+        )
+        .supports_local_audio_route()
+    };
+    assert!(supports("openai", None, WireApi::Auto, None));
+    assert!(supports(
+        "openai",
+        Some(chaos_services::openai::CHATGPT_BACKEND_BASE),
+        WireApi::Responses,
+        None
+    ));
+    assert!(!supports("compatible", None, WireApi::Responses, None));
+    assert!(!supports("openai", None, WireApi::ChatCompletions, None));
+    assert!(!supports(
+        "openai",
+        Some("https://example.test/v1"),
+        WireApi::Responses,
+        None
+    ));
+    assert!(!supports(
+        "openai",
+        None,
+        WireApi::Auto,
+        Some(ClampBackend::ClaudeCode)
+    ));
+    assert!(supports(
+        "gemini",
+        None,
+        WireApi::Auto,
+        Some(ClampBackend::Antigravity)
+    ));
+}
+
+#[test]
 fn global_egress_disables_chatgpt_request_compression_for_dlp() {
     let auth = crate::ChaosAuth::create_dummy_chatgpt_auth_for_testing();
     for use_egress in [false, true] {
@@ -66,6 +122,7 @@ fn global_egress_disables_chatgpt_request_compression_for_dlp() {
         let compression = client
             .new_session()
             .responses_request_compression(Some(&auth));
+        assert_eq!(client.supports_local_audio_route(), !use_egress);
         assert_eq!(matches!(compression, super::Compression::None), use_egress,);
     }
 }

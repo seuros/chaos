@@ -155,17 +155,22 @@ chaos exec --json -c clamp=true -c clamp_backend=antigravity \
   -m gemini-3.1-pro-low resume <process_id> "continue"
 ```
 
-To attach a short local WAV audio clip to an Antigravity Gemini turn, pass
+To attach a short local WAV audio clip to an Antigravity Gemini turn or a
+direct ChatGPT subscription turn with an audio-capable OpenAI model, pass
 `--audio <FILE>` (one regular WAV file per turn, up to 8 MiB, validated as
 RIFF/WAVE before send):
 
 ```bash
+chaos exec --provider openai -m gpt-6.3-astra --audio clip.wav "What do you hear?"
+
 chaos exec --json -c clamp=true -c clamp_backend=antigravity \
   -m gemini-4-neon --audio clip.wav "What do you hear?"
 ```
 
-Audio clips are spliced turn-scoped into authorized main generation requests by
-the Antigravity egress proxy; raw audio bytes stay on the live turn only and
+OpenAI audio uses HTTP Responses only, without WebSocket or Chat Completions
+fallback. API keys, compatible endpoints and routed gateways are not supported
+for audio. Antigravity uses its egress proxy. On both paths, clips are spliced
+into the current generation request; raw audio bytes stay on the live turn and
 are never written to history, rollout logs, or compaction prompts (only the
 permanent text placeholder enters history). Unsupported routes, models without
 audio support, or mid-turn steers with audio fail before sending.

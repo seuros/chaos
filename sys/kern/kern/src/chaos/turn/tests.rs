@@ -12,6 +12,20 @@ use super::hook_agent_context;
 use super::write_stop_hook_transcript_snapshot;
 
 #[test]
+fn delivered_audio_stays_only_on_the_same_route_with_its_original_note() {
+    let input = [serde_json::from_value(serde_json::json!({
+        "type": "message", "role": "user", "content": [
+            {"type": "input_text", "text": "[audio clip: clip.wav, 1.0 s, id abc123]"}
+        ]
+    }))
+    .unwrap()];
+    assert!(super::keep_delivered_audio(true, &input, "abc123"));
+    assert!(!super::keep_delivered_audio(false, &input, "abc123"));
+    assert!(!super::keep_delivered_audio(true, &input, "different"));
+    assert!(!super::keep_delivered_audio(true, &[], "abc123"));
+}
+
+#[test]
 fn stop_hook_snapshot_is_fork_ready_and_ephemeral() {
     let item = DeveloperInstructions::new("snapshot marker").into();
     let snapshot = write_stop_hook_transcript_snapshot(&[item]).expect("write snapshot");

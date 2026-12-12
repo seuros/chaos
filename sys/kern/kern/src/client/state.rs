@@ -368,6 +368,24 @@ impl ModelClient {
             .backend = backend;
     }
 
+    /// The resolved subscription URL and credentials are checked again at send time.
+    pub(crate) fn supports_local_audio_route(&self) -> bool {
+        if self.is_clamped() {
+            return self.clamp_backend() == ClampBackend::Antigravity;
+        }
+        let provider = &self.state.provider;
+        self.state.provider_id == "openai"
+            && provider.is_openai()
+            && provider.egress.is_none()
+            && matches!(
+                provider.wire_api,
+                crate::WireApi::Auto | crate::WireApi::Responses
+            )
+            && provider.base_url.as_deref().is_none_or(|url| {
+                url.trim_end_matches('/') == chaos_services::openai::CHATGPT_BACKEND_BASE
+            })
+    }
+
     /// Whether the client is in clamped mode.
     pub fn is_clamped(&self) -> bool {
         self.state.clamped.load(Ordering::Relaxed)

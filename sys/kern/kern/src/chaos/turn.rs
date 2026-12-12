@@ -74,6 +74,25 @@ struct ContextHookOutcome {
     additional_context: Option<String>,
 }
 
+fn keep_delivered_audio(same_route: bool, input: &[ResponseItem], nonce: &str) -> bool {
+    if !same_route {
+        return false;
+    }
+    let suffix = format!(", id {nonce}]");
+    input.iter().any(|item| {
+        let ResponseItem::Message { role, content, .. } = item else {
+            return false;
+        };
+        role == "user"
+            && content.iter().any(|part| {
+                matches!(
+                    part, chaos_ipc::models::ContentItem::InputText { text }
+                    if text.starts_with("[audio clip: ") && text.ends_with(&suffix)
+                )
+            })
+    })
+}
+
 fn write_stop_hook_transcript_snapshot(items: &[ResponseItem]) -> io::Result<NamedTempFile> {
     let mut file = tempfile::Builder::new()
         .prefix("chaos-stop-transcript-")
@@ -348,25 +367,28 @@ async fn run_turn_inner(
         .iter()
         .any(|item| matches!(item, UserInput::LocalAudio { .. }))
     {
-        let rejection = if !sess.services.model_client.is_clamped()
-            || sess.services.model_client.clamp_backend()
-                != crate::config::ClampBackend::Antigravity
-        {
-            Some(
-                "local audio attachments are currently only supported on Antigravity (Gemini) clamp"
+        let binding = sess.services.model_client.for_provider(
+            &turn_context.config.model_provider_id,
+            &turn_context.provider,
+        );
+        let rejection = match binding {
+            Err(error) => Some(error.to_string()),
+            Ok(client) if !client.supports_local_audio_route() => Some(
+                "local audio requires Antigravity (Gemini) clamp or OpenAI ChatGPT Responses"
                     .to_string(),
-            )
-        } else if !turn_context
-            .model_info
-            .input_modalities
-            .contains(&chaos_ipc::openai_models::InputModality::Audio)
-        {
-            Some(format!(
-                "model `{}` does not advertise audio input support",
-                turn_context.model_info.slug
-            ))
-        } else {
-            None
+            ),
+            Ok(_)
+                if !turn_context
+                    .model_info
+                    .input_modalities
+                    .contains(&chaos_ipc::openai_models::InputModality::Audio) =>
+            {
+                Some(format!(
+                    "model `{}` does not advertise audio input support",
+                    turn_context.model_info.slug
+                ))
+            }
+            Ok(_) => None,
         };
         if let Some(message) = rejection {
             sess.send_event(
@@ -382,7 +404,7 @@ async fn run_turn_inner(
     }
     let PreparedUserInput {
         item: initial_input_for_turn,
-        audio_attachments: turn_audio_attachments,
+        audio_attachments: mut turn_audio_attachments,
     } = match prepare_user_input_for_turn(input.clone()) {
         Ok(prepared) => prepared,
         Err(err) => {
@@ -397,6 +419,7 @@ async fn run_turn_inner(
             return None;
         }
     };
+    let mut audio_delivered = false;
     let response_item: ResponseItem = initial_input_for_turn.clone().into();
     let before_turn_input_messages = parse_turn_item(&response_item)
         .and_then(|item| match item {
@@ -597,6 +620,15 @@ async fn run_turn_inner(
             }
             lifecycle.apply(TurnControlEvent::Compacted);
         }
+        let same_audio_route = audio_delivered
+            && sampling_turn_context.config.model_provider_id
+                == turn_context.config.model_provider_id
+            && sampling_turn_context.provider == turn_context.provider
+            && sampling_turn_context.model_info.slug == turn_context.model_info.slug
+            && sampling_turn_context
+                .model_info
+                .input_modalities
+                .contains(&chaos_ipc::openai_models::InputModality::Audio);
         // Subsequent allotment checks and compaction must use the model that
         // actually sampled, including across repeated model switches.
         turn_context = sampling_turn_context;
@@ -608,6 +640,14 @@ async fn run_turn_inner(
                 .for_prompt(&turn_context.model_info.input_modalities)
         };
 
+        // After a successful sample, compaction may have replaced the user
+        // message with a summary. Do not send the clip again without its note.
+        // On first delivery the adapter must still reject any missing note.
+        if audio_delivered {
+            turn_audio_attachments.retain(|clip| {
+                keep_delivered_audio(same_audio_route, &sampling_request_input, &clip.nonce)
+            });
+        }
         let sampling_request_input_messages = sampling_request_input
             .iter()
             .filter_map(|item| match parse_turn_item(item) {
@@ -633,6 +673,8 @@ async fn run_turn_inner(
         .await
         {
             Ok(sampling_request_output) => {
+                audio_delivered =
+                    !turn_audio_attachments.is_empty() && !client_session.client.is_clamped();
                 if sess.machine_recovery_parked().await {
                     lifecycle.apply(TurnControlEvent::Park);
                     break;

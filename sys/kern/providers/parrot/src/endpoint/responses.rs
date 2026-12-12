@@ -26,6 +26,7 @@ use serde_json::Value;
 use std::sync::Arc;
 use std::sync::OnceLock;
 
+mod audio;
 mod websocket;
 pub use websocket::ResponsesWebSocket;
 
@@ -37,6 +38,8 @@ pub struct ResponsesClient<T: HttpTransport, A: AuthProvider> {
 
 #[derive(Default, Clone)]
 pub struct ResponsesOptions {
+    /// At most one live user WAV (placeholder nonce, data URL), never persisted in input.
+    pub audio_clips: Vec<(String, String)>,
     pub conversation_id: Option<String>,
     pub session_source: Option<SessionSource>,
     pub extra_headers: HeaderMap,
@@ -112,9 +115,35 @@ impl<T: HttpTransport, A: AuthProvider> ResponsesClient<T, A> {
     pub async fn stream_request(
         &self,
         request: ResponsesApiRequest,
-        options: ResponsesOptions,
+        mut options: ResponsesOptions,
     ) -> Result<ResponseStream, ApiError> {
         let headers = responses_headers(&options);
+        if let Some((nonce, url)) = options.audio_clips.pop() {
+            let provider = self.session.provider();
+            if request.store
+                || provider.egress.is_some()
+                || provider.base_url.trim_end_matches('/')
+                    != chaos_services::openai::CHATGPT_BACKEND_BASE
+            {
+                return Err(ApiError::Stream("unsupported audio destination".into()));
+            }
+            if !options.audio_clips.is_empty() {
+                return Err(ApiError::Stream(
+                    "at most one Responses audio clip may be sent per request".into(),
+                ));
+            }
+            // Use only the verified HTTP route. Keep audio out of the websocket,
+            // the normal request-body debug log, and canonical response items.
+            tracing::Span::current().record("transport", "responses_http");
+            let mut body = serde_json::to_value(&request).map_err(|e| {
+                ApiError::Stream(format!("failed to encode responses request: {e}"))
+            })?;
+            audio::splice(&mut body, &nonce, url)
+                .map_err(|message| ApiError::Stream(message.into()))?;
+            return self
+                .stream(body, headers, options.compression, options.turn_state)
+                .await;
+        }
         if let Some(websocket) = &self.websocket
             && let Some(connection) = self.connection(&headers)
         {

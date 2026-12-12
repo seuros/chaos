@@ -22,8 +22,11 @@ pub(in crate::monitor) struct ServerRow {
     pub name: String,
     pub transport: &'static str,
     pub enabled: bool,
-    pub auth: &'static str,
+    /// How it signs in; none for a server with no sign-in to speak of (stdio), which shows no badge.
+    pub auth: Option<&'static str>,
     pub tone: &'static str,
+    /// The server's own colour.
+    pub hue: usize,
 }
 
 #[derive(Serialize)]
@@ -57,7 +60,11 @@ impl McpServers {
         }
         Self {
             shown,
-            servers: servers.iter().map(ServerRow::from).collect(),
+            servers: servers
+                .iter()
+                .enumerate()
+                .map(|(index, server)| ServerRow::from(server, index))
+                .collect(),
             logins: logins
                 .iter()
                 .map(|login| LoginRow::from(login, now_s))
@@ -67,12 +74,13 @@ impl McpServers {
 }
 
 impl ServerRow {
-    fn from(server: &ServerEntry) -> Self {
+    /// `index`: the row's place in the list, so neighbours never share a colour.
+    fn from(server: &ServerEntry, index: usize) -> Self {
         let (auth, tone) = match server.auth {
-            McpAuthStatus::OAuth => ("oauth", "good"),
-            McpAuthStatus::BearerToken => ("token", "good"),
-            McpAuthStatus::NotLoggedIn => ("not logged in", "ask"),
-            McpAuthStatus::Unsupported => ("no sign-in", "quiet"),
+            McpAuthStatus::OAuth => (Some("oauth"), "good"),
+            McpAuthStatus::BearerToken => (Some("token"), "good"),
+            McpAuthStatus::NotLoggedIn => (Some("not logged in"), "ask"),
+            McpAuthStatus::Unsupported => (None, "quiet"),
         };
         Self {
             name: server.name.clone(),
@@ -80,6 +88,7 @@ impl ServerRow {
             enabled: server.enabled,
             auth,
             tone: if server.enabled { tone } else { "quiet" },
+            hue: index % super::map::HUES,
         }
     }
 }

@@ -22,6 +22,7 @@ chaos_journald = { workspace = true }
 chaos-kern = { workspace = true }
 chaos-mcpd = { workspace = true, optional = true }
 mcp-host = { workspace = true, features = ["http"], optional = true }
+atlas-monkey = { workspace = true, features = ["theme-toggle"] }
 rama = { workspace = true }
 chaos-snitch = { workspace = true }
 lsd-protocol = { workspace = true }
@@ -44,6 +45,7 @@ uuid = { workspace = true, features = ["v4"] }
 usage = { workspace = true }
 
 [dev-dependencies]
+atlas-monkey = { workspace = true, features = ["bundle"] }
 lsd-protocol = { workspace = true, features = ["fixtures"] }
 chaos-proc = { workspace = true }
 chaos-test-fixtures = { workspace = true }

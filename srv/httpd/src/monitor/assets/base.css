@@ -1,14 +1,13 @@
-* { box-sizing: border-box; }
+[data-hue="0"] { --hue: var(--hue-0); } [data-hue="1"] { --hue: var(--hue-1); }
+[data-hue="2"] { --hue: var(--hue-2); } [data-hue="3"] { --hue: var(--hue-3); }
+[data-hue="4"] { --hue: var(--hue-4); } [data-hue="5"] { --hue: var(--hue-5); }
+[data-hue="6"] { --hue: var(--hue-6); } [data-hue="7"] { --hue: var(--hue-7); }
+[data-tone="good"] { --tone: var(--ok); }
+[data-tone="ask"] { --tone: var(--ask); }
+[data-tone="busy"] { --tone: var(--accent); }
+
 html { background: var(--ground); }
-body {
-  margin: 0; padding: var(--space-6); min-height: 100vh;
-  font: 12.5px/1.55 var(--font); color: var(--text);
-  background:
-    linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 32px 32px,
-    linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 32px 32px,
-    radial-gradient(ellipse at 50% -10%, rgba(232, 169, 91, .06), transparent 60%),
-    var(--ground);
-}
+body { margin: 0; padding: var(--space-6); font: 12.5px/1.55 var(--font); }
 h1, h2, p { margin: 0; }
 button, input { font: inherit; color: inherit; }
 ::selection { background: var(--accent-soft); }
@@ -16,6 +15,7 @@ button, input { font: inherit; color: inherit; }
 .masthead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-4); padding-bottom: var(--space-4); margin-bottom: var(--space-2); border-bottom: 1px solid var(--line); }
 .masthead h1 { display: flex; align-items: center; gap: var(--space-3); font-size: 15px; font-weight: 600; letter-spacing: .32em; text-transform: uppercase; }
 .masthead h1::before { content: ""; width: 9px; height: 9px; transform: rotate(45deg); background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+.masthead-end { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
 .connect { display: flex; gap: var(--space-2); align-items: center; }
 .connect-field { display: flex; gap: var(--space-2); align-items: center; color: var(--muted); font-size: 11px; letter-spacing: var(--track); text-transform: uppercase; }
 input { width: 22ch; background: transparent; border: 1px solid var(--line-2); border-radius: var(--radius); padding: 6px 10px; letter-spacing: normal; text-transform: none; }
@@ -41,21 +41,8 @@ button:hover { border-color: var(--accent); color: var(--accent); }
 .widget-head .widget-title { margin: 0; }
 .widget-meta { font-size: 10.5px; letter-spacing: var(--track); text-transform: uppercase; color: var(--accent); }
 .widget-foot { color: var(--muted); font-size: 11px; margin-top: var(--space-3); }
-.empty { color: var(--faint); }
 
-.badge { display: inline-block; padding: 1px 7px; border-radius: 2px; font-size: 10px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; line-height: 1.6; color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent); }
-.badge[data-tone="good"] { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
-.badge[data-tone="bad"] { color: var(--bad); background: color-mix(in srgb, var(--bad) 16%, transparent); }
-.badge[data-tone="ask"] { color: var(--ask); background: color-mix(in srgb, var(--ask) 16%, transparent); }
-.badge[data-tone="busy"] { color: var(--accent); background: var(--accent-soft); }
 
-.meter { display: grid; grid-template-columns: 7ch 1fr 4ch; align-items: center; gap: var(--space-2); font-size: 11px; }
-.meter-label, .meter-value { color: var(--muted); }
-.meter-value { text-align: right; font-variant-numeric: tabular-nums; }
-.meter-track { height: 3px; background: var(--line); border-radius: 2px; overflow: hidden; }
-.meter-fill { display: block; height: 100%; background: var(--ok); transition: width .4s ease; }
-.meter[data-level="mid"] .meter-fill { background: var(--ask); }
-.meter[data-level="high"] .meter-fill { background: var(--bad); }
 
 .chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 2px 8px; border: 1px solid var(--line-2); border-radius: 2px; font-size: 11px; }
 .chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 6px var(--accent); animation: pulse 1.2s ease-in-out infinite; }
@@ -67,4 +54,3 @@ button:hover { border-color: var(--accent); color: var(--accent); }
 .stat-value { font-size: 20px; font-weight: 500; font-variant-numeric: tabular-nums; }
 
 @keyframes pulse { 50% { opacity: .3; } }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

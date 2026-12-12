@@ -3,10 +3,10 @@
 {%- endmacro %}
 
 {% macro meter(label, percent) -%}
-<div class="meter" data-level="{{ 'high' if percent >= 85 else 'mid' if percent >= 60 else 'low' }}">
-  <span class="meter-label">{{ label }}</span>
-  <span class="meter-track"><span class="meter-fill" style="width: {{ percent }}%"></span></span>
-  <span class="meter-value">{{ percent }}%</span>
+<div class="meter-row">
+  <span class="meter-row__label">{{ label }}</span>
+  <span class="meter" data-tone="{{ 'bad' if percent >= 85 else 'ask' if percent >= 60 else 'good' }}"><span class="meter__fill" style="--v: {{ percent }}%"></span></span>
+  <span class="meter-row__value">{{ percent }}%</span>
 </div>
 {%- endmacro %}
 

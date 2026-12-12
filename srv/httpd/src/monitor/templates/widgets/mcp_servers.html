@@ -2,10 +2,10 @@
 <section id="w-mcp-servers" class="widget mcp-servers"{% if not mcp_servers.shown or not (mcp_servers.servers or mcp_servers.logins) %} hidden{% endif %}>
   <h2 class="widget-title">MCP servers</h2>
   {% for server in mcp_servers.servers %}
-  <p class="mcp-server-row" data-enabled="{{ server.enabled | flag }}">
+  <p class="mcp-server-row" data-enabled="{{ server.enabled | flag }}" data-hue="{{ server.hue }}">
     <span class="mcp-server-name">{{ server.name }}</span>
     <span class="mcp-server-transport">{{ server.transport }}</span>
-    {% if server.enabled %}{{ ui.badge(server.auth, server.tone) }}{% else %}{{ ui.badge("off", "quiet") }}{% endif %}
+    {% if server.enabled %}{% if server.auth %}{{ ui.badge(server.auth, server.tone) }}{% endif %}{% else %}{{ ui.badge("off", "quiet") }}{% endif %}
   </p>
   {% endfor %}
   {% for login in mcp_servers.logins %}

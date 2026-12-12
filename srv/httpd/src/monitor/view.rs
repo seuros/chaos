@@ -42,7 +42,7 @@ const TEMPLATES: &[(&str, &str)] = sources![
 
 /// Shared tokens and layout first, then one file per widget.
 const STYLES: &[&str] = &[
-    include_str!("assets/tokens.css"),
+    include_str!("assets/atlas-monkey.css"),
     include_str!("assets/base.css"),
     include_str!("assets/widgets/summary.css"),
     include_str!("assets/widgets/machines.css"),

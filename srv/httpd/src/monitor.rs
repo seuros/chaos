@@ -261,6 +261,19 @@ pub(crate) fn stylesheet_response(if_none_match: Option<&HeaderValue>) -> Respon
 }
 
 pub(crate) const STYLESHEET_PATH: &str = "/monitor/app.css";
+pub(crate) const THEME_TOGGLE_PATH: &str = "/monitor/theme-toggle.js";
+
+/// The light/dark switch: it has to run in `<head>`, so the stored mode applies before first paint.
+pub(crate) fn theme_toggle_response() -> Response {
+    let mut response = Response::new(Body::from(atlas_monkey::assets::THEME_TOGGLE.text));
+    let headers = response.headers_mut();
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("text/javascript; charset=utf-8"),
+    );
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    response
+}
 pub(crate) const IF_NONE_MATCH_HEADER: rama::http::HeaderName = IF_NONE_MATCH;
 
 pub(crate) fn events_response(state: Arc<ServerState>, host: Option<String>) -> Response {

@@ -138,12 +138,15 @@ async fn handle(state: Arc<ServerState>, request: Request) -> Response {
         (Method::GET, monitor::STYLESHEET_PATH) => {
             monitor::stylesheet_response(request.headers().get(monitor::IF_NONE_MATCH_HEADER))
         }
+        (Method::GET, monitor::THEME_TOGGLE_PATH) => monitor::theme_toggle_response(),
         (Method::GET, "/assets/datastar.js") => monitor::datastar_script_response(),
         (Method::GET, "/api/health") => handle_health(),
         (Method::POST, TRIGGER_PATH) => handle_trigger(state, request).await,
         // Known routes, wrong method.
         (_, "/monitor") | (_, MONITOR_EVENTS_PATH) => method_not_allowed("GET"),
-        (_, "/assets/datastar.js") | (_, monitor::STYLESHEET_PATH) => method_not_allowed("GET"),
+        (_, "/assets/datastar.js") | (_, monitor::STYLESHEET_PATH) | (_, monitor::THEME_TOGGLE_PATH) => {
+            method_not_allowed("GET")
+        }
         (_, "/api/health") => method_not_allowed("GET"),
         (_, TRIGGER_PATH) => method_not_allowed("POST"),
         // Unknown route.

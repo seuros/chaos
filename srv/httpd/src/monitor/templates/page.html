@@ -3,6 +3,7 @@
 <header class="masthead">
   <h1>Chaos monitor</h1>
   {% if mobile %}<a href="/monitor/phone">Pair phone</a>{% endif %}
+  <div class="masthead-end">
   {% if open %}
   <span class="local-open">read-only · open</span>
   {% else %}
@@ -17,6 +18,8 @@
     <button type="submit">Connect</button>
   </form>
   {% endif %}
+  <button class="mode-toggle" data-mode-toggle type="button" aria-label="Toggle dark or light mode"></button>
+  </div>
 </header>
 {% if open %}
 <p class="hint">A read-only view of this resident. Set <code>--monitor-token</code> to require a token. Reload to reconnect.</p>

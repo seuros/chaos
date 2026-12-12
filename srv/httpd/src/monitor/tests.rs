@@ -81,3 +81,12 @@ fn only_plain_machine_names_reach_the_page() {
     assert_eq!(host("/monitor?host=a'b"), None);
     assert_eq!(host("/monitor?host=%3Cscript%3E"), None);
 }
+
+/// The theme is generated once and kept in the tree. `ATLAS_MONKEY_UPDATE=1 cargo test` rewrites it.
+#[test]
+fn theme_is_current() {
+    atlas_monkey::bundle::bundle(&["base", "feedback", "theme-toggle"])
+        .unwrap()
+        .sync_css("src/monitor/assets/atlas-monkey.css")
+        .unwrap();
+}

@@ -27,7 +27,7 @@ const BREATH_MS: i64 = 2_400;
 const ORBIT_MS: i64 = 14_000;
 const ROUTE_STOPS: usize = 7;
 /// Session colours; a session keeps its colour for as long as it lives.
-const HUES: usize = 8;
+pub(super) const HUES: usize = 8;
 
 #[derive(Serialize)]
 pub(in crate::monitor) struct Map {

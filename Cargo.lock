@@ -592,6 +592,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "atlas-monkey"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ffb88c4c08be4b8f5ce2998f0e5d217a233552b79dbaebb9b05ae671cfa2858d"
+
+[[package]]
 name = "atoi"
 version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1603,6 +1609,7 @@ name = "chaos-httpd"
 version = "47.19.0"
 dependencies = [
  "anyhow",
+ "atlas-monkey",
  "chaos-argv",
  "chaos-coreboot",
  "chaos-getopt",

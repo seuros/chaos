@@ -1375,10 +1375,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chaos-contraband"
-version = "47.19.0"
-
-[[package]]
 name = "chaos-conv"
 version = "47.19.0"
 dependencies = [
@@ -1710,7 +1706,6 @@ dependencies = [
  "chaos-traits",
  "chaos-vault",
  "chaos-vfs",
- "chaos-watchdog",
  "chaos-wchar",
  "chaos-which",
  "chaos_journald",
@@ -2401,21 +2396,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
-]
-
-[[package]]
-name = "chaos-warden"
-version = "47.19.0"
-
-[[package]]
-name = "chaos-watchdog"
-version = "47.19.0"
-dependencies = [
- "chaos-ipc",
- "chaos-realpath",
- "chaos-sh",
- "serde",
- "serde_json",
 ]
 
 [[package]]

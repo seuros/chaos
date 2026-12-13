@@ -36,11 +36,8 @@ members = [
     "lib/libmodel/catalog",
 
     # secure/ — security (peer to kernel)
-    "secure/warden",
-    "secure/watchdog",
     "secure/parole",
     "secure/toolchain-access",
-    "secure/contraband",
     "secure/selinux",
     "secure/vault",
 
@@ -154,7 +151,6 @@ chaos-sh = { path = "sys/exec/sh" }
 chaos-doas = { path = "sys/exec/doas" }
 
 # Internal — secure/
-chaos-watchdog = { path = "secure/watchdog" }
 chaos-parole = { path = "secure/parole" }
 toolchain-access = { path = "secure/toolchain-access" }
 chaos-selinux = { path = "secure/selinux" }
@@ -472,7 +468,6 @@ unwrap_used = "deny"
 ignored = [
     "icu_provider",
     "openssl-sys",
-    "chaos-watchdog",
     "ratatui-macros",
     "opentelemetry_sdk",
 ]

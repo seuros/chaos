@@ -211,7 +211,7 @@ fmt:
 
 # Clippy with production/default features, deny warnings
 clippy:
-    scripts/with-local-qa-tmp.sh {{cargo}} clippy --workspace --tests -- -D warnings
+    scripts/with-local-qa-tmp.sh {{cargo}} clippy --workspace --all-targets -- -D warnings
 
 # Check compilation without building
 check:
@@ -234,16 +234,15 @@ qa-features:
     set -euo pipefail
     cargo tree --locked --workspace --all-features --edges normal,build,dev --prefix none --format '{p}' |
         bash scripts/check-tls-dependencies.sh production
-    scripts/with-local-qa-tmp.sh {{cargo}} check --locked --workspace --all-features --all-targets
-    scripts/with-local-qa-tmp.sh {{cargo}} clippy --locked --workspace --all-features --tests -- -D warnings
+    scripts/with-local-qa-tmp.sh {{cargo}} clippy --locked --workspace --all-features --all-targets -- -D warnings
     scripts/with-local-qa-tmp.sh {{cargo}} nextest run --locked --workspace --all-features --no-fail-fast
 
 # Run the bounded Postgres validation set against a mounted filesystem.
 postgres-validate database_url:
     scripts/with-local-qa-tmp.sh env TEST_DATABASE_URL="{{database_url}}" {{cargo}} nextest run -p chaos-vfs -p chaos-cron -p chaos-proc -p chaos-recall --all-features --no-fail-fast
 
-# Lint + check + clippy (no tests)
-qq: fmt qa-dependencies check clippy
+# Lint + clippy (no tests)
+qq: fmt qa-dependencies clippy
 
 # Production/default QA: qq + tests; no alternate TLS backend or CMake required.
 qa: qq test

@@ -2,7 +2,7 @@ repos:
   - repo: local
     hooks:
       - id: just-qq
-        name: fmt + check + clippy
+        name: fmt + clippy
         language: system
         entry: just qq
         pass_filenames: false

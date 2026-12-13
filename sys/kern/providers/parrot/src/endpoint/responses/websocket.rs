@@ -315,7 +315,7 @@ async fn connect(connection: Connection) -> Result<ClientWebSocket, ApiError> {
     let started = Instant::now();
     // Same TLS, proxy and infrastructure-cookie stack as the HTTP adapter.
     let client = chaos_client::default_rama_http_client();
-    let mut builder = WebSocketRequestBuilder::new_with_service(&client, connection.url)
+    let mut builder = WebSocketRequestBuilder::new_h1_with_service(&client, connection.url)
         .with_config(WebSocketConfig::default().with_max_message_size(MAX_RESPONSE_MESSAGE_BYTES));
     for (name, value) in &connection.headers {
         builder = builder.with_header(name.clone(), value.clone());

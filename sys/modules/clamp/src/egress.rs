@@ -28,6 +28,7 @@ use rama::{
     Layer, Service,
     error::BoxError,
     extensions::{Extension, ExtensionsRef},
+    graceful::WeakScope,
     http::{
         Request, Response, StatusCode,
         layer::upgrade::{LazyHttpProxyConnectReplyService, UpgradeLayer, Upgraded},
@@ -36,7 +37,6 @@ use rama::{
     },
     layer::{AddInputExtensionLayer, ConsumeErrLayer},
     net::address::Domain,
-    rt::Executor,
     service::service_fn,
     tcp::server::TcpListener,
     tls::rustls::server::TlsAcceptorLayer,
@@ -169,7 +169,7 @@ struct EgressState {
     policy: EgressPolicy,
     sink: Arc<dyn WiretapSink>,
     tls: Option<TlsServerConfig>,
-    exec: Executor,
+    exec: WeakScope,
 }
 
 impl std::fmt::Debug for EgressState {
@@ -216,7 +216,7 @@ impl EgressProxy {
             (None, None)
         };
 
-        let exec = Executor::default();
+        let exec = WeakScope::detached();
         let listener = TcpListener::build(exec.clone())
             .bind_address("127.0.0.1:0")
             .await?;
@@ -234,7 +234,7 @@ impl EgressProxy {
             (
                 ConsumeErrLayer::default(),
                 UpgradeLayer::new_with_services(
-                    Executor::default(),
+                    WeakScope::detached(),
                     MethodMatcher::CONNECT,
                     AllowlistConnectReply,
                     service_fn(handle_tunnel),
@@ -426,12 +426,12 @@ async fn handle_tunnel(upgraded: Upgraded) -> Result<(), BoxError> {
     Ok(())
 }
 
-fn state_exec(upgraded: &Upgraded) -> Executor {
+fn state_exec(upgraded: &Upgraded) -> WeakScope {
     upgraded
         .extensions()
         .get_ref::<EgressState>()
         .map(|state| state.exec.clone())
-        .unwrap_or_default()
+        .unwrap_or_else(WeakScope::detached)
 }
 
 /// Byte-for-byte tunnel used when TLS is not terminated.
@@ -442,7 +442,7 @@ async fn relay_tunnel(upgraded: Upgraded) -> Result<(), BoxError> {
         .cloned()
         .ok_or_else(|| BoxError::from("egress: tunnel has no connector target"))?;
 
-    let mut server = tokio::net::TcpStream::connect(target.0.to_string()).await?;
+    let mut server = tokio::net::TcpStream::connect(target.to_string()).await?;
     let mut client = upgraded;
     tokio::io::copy_bidirectional(&mut client, &mut server).await?;
     Ok(())

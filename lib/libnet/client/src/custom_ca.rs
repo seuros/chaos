@@ -198,6 +198,7 @@ fn maybe_build_rustls_client_config_with_env_and_native_roots(
     // may enable both crypto backends, so use the same provider policy as the HTTP path.
     crate::ensure_rustls_crypto_provider();
 
+    #[expect(deprecated, reason = "ring stays the TLS backend")]
     Ok(Some(Arc::new(
         ClientConfig::builder()
             .with_root_certificates(root_store)

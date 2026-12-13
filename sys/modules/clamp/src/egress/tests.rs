@@ -82,7 +82,7 @@ async fn system_prompt_replacement_cannot_use_opaque_relay() {
 
 #[tokio::test]
 async fn global_egress_routes_inspected_antigravity_requests() {
-    let exec = Executor::default();
+    let exec = WeakScope::detached();
     let listener = TcpListener::build(exec.clone())
         .bind_address("127.0.0.1:0")
         .await
@@ -369,7 +369,7 @@ fn session_authority_mints_a_ca_backed_leaf_covering_every_allowlisted_host() {
 #[tokio::test]
 async fn egress_redacts_spliced_tool_image_from_wiretap_sink_while_forwarding_bytes_upstream() {
     let synthetic_base64 = "c3ludGhldGljLXRvb2wtaW1hZ2UtYnl0ZXM=";
-    let exec = Executor::default();
+    let exec = WeakScope::detached();
     let listener = TcpListener::build(exec.clone())
         .bind_address("127.0.0.1:0")
         .await

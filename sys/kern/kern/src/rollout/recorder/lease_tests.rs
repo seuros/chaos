@@ -1,8 +1,8 @@
 use super::*;
 use chaos_journald::JournalRpcServer;
 use chaos_journald::SqliteJournalStore;
+use rama::graceful::WeakScope;
 use rama::http::server::HttpServer;
-use rama::rt::Executor;
 use tokio_util::task::AbortOnDropHandle;
 
 struct TestJournal {
@@ -25,7 +25,7 @@ impl TestJournal {
         let service = JournalRpcServer::new(Arc::clone(&store), "sqlite").http_service();
         let path = socket.clone();
         let server = AbortOnDropHandle::new(tokio::spawn(async move {
-            HttpServer::new_http1(Executor::default())
+            HttpServer::new_http1(WeakScope::detached())
                 .listen_unix(&path, service)
                 .await
                 .unwrap();

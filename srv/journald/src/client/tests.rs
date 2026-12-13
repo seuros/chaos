@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use chaos_ipc::ProcessId;
 use chaos_ipc::protocol::SessionSource;
+use rama::graceful::WeakScope;
 use rama::http::server::HttpServer;
-use rama::rt::Executor;
 use tempfile::tempdir;
 
 use super::JournalRpcClient;
@@ -24,7 +24,7 @@ async fn client_round_trip_over_unix_socket() {
     let service = JournalRpcServer::new(store, "sqlite").http_service();
     let socket_path_for_server = socket_path.clone();
     let server_task = tokio::spawn(async move {
-        HttpServer::new_http1(Executor::default())
+        HttpServer::new_http1(WeakScope::detached())
             .listen_unix(&socket_path_for_server, service)
             .await
             .unwrap_or_else(|err| panic!("listen_unix: {err}"));

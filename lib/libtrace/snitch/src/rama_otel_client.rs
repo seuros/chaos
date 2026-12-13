@@ -73,13 +73,13 @@ pub(crate) struct RamaOtelClient {
 
 impl RamaOtelClient {
     pub fn new(tls_config: TlsClientConfig) -> Self {
-        let client = rama::http::client::EasyHttpWebClient::connector_builder()
+        let scope = rama::graceful::WeakScope::detached();
+        let client = rama::http::client::EasyHttpWebClient::connector_builder(scope)
             .with_default_transport_connector()
             .with_default_dns_connector()
-            .with_tls_proxy_support_using_rustls()
-            .with_proxy_support()
+            .with_default_proxy_support::<Body>()
             .with_tls_support_using_rustls(tls_config)
-            .with_default_http_connector(rama::rt::Executor::default())
+            .with_default_http_connector::<Body>()
             .with_default_connection_pool()
             .build_client()
             .boxed();

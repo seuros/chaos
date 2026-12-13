@@ -18,6 +18,7 @@ use rama::{
     bytes::Bytes,
     error::BoxError,
     futures::Stream,
+    graceful::WeakScope,
     http::{
         Body, HeaderValue, Request, Response, StatusCode, Version,
         body::{BodyDataStream, util::BodyExt},
@@ -30,7 +31,6 @@ use rama::{
         server::HttpServer,
     },
     net::{Protocol, address::Authority, uri::Uri},
-    rt::Executor,
     service::service_fn,
     tcp::server::TcpListener,
     tls::client::TlsClientConfig,
@@ -171,7 +171,7 @@ impl WiretapProxy {
         sink: Arc<dyn WiretapSink>,
         upstream: Upstream,
     ) -> Result<Self, BoxError> {
-        let exec = Executor::default();
+        let exec = WeakScope::detached();
         let listener = TcpListener::build(exec.clone())
             .bind_address("127.0.0.1:0")
             .await?;
@@ -347,7 +347,7 @@ async fn forward(
         req,
         record,
         sink,
-        Executor::default(),
+        WeakScope::detached(),
         upstream.egress.as_ref(),
     )
     .await
@@ -359,7 +359,7 @@ pub(crate) async fn forward_recorded_request(
     mut req: Request,
     record: RecordParts,
     sink: Arc<dyn WiretapSink>,
-    exec: Executor,
+    exec: WeakScope,
     egress: Option<&chaos_client::Egress>,
 ) -> Result<Response, std::convert::Infallible> {
     // Ask the upstream for identity encoding so the tee captures readable bytes;
@@ -374,13 +374,12 @@ pub(crate) async fn forward_recorded_request(
     }
 
     let tls = TlsClientConfig::new().with_alpn_http_auto();
-    let client = EasyHttpWebClient::connector_builder()
+    let client = EasyHttpWebClient::connector_builder(exec)
         .with_default_transport_connector()
         .with_default_dns_connector()
-        .with_tls_proxy_support_using_rustls()
-        .with_proxy_support()
+        .with_default_proxy_support::<Body>()
         .with_tls_support_using_rustls_and_default_http_version(tls, Version::HTTP_11)
-        .with_default_http_connector(exec)
+        .with_default_http_connector::<Body>()
         .without_connection_pool()
         .build_client();
     let client = (

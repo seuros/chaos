@@ -19,6 +19,7 @@ use rama::bytes::Bytes;
 use rama::error::BoxError;
 use rama::extensions::ExtensionsRef;
 use rama::futures::stream::Stream;
+use rama::graceful::WeakScope;
 use rama::http::Body;
 use rama::http::BodyDataStream;
 use rama::http::Request;
@@ -32,7 +33,6 @@ use rama::http::server::HttpServer;
 use rama::net::client::ConnectorTarget;
 use rama::net::stream::SocketInfo;
 use rama::net::uri::Uri;
-use rama::rt::Executor;
 use rama::service::service_fn;
 use rama::telemetry::tracing::info;
 use rama::telemetry::tracing::warn;
@@ -128,8 +128,8 @@ pub(crate) async fn mitm_tunnel(upgraded: Upgraded) -> Result<()> {
         .extensions()
         .get_ref::<ConnectorTarget>()
         .context("missing proxy target")?
-        .0
-        .clone();
+        .clone()
+        .into_authority();
     let target_host = normalize_host(&target.host.to_string());
     let target_port = target.port;
     let acceptor_data = mitm.tls_acceptor_data_for_host(&target_host)?;
@@ -148,7 +148,7 @@ pub(crate) async fn mitm_tunnel(upgraded: Upgraded) -> Result<()> {
         mitm,
     });
 
-    let executor = Executor::default();
+    let executor = WeakScope::detached();
 
     let http_service = HttpServer::auto(executor).service(
         (

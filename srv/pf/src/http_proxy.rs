@@ -8,12 +8,12 @@ use crate::state::NetworkProxyState;
 use anyhow::Context as _;
 use anyhow::Result;
 use rama::Layer;
+use rama::graceful::WeakScope;
 use rama::http::layer::remove_header::RemoveResponseHeaderLayer;
 use rama::http::layer::upgrade::UpgradeLayer;
 use rama::http::matcher::MethodMatcher;
 use rama::http::server::HttpServer;
 use rama::layer::AddInputExtensionLayer;
-use rama::rt::Executor;
 use rama::service::service_fn;
 use rama::tcp::server::TcpListener;
 use rama::telemetry::tracing::info;
@@ -26,7 +26,7 @@ pub async fn run_http_proxy(
     addr: SocketAddr,
     policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
 ) -> Result<()> {
-    let exec = Executor::default();
+    let exec = WeakScope::detached();
     let listener = TcpListener::build(exec)
         .bind_address(addr)
         .await
@@ -41,7 +41,7 @@ pub async fn run_http_proxy_with_std_listener(
     listener: StdTcpListener,
     policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
 ) -> Result<()> {
-    let exec = Executor::default();
+    let exec = WeakScope::detached();
     let listener = TcpListener::try_from_std_tcp_listener(listener, exec)
         .context("convert std listener to HTTP proxy listener")?;
     run_http_proxy_with_listener(state, listener, policy_decider).await
@@ -60,10 +60,10 @@ async fn run_http_proxy_with_listener(
     // forces every accepted socket through the HTTP version sniffing pre-read path before proxy
     // request parsing, which can stall some local clients on macOS before CONNECT/absolute-form
     // handling runs at all.
-    let http_service = HttpServer::new_http1(Executor::default()).service(
+    let http_service = HttpServer::new_http1(WeakScope::detached()).service(
         (
             UpgradeLayer::new_with_services(
-                Executor::default(),
+                WeakScope::detached(),
                 MethodMatcher::CONNECT,
                 service_fn({
                     let policy_decider = policy_decider.clone();

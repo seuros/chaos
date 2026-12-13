@@ -131,7 +131,7 @@ async fn tee_records_on_early_drop() {
 
 /// Spawn a mock upstream: `/error` → 500, everything else → 200 SSE.
 async fn start_mock_upstream() -> u16 {
-    let exec = Executor::default();
+    let exec = WeakScope::detached();
     let listener = TcpListener::build(exec.clone())
         .bind_address("127.0.0.1:0")
         .await
@@ -160,13 +160,12 @@ async fn start_mock_upstream() -> u16 {
 async fn post(port: u16, path: &str, body: &'static str) -> (u16, String) {
     let tls = TlsClientConfig::new().with_alpn_http_auto();
     let client = (MapResponseBodyLayer::new_boxed_streaming_body(),).into_layer(
-        EasyHttpWebClient::connector_builder()
+        EasyHttpWebClient::connector_builder(WeakScope::detached())
             .with_default_transport_connector()
             .with_default_dns_connector()
-            .with_tls_proxy_support_using_rustls()
-            .with_proxy_support()
+            .with_default_proxy_support::<Body>()
             .with_tls_support_using_rustls_and_default_http_version(tls, Version::HTTP_11)
-            .with_default_http_connector(Executor::default())
+            .with_default_http_connector::<Body>()
             .without_connection_pool()
             .build_client(),
     );
@@ -184,7 +183,7 @@ async fn post(port: u16, path: &str, body: &'static str) -> (u16, String) {
 
 #[tokio::test]
 async fn global_egress_routes_claude_code_through_gateway() {
-    let exec = Executor::default();
+    let exec = WeakScope::detached();
     let listener = TcpListener::build(exec.clone())
         .bind_address("127.0.0.1:0")
         .await

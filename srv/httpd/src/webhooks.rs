@@ -233,6 +233,7 @@ impl WebhookConfig {
     pub(crate) fn spawn(self, manager: Arc<SessionManager>) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             // Deliberately no model credentials, infrastructure cookies or redirect middleware.
+            #[expect(deprecated, reason = "ring stays the TLS backend")]
             let _ =
                 rama::tls::rustls::dep::rustls::crypto::ring::default_provider().install_default();
             let client = rama::http::client::EasyHttpWebClient::default();

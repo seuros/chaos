@@ -43,8 +43,8 @@ use chaos_snitch::tracing::info;
 use chaos_snitch::tracing::subscriber as tracing_subscriber;
 use chaos_snitch::tracing::subscriber::EnvFilter;
 use rama::graceful;
+use rama::graceful::Scope;
 use rama::http::server::HttpServer;
-use rama::rt::Executor;
 use rama::tcp::server::TcpListener;
 use tokio::sync::Semaphore;
 use tracing_subscriber::prelude::*;
@@ -415,21 +415,20 @@ pub async fn run_main(
     );
 
     let shutdown_state = state.clone();
-    let graceful = graceful::Shutdown::new(async move {
+    let scope = Scope::new().with_signal(async move {
         let mut signal = Box::pin(graceful::default_signal());
         signal.as_mut().await;
         // Close retained streams/processes before waiting for HTTP drainage.
         // Otherwise an SSE subscriber could keep graceful shutdown alive.
         shutdown_state.shutdown_sessions().await;
     });
-    let exec = Executor::graceful(graceful.guard());
     let _phone = if let Some((relay, addr, tls)) = phone {
-        Some(mobile::listen(relay, addr, tls, exec.clone()).await?)
+        Some(mobile::listen(relay, addr, tls, scope.clone_weak()).await?)
     } else {
         None
     };
 
-    let listener = TcpListener::build(exec.clone())
+    let listener = TcpListener::build(scope.clone_weak())
         .bind_address(addr)
         .await
         .map_err(|err| anyhow::anyhow!("{err}"))
@@ -452,7 +451,7 @@ pub async fn run_main(
         "chaos-httpd listening",
     );
 
-    let http_service = HttpServer::new_http1(exec).service(service);
+    let http_service = HttpServer::new_http1(scope.clone_weak()).service(service);
 
     let mut serve_task = tokio::spawn(async move {
         listener.serve(http_service).await;
@@ -468,7 +467,11 @@ pub async fn run_main(
                 Err(err) => Err(err).context("join chaos-httpd server task"),
             };
         }
-        shutdown_delay = graceful.shutdown() => {
+        joined = scope.join_once_cancelled() => {
+            let shutdown_delay = match joined {
+                Ok(joined) => joined.elapsed(),
+                Err(aborted) => aborted.elapsed(),
+            };
             info!(
                 shutdown_delay_ms = shutdown_delay.as_millis(),
                 "chaos-httpd shutting down",

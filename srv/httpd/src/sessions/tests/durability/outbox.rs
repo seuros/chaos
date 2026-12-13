@@ -10,8 +10,8 @@ use chaos_snitch::tracing::{
 };
 use hmac::{Hmac, KeyInit, Mac};
 use rama::{
+    graceful::WeakScope,
     http::{Body, HeaderMap, Request, Response, body::util::BodyExt, server::HttpServer},
-    rt::Executor,
     service::service_fn,
     tcp::server::TcpListener,
 };
@@ -302,7 +302,7 @@ async fn signed_webhook_retry_survives_lost_ack_and_never_follows_redirect_or_re
 
     let redirect = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let redirect_url = format!("http://{}/stolen", redirect.local_addr().unwrap());
-    let listener = TcpListener::build(Executor::default())
+    let listener = TcpListener::build(WeakScope::detached())
         .bind_address("127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap())
         .await
         .unwrap();
@@ -327,7 +327,7 @@ async fn signed_webhook_retry_survives_lost_ack_and_never_follows_redirect_or_re
         }
     });
     let receiver =
-        tokio::spawn(listener.serve(HttpServer::new_http1(Executor::default()).service(service)));
+        tokio::spawn(listener.serve(HttpServer::new_http1(WeakScope::detached()).service(service)));
     let config = || WebhookConfig::new(&url, KEY.into()).unwrap();
     config().configure(&fixture.manager).await.unwrap();
     assert!(

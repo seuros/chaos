@@ -84,6 +84,7 @@ impl TlsFixture {
         }
     }
 
+    #[expect(deprecated, reason = "ring stays the TLS backend")]
     async fn server(
         &self,
         require_client_auth: bool,
@@ -162,7 +163,7 @@ fn tls_config_preserves_native_roots_and_installs_the_whole_client_chain() {
     let trust = extensions
         .get_ref::<TlsServerTrust>()
         .expect("custom server trust");
-    assert_eq!(trust.roots(), TlsServerTrust::default().roots());
+    assert_eq!(trust.source(), TlsServerTrust::default().source());
     assert_eq!(
         trust
             .additional_anchors()

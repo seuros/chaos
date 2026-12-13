@@ -212,7 +212,7 @@ chaos-coreboot = { path = "lib/libmisc/init" }
 chaos-session = { path = "lib/libmisc/session" }
 chaos-sysinfo = { path = "lib/libmisc/sysinfo" }
 chaos-snitch = { path = "lib/libtrace/snitch" }
-libui = { path = "lib/libui" }
+libui = { path = "lib/libui", default-features = false }
 chaos-chassis = { path = "lib/libui/chassis" }
 chaos-termcap = { path = "lib/libui/termcap" }
 chaos-highlight = { path = "lib/libui/highlight" }

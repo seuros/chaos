@@ -91,7 +91,7 @@ mod json_result;
 mod list_dir;
 #[path = "live_cli.rs"]
 mod live_cli;
-#[path = "../../build_support/manual_catalog.rs"]
+#[path = "../../kern/build_support/manual_catalog.rs"]
 mod manual_catalog;
 mod mcp_client;
 mod mcp_management;

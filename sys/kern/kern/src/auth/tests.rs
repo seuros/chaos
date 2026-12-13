@@ -166,7 +166,7 @@ async fn refresh_without_id_token() {
 #[tokio::test]
 #[serial(refresh_token_url_override)]
 async fn concurrent_refresh_single_flights_to_one_request() {
-    core_test_support::skip_if_no_network!();
+    skip_if_no_network!();
 
     use std::time::Duration;
     use wiremock::Mock;
@@ -229,7 +229,7 @@ async fn concurrent_refresh_single_flights_to_one_request() {
 #[tokio::test]
 #[serial(xai_refresh_token_url_override)]
 async fn provider_scoped_xai_auth_refreshes_and_preserves_identity() {
-    core_test_support::skip_if_no_network!();
+    skip_if_no_network!();
 
     use wiremock::Mock;
     use wiremock::MockServer;

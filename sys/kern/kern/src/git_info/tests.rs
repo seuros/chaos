@@ -1,6 +1,5 @@
 use super::*;
 
-use core_test_support::skip_if_sandbox;
 use std::fs;
 use std::path::PathBuf;
 use tempfile::TempDir;

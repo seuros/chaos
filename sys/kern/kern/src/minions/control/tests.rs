@@ -18,7 +18,7 @@ use chaos_ipc::protocol::TurnAbortReason;
 use chaos_ipc::protocol::TurnAbortedEvent;
 use chaos_ipc::protocol::TurnCompleteEvent;
 use chaos_ipc::protocol::TurnStartedEvent;
-use core_test_support::responses::sse_completed;
+use chaos_test_support::responses::sse_completed;
 use pretty_assertions::assert_eq;
 use std::assert_matches;
 use tempfile::TempDir;

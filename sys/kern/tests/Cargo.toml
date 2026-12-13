@@ -1,0 +1,83 @@
+[package]
+name = "chaos-kern-tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "test_stdio_server"
+path = "stdio_server/main.rs"
+
+[[test]]
+name = "all"
+path = "all.rs"
+
+[dependencies]
+chaos-ipc = { workspace = true }
+chaos-mcp-runtime = { workspace = true }
+mcp-host = { workspace = true }
+schemars = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["io-std", "macros", "rt-multi-thread"] }
+
+[dev-dependencies]
+alcatraz = { workspace = true }
+anyhow = { workspace = true }
+assert_cmd = { workspace = true }
+base64 = { workspace = true }
+chaos-argv = { workspace = true }
+chaos-check = { workspace = true }
+chaos-client = { workspace = true }
+chaos-kern = { workspace = true }
+chaos-model-catalog = { workspace = true, features = ["test-support"] }
+chaos-pf = { workspace = true }
+chaos-proc = { workspace = true }
+chaos-realpath = { workspace = true }
+chaos-selinux = { workspace = true }
+chaos-services = { workspace = true }
+chaos-snitch = { workspace = true, features = [
+    "disable-default-metrics-exporter",
+] }
+chaos-test-fixtures = { workspace = true }
+chaos-test-process = { workspace = true }
+chaos-test-support = { workspace = true }
+chaos-vault = { workspace = true, features = ["testing"] }
+chaos-vfs = { workspace = true }
+chaos-which = { workspace = true }
+core_test_support = { workspace = true }
+ctor = { workspace = true }
+image = { workspace = true, features = ["jpeg", "png", "webp"] }
+jiff = { workspace = true }
+libc = { workspace = true }
+notify = { workspace = true }
+predicates = { workspace = true }
+pretty_assertions = { workspace = true }
+rama = { workspace = true }
+regex-lite = { workspace = true }
+serial_test = { workspace = true }
+shlex = { workspace = true }
+sqlx = { workspace = true }
+tempfile = { workspace = true }
+test-case = "3.4.1"
+test-log = { workspace = true }
+tokio = { workspace = true, features = [
+    "net",
+    "process",
+    "signal",
+    "test-util",
+] }
+toml = { workspace = true }
+tracing = { workspace = true, features = ["log"] }
+tracing-test = { workspace = true, features = ["no-env-filter"] }
+url = { workspace = true }
+uuid = { workspace = true, features = ["serde", "v4", "v5"] }
+wiremock = { workspace = true }
+zstd = { workspace = true }
+
+[package.metadata.cargo-shear]
+ignored = ["toml"]

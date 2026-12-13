@@ -9,15 +9,18 @@ use chaos_kern::config::Config;
 use chaos_kern::config::ConfigBuilder;
 use chaos_kern::config::ConfigOverrides;
 use chaos_realpath::AbsolutePathBuf;
-use regex_lite::Regex;
 use std::path::PathBuf;
 
 pub mod apps_test_server;
 pub mod context_snapshot;
 pub mod process;
-pub mod responses;
 pub mod streaming_sse;
 pub mod test_chaos;
+
+pub use chaos_test_support::assert_regex_match;
+pub use chaos_test_support::responses;
+pub use chaos_test_support::test_absolute_path;
+pub use chaos_test_support::test_path_buf;
 
 /// Re-exports of the shared OAuth/JWT test fixtures so existing kernel test
 /// modules keep importing them from `core_test_support` without caring where
@@ -52,25 +55,6 @@ fn configure_insta_workspace_root_for_snapshot_tests() {
             std::env::set_var("INSTA_WORKSPACE_ROOT", workspace_root);
         }
     }
-}
-
-#[track_caller]
-pub fn assert_regex_match<'s>(pattern: &str, actual: &'s str) -> regex_lite::Captures<'s> {
-    let regex = Regex::new(pattern).unwrap_or_else(|err| {
-        panic!("failed to compile regex {pattern:?}: {err}");
-    });
-    regex
-        .captures(actual)
-        .unwrap_or_else(|| panic!("regex {pattern:?} did not match {actual:?}"))
-}
-
-pub fn test_path_buf(unix_path: &str) -> PathBuf {
-    PathBuf::from(unix_path)
-}
-
-pub fn test_absolute_path(unix_path: &str) -> AbsolutePathBuf {
-    AbsolutePathBuf::from_absolute_path(test_path_buf(unix_path))
-        .expect("test path should be absolute")
 }
 
 pub fn test_tmp_path() -> AbsolutePathBuf {

@@ -6,7 +6,7 @@ use chaos_ipc::openai_models::ModelsResponse;
 use chaos_ipc::protocol::RolloutItem;
 use chaos_proc::planning::{PlanChange, PlanMutation};
 use chaos_proc::{RuntimeDbHandle, StateRuntime};
-use core_test_support::responses::{ev_assistant_message, ev_completed, mount_sse_once, sse};
+use chaos_test_support::responses::{ev_assistant_message, ev_completed, mount_sse_once, sse};
 use serde_json::json;
 use std::time::Duration;
 use wiremock::matchers::{method, path};

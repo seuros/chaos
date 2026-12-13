@@ -2,6 +2,7 @@
 members = [
     # sys/ — kernel
     "sys/kern/kern",
+    "sys/kern/tests",
     "sys/kern/context",
     "sys/vfs",
     # sys/arch — platform sandboxes
@@ -117,6 +118,7 @@ members = [
     "tests/fixtures",
     "tests/process",
     "tests/regress",
+    "tests/support",
 ]
 exclude = [
     "drivers/dictator",
@@ -242,7 +244,8 @@ chaos-auth-test-fixtures = { path = "lib/libutil/auth-test-fixtures" }
 chaos-check = { path = "tests/check" }
 chaos-test-fixtures = { path = "tests/fixtures" }
 chaos-test-process = { path = "tests/process" }
-core_test_support = { path = "sys/kern/kern/tests/common" }
+chaos-test-support = { path = "tests/support" }
+core_test_support = { path = "sys/kern/tests/common" }
 mcp_test_support = { path = "srv/mcpd/tests/common" }
 mcp-host = { version = "0.30.0", default-features = false, features = ["stdio", "macros"] }
 

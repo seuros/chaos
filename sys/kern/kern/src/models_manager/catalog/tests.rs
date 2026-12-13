@@ -2,7 +2,7 @@ use super::*;
 use crate::auth::AuthCredentialsStoreMode;
 use crate::test_support::test_remote_model;
 use chaos_ipc::openai_models::{ModelVisibility, ModelsResponse};
-use core_test_support::responses::mount_models_once;
+use chaos_test_support::responses::mount_models_once;
 use tempfile::tempdir;
 use wiremock::MockServer;
 

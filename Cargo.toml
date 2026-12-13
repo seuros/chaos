@@ -300,7 +300,6 @@ mlua = { version = "0.12.3", features = ["lua54", "vendored", "async", "serializ
 model2vec-rs = { version = "=0.6.0", default-features = false, features = ["local-only", "fancy-regex"] }
 multimap = "0.10.1"
 notify = "9"
-openssl-sys = "0.9"
 # Keep the telemetry family aligned with Rama 0.5's OpenTelemetry 0.33 types.
 opentelemetry-appender-tracing = "0.33"
 opentelemetry-http = { version = "0.33", default-features = false }
@@ -469,7 +468,6 @@ unwrap_used = "deny"
 [workspace.metadata.cargo-shear]
 ignored = [
     "icu_provider",
-    "openssl-sys",
     "opentelemetry_sdk",
 ]
 

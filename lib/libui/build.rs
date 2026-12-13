@@ -35,9 +35,9 @@ fn watch(path: &Path) {
 
 fn source_sha(root: &Path) -> Option<String> {
     let dot_git = root.join(".git");
-    watch(&dot_git);
     // Do not accidentally use an unrelated parent repo for an unpacked archive.
     if !dot_git.exists() {
+        watch(&dot_git);
         return None;
     }
     for name in ["HEAD", "packed-refs"] {

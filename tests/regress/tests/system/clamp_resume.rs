@@ -1,6 +1,5 @@
 //! Cross-process clamp wiring regression. The default test uses no provider or
 //! credentials. The opt-in test exercises the same assertions against Claude.
-#![cfg(unix)]
 
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;

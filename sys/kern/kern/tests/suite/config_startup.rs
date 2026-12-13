@@ -1,5 +1,4 @@
 //! Application configuration must not stall unrelated async work on slow I/O.
-#![cfg(unix)]
 
 use std::ffi::CString;
 use std::io::Write;

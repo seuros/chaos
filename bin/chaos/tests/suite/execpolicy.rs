@@ -5,9 +5,7 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 use tempfile::TempDir;
 
-mod common;
-
-use common::chaos_command;
+use crate::common::chaos_command;
 
 #[test]
 fn execpolicy_check_only_includes_justification_on_rules_that_have_one() -> Result<()> {

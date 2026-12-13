@@ -17,15 +17,13 @@ use chaos_scm::parse_git_apply_output;
 use pretty_assertions::assert_eq;
 use tempfile::tempdir;
 
-mod common;
-
-use common::git::commit_all;
-use common::git::env_lock;
-use common::git::git_stdout;
-use common::git::init_repo_at;
-use common::git::init_repo_with_identity;
-use common::git::read_normalized;
-use common::git::run_git;
+use crate::common::git::commit_all;
+use crate::common::git::env_lock;
+use crate::common::git::git_stdout;
+use crate::common::git::init_repo_at;
+use crate::common::git::init_repo_with_identity;
+use crate::common::git::read_normalized;
+use crate::common::git::run_git;
 
 // ── patch parsing ──────────────────────────────────────────────────────
 

@@ -1,0 +1,12 @@
+mod amphetamine;
+mod apropos;
+mod conv;
+mod getopt;
+mod glob;
+mod jail_report;
+mod lex;
+mod realpath;
+mod scm;
+mod tmpfs;
+mod uptime;
+mod wchar;

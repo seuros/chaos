@@ -6,9 +6,7 @@ use chaos_kern::config::types::McpServerConfig;
 use chaos_kern::config::types::McpServerTransportConfig;
 use pretty_assertions::assert_eq;
 
-mod common;
-
-use common::McpCliHarness;
+use crate::common::McpCliHarness;
 
 fn assert_stdio_transport<'a>(
     server: &'a McpServerConfig,
@@ -145,9 +143,9 @@ async fn add_with_env_preserves_key_order_and_values() -> Result<()> {
         "add",
         "envy",
         "--env",
-        &format!("FOO={}", common::TOKEN_REFERENCE),
+        &format!("FOO={}", crate::common::TOKEN_REFERENCE),
         "--env",
-        &format!("ALPHA={}", common::SECOND_TOKEN_REFERENCE),
+        &format!("ALPHA={}", crate::common::SECOND_TOKEN_REFERENCE),
         "--",
         "python",
         "server.py",
@@ -160,11 +158,11 @@ async fn add_with_env_preserves_key_order_and_values() -> Result<()> {
     assert_eq!(env.len(), 2);
     assert_eq!(
         env.get("FOO").map(String::as_str),
-        Some(common::TOKEN_REFERENCE)
+        Some(crate::common::TOKEN_REFERENCE)
     );
     assert_eq!(
         env.get("ALPHA").map(String::as_str),
-        Some(common::SECOND_TOKEN_REFERENCE)
+        Some(crate::common::SECOND_TOKEN_REFERENCE)
     );
 
     Ok(())
@@ -221,14 +219,14 @@ async fn add_streamable_http_with_stored_bearer_token() -> Result<()> {
         "--url",
         "https://example.com/issues",
         "--bearer-token",
-        common::TOKEN_REFERENCE,
+        crate::common::TOKEN_REFERENCE,
     ])?;
 
     let issues = harness.server("issues").await?;
     assert_streamable_http_transport(
         &issues,
         "https://example.com/issues",
-        Some(common::TOKEN_REFERENCE),
+        Some(crate::common::TOKEN_REFERENCE),
         None,
     );
 

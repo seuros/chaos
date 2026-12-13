@@ -7,9 +7,7 @@ use pretty_assertions::assert_eq;
 use serde_json::Value as JsonValue;
 use serde_json::json;
 
-mod common;
-
-use common::McpCliHarness;
+use crate::common::McpCliHarness;
 
 #[test]
 fn list_shows_empty_state() -> Result<()> {
@@ -29,7 +27,7 @@ async fn list_and_get_render_expected_output() -> Result<()> {
         "add",
         "docs",
         "--env",
-        &format!("TOKEN={}", common::TOKEN_REFERENCE),
+        &format!("TOKEN={}", crate::common::TOKEN_REFERENCE),
         "--",
         "docs-server",
         "--port",
@@ -72,7 +70,7 @@ async fn list_and_get_render_expected_output() -> Result<()> {
                 "4000"
               ],
               "env": {
-                "TOKEN": common::TOKEN_REFERENCE
+                "TOKEN": crate::common::TOKEN_REFERENCE
               },
               "env_vars": [
                 "APP_TOKEN",
@@ -132,7 +130,7 @@ async fn streamable_http_server_masks_stored_bearer_token() -> Result<()> {
             McpServerConfig {
                 transport: McpServerTransportConfig::StreamableHttp {
                     url: "https://example.com/mcp".to_string(),
-                    bearer_token: Some(common::TOKEN_REFERENCE.to_string()),
+                    bearer_token: Some(crate::common::TOKEN_REFERENCE.to_string()),
                     bearer_token_env_var: None,
                     http_headers: None,
                     env_http_headers: None,
@@ -164,7 +162,7 @@ async fn streamable_http_server_masks_stored_bearer_token() -> Result<()> {
     let parsed: JsonValue = serde_json::from_str(&stdout)?;
     assert_eq!(
         parsed["transport"]["bearer_token"],
-        JsonValue::String(common::TOKEN_REFERENCE.to_string())
+        JsonValue::String(crate::common::TOKEN_REFERENCE.to_string())
     );
 
     Ok(())

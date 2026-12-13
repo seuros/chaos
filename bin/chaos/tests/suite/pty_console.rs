@@ -1,5 +1,4 @@
 //! Real-console regressions: PTY input/output and a gated local provider, no account.
-#![cfg(all(unix, feature = "tui"))]
 
 #[path = "pty_console/harness.rs"]
 mod harness;

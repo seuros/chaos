@@ -1,5 +1,4 @@
 //! Real CLI/kernel/journald boundary; only the remote provider is simulated.
-#![cfg(unix)]
 
 use anyhow::{Context, Result, ensure};
 use core_test_support::responses::{

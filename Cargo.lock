@@ -1609,7 +1609,6 @@ dependencies = [
  "anyhow",
  "base64 0.23.1",
  "chaos-realpath",
- "chaos-selinux",
  "chaos-test-fixtures",
  "icu_decimal",
  "icu_locale_core",
@@ -2298,7 +2297,7 @@ name = "chaos-termcap"
 version = "47.19.0"
 dependencies = [
  "ansi-to-tui",
- "ratatui",
+ "ratatui-core",
  "tracing",
 ]
 
@@ -2335,7 +2334,6 @@ dependencies = [
  "anyhow",
  "async-channel",
  "chaos-ipc",
- "chaos-snitch",
  "chaos-sysctl",
  "inventory",
  "mcp-host",

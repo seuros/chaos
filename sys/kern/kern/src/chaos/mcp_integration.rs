@@ -756,14 +756,6 @@ impl Session {
             .await
     }
 
-    #[cfg(test)]
-    #[expect(dead_code, reason = "test helper available for future tests")]
-    pub(super) async fn mcp_startup_cancellation_token(
-        &self,
-    ) -> tokio_util::sync::CancellationToken {
-        self.services.mcp_registry.cancellation_token().await
-    }
-
     pub(super) async fn cancel_mcp_startup(&self) {
         self.services
             .mcp_registry

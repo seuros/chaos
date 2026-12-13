@@ -405,59 +405,6 @@ pub(crate) fn normalize_cwd_for_runtime_db(cwd: &Path) -> PathBuf {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub async fn list_process_ids_db(
-    context: Option<&RuntimeDbHandle>,
-    chaos_home: &Path,
-    page_size: usize,
-    cursor: Option<&Cursor>,
-    sort_key: ProcessSortKey,
-    allowed_sources: &[SessionSource],
-    model_providers: Option<&[String]>,
-    archived_only: bool,
-    stage: &str,
-) -> Option<Vec<ProcessId>> {
-    let ctx = context?;
-    if ctx.chaos_home() != chaos_home {
-        warn!(
-            "runtime db chaos_home mismatch: expected {}, got {}",
-            ctx.chaos_home().display(),
-            chaos_home.display()
-        );
-    }
-
-    let anchor = cursor_to_anchor(cursor);
-    let allowed_sources: Vec<String> = allowed_sources
-        .iter()
-        .map(|value| match serde_json::to_value(value) {
-            Ok(Value::String(s)) => s,
-            Ok(other) => other.to_string(),
-            Err(_) => String::new(),
-        })
-        .collect();
-    let model_providers = model_providers.map(<[String]>::to_vec);
-    match ctx
-        .list_process_ids(
-            page_size,
-            anchor.as_ref(),
-            match sort_key {
-                ProcessSortKey::CreatedAt => chaos_proc::SortKey::CreatedAt,
-                ProcessSortKey::UpdatedAt => chaos_proc::SortKey::UpdatedAt,
-            },
-            allowed_sources.as_slice(),
-            model_providers.as_deref(),
-            archived_only,
-        )
-        .await
-    {
-        Ok(ids) => Some(ids),
-        Err(err) => {
-            warn!("runtime db list_process_ids failed during {stage}: {err}");
-            None
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
 pub async fn list_processes_db(
     context: Option<&RuntimeDbHandle>,
     chaos_home: &Path,

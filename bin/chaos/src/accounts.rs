@@ -416,60 +416,6 @@ pub async fn run_connect_with_device_code(
     }
 }
 
-/// Prefers device-code sign-in (with `open_browser = false`) when headless environment is
-/// detected, but keeps `chaos accounts` working in environments where device-code may be
-/// disabled/feature-gated. If the device-code flow is unsupported, this falls back to starting
-/// the local browser sign-in server.
-pub async fn run_connect_with_device_code_fallback_to_browser(
-    cli_config_overrides: CliConfigOverrides,
-    issuer_base_url: Option<String>,
-    client_id: Option<String>,
-) -> ! {
-    let config = load_config_or_exit(cli_config_overrides).await;
-    let _login_log_guards = init_accounts_file_logging(&config);
-    tracing::info!("starting account connection flow with device code fallback");
-    if matches!(config.forced_login_method, Some(ForcedLoginMethod::Api)) {
-        eprintln!("{CHATGPT_LOGIN_DISABLED_MESSAGE}");
-        std::process::exit(1);
-    }
-
-    let forced_chatgpt_workspace_id = config.forced_chatgpt_workspace_id.clone();
-    let mut opts = ServerOptions::new(
-        config.chaos_home,
-        client_id.unwrap_or(CLIENT_ID.to_string()),
-        forced_chatgpt_workspace_id,
-        config.cli_auth_credentials_store_mode,
-    );
-    if let Some(iss) = issuer_base_url {
-        opts.issuer = iss;
-    }
-    opts.open_browser = false;
-
-    match run_chatgpt_account_flow(
-        opts,
-        LoginFlowMode::DeviceCode {
-            allow_browser_fallback: true,
-        },
-    )
-    .await
-    {
-        Ok(()) => {
-            eprintln!(
-                "Successfully connected {} using your ChatGPT account",
-                config.model_provider.name
-            );
-            std::process::exit(0);
-        }
-        Err(e) => {
-            eprintln!(
-                "Error connecting {} with device code: {e}",
-                config.model_provider.name
-            );
-            std::process::exit(1);
-        }
-    }
-}
-
 fn provider_display_name<'a>(config: &'a Config, provider_id: &'a str) -> &'a str {
     config
         .model_providers

@@ -8486,7 +8486,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
 dependencies = [
  "memchr",
- "tokio",
 ]
 
 [[package]]
@@ -8549,7 +8548,6 @@ dependencies = [
  "rama-masque",
  "rama-net",
  "rama-quic",
- "rama-quic-proto",
  "rama-socks5",
  "rama-tcp",
  "rama-tls",
@@ -8738,7 +8736,6 @@ dependencies = [
  "rama-grpc-build",
  "rama-grpc-macros",
  "rama-http",
- "rama-http-core",
  "rama-http-types",
  "rama-net",
  "rama-utils",
@@ -8797,16 +8794,12 @@ dependencies = [
  "iri-string",
  "jiff 1.1.1",
  "memchr",
- "mime_guess",
  "moka",
  "parking_lot 0.13.0",
  "percent-encoding",
  "pin-project-lite",
- "quick-xml 0.42.0",
  "rama-core",
- "rama-dns",
  "rama-http-headers",
- "rama-http-macros",
  "rama-http-types",
  "rama-json",
  "rama-net",
@@ -8835,8 +8828,6 @@ dependencies = [
  "rama-http-headers",
  "rama-http-types",
  "rama-net",
- "rama-quic",
- "rama-quic-proto",
  "rama-tcp",
  "rama-tls",
  "rama-unix",
@@ -8865,7 +8856,6 @@ dependencies = [
  "rama-http-types",
  "rama-net",
  "rama-quic",
- "rama-quic-proto",
  "rama-utils",
  "serde",
  "slab",
@@ -8905,18 +8895,6 @@ dependencies = [
  "rama-core",
  "rama-http-types",
  "rama-net",
-]
-
-[[package]]
-name = "rama-http-macros"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44368ada0a421bb952d217d28f8fde0a1a9dc3619ed2d9477589cb868ed7ced2"
-dependencies = [
- "proc-macro-crate",
- "proc-macro2",
- "quote",
- "syn 3.0.10",
 ]
 
 [[package]]

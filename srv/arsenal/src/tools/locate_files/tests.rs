@@ -169,6 +169,54 @@ fn locate_search_skips_broken_symlinks() {
     );
 }
 
+#[test]
+fn locate_search_walks_cross_linked_directories_once() {
+    use std::os::unix::fs::symlink;
+
+    const DIRS: usize = 7;
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let dir = temp.path();
+    for index in 0..DIRS {
+        std::fs::create_dir(dir.join(format!("d{index}"))).expect("create dir");
+        std::fs::write(dir.join(format!("d{index}/f{index}.txt")), "").expect("write file");
+    }
+    for from in 0..DIRS {
+        for to in (0..DIRS).filter(|to| *to != from) {
+            symlink(dir.join(format!("d{to}")), dir.join(format!("d{from}/to{to}")))
+                .expect("create link");
+        }
+    }
+
+    let matches = run_locate_search(
+        "*.txt",
+        dir.to_path_buf(),
+        NonZero::new(MAX_LIMIT).expect("non-zero limit"),
+        true,
+    )
+    .expect("locate search");
+
+    assert_eq!(matches.total_match_count, DIRS, "matches: {matches:?}");
+}
+
+#[test]
+fn locate_search_stops_at_its_budget() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let dir = temp.path();
+    std::fs::write(dir.join("one.md"), "").expect("write one");
+
+    let matches = run_locate_search_within(
+        "md",
+        dir.to_path_buf(),
+        NonZero::new(10).expect("non-zero limit"),
+        true,
+        Duration::ZERO,
+    )
+    .expect("locate search");
+
+    assert!(matches.timed_out, "matches: {matches:?}");
+    assert_eq!(matches.total_match_count, 0);
+}
+
 #[tokio::test]
 async fn execute_params_reports_truncated_matches() {
     let temp = tempfile::tempdir().expect("create temp dir");

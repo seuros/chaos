@@ -117,6 +117,41 @@ fn run_counts_each_file_once_and_limits_the_global_top_matches() {
 }
 
 #[test]
+fn run_walks_cross_linked_directories_once() {
+    use std::os::unix::fs::symlink;
+
+    const DIRS: usize = 7;
+    let temp = TempDir::new().unwrap();
+    let dir = temp.path();
+    for index in 0..DIRS {
+        fs::create_dir(dir.join(format!("d{index}"))).unwrap();
+        fs::write(dir.join(format!("d{index}/f{index}.txt")), "").unwrap();
+    }
+    for from in 0..DIRS {
+        for to in (0..DIRS).filter(|to| *to != from) {
+            symlink(
+                dir.join(format!("d{to}")),
+                dir.join(format!("d{from}/to{to}")),
+            )
+            .unwrap();
+        }
+    }
+
+    let results = run(
+        "txt",
+        vec![dir.to_path_buf()],
+        FileSearchOptions {
+            limit: NonZero::new(1000).unwrap(),
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(results.total_match_count, DIRS);
+}
+
+#[test]
 fn run_filters_exclusions_and_nested_ignore_rules_before_counting() {
     let parent = tempfile::tempdir().unwrap();
     fs::write(parent.path().join(".ignore"), "*\n").unwrap();

@@ -71,6 +71,8 @@ mod approvals;
 mod auth_refresh;
 #[path = "chaos_delegate.rs"]
 mod chaos_delegate;
+#[path = "config_startup.rs"]
+mod config_startup;
 #[path = "encrypted_reasoning.rs"]
 mod encrypted_reasoning;
 #[path = "exec.rs"]
@@ -89,6 +91,8 @@ mod json_result;
 mod list_dir;
 #[path = "live_cli.rs"]
 mod live_cli;
+#[path = "../../build_support/manual_catalog.rs"]
+mod manual_catalog;
 mod mcp_client;
 mod mcp_management;
 #[path = "minion_jobs.rs"]
@@ -131,6 +135,10 @@ mod request_permissions_test_support;
 mod request_permissions_tool;
 #[path = "request_user_input.rs"]
 mod request_user_input;
+#[path = "responses_headers.rs"]
+mod responses_headers;
+#[path = "responses_websocket.rs"]
+mod responses_websocket;
 #[path = "safety_check_downgrade.rs"]
 mod safety_check_downgrade;
 #[path = "seatbelt.rs"]

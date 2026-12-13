@@ -10,9 +10,3 @@ publish.workspace = true
 rama = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 thiserror = { workspace = true }
-
-[dev-dependencies]
-tokio = { workspace = true, features = ["rt", "macros"] }
-
-[package.metadata.cargo-shear]
-ignored = ["tokio"]

@@ -20,7 +20,7 @@ temporary home.
 
 ```sh
 cargo build -p chaos_journald --bin chaos_journald
-cargo nextest run -p chaos-cli --test pty_console
+cargo nextest run -p chaos-cli -E 'test(pty_console::)'
 ```
 
 On Unix, the tests are enabled with the default `tui` feature and are also

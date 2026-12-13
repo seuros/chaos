@@ -36,11 +36,8 @@ members = [
     "lib/libmodel/catalog",
 
     # secure/ — security (peer to kernel)
-    "secure/warden",
-    "secure/watchdog",
     "secure/parole",
     "secure/toolchain-access",
-    "secure/contraband",
     "secure/selinux",
     "secure/vault",
 
@@ -154,7 +151,6 @@ chaos-sh = { path = "sys/exec/sh" }
 chaos-doas = { path = "sys/exec/doas" }
 
 # Internal — secure/
-chaos-watchdog = { path = "secure/watchdog" }
 chaos-parole = { path = "secure/parole" }
 toolchain-access = { path = "secure/toolchain-access" }
 chaos-selinux = { path = "secure/selinux" }
@@ -216,7 +212,7 @@ chaos-coreboot = { path = "lib/libmisc/init" }
 chaos-session = { path = "lib/libmisc/session" }
 chaos-sysinfo = { path = "lib/libmisc/sysinfo" }
 chaos-snitch = { path = "lib/libtrace/snitch" }
-libui = { path = "lib/libui" }
+libui = { path = "lib/libui", default-features = false }
 chaos-chassis = { path = "lib/libui/chassis" }
 chaos-termcap = { path = "lib/libui/termcap" }
 chaos-highlight = { path = "lib/libui/highlight" }
@@ -329,7 +325,6 @@ ratatui-hypertile-extras = { version = "0.4.2", default-features = false, featur
     "crossterm",
 ] }
 ratatui-image = { version = "12.0.0-rc.3", default-features = false, features = ["tokio"] }
-ratatui-macros = "0.7.2"
 regex = "1"
 regex-lite = "0.1.9"
 rustls = { version = "0.23.46", default-features = false, features = [
@@ -472,8 +467,6 @@ unwrap_used = "deny"
 ignored = [
     "icu_provider",
     "openssl-sys",
-    "chaos-watchdog",
-    "ratatui-macros",
     "opentelemetry_sdk",
 ]
 

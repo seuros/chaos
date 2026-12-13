@@ -3,7 +3,6 @@
 
 use chaos_ipc::ProcessId;
 use chaos_ipc::protocol::Event;
-use chaos_snitch::SessionTelemetry;
 use chaos_sysctl::Constrained;
 use chaos_sysctl::types::McpServerConfig;
 use chaos_traits::AgentSpawnConfig;
@@ -11,7 +10,6 @@ use chaos_traits::ConciergeConfig;
 use chaos_traits::EventEmitter;
 use chaos_traits::RolloutConfig;
 use chaos_traits::RuntimeAccess;
-use chaos_traits::TelemetrySource;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -79,12 +77,6 @@ impl EventEmitter for Session {
 impl RuntimeAccess for Session {
     fn has_runtime_db(&self) -> bool {
         self.services.runtime_db.is_some()
-    }
-}
-
-impl TelemetrySource for Session {
-    fn session_telemetry(&self) -> &SessionTelemetry {
-        &self.services.session_telemetry
     }
 }
 

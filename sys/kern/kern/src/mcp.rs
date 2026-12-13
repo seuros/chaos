@@ -7,26 +7,16 @@ pub use chaos_concierge::oauth;
 mod snapshot_tests;
 
 use std::collections::HashMap;
-use std::env;
-use std::path::PathBuf;
-use std::sync::Arc;
 
-use async_channel::unbounded;
 use chaos_ipc::mcp::Resource;
 use chaos_ipc::mcp::ResourceTemplate;
 use chaos_ipc::mcp::Tool;
-use chaos_ipc::permissions::SocketPolicy;
-use chaos_ipc::permissions::VfsPolicy;
 use chaos_ipc::protocol::McpListToolsResponseEvent;
 use chaos_ipc::protocol::McpStartupStatus;
 use serde_json::Value;
 
 use crate::config::Config;
 use crate::config::types::McpServerConfig;
-use crate::mcp::auth::discover_auth_statuses;
-use chaos_mcp_runtime::manager::McpClientIdentity;
-use chaos_mcp_runtime::manager::McpConnectionManager;
-use chaos_mcp_runtime::manager::SandboxState;
 
 const MCP_TOOL_NAME_PREFIX: &str = "mcp";
 const MCP_TOOL_NAME_DELIMITER: &str = "__";
@@ -51,81 +41,6 @@ impl McpManager {
     pub fn effective_servers(&self, config: &Config) -> HashMap<String, McpServerConfig> {
         config.mcp_servers.get().clone()
     }
-}
-
-pub async fn collect_mcp_snapshot(config: &Config) -> McpListToolsResponseEvent {
-    let mcp_manager = McpManager::new();
-    let mcp_servers = mcp_manager.effective_servers(config);
-    if mcp_servers.is_empty() {
-        return McpListToolsResponseEvent {
-            server_statuses: HashMap::new(),
-            server_capabilities: HashMap::new(),
-            server_versions: HashMap::new(),
-            tools: HashMap::new(),
-            resources: HashMap::new(),
-            resource_templates: HashMap::new(),
-            auth_statuses: HashMap::new(),
-            servers: HashMap::new(),
-        };
-    }
-
-    let auth_status_entries = discover_auth_statuses(mcp_servers.iter(), &config.chaos_home).await;
-
-    let (tx_event, rx_event) = unbounded();
-    drop(rx_event);
-
-    // Use ReadOnly sandbox policy for MCP snapshot collection (safest default)
-    let sandbox_state = SandboxState {
-        vfs_policy: VfsPolicy::restricted(vec![
-            chaos_ipc::permissions::VfsEntry {
-                path: chaos_ipc::permissions::VfsPath::Special {
-                    value: chaos_ipc::permissions::VfsSpecialPath::CurrentWorkingDirectory,
-                },
-                access: chaos_ipc::permissions::VfsAccessMode::Read,
-            },
-            chaos_ipc::permissions::VfsEntry {
-                path: chaos_ipc::permissions::VfsPath::Special {
-                    value: chaos_ipc::permissions::VfsSpecialPath::Minimal,
-                },
-                access: chaos_ipc::permissions::VfsAccessMode::Read,
-            },
-        ]),
-        socket_policy: SocketPolicy::Restricted,
-        alcatraz_exe: config.alcatraz_exe.clone(),
-        sandbox_cwd: env::current_dir().unwrap_or_else(|_| PathBuf::from("/")),
-    };
-
-    // Snapshot collection uses a throwaway catalog — notifications are irrelevant here.
-    let snapshot_catalog = Arc::new(crate::catalog::CatalogSink::new(
-        crate::catalog::Catalog::from_inventory(),
-    ));
-    let client_identities = mcp_servers
-        .keys()
-        .cloned()
-        .map(|server_name| (server_name, McpClientIdentity::new()))
-        .collect();
-    let (mcp_connection_manager, cancel_token) = McpConnectionManager::new(
-        &mcp_servers,
-        &client_identities,
-        auth_status_entries.clone(),
-        &config.permissions.approval_policy,
-        tx_event,
-        None,
-        sandbox_state,
-        config.chaos_home.clone(),
-        snapshot_catalog,
-    )
-    .await;
-
-    let snapshot =
-        collect_mcp_snapshot_from_manager(&mcp_connection_manager, auth_status_entries).await;
-
-    cancel_token.cancel();
-    if let Err(error) = mcp_connection_manager.shutdown().await {
-        tracing::warn!("failed to shut down MCP snapshot connections: {error:#}");
-    }
-
-    snapshot
 }
 
 pub fn split_qualified_tool_name(qualified_name: &str) -> Option<(String, String)> {
@@ -155,29 +70,6 @@ pub fn group_tools_by_server(
         }
     }
     grouped
-}
-
-pub(crate) async fn collect_mcp_snapshot_from_manager(
-    mcp_connection_manager: &McpConnectionManager,
-    auth_status_entries: HashMap<String, crate::mcp::auth::McpAuthStatusEntry>,
-) -> McpListToolsResponseEvent {
-    let (tools, resources, resource_templates) = tokio::join!(
-        mcp_connection_manager.list_all_tools(),
-        mcp_connection_manager.list_all_resources(),
-        mcp_connection_manager.list_all_resource_templates(),
-    );
-    let server_statuses = mcp_connection_manager.server_startup_statuses().await;
-    let server_capabilities = mcp_connection_manager.server_capabilities().await;
-    let server_versions = mcp_connection_manager.server_versions().await;
-    build_mcp_snapshot(
-        tools,
-        resources,
-        resource_templates,
-        auth_status_entries,
-        server_statuses,
-        server_capabilities,
-        server_versions,
-    )
 }
 
 pub(crate) async fn collect_mcp_snapshot_from_registry(

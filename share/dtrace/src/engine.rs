@@ -3,7 +3,6 @@ pub(crate) mod config;
 pub(crate) mod discovery;
 pub(crate) mod dispatcher;
 pub(crate) mod output_parser;
-pub(crate) mod schema_loader;
 
 use std::path::PathBuf;
 
@@ -53,7 +52,6 @@ pub(crate) struct ClaudeHooksEngine {
 
 impl ClaudeHooksEngine {
     pub(crate) fn new(registrations: &[HookRegistration], shell: CommandShell) -> Self {
-        let _ = schema_loader::generated_hook_schemas();
         let discovered = discovery::discover_handlers(registrations);
         Self {
             handlers: discovered.handlers,

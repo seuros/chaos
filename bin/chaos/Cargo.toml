@@ -14,10 +14,6 @@ path = "src/main.rs"
 name = "chaos_boot"
 path = "src/lib.rs"
 
-[[test]]
-name = "acp_stdio"
-required-features = ["acp"]
-
 [lints]
 workspace = true
 

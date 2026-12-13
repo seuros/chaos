@@ -53,7 +53,6 @@ chaos-uptime = { workspace = true }
 chaos-wchar = { workspace = true }
 
 # External
-ansi-to-tui = { workspace = true }
 arboard = { workspace = true }
 base64 = { workspace = true }
 crossterm = { workspace = true, features = ["bracketed-paste", "event-stream"] }
@@ -73,7 +72,6 @@ ratatui = { workspace = true, features = [
     "unstable-rendered-line-info",
     "unstable-widget-ref",
 ] }
-ratatui-macros = { workspace = true }
 regex-lite = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["preserve_order"] }
@@ -120,6 +118,3 @@ insta = { workspace = true }
 pretty_assertions = { workspace = true }
 rand = { workspace = true }
 rustls = { workspace = true }
-
-[package.metadata.cargo-shear]
-ignored = ["ratatui-macros"]

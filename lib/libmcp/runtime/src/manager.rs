@@ -666,7 +666,6 @@ impl McpConnectionManager {
             .await
     }
 
-    #[allow(dead_code)]
     pub async fn wait_for_server_ready(&self, server_name: &str, timeout: Duration) -> bool {
         let Some(async_managed_client) = self.async_client(server_name) else {
             return false;

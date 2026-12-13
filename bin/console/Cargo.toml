@@ -14,7 +14,7 @@ default = ["syntax"]
 # Enable vt100-based tests (emulator) when running with `--features vt100-tests`.
 vt100-tests = ["libui/vt100-tests"]
 # Gate verbose debug logging inside the TUI implementation.
-debug-logs = []
+debug-logs = ["libui/debug-logs"]
 # Syntax highlighting via chaos-highlight (syntect + two-face).
 syntax = ["libui/syntax"]
 
@@ -53,7 +53,6 @@ ratatui = { workspace = true, features = [
     "unstable-rendered-line-info",
     "unstable-widget-ref",
 ] }
-ratatui-macros = { workspace = true }
 serde_json = { workspace = true, features = ["preserve_order"] }
 shlex = { workspace = true }
 state-machines = { workspace = true }
@@ -80,7 +79,6 @@ uuid = { workspace = true }
 libui = { workspace = true }
 usage = { workspace = true }
 
-
 [dev-dependencies]
 chaos-test-fixtures = { workspace = true }
 chaos-cli = { workspace = true }
@@ -92,6 +90,3 @@ libui = { workspace = true, features = ["testing"] }
 pretty_assertions = { workspace = true }
 serial_test = { workspace = true }
 uuid = { workspace = true }
-
-[package.metadata.cargo-shear]
-ignored = ["ratatui-macros"]

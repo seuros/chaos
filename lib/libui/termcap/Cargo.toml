@@ -8,11 +8,10 @@ publish.workspace = true
 [lib]
 name = "chaos_termcap"
 path = "src/lib.rs"
+test = false
+doctest = false
 
 [dependencies]
 ansi-to-tui = { workspace = true }
-ratatui = { workspace = true, features = [
-    "unstable-rendered-line-info",
-    "unstable-widget-ref",
-] }
+ratatui-core = { workspace = true }
 tracing = { workspace = true, features = ["log"] }

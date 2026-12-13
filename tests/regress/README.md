@@ -59,7 +59,7 @@ The same scenario can exercise an installed, authenticated Claude CLI:
 
 ```sh
 cargo build --bin chaos --bin chaos_journald
-CHAOS_CLAMP_SMOKE=1 cargo test -p chaos-regress --test clamp_resume -- --ignored --nocapture
+CHAOS_CLAMP_SMOKE=1 cargo test -p chaos-regress --test system clamp_resume -- --ignored --nocapture
 ```
 
 Build those binaries before a focused deterministic run too; the full
@@ -101,5 +101,5 @@ Build the fixture binaries before focused runs (the full CI gate already does):
 
 ```sh
 cargo build --bin chaos --bin chaos_journald
-cargo test -p chaos-regress --test hooks
+cargo test -p chaos-regress --test system hooks
 ```

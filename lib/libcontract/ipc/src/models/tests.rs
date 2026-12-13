@@ -61,7 +61,6 @@ use super::instructions::{MAX_ALLOW_PREFIX_TEXT_BYTES, MAX_RENDERED_PREFIXES, TR
 use super::*;
 use crate::mcp::CallToolResult;
 use anyhow::Result;
-use chaos_selinux::Policy;
 use pretty_assertions::assert_eq;
 
 #[test]
@@ -465,18 +464,11 @@ fn render_command_prefix_list_limits_output_to_max_prefixes() {
 
 #[test]
 fn format_allow_prefixes_limits_output() {
-    let mut exec_policy = Policy::empty();
-    for i in 0..200 {
-        exec_policy
-            .add_prefix_rule(
-                &[format!("tool-{i:03}"), "x".repeat(500)],
-                chaos_selinux::Decision::Allow,
-            )
-            .expect("add rule");
-    }
+    let prefixes = (0..200)
+        .map(|i| vec![format!("tool-{i:03}"), "x".repeat(500)])
+        .collect::<Vec<_>>();
 
-    let output =
-        format_allow_prefixes(exec_policy.get_allowed_prefixes()).expect("formatted prefixes");
+    let output = format_allow_prefixes(prefixes).expect("formatted prefixes");
     assert!(
         output.len() <= MAX_ALLOW_PREFIX_TEXT_BYTES + TRUNCATED_MARKER.len(),
         "output length exceeds expected limit: {output}",

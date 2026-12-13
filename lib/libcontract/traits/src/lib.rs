@@ -11,7 +11,6 @@ pub mod event_bus;
 pub mod model;
 pub mod router;
 pub mod runtime_access;
-pub mod telemetry;
 
 // Re-export traits at crate root for convenience.
 pub use agent::AgentSpawnConfig;
@@ -30,4 +29,3 @@ pub use router::AdapterError;
 pub use router::DEFAULT_ADAPTER_CAPACITY;
 pub use router::Packet;
 pub use runtime_access::RuntimeAccess;
-pub use telemetry::TelemetrySource;

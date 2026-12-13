@@ -22,7 +22,6 @@ notify = { workspace = true }
 rama = { workspace = true }
 regex-lite = { workspace = true }
 serde_json = { workspace = true }
-sha1 = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "net", "time"] }
 walkdir = { workspace = true }
@@ -33,6 +32,3 @@ zstd = { workspace = true }
 [dev-dependencies]
 chaos-test-fixtures = { workspace = true }
 pretty_assertions = { workspace = true }
-
-[package.metadata.cargo-shear]
-ignored = ["sha1"]

@@ -9,11 +9,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-gix = { version = "=0.90.0", features = [
+gix = { version = "=0.90.0", default-features = false, features = [
     "max-performance",
     "blob-diff",
     "status",
     "revision",
+    "sha1",
 ] }
 serde = { workspace = true, features = ["derive"] }
 similar = { workspace = true }

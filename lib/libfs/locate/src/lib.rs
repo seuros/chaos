@@ -12,6 +12,7 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::collections::HashSet;
 use std::num::NonZero;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -27,6 +28,27 @@ use tokio::process::Command;
 mod cli;
 
 pub use cli::Cli;
+
+/// Directories a link-following walk has entered. The walker only refuses a
+/// link back to an ancestor, so a tree of cross-links is otherwise walked once
+/// per path that reaches each directory.
+#[derive(Debug, Default)]
+pub struct VisitedDirs(Mutex<HashSet<(u64, u64)>>);
+
+impl VisitedDirs {
+    pub fn first_visit(&self, entry: &ignore::DirEntry) -> bool {
+        if !entry.file_type().is_some_and(|kind| kind.is_dir()) {
+            return true;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            return true;
+        };
+        self.0
+            .lock()
+            .map(|mut seen| seen.insert((metadata.dev(), metadata.ino())))
+            .unwrap_or(true)
+    }
+}
 
 /// A single match result returned from the search.
 ///
@@ -385,12 +407,14 @@ fn spawn_locate_walker(walker: LocateWalkerConfig) {
     } = walker;
 
     thread::spawn(move || {
+        let visited = VisitedDirs::default();
         let mut walk_builder = WalkBuilder::new(&search_directory);
         walk_builder
             .threads(threads)
             // Hidden files are valid `@` search targets.
             .hidden(!include_hidden)
             .follow_links(true)
+            .same_file_system(true)
             // The explicit root is the boundary, even outside a Git repository.
             // Filter during traversal, including nested ignore files, rather
             // than walking ignored subtrees and discarding matches afterward.
@@ -400,7 +424,7 @@ fn spawn_locate_walker(walker: LocateWalkerConfig) {
             .ignore(respect_gitignore)
             .require_git(false)
             .parents(false)
-            .filter_entry(|entry| entry.file_name() != ".git");
+            .filter_entry(move |entry| entry.file_name() != ".git" && visited.first_visit(entry));
         if let Some(override_matcher) = override_matcher {
             walk_builder.overrides(override_matcher);
         }

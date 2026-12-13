@@ -3,6 +3,8 @@
 use std::num::NonZero;
 use std::path::Path;
 use std::path::PathBuf;
+use std::time::Duration;
+use std::time::Instant;
 
 use ignore::WalkBuilder;
 use mcp_host::prelude::*;
@@ -16,6 +18,7 @@ use crate::tools::tool_json_result;
 
 const DEFAULT_LIMIT: usize = 50;
 const MAX_LIMIT: usize = 2000;
+const WALK_BUDGET: Duration = Duration::from_secs(30);
 
 fn default_limit() -> usize {
     DEFAULT_LIMIT
@@ -92,7 +95,8 @@ async fn execute_params_structured(params: LocateFilesParams) -> Result<serde_js
         "matches": results.matches,
         "shown_match_count": shown_match_count,
         "total_match_count": results.total_match_count,
-        "truncated": results.total_match_count > shown_match_count,
+        "truncated": results.timed_out || results.total_match_count > shown_match_count,
+        "timed_out": results.timed_out,
         "limit": limit.get(),
         "include_hidden": include_hidden,
     }))
@@ -122,6 +126,19 @@ pub fn run_locate_search(
     limit: NonZero<usize>,
     include_hidden: bool,
 ) -> Result<LocateSearchOutput, String> {
+    run_locate_search_within(pattern, search_path, limit, include_hidden, WALK_BUDGET)
+}
+
+fn run_locate_search_within(
+    pattern: &str,
+    search_path: PathBuf,
+    limit: NonZero<usize>,
+    include_hidden: bool,
+    budget: Duration,
+) -> Result<LocateSearchOutput, String> {
+    let started = Instant::now();
+    let mut timed_out = false;
+    let visited = chaos_locate::VisitedDirs::default();
     let mut scored_matches = Vec::<(u32, String)>::new();
     let mut total_match_count = 0usize;
     let pattern_is_glob = is_glob_pattern(pattern);
@@ -132,9 +149,15 @@ pub fn run_locate_search(
         // below, so a hidden temp/workspace parent does not hide everything.
         .hidden(false)
         .follow_links(true)
-        .require_git(true);
+        .same_file_system(true)
+        .require_git(true)
+        .filter_entry(move |entry| visited.first_visit(entry));
 
     for entry in walk_builder.build() {
+        if started.elapsed() >= budget {
+            timed_out = true;
+            break;
+        }
         let Ok(entry) = entry else {
             continue;
         };
@@ -196,6 +219,7 @@ pub fn run_locate_search(
             .map(|(_score, path)| path)
             .collect(),
         total_match_count,
+        timed_out,
     })
 }
 
@@ -241,6 +265,7 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
 pub struct LocateSearchOutput {
     pub matches: Vec<String>,
     pub total_match_count: usize,
+    pub timed_out: bool,
 }
 
 /// Returns the auto-generated `ToolInfo` for schema extraction by core.

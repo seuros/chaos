@@ -20,7 +20,7 @@ syntect = { workspace = true, features = [
     "plist-load",
     "regex-onig",
 ] }
-rama = { workspace = true }
+tracing = { workspace = true }
 two-face = { version = "0.5", default-features = false, features = ["syntect-onig"] }
 
 [dev-dependencies]

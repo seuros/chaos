@@ -279,8 +279,8 @@ dependencies = [
  "chaos-test-process",
  "libc",
  "pretty_assertions",
- "rama",
  "tempfile",
+ "tracing",
  "url",
 ]
 
@@ -1081,8 +1081,8 @@ dependencies = [
  "chaos-ipc",
  "core-foundation",
  "libc",
- "rama",
  "state-machines",
+ "tracing",
 ]
 
 [[package]]
@@ -1355,9 +1355,9 @@ version = "47.19.0"
 dependencies = [
  "chaos-ipc",
  "pretty_assertions",
- "rama",
  "schemars 1.2.3",
  "serde",
+ "tracing",
  "uuid",
 ]
 
@@ -1550,9 +1550,9 @@ version = "47.19.0"
 dependencies = [
  "insta",
  "pretty_assertions",
- "rama",
  "ratatui-core",
  "syntect",
+ "tracing",
  "two-face",
 ]
 
@@ -1608,7 +1608,6 @@ dependencies = [
  "icu_locale_core",
  "icu_provider",
  "pretty_assertions",
- "rama",
  "rand 0.10.5",
  "schemars 1.2.3",
  "serde",
@@ -1618,6 +1617,7 @@ dependencies = [
  "strum_macros",
  "sys-locale",
  "tempfile",
+ "tracing",
  "uuid",
 ]
 
@@ -1772,11 +1772,11 @@ dependencies = [
  "chaos-ration",
  "chaos-vfs",
  "jiff 1.1.1",
- "rama",
  "rama-http-types",
  "sqlx",
  "tempfile",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1878,11 +1878,11 @@ dependencies = [
  "chaos-ipc",
  "chaos-vfs",
  "jiff 1.1.1",
- "rama",
  "serde",
  "serde_json",
  "sqlx",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2001,7 +2001,6 @@ dependencies = [
  "outbox-machines",
  "owo-colors",
  "pretty_assertions",
- "rama",
  "serde",
  "serde_json",
  "sqlx",
@@ -2010,6 +2009,7 @@ dependencies = [
  "strum_macros",
  "tempfile",
  "tokio",
+ "tracing",
  "usage-rs",
  "uuid",
 ]
@@ -2039,7 +2039,7 @@ dependencies = [
 name = "chaos-ration"
 version = "47.19.0"
 dependencies = [
- "rama",
+ "rama-http-types",
  "serde",
  "thiserror 2.0.21",
 ]
@@ -2241,7 +2241,6 @@ dependencies = [
  "chaos-vault",
  "multimap",
  "pretty_assertions",
- "rama",
  "schemars 1.2.3",
  "serde",
  "serde_json",
@@ -2252,6 +2251,7 @@ dependencies = [
  "tokio",
  "toml 1.2.3+spec-1.1.0",
  "toml_edit",
+ "tracing",
  "unicode-segmentation",
  "unicode-width",
  "uuid",
@@ -2265,9 +2265,9 @@ dependencies = [
  "jiff 1.1.1",
  "libc",
  "pretty_assertions",
- "rama",
  "serde",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -2348,13 +2348,14 @@ dependencies = [
  "base64 0.23.1",
  "custody-machines",
  "pretty_assertions",
- "rama",
  "rand 0.10.5",
+ "regex",
  "schemars 1.2.3",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "tempfile",
+ "tracing",
  "zeroize",
 ]
 

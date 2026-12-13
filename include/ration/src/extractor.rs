@@ -1,5 +1,5 @@
 use crate::UsageWindow;
-use rama::http::HeaderMap;
+use rama_http_types::HeaderMap;
 
 /// Pull rate-limit windows out of a provider's response headers.
 ///

@@ -16,7 +16,7 @@ workspace = true
 chaos-ipc = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
-rama = { workspace = true }
+tracing = { workspace = true }
 uuid = { workspace = true, features = ["serde", "v4", "v7"] }
 
 [dev-dependencies]

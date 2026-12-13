@@ -1,7 +1,7 @@
 //! Live Anthropic Message Batches round-trip.
 //!
 //! `#[ignore]` by default; runs with
-//! `cargo test -p chaos-parrot --test anthropic_spool_live -- --ignored`
+//! `cargo test -p chaos-parrot --test all anthropic_spool_live:: -- --ignored`
 //! when `ANTHROPIC_API_KEY` is set.
 
 use std::time::Duration;

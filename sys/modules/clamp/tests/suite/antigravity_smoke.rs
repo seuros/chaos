@@ -7,7 +7,7 @@
 //!   CHAOS_CLAMP_MCP_SOCKET=/path/to/live/bridge.sock \
 //!   CHAOS_CLAMP_MCP_TOKEN=ephemeral-capability \
 //!   CHAOS_PATH=/path/to/chaos \
-//!   cargo test -p chaos-clamp --test antigravity_smoke -- --ignored --nocapture
+//!   cargo test -p chaos-clamp --test all antigravity_smoke:: -- --ignored --nocapture
 
 use std::path::PathBuf;
 use std::time::Duration;

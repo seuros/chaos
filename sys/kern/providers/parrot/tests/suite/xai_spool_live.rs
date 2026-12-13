@@ -1,7 +1,7 @@
 //! Live xAI Batch API round-trip.
 //!
 //! `#[ignore]` by default; runs with
-//! `cargo test -p chaos-parrot --test xai_spool_live -- --ignored`
+//! `cargo test -p chaos-parrot --test all xai_spool_live:: -- --ignored`
 //! when `XAI_API_KEY` is set.
 
 use std::time::Duration;

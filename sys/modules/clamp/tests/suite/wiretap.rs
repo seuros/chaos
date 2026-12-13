@@ -2,7 +2,7 @@
 //! run one turn, and assert the proxy recorded the `/v1/messages` request.
 //!
 //! Run with:
-//!   CHAOS_CLAMP_SMOKE=1 cargo test -p chaos-clamp --test wiretap -- --ignored --nocapture
+//!   CHAOS_CLAMP_SMOKE=1 cargo test -p chaos-clamp --test all wiretap:: -- --ignored --nocapture
 
 use chaos_clamp::{ClampConfig, ClampTransport, Message, WiretapProxy};
 

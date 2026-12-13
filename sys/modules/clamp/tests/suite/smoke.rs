@@ -1,7 +1,7 @@
 //! Smoke test: spawn claude, initialize, send one prompt, read response.
 //!
 //! Run with:
-//!   CHAOS_CLAMP_SMOKE=1 cargo test -p chaos-clamp --test smoke -- --ignored --nocapture
+//!   CHAOS_CLAMP_SMOKE=1 cargo test -p chaos-clamp --test all smoke:: -- --ignored --nocapture
 //!
 //! Cross-process tool-use/native-resume smoke coverage lives in
 //! `chaos-regress`'s `clamp_resume` integration test.

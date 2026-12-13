@@ -20,7 +20,7 @@ async fn antigravity_resume_preserves_tools_and_does_not_replay_failed_actions()
 }
 
 /// Requires an authenticated Claude CLI; never part of the default CI gate.
-/// CHAOS_CLAMP_SMOKE=1 cargo test -p chaos-regress --test clamp_resume -- --ignored
+/// CHAOS_CLAMP_SMOKE=1 cargo test -p chaos-regress --test system clamp_resume -- --ignored
 #[tokio::test]
 #[ignore = "requires local Claude Code CLI and authenticated environment"]
 async fn live_claude_resume_preserves_tools_across_exec_processes() -> Result<()> {

@@ -2,7 +2,7 @@
 //! to see what it actually sends.
 //!
 //! Run with:
-//!   CHAOS_CLAMP_SMOKE=1 cargo test -p chaos-clamp --test raw_stdio -- --ignored --nocapture
+//!   CHAOS_CLAMP_SMOKE=1 cargo test -p chaos-clamp --test all raw_stdio:: -- --ignored --nocapture
 
 use std::process::Stdio;
 use tokio::io::AsyncBufReadExt;

@@ -242,13 +242,10 @@ dependencies = [
  "chaos-ipc",
  "chaos-parole",
  "chaos-pf",
- "chaos-realpath",
  "libc",
- "serde",
  "serde_json",
  "tempfile",
  "tokio",
- "url",
  "usage-rs",
 ]
 
@@ -264,7 +261,6 @@ dependencies = [
  "libc",
  "pretty_assertions",
  "seccompiler",
- "serde",
  "serde_json",
  "tempfile",
  "url",
@@ -1117,7 +1113,6 @@ dependencies = [
 name = "chaos-arsenal"
 version = "47.19.0"
 dependencies = [
- "anyhow",
  "chaos-locate",
  "chaos-traits",
  "chaos-wchar",
@@ -1185,7 +1180,6 @@ dependencies = [
  "alcatraz",
  "anyhow",
  "base64 0.23.1",
- "chaos-abi",
  "chaos-client",
  "chaos-ipc",
  "chaos-pf",
@@ -1342,7 +1336,6 @@ dependencies = [
  "ratatui-hypertile",
  "ratatui-hypertile-extras",
  "ratatui-image",
- "ratatui-macros",
  "serde_json",
  "serial_test",
  "shlex 2.0.1",
@@ -1550,10 +1543,8 @@ name = "chaos-halluacinate"
 version = "47.19.0"
 dependencies = [
  "anyhow",
- "chaos-ipc",
  "chaos-snitch",
  "mlua",
- "serde",
  "serde_json",
  "tempfile",
  "tokio",
@@ -1668,7 +1659,6 @@ dependencies = [
  "chaos-context",
  "chaos-cron",
  "chaos-diff",
- "chaos-doas",
  "chaos-dtrace",
  "chaos-epoll",
  "chaos-git",
@@ -1676,7 +1666,6 @@ dependencies = [
  "chaos-ipc",
  "chaos-lex",
  "chaos-libration",
- "chaos-locate",
  "chaos-lsd",
  "chaos-mcp-protocol",
  "chaos-mcp-runtime",
@@ -1722,7 +1711,6 @@ dependencies = [
  "image",
  "include_dir",
  "indexmap 2.15.0",
- "insta",
  "inventory",
  "jiff 1.1.1",
  "landlock",
@@ -1770,9 +1758,7 @@ dependencies = [
  "url",
  "uuid",
  "vitals-machines",
- "walkdir",
  "which",
- "wildmatch",
  "wiremock",
  "zstd",
 ]
@@ -1809,7 +1795,6 @@ dependencies = [
  "ignore",
  "pretty_assertions",
  "serde",
- "serde_json",
  "tempfile",
  "tokio",
  "usage-rs",
@@ -1876,7 +1861,6 @@ dependencies = [
  "dedup-machines",
  "mcp-host",
  "mcp_test_support",
- "os_info",
  "pretty_assertions",
  "schemars 1.2.3",
  "serde",
@@ -1954,7 +1938,6 @@ dependencies = [
 name = "chaos-parrot"
 version = "47.19.0"
 dependencies = [
- "anyhow",
  "base64 0.23.1",
  "chaos-abi",
  "chaos-client",
@@ -2066,7 +2049,6 @@ dependencies = [
  "rama",
  "serde",
  "thiserror 2.0.21",
- "tokio",
 ]
 
 [[package]]
@@ -2357,7 +2339,6 @@ dependencies = [
  "chaos-sysctl",
  "inventory",
  "mcp-host",
- "serde",
  "serde_json",
  "tokio",
 ]
@@ -2786,7 +2767,6 @@ dependencies = [
  "rama",
  "regex-lite",
  "serde_json",
- "sha1",
  "shlex 2.0.1",
  "tempfile",
  "tokio",
@@ -6596,7 +6576,6 @@ dependencies = [
 name = "libui"
 version = "47.19.0"
 dependencies = [
- "ansi-to-tui",
  "arboard",
  "base64 0.23.1",
  "chaos-amphetamine",
@@ -6638,7 +6617,6 @@ dependencies = [
  "rand 0.10.5",
  "ratatui",
  "ratatui-image",
- "ratatui-macros",
  "regex-lite",
  "resvg",
  "rustls",

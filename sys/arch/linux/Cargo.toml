@@ -20,7 +20,6 @@ chaos-realpath = { workspace = true }
 landlock = { workspace = true }
 libc = { workspace = true }
 seccompiler = { workspace = true }
-serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 url = { workspace = true }
 usage = { workspace = true }
@@ -28,6 +27,3 @@ usage = { workspace = true }
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 pretty_assertions = { workspace = true }
 tempfile = { workspace = true }
-
-[package.metadata.cargo-shear]
-ignored = ["serde"]

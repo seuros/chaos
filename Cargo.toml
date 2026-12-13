@@ -325,7 +325,6 @@ ratatui-hypertile-extras = { version = "0.4.2", default-features = false, featur
     "crossterm",
 ] }
 ratatui-image = { version = "12.0.0-rc.3", default-features = false, features = ["tokio"] }
-ratatui-macros = "0.7.2"
 regex = "1"
 regex-lite = "0.1.9"
 rustls = { version = "0.23.46", default-features = false, features = [
@@ -468,7 +467,6 @@ unwrap_used = "deny"
 ignored = [
     "icu_provider",
     "openssl-sys",
-    "ratatui-macros",
     "opentelemetry_sdk",
 ]
 

@@ -13,13 +13,9 @@ chaos-snitch = { workspace = true }
 async-channel = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt"] }
 anyhow = { workspace = true }
-serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 inventory = { workspace = true }
 mcp-host = { workspace = true }
 
 [lints]
 workspace = true
-
-[package.metadata.cargo-shear]
-ignored = ["serde"]

@@ -17,12 +17,9 @@ alcatraz-base = { workspace = true }
 chaos-parole = { workspace = true }
 chaos-ipc = { workspace = true }
 chaos-pf = { workspace = true }
-chaos-realpath = { workspace = true }
 libc = { workspace = true }
-serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["process"] }
-url = { workspace = true }
 usage = { workspace = true }
 
 [target.'cfg(target_os = "freebsd")'.dev-dependencies]
@@ -34,6 +31,3 @@ tokio = { workspace = true, features = [
     "rt-multi-thread",
     "signal",
 ] }
-
-[package.metadata.cargo-shear]
-ignored = ["url", "serde", "chaos-realpath"]

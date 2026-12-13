@@ -23,6 +23,7 @@ use rama::Layer;
 use rama::Service;
 use rama::error::BoxError;
 use rama::extensions::ExtensionsRef;
+use rama::graceful::WeakScope;
 use rama::layer::AddInputExtensionLayer;
 use rama::net::client::ConnectRequest as TcpRequest;
 use rama::net::client::EstablishedClientConnection;
@@ -32,7 +33,6 @@ use rama::proxy::socks5::server::DefaultConnector;
 use rama::proxy::socks5::server::DefaultUdpRelay;
 use rama::proxy::socks5::server::udp::RelayRequest;
 use rama::proxy::socks5::server::udp::RelayResponse;
-use rama::rt::Executor;
 use rama::service::service_fn;
 use rama::tcp::TcpStream;
 use rama::tcp::client::service::TcpConnector;
@@ -51,7 +51,7 @@ pub async fn run_socks5(
     policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
     enable_socks5_udp: bool,
 ) -> Result<()> {
-    let exec = Executor::default();
+    let exec = WeakScope::detached();
     let listener = TcpListener::build(exec)
         .bind_address(addr)
         .await
@@ -67,7 +67,7 @@ pub async fn run_socks5_with_std_listener(
     policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
     enable_socks5_udp: bool,
 ) -> Result<()> {
-    let exec = Executor::default();
+    let exec = WeakScope::detached();
     let listener = TcpListener::try_from_std_tcp_listener(listener, exec)
         .context("convert std listener to SOCKS5 proxy listener")?;
     run_socks5_with_listener(state, listener, policy_decider, enable_socks5_udp).await
@@ -106,7 +106,7 @@ async fn run_socks5_with_listener(
     });
 
     let socks_connector = DefaultConnector::default().with_connector(policy_tcp_connector);
-    let base = Socks5Acceptor::new(Executor::default()).with_connector(socks_connector);
+    let base = Socks5Acceptor::new(WeakScope::detached()).with_connector(socks_connector);
 
     if enable_socks5_udp {
         let udp_state = state.clone();
@@ -305,8 +305,8 @@ async fn inspect_socks5_udp(
         ..
     } = request;
 
-    let host = normalize_host(&server_address.ip_addr.to_string());
-    let port = server_address.port;
+    let host = normalize_host(&server_address.ip_addr().to_string());
+    let port = server_address.port();
     if host.is_empty() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid host"));
     }

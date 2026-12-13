@@ -2334,6 +2334,7 @@ fn ensure_rustls_crypto_provider() {
     RUSTLS_PROVIDER.get_or_init(|| {
         // Silently ignore AlreadyInstalled — another component in the same
         // test binary (e.g. chaos-client) may have installed ring first.
+        #[expect(deprecated, reason = "ring stays the TLS backend")]
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
 }

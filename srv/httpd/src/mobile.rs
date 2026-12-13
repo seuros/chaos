@@ -6,9 +6,9 @@ use qrcode::{QrCode, render::svg};
 use rama::{
     Layer,
     crypto::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
+    graceful::WeakScope,
     http::server::HttpServer,
     http::{Body, HeaderValue, Method, Request, Response, StatusCode},
-    rt::Executor,
     service::service_fn,
     tcp::server::TcpListener,
     tls::{
@@ -224,7 +224,7 @@ pub(crate) async fn listen(
     relay: Arc<Relay>,
     addr: SocketAddr,
     tls: TlsServerConfig,
-    exec: Executor,
+    exec: WeakScope,
 ) -> Result<tokio::task::JoinHandle<()>> {
     let listener = TcpListener::build(exec.clone())
         .bind_address(addr)

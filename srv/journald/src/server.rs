@@ -12,8 +12,8 @@ use anyhow::Context as _;
 use anyhow::Result;
 use chaos_proc::runtime_db_path;
 use rama::graceful;
+use rama::graceful::Scope;
 use rama::http::server::HttpServer;
-use rama::rt::Executor;
 use rama::unix::server::UnixListener;
 use tracing::error;
 use tracing::info;
@@ -113,17 +113,16 @@ where
     };
 
     let watched = config.socket_path.clone();
-    let graceful = graceful::Shutdown::new(async move {
+    let scope = Scope::new().with_signal(async move {
         tokio::select! {
             () = graceful::default_signal() => {}
             () = socket_released(watched, identity, wait_for_tick) => {}
         }
     });
-    let exec = Executor::graceful(graceful.guard());
-    let service = HttpServer::new_http1(exec.clone())
+    let service = HttpServer::new_http1(scope.clone_weak())
         .service(JournalRpcServer::new(store, "sqlite").http_service());
-    let listener =
-        UnixListener::try_from_std_unix_listener(listener, exec).context("serve journal socket")?;
+    let listener = UnixListener::try_from_std_unix_listener(listener, scope.clone_weak())
+        .context("serve journal socket")?;
 
     info!(
         socket_path = %config.socket_path.display(),
@@ -137,7 +136,11 @@ where
         result = &mut serve_task => {
             return result.context("join journal server task");
         }
-        shutdown_delay = graceful.shutdown() => {
+        joined = scope.join_once_cancelled() => {
+            let shutdown_delay = match joined {
+                Ok(joined) => joined.elapsed(),
+                Err(aborted) => aborted.elapsed(),
+            };
             info!(
                 socket_path = %socket_guard.path.display(),
                 shutdown_delay_ms = shutdown_delay.as_millis(),

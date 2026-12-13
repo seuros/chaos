@@ -2,6 +2,7 @@ use rama::Service;
 use rama::error::ErrorContext as _;
 use rama::error::extra::OpaqueError;
 use rama::extensions::ExtensionsRef as _;
+use rama::graceful::WeakScope;
 use rama::http::Body;
 use rama::http::Request;
 use rama::http::Response;
@@ -9,8 +10,8 @@ use rama::http::client::EasyHttpWebClient;
 use rama::net::Protocol;
 use rama::net::ProtocolInputExt;
 use rama::net::address::ProxyAddress;
+use rama::net::address::ProxyProtocol;
 use rama::net::client::ProxyRoute;
-use rama::rt::Executor;
 use rama::service::BoxService;
 use rama::telemetry::tracing::warn;
 
@@ -60,12 +61,7 @@ fn read_proxy_env(keys: &[&str]) -> Option<ProxyAddress> {
         }
         match ProxyAddress::try_from(value) {
             Ok(proxy) => {
-                if proxy
-                    .protocol
-                    .as_ref()
-                    .map(rama::net::Protocol::is_http)
-                    .unwrap_or(true)
-                {
+                if matches!(proxy.protocol, ProxyProtocol::Http { .. }) {
                     return Some(proxy);
                 }
                 warn!("ignoring {key}: non-http proxy protocol");
@@ -136,18 +132,17 @@ impl Service<Request<Body>> for UpstreamClient {
 }
 
 fn build_http_client() -> RamaHttpClient {
-    EasyHttpWebClient::default_with_executor(Executor::default()).boxed()
+    EasyHttpWebClient::default_with_scope(WeakScope::detached()).boxed()
 }
 
 #[cfg(target_os = "macos")]
 fn build_unix_client(path: &str) -> RamaHttpClient {
-    EasyHttpWebClient::connector_builder()
-        .with_custom_transport_connector(UnixConnector::fixed(path))
+    EasyHttpWebClient::connector_builder(WeakScope::detached())
+        .with_custom_tcp_connector(UnixConnector::fixed(path))
         .without_dns_connector()
-        .without_tls_proxy_support()
         .without_proxy_support()
         .without_tls_support()
-        .with_default_http_connector::<Body>(Executor::default())
+        .with_default_http_connector::<Body>()
         .without_connection_pool()
         .build_client()
         .boxed()

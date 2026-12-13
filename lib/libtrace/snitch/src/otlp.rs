@@ -84,6 +84,7 @@ fn build_tls_config(tls: &OtelTlsConfig) -> Result<TlsClientConfig, OtelHttpClie
                     path: key_path.to_path_buf(),
                     source,
                 })?;
+            #[expect(deprecated, reason = "ring stays the TLS backend")]
             rustls::sign::CertifiedKey::from_der(
                 cert_chain.clone(),
                 private_key.clone_key(),

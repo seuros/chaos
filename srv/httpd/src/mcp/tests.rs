@@ -236,7 +236,11 @@ async fn sdk_authenticates_every_method_before_reading_and_rejects_duplicate_hea
                 .await
                 .unwrap();
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{method}");
-            assert_eq!(response.headers()["www-authenticate"], "Bearer");
+            let challenge = match token {
+                None => "Bearer",
+                Some(_) => "Bearer error=\"invalid_token\"",
+            };
+            assert_eq!(response.headers()["www-authenticate"], challenge);
         }
     }
     for bearer in ["Basic test-token", "Bearer", "Bearer test-token other"] {

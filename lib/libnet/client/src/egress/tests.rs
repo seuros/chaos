@@ -28,7 +28,7 @@ fn routes_every_vendor_without_changing_payload_or_credentials() {
         let url = Url::parse(upstream).unwrap();
         request
             .extensions()
-            .insert(rama::net::client::ConnectorTarget(
+            .insert(rama::net::client::ConnectorTarget::Authority(
                 "vendor.example:443".parse().unwrap(),
             ));
         egress.route(&mut request).unwrap();

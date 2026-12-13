@@ -7,6 +7,8 @@ use rama::http::Body;
 use rama::http::Request;
 use rama::http::body::util::BodyExt;
 use rama::http::core::client::conn::http1;
+use rama::net::address::ProxyProtocol;
+use rama::net::client::EstablishedProxyRoute;
 use rama::net::client::NoProxyEnvLayer;
 use rama::net::client::ProxyEnvLayer;
 use rama::net::client::ProxyRoute;
@@ -44,16 +46,16 @@ pub fn get(
             } else {
                 request
             };
-            let route = request.extensions().get_ref::<ProxyRoute>();
+            let route = request.extensions().get_ref::<ProxyRoute>().cloned();
             let stream = if let Some(ProxyRoute::Proxy(proxy)) = route {
-                if proxy
-                    .protocol
-                    .as_ref()
-                    .is_some_and(|protocol| protocol.as_str() != "http")
-                {
+                if !matches!(proxy.protocol, ProxyProtocol::Http { secure: false, .. }) {
                     return Err("process fixtures support only HTTP proxies".into());
                 }
-                tokio::net::TcpStream::connect(proxy.address.to_string()).await?
+                let stream = tokio::net::TcpStream::connect(proxy.address.to_string()).await?;
+                request
+                    .extensions()
+                    .insert(EstablishedProxyRoute::Forward(proxy));
+                stream
             } else {
                 let host = target.host_str().ok_or("HTTP URL requires a host")?;
                 let port = target

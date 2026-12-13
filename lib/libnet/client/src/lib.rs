@@ -42,6 +42,7 @@ pub use crate::transport::StreamResponse;
 pub(crate) fn ensure_rustls_crypto_provider() {
     static INSTALL: Once = Once::new();
     INSTALL.call_once(|| {
+        #[expect(deprecated, reason = "ring stays the TLS backend")]
         let _ = rama::tls::rustls::dep::rustls::crypto::ring::default_provider().install_default();
     });
 }

@@ -14,9 +14,11 @@ use rama::Service;
 use rama::error::BoxError;
 use rama::error::ErrorExt as _;
 use rama::extensions::ExtensionsRef;
+use rama::graceful::WeakScope;
+use rama::http::Body;
 use rama::http::Request;
 use rama::http::Response;
-use rama::http::client::proxy::layer::HttpProxyConnector;
+use rama::http::client::EasyHttpWebClient;
 use rama::http::layer::upgrade::Upgraded;
 use rama::net::Protocol;
 use rama::net::address::ProxyAddress;
@@ -27,14 +29,10 @@ use rama::net::client::ConnectorTarget;
 use rama::net::client::EstablishedClientConnection;
 use rama::net::client::ProxyRoute;
 use rama::net::proxy::IoForwardService;
-use rama::rt::Executor;
-use rama::tcp::client::service::TcpConnector;
 use rama::tcp::proxy::IoToProxyBridgeIoLayer;
 use rama::telemetry::tracing::error;
 use rama::telemetry::tracing::info;
 use rama::telemetry::tracing::warn;
-use rama::tls::client::TlsClientConfig;
-use rama::tls::rustls::client::TlsConnectorLayer;
 use std::convert::Infallible;
 
 use crate::config::NetworkMode;
@@ -68,7 +66,7 @@ pub(super) async fn http_connect_proxy(upgraded: Upgraded) -> Result<(), Infalli
     let Some(target) = upgraded
         .extensions()
         .get_ref::<ConnectorTarget>()
-        .map(|t| t.0.clone())
+        .map(|target| target.clone().into_authority())
     else {
         warn!("CONNECT missing proxy target");
         return Ok(());
@@ -118,20 +116,21 @@ pub(super) async fn forward_connect_tunnel(
     let authority = upgraded
         .extensions()
         .get_ref::<ConnectorTarget>()
-        .map(|target| target.0.clone())
+        .map(|target| target.clone().into_authority())
         .ok_or_else(|| BoxError::from("missing forward authority"))?;
 
-    let proxy_connector = HttpProxyConnector::optional(TcpConnector::new());
-    let tls_config = TlsClientConfig::new().with_alpn_http_auto();
-    let connector = TlsConnectorLayer::tunnel(None)
-        .with_base_config(tls_config)
-        .into_layer(proxy_connector);
+    let scope = WeakScope::detached();
+    let connector = EasyHttpWebClient::connector_builder(scope.clone())
+        .with_default_tcp_connector()
+        .with_default_dns_connector()
+        .with_default_proxy_support::<Body>()
+        .build_connector();
     let connector = HttpsTunnelConnector { inner: connector };
     if let Some(proxy) = proxy {
         upgraded.extensions().insert(ProxyRoute::from(proxy));
     }
     IoToProxyBridgeIoLayer::extension_connector_target_with_connector(connector)
-        .into_layer(IoForwardService::new(Executor::default()))
+        .into_layer(IoForwardService::new(scope))
         .serve(upgraded)
         .await
         .map(drop)

@@ -396,6 +396,7 @@ async fn webhook_receiver() -> Result<(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn real_daemon_steering_receipts_webhook_and_sigkill_recovery() -> Result<()> {
+    #[expect(deprecated, reason = "ring stays the TLS backend")]
     let _ = rama::tls::rustls::dep::rustls::crypto::ring::default_provider().install_default();
     let (release, gate) = oneshot::channel();
     let (_hold_crash_open, crash_gate) = oneshot::channel();

@@ -439,6 +439,7 @@ fn main() -> anyhow::Result<()> {
         // Sandbox helpers dispatch above and never reach this point, so any
         // init that spawns background threads (TLS providers) runs only in the
         // regular chaos process — clear of the seccomp filter.
+        #[expect(deprecated, reason = "ring stays the TLS backend")]
         let _ = rama::tls::rustls::dep::rustls::crypto::ring::default_provider().install_default();
 
         cli_main(arg0_paths).await?;

@@ -10,7 +10,7 @@ use chaos_snitch::tracing::warn;
 use rama::{
     error::BoxError,
     http::{
-        Body, HeaderValue, Method, Request,
+        Body, HeaderMap, HeaderValue, Method, Request,
         body::util::{BodyExt, Limited},
         header::{CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, TRANSFER_ENCODING},
     },
@@ -376,20 +376,13 @@ impl AntigravitySystemPrompt {
         if req.method() != Method::POST {
             return Err("clamp generation requests must use POST".into());
         }
-        if req
-            .headers()
-            .get_all(CONTENT_ENCODING)
-            .iter()
-            .any(|encoding| {
-                encoding
-                    .to_str()
-                    .map_or(true, |value| !value.eq_ignore_ascii_case("identity"))
-            })
-        {
-            return Err(
-                "clamp cannot replace system instructions in encoded generation requests".into(),
-            );
-        }
+        // agy gzips request bodies once a server-pushed experiment flag
+        // (GzipRequestMinBytes) says so; Google switched it on for every
+        // request over 1 KiB on 2026-12-14. Refusing those turned every real
+        // turn into an empty-body 502. Decode gzip here; the rewritten body is
+        // forwarded uncompressed (CONTENT_ENCODING is dropped below). Any
+        // other or stacked encoding still fails closed.
+        let gzipped = request_body_is_gzip(req.headers())?;
         let content_type = req
             .headers()
             .get(CONTENT_TYPE)
@@ -420,6 +413,11 @@ impl AntigravitySystemPrompt {
             .collect()
             .await?
             .to_bytes();
+        let bytes = if gzipped {
+            gunzip_limited(&bytes, MAX_GENERATION_REQUEST_BYTES)?
+        } else {
+            bytes.to_vec()
+        };
         let mut payload: Value = serde_json::from_slice(&bytes)
             .map_err(|_| "clamp generation request is not valid JSON")?;
         let request_model = match &envelope {
@@ -591,6 +589,52 @@ fn generation_envelope(host: &str, path: &str) -> Result<Option<GenerationEnvelo
 fn normalize_model_name(model: &str) -> &str {
     let model = model.trim();
     model.strip_prefix("models/").unwrap_or(model)
+}
+
+/// Whether a generation request body is gzip-encoded. `identity` (or no
+/// header) is plain; exactly one `gzip`/`x-gzip` layer is decodable; anything
+/// else, including stacked encodings, is refused.
+fn request_body_is_gzip(headers: &HeaderMap) -> Result<bool, BoxError> {
+    let mut codings = Vec::new();
+    for value in headers.get_all(CONTENT_ENCODING) {
+        let value = value
+            .to_str()
+            .map_err(|_| "clamp generation request has an unreadable content-encoding")?;
+        for coding in value.split(',') {
+            let coding = coding.trim().to_ascii_lowercase();
+            if !coding.is_empty() && coding != "identity" {
+                codings.push(coding);
+            }
+        }
+    }
+    match codings.as_slice() {
+        [] => Ok(false),
+        [coding] if coding == "gzip" || coding == "x-gzip" => Ok(true),
+        _ => Err(format!(
+            "clamp cannot replace system instructions in {} generation requests",
+            codings.join(", ")
+        )
+        .into()),
+    }
+}
+
+/// Decompress a gzip body, refusing one that expands past `limit` bytes.
+/// Every member is decoded (RFC 1952 allows several), so trailing data can't
+/// slip past the cap and the JSON check behind a valid first member.
+fn gunzip_limited(bytes: &[u8], limit: usize) -> Result<Vec<u8>, BoxError> {
+    use std::io::Read;
+    let mut decoded = Vec::new();
+    flate2::read::MultiGzDecoder::new(bytes)
+        .take(limit as u64 + 1)
+        .read_to_end(&mut decoded)
+        .map_err(|_| "clamp generation request has an invalid gzip body")?;
+    if decoded.len() > limit {
+        return Err(format!(
+            "clamp generation request decompresses past the {limit}-byte limit"
+        )
+        .into());
+    }
+    Ok(decoded)
 }
 
 /// Splice authorized turn audio into the unique matching `role: "user"` content

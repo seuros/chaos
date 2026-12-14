@@ -316,7 +316,7 @@ pretty_assertions = "1"
 pulldown-cmark = { version = "0.13", default-features = false }
 quick-xml = "0.42"
 atlas-monkey = { version = "0.1.0", default-features = false }
-rama = { version = "0.5", features = ["http-backend", "tcp", "ws", "idna", "compression", "rustls", "ring", "socks5", "opentelemetry", "unix"] }
+rama = { version = "0.5", features = ["http-backend", "dns", "tcp", "ws", "idna", "compression", "rustls", "ring", "socks5", "opentelemetry", "unix"] }
 rama-http-hyperium = { version = "0.5" }
 rama-http-types = { version = "0.5" }
 rand = "0.10"

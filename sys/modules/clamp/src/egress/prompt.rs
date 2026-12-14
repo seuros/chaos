@@ -619,10 +619,12 @@ fn request_body_is_gzip(headers: &HeaderMap) -> Result<bool, BoxError> {
 }
 
 /// Decompress a gzip body, refusing one that expands past `limit` bytes.
+/// Every member is decoded (RFC 1952 allows several), so trailing data can't
+/// slip past the cap and the JSON check behind a valid first member.
 fn gunzip_limited(bytes: &[u8], limit: usize) -> Result<Vec<u8>, BoxError> {
     use std::io::Read;
     let mut decoded = Vec::new();
-    flate2::read::GzDecoder::new(bytes)
+    flate2::read::MultiGzDecoder::new(bytes)
         .take(limit as u64 + 1)
         .read_to_end(&mut decoded)
         .map_err(|_| "clamp generation request has an invalid gzip body")?;

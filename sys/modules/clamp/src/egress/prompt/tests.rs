@@ -133,6 +133,19 @@ async fn gzipped_generation_request_cannot_expand_past_the_limit() {
 }
 
 #[tokio::test]
+async fn gzipped_generation_request_with_trailing_member_is_not_truncated() {
+    // A valid first member must not hide what follows it.
+    let prompt = AntigravitySystemPrompt::new("canonical instructions".to_string());
+    let mut body = gzip(&serde_json::to_vec(&cloud_request()).unwrap());
+    body.extend(gzip(b"!"));
+    let mut req = generation_request(GENERATE, cloud_request());
+    req.headers_mut()
+        .insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    *req.body_mut() = Body::from(body);
+    assert!(prompt.rewrite(req, CLOUD_CODE).await.is_err());
+}
+
+#[tokio::test]
 async fn gemini_replaces_system_prompt_without_a_cloud_code_envelope() {
     let prompt = AntigravitySystemPrompt::new("ChaOS instructions".to_string());
     for path in [

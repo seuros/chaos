@@ -17,6 +17,7 @@ chaos-client = { workspace = true }
 chaos-ipc = { workspace = true }
 chaos-pf = { workspace = true }
 chaos-realpath = { workspace = true }
+flate2 = { workspace = true }
 libc = { workspace = true }
 mcp-host = { workspace = true }
 rama = { workspace = true }

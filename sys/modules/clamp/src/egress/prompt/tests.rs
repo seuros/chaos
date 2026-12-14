@@ -79,6 +79,59 @@ async fn cloud_code_replaces_only_the_system_prompt_and_repairs_framing() {
     }
 }
 
+fn gzip(bytes: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(bytes).unwrap();
+    encoder.finish().unwrap()
+}
+
+#[tokio::test]
+async fn gzipped_generation_request_is_decoded_rewritten_and_forwarded_plain() {
+    // agy gzips bodies over GzipRequestMinBytes (pushed as 1024 on 2026-12-14).
+    let text = "Canonical instructions.";
+    let prompt = AntigravitySystemPrompt::new(text.to_string());
+    let original = cloud_request();
+    for coding in ["gzip", "x-gzip", "identity, gzip", "GZIP"] {
+        let mut req = generation_request(GENERATE, original.clone());
+        let compressed = gzip(&serde_json::to_vec(&original).unwrap());
+        req.headers_mut()
+            .insert(CONTENT_ENCODING, HeaderValue::from_str(coding).unwrap());
+        req.headers_mut().insert(
+            CONTENT_LENGTH,
+            HeaderValue::from_str(&compressed.len().to_string()).unwrap(),
+        );
+        *req.body_mut() = Body::from(compressed);
+
+        let rewritten = prompt.rewrite(req, DAILY_CLOUD_CODE).await.unwrap();
+        assert!(!rewritten.headers().contains_key(CONTENT_ENCODING));
+        let length: usize = rewritten.headers()[CONTENT_LENGTH]
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let bytes = rewritten.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(length, bytes.len());
+        let actual: Value = serde_json::from_slice(&bytes).unwrap();
+        let mut expected = original.clone();
+        expected["request"]["systemInstruction"] = json!({"parts": [{"text": text}]});
+        assert_eq!(actual, expected);
+    }
+}
+
+#[tokio::test]
+async fn gzipped_generation_request_cannot_expand_past_the_limit() {
+    let prompt = AntigravitySystemPrompt::new("canonical instructions".to_string());
+    let bomb = gzip(&vec![b' '; MAX_GENERATION_REQUEST_BYTES + 1]);
+    assert!(bomb.len() < MAX_GENERATION_REQUEST_BYTES);
+    let mut req = generation_request(GENERATE, cloud_request());
+    req.headers_mut()
+        .insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    *req.body_mut() = Body::from(bomb);
+    let err = prompt.rewrite(req, CLOUD_CODE).await.unwrap_err();
+    assert!(err.to_string().contains("limit"), "{err}");
+}
+
 #[tokio::test]
 async fn gemini_replaces_system_prompt_without_a_cloud_code_envelope() {
     let prompt = AntigravitySystemPrompt::new("ChaOS instructions".to_string());
@@ -234,6 +287,8 @@ async fn unsupported_generation_endpoints_and_formats_fail_closed() {
     }
     for (header, value) in [
         (CONTENT_ENCODING, "gzip"),
+        (CONTENT_ENCODING, "br"),
+        (CONTENT_ENCODING, "gzip, gzip"),
         (CONTENT_TYPE, "application/grpc"),
     ] {
         let mut req = generation_request(GENERATE, cloud_request());

@@ -18,7 +18,15 @@ use wiremock::ResponseTemplate;
 use wiremock::matchers::method;
 use wiremock::matchers::path_regex;
 
-use crate::test_chaos::ApplyPatchModelOutput;
+/// A collection of different ways the model can output an apply_patch call
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ApplyPatchModelOutput {
+    Freeform,
+    Function,
+    Shell,
+    ShellViaHeredoc,
+    ShellCommandViaHeredoc,
+}
 
 fn json_response_200_models(body: ModelsResponse) -> ResponseTemplate {
     ResponseTemplate::new(200)
@@ -304,7 +312,7 @@ impl ResponsesRequest {
     }
 }
 
-pub(crate) fn output_value_to_text(value: &Value) -> Option<String> {
+pub fn output_value_to_text(value: &Value) -> Option<String> {
     match value {
         Value::String(text) => Some(text.clone()),
         Value::Array(items) => match items.as_slice() {

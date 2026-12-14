@@ -19,7 +19,7 @@ use chaos_ipc::permissions::VfsSpecialPath;
 use tempfile::tempdir;
 
 use super::*;
-use core_test_support::test_absolute_path;
+use chaos_test_support::test_absolute_path;
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;

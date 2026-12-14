@@ -2,6 +2,7 @@
 members = [
     # sys/ — kernel
     "sys/kern/kern",
+    "sys/kern/tests",
     "sys/kern/context",
     "sys/vfs",
     # sys/arch — platform sandboxes
@@ -117,6 +118,7 @@ members = [
     "tests/fixtures",
     "tests/process",
     "tests/regress",
+    "tests/support",
 ]
 exclude = [
     "drivers/dictator",
@@ -242,7 +244,8 @@ chaos-auth-test-fixtures = { path = "lib/libutil/auth-test-fixtures" }
 chaos-check = { path = "tests/check" }
 chaos-test-fixtures = { path = "tests/fixtures" }
 chaos-test-process = { path = "tests/process" }
-core_test_support = { path = "sys/kern/kern/tests/common" }
+chaos-test-support = { path = "tests/support" }
+core_test_support = { path = "sys/kern/tests/common" }
 mcp_test_support = { path = "srv/mcpd/tests/common" }
 mcp-host = { version = "0.30.0", default-features = false, features = ["stdio", "macros"] }
 
@@ -297,7 +300,6 @@ mlua = { version = "0.12.3", features = ["lua54", "vendored", "async", "serializ
 model2vec-rs = { version = "=0.6.0", default-features = false, features = ["local-only", "fancy-regex"] }
 multimap = "0.10.1"
 notify = "9"
-openssl-sys = "0.9"
 # Keep the telemetry family aligned with Rama 0.5's OpenTelemetry 0.33 types.
 opentelemetry-appender-tracing = "0.33"
 opentelemetry-http = { version = "0.33", default-features = false }
@@ -314,7 +316,7 @@ pretty_assertions = "1"
 pulldown-cmark = { version = "0.13", default-features = false }
 quick-xml = "0.42"
 atlas-monkey = { version = "0.1.0", default-features = false }
-rama = { version = "0.5", features = ["http-full", "rustls", "ring", "compression", "socks5", "opentelemetry", "unix"] }
+rama = { version = "0.5", features = ["http-backend", "tcp", "ws", "idna", "compression", "rustls", "ring", "socks5", "opentelemetry", "unix"] }
 rama-http-hyperium = { version = "0.5" }
 rama-http-types = { version = "0.5" }
 rand = "0.10"
@@ -466,7 +468,6 @@ unwrap_used = "deny"
 [workspace.metadata.cargo-shear]
 ignored = [
     "icu_provider",
-    "openssl-sys",
     "opentelemetry_sdk",
 ]
 

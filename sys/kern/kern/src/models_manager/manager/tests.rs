@@ -7,7 +7,7 @@ use crate::model_provider_info::ProviderAuthCapabilities;
 use crate::model_provider_info::ProviderAuthMethod;
 use crate::model_provider_info::WireApi;
 use chaos_ipc::openai_models::ModelsResponse;
-use core_test_support::responses::mount_models_once;
+use chaos_test_support::responses::mount_models_once;
 use jiff::Timestamp;
 use jiff::ToSpan;
 use pretty_assertions::assert_eq;

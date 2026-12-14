@@ -1,4 +1,3 @@
-use rama::telemetry::tracing;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Component;

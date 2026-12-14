@@ -279,8 +279,8 @@ dependencies = [
  "chaos-test-process",
  "libc",
  "pretty_assertions",
- "rama",
  "tempfile",
+ "tracing",
  "url",
 ]
 
@@ -1081,8 +1081,8 @@ dependencies = [
  "chaos-ipc",
  "core-foundation",
  "libc",
- "rama",
  "state-machines",
+ "tracing",
 ]
 
 [[package]]
@@ -1355,9 +1355,9 @@ version = "47.19.0"
 dependencies = [
  "chaos-ipc",
  "pretty_assertions",
- "rama",
  "schemars 1.2.3",
  "serde",
+ "tracing",
  "uuid",
 ]
 
@@ -1550,9 +1550,9 @@ version = "47.19.0"
 dependencies = [
  "insta",
  "pretty_assertions",
- "rama",
  "ratatui-core",
  "syntect",
+ "tracing",
  "two-face",
 ]
 
@@ -1608,7 +1608,6 @@ dependencies = [
  "icu_locale_core",
  "icu_provider",
  "pretty_assertions",
- "rama",
  "rand 0.10.5",
  "schemars 1.2.3",
  "serde",
@@ -1618,6 +1617,7 @@ dependencies = [
  "strum_macros",
  "sys-locale",
  "tempfile",
+ "tracing",
  "uuid",
 ]
 
@@ -1637,15 +1637,12 @@ dependencies = [
  "alcatraz",
  "anyhow",
  "arc-swap",
- "assert_cmd",
  "async-channel",
  "base64 0.23.1",
  "breaker-machines",
  "chaos-abi",
- "chaos-argv",
  "chaos-arsenal",
  "chaos-audio",
- "chaos-check",
  "chaos-clamp",
  "chaos-client",
  "chaos-concierge",
@@ -1683,7 +1680,7 @@ dependencies = [
  "chaos-sysctl",
  "chaos-sysinfo",
  "chaos-test-fixtures",
- "chaos-test-process",
+ "chaos-test-support",
  "chaos-tmpfs",
  "chaos-traits",
  "chaos-vault",
@@ -1693,9 +1690,7 @@ dependencies = [
  "chaos_journald",
  "chardetng",
  "chrono-machines",
- "core_test_support",
  "csv",
- "ctor",
  "deadline-machines",
  "encoding_rs",
  "env-flags",
@@ -1713,9 +1708,7 @@ dependencies = [
  "mime_guess",
  "minijinja",
  "notify",
- "openssl-sys",
  "os_info",
- "predicates",
  "pretty_assertions",
  "quick-xml 0.42.0",
  "rama",
@@ -1735,7 +1728,6 @@ dependencies = [
  "suspect-machines",
  "syntect",
  "tempfile",
- "test-case",
  "test-log",
  "thiserror 2.0.21",
  "throttle-machines",
@@ -1747,11 +1739,66 @@ dependencies = [
  "toml_edit",
  "toolchain-access",
  "tracing",
- "tracing-test",
  "url",
  "uuid",
  "vitals-machines",
  "which",
+ "wiremock",
+]
+
+[[package]]
+name = "chaos-kern-tests"
+version = "47.19.0"
+dependencies = [
+ "alcatraz",
+ "anyhow",
+ "assert_cmd",
+ "base64 0.23.1",
+ "chaos-argv",
+ "chaos-check",
+ "chaos-client",
+ "chaos-ipc",
+ "chaos-kern",
+ "chaos-mcp-runtime",
+ "chaos-model-catalog",
+ "chaos-pf",
+ "chaos-proc",
+ "chaos-realpath",
+ "chaos-selinux",
+ "chaos-services",
+ "chaos-snitch",
+ "chaos-test-fixtures",
+ "chaos-test-process",
+ "chaos-test-support",
+ "chaos-vault",
+ "chaos-vfs",
+ "chaos-which",
+ "core_test_support",
+ "ctor",
+ "image",
+ "jiff 1.1.1",
+ "libc",
+ "mcp-host",
+ "notify",
+ "predicates",
+ "pretty_assertions",
+ "rama",
+ "regex-lite",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "serial_test",
+ "shlex 2.0.1",
+ "sqlx",
+ "tempfile",
+ "test-case",
+ "test-log",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-test",
+ "url",
+ "uuid",
  "wiremock",
  "zstd",
 ]
@@ -1772,11 +1819,11 @@ dependencies = [
  "chaos-ration",
  "chaos-vfs",
  "jiff 1.1.1",
- "rama",
  "rama-http-types",
  "sqlx",
  "tempfile",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1878,11 +1925,11 @@ dependencies = [
  "chaos-ipc",
  "chaos-vfs",
  "jiff 1.1.1",
- "rama",
  "serde",
  "serde_json",
  "sqlx",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2001,7 +2048,6 @@ dependencies = [
  "outbox-machines",
  "owo-colors",
  "pretty_assertions",
- "rama",
  "serde",
  "serde_json",
  "sqlx",
@@ -2010,6 +2056,7 @@ dependencies = [
  "strum_macros",
  "tempfile",
  "tokio",
+ "tracing",
  "usage-rs",
  "uuid",
 ]
@@ -2039,7 +2086,7 @@ dependencies = [
 name = "chaos-ration"
 version = "47.19.0"
 dependencies = [
- "rama",
+ "rama-http-types",
  "serde",
  "thiserror 2.0.21",
 ]
@@ -2241,7 +2288,6 @@ dependencies = [
  "chaos-vault",
  "multimap",
  "pretty_assertions",
- "rama",
  "schemars 1.2.3",
  "serde",
  "serde_json",
@@ -2252,6 +2298,7 @@ dependencies = [
  "tokio",
  "toml 1.2.3+spec-1.1.0",
  "toml_edit",
+ "tracing",
  "unicode-segmentation",
  "unicode-width",
  "uuid",
@@ -2265,9 +2312,9 @@ dependencies = [
  "jiff 1.1.1",
  "libc",
  "pretty_assertions",
- "rama",
  "serde",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -2313,6 +2360,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "chaos-test-support"
+version = "47.19.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chaos-ipc",
+ "chaos-realpath",
+ "pretty_assertions",
+ "regex-lite",
+ "serde_json",
+ "wiremock",
+ "zstd",
+]
+
+[[package]]
 name = "chaos-tmpfs"
 version = "47.19.0"
 dependencies = [
@@ -2348,13 +2410,14 @@ dependencies = [
  "base64 0.23.1",
  "custody-machines",
  "pretty_assertions",
- "rama",
  "rand 0.10.5",
+ "regex",
  "schemars 1.2.3",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "tempfile",
+ "tracing",
  "zeroize",
 ]
 
@@ -2745,26 +2808,24 @@ name = "core_test_support"
 version = "47.19.0"
 dependencies = [
  "anyhow",
- "base64 0.23.1",
  "chaos-auth-test-fixtures",
  "chaos-client",
  "chaos-ipc",
  "chaos-kern",
  "chaos-realpath",
  "chaos-test-fixtures",
+ "chaos-test-support",
  "chaos-which",
  "ctor",
  "notify",
  "pretty_assertions",
  "rama",
- "regex-lite",
  "serde_json",
  "shlex 2.0.1",
  "tempfile",
  "tokio",
  "walkdir",
  "wiremock",
- "zstd",
 ]
 
 [[package]]
@@ -7522,28 +7583,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
-name = "openssl-src"
-version = "300.6.1+3.6.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46eb8fb9fb3b61ce1c0f8a026c4c1a0714d3a9e138e7fbde78753ce2babc3846"
-dependencies = [
- "cc",
-]
-
-[[package]]
-name = "openssl-sys"
-version = "0.9.118"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19c413d6ec9ebaf5e1c829d355cb3e9f783778d700f135be0921d52fce3c60ae"
-dependencies = [
- "cc",
- "libc",
- "openssl-src",
- "pkg-config",
- "vcpkg",
-]
-
-[[package]]
 name = "opentelemetry"
 version = "0.33.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8486,7 +8525,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
 dependencies = [
  "memchr",
- "tokio",
 ]
 
 [[package]]
@@ -8549,7 +8587,6 @@ dependencies = [
  "rama-masque",
  "rama-net",
  "rama-quic",
- "rama-quic-proto",
  "rama-socks5",
  "rama-tcp",
  "rama-tls",
@@ -8738,7 +8775,6 @@ dependencies = [
  "rama-grpc-build",
  "rama-grpc-macros",
  "rama-http",
- "rama-http-core",
  "rama-http-types",
  "rama-net",
  "rama-utils",
@@ -8797,16 +8833,12 @@ dependencies = [
  "iri-string",
  "jiff 1.1.1",
  "memchr",
- "mime_guess",
  "moka",
  "parking_lot 0.13.0",
  "percent-encoding",
  "pin-project-lite",
- "quick-xml 0.42.0",
  "rama-core",
- "rama-dns",
  "rama-http-headers",
- "rama-http-macros",
  "rama-http-types",
  "rama-json",
  "rama-net",
@@ -8835,8 +8867,6 @@ dependencies = [
  "rama-http-headers",
  "rama-http-types",
  "rama-net",
- "rama-quic",
- "rama-quic-proto",
  "rama-tcp",
  "rama-tls",
  "rama-unix",
@@ -8865,7 +8895,6 @@ dependencies = [
  "rama-http-types",
  "rama-net",
  "rama-quic",
- "rama-quic-proto",
  "rama-utils",
  "serde",
  "slab",
@@ -8905,18 +8934,6 @@ dependencies = [
  "rama-core",
  "rama-http-types",
  "rama-net",
-]
-
-[[package]]
-name = "rama-http-macros"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44368ada0a421bb952d217d28f8fde0a1a9dc3619ed2d9477589cb868ed7ced2"
-dependencies = [
- "proc-macro-crate",
- "proc-macro2",
- "quote",
- "syn 3.0.10",
 ]
 
 [[package]]

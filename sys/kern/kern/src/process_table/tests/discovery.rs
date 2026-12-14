@@ -2,7 +2,7 @@ use super::*;
 use crate::collaboration_modes::CollaborationModesConfig;
 use crate::models_manager::manager::RefreshStrategy;
 use chaos_ipc::openai_models::ModelsResponse;
-use core_test_support::responses::mount_models_once;
+use chaos_test_support::responses::mount_models_once;
 use pretty_assertions::assert_eq;
 use wiremock::MockServer;
 

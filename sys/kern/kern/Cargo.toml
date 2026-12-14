@@ -141,41 +141,21 @@ which = { workspace = true }
 landlock = { workspace = true }
 seccompiler = { workspace = true }
 
-# Build OpenSSL from source for musl builds.
-[target.x86_64-unknown-linux-musl.dependencies]
-openssl-sys = { workspace = true, features = ["vendored"] }
-
-# Build OpenSSL from source for musl builds.
-[target.aarch64-unknown-linux-musl.dependencies]
-openssl-sys = { workspace = true, features = ["vendored"] }
-
 [dev-dependencies]
 acp-guest = { path = "../../../lib/libacp/guest" }
 chaos-recall = { workspace = true, features = ["test-support"] }
 chaos-vault = { workspace = true, features = ["testing"] }
 chaos-test-fixtures = { workspace = true }
-chaos-test-process = { workspace = true }
-assert_cmd = { workspace = true }
 chaos-model-catalog = { workspace = true, features = ["test-support"] }
-chaos-argv = { workspace = true }
 chaos-snitch = { workspace = true, features = [
     "disable-default-metrics-exporter",
 ] }
-chaos-check = { workspace = true }
 chaos-which = { workspace = true }
-core_test_support = { workspace = true }
-ctor = { workspace = true }
+chaos-test-support = { workspace = true }
 futures = { workspace = true }
-predicates = { workspace = true }
 pretty_assertions = { workspace = true }
-test-case = "3.4.1"
 test-log = { workspace = true }
 serial_test = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
-tracing-test = { workspace = true, features = ["no-env-filter"] }
 wiremock = { workspace = true }
-zstd = { workspace = true }
-
-[package.metadata.cargo-shear]
-ignored = ["openssl-sys"]

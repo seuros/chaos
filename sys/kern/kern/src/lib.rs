@@ -12,6 +12,10 @@
 extern crate chaos_arsenal;
 extern crate chaos_cron;
 
+#[cfg(test)]
+#[macro_use]
+mod test_skip;
+
 pub mod activity;
 pub mod api_bridge;
 mod apply_patch;

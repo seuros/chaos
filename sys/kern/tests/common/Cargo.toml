@@ -10,24 +10,22 @@ path = "lib.rs"
 
 [dependencies]
 anyhow = { workspace = true }
-base64 = { workspace = true }
 chaos-auth-test-fixtures = { workspace = true }
 chaos-kern = { workspace = true }
 chaos-ipc = { workspace = true }
 chaos-client = { workspace = true }
 chaos-realpath = { workspace = true }
+chaos-test-support = { workspace = true }
 chaos-which = { workspace = true }
 ctor = { workspace = true }
 notify = { workspace = true }
 rama = { workspace = true }
-regex-lite = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "net", "time"] }
 walkdir = { workspace = true }
 wiremock = { workspace = true }
 shlex = { workspace = true }
-zstd = { workspace = true }
 
 [dev-dependencies]
 chaos-test-fixtures = { workspace = true }

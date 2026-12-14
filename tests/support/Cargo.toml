@@ -1,0 +1,22 @@
+[package]
+name = "chaos-test-support"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+anyhow = { workspace = true }
+base64 = { workspace = true }
+chaos-ipc = { workspace = true }
+chaos-realpath = { workspace = true }
+regex-lite = { workspace = true }
+serde_json = { workspace = true }
+wiremock = { workspace = true }
+zstd = { workspace = true }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }

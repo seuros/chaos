@@ -8,7 +8,6 @@ use crate::exec::WriteStdinRequest;
 use crate::protocol::ApprovalPolicy;
 use crate::protocol::SandboxPolicy;
 use crate::tools::context::ExecCommandToolOutput;
-use core_test_support::skip_if_sandbox;
 use std::sync::Arc;
 use tokio::time::Duration;
 

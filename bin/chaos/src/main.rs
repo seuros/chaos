@@ -79,7 +79,7 @@ use chaos_sysinfo::terminal::TerminalName;
     author = env!("CARGO_PKG_AUTHORS"),
     version = env!("CHAOS_BUILD_VERSION"),
     // The executable is sometimes invoked via a platform‑specific name like
-    // `chaos-x86_64-unknown-linux-musl`, but the help output should always use
+    // `chaos-x86_64-unknown-linux-gnu`, but the help output should always use
     // the generic `chaos` command name that users run.
     bin = "chaos",
     completion,

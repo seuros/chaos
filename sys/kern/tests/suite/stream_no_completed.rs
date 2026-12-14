@@ -18,7 +18,7 @@ use serde_json::json;
 use std::assert_matches;
 
 fn sse_incomplete() -> String {
-    let fixture = find_resource!("tests/fixtures/incomplete_sse.json")
+    let fixture = find_resource!("fixtures/incomplete_sse.json")
         .unwrap_or_else(|err| panic!("failed to resolve incomplete_sse fixture: {err}"));
     load_sse_fixture(fixture)
 }

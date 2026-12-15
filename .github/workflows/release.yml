@@ -90,19 +90,23 @@ jobs:
       - name: Install Rust target
         run: rustup target add ${{ matrix.target }}
 
-      - uses: Swatinem/rust-cache@v2.9.1
+      - name: Set up mbx
+        uses: jdx/mr-boxington-action@135272c4f3b4a44642b52dab5df66a49403b8dd9 # v1.8.0
         with:
-          key: release-${{ matrix.os_label }}
+          version: "2.0.0"
+          backend: github
+          github-cache-mode: target
+          save-on-workflow-dispatch: "false"
+          cache-generation: release-mbx-2.0.0-${{ matrix.target }}
 
       - name: Build tarball
         shell: bash
         env:
           CHAOS_RELEASE_TAG: ${{ needs.prepare.outputs.tag_name }}
-          RUSTC_WRAPPER: ""
         run: |
           set -euo pipefail
           artifact="chaos-${{ needs.prepare.outputs.tag_name }}-${{ matrix.target }}.tar.gz"
-          cargo build --release --target ${{ matrix.target }} --features chaos-cli/self-update --bin chaos --bin alcatraz --bin chaos_journald --bin chaos-forkve-wrapper
+          mbx build --release --target ${{ matrix.target }} --features chaos-cli/self-update --bin chaos --bin alcatraz --bin chaos_journald --bin chaos-forkve-wrapper
           release_dir="target/${{ matrix.target }}/release"
           for bin in chaos alcatraz chaos_journald chaos-forkve-wrapper; do
             strip "${release_dir}/$bin" 2>/dev/null || true
@@ -160,19 +164,20 @@ jobs:
       - name: Install Rust target
         run: rustup target add ${{ matrix.target }}
 
-      - uses: Swatinem/rust-cache@v2.9.1
+      - name: Set up mbx
+        uses: jdx/mr-boxington-action@135272c4f3b4a44642b52dab5df66a49403b8dd9 # v1.8.0
         with:
-          key: release-${{ matrix.os_label }}
+          version: "2.0.0"
+          cache-generation: release-gitea-mbx-2.0.0-${{ matrix.target }}
 
       - name: Build tarball
         shell: bash
         env:
           CHAOS_RELEASE_TAG: ${{ needs.prepare.outputs.tag_name }}
-          RUSTC_WRAPPER: ""
         run: |
           set -euo pipefail
           artifact="chaos-${{ needs.prepare.outputs.tag_name }}-${{ matrix.target }}.tar.gz"
-          cargo build --release --target "${{ matrix.target }}" --bin chaos --bin alcatraz --bin chaos_journald --bin chaos-forkve-wrapper
+          mbx build --release --target "${{ matrix.target }}" --bin chaos --bin alcatraz --bin chaos_journald --bin chaos-forkve-wrapper
           release_dir="target/${{ matrix.target }}/release"
           for bin in chaos alcatraz chaos_journald chaos-forkve-wrapper; do
             strip "${release_dir}/$bin" 2>/dev/null || true

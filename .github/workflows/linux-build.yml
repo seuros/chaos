@@ -27,7 +27,6 @@ jobs:
     env:
       CARGO_INCREMENTAL: '0'
       CARGO_BUILD_JOBS: '2'
-      RUSTC_WRAPPER: ''
     steps:
       - uses: actions/checkout@v7
       - name: Install build dependencies
@@ -36,14 +35,19 @@ jobs:
           apt-get install -y --no-install-recommends clang pkg-config libcap-dev libdbus-1-dev protobuf-compiler
       - name: Trust checkout in container
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - uses: Swatinem/rust-cache@v2.9.1
+      - name: Set up mbx
+        uses: jdx/mr-boxington-action@135272c4f3b4a44642b52dab5df66a49403b8dd9 # v1.8.0
         with:
-          key: linux-bookworm-release
+          version: "2.0.0"
+          backend: github
+          github-cache-mode: target
+          save-on-workflow-dispatch: "false"
+          cache-generation: linux-bookworm-release-mbx-2.0.0
       - name: Test clamp and Linux inhibitor, then build runtime binaries
         run: |
-          cargo test --locked --release -p chaos-clamp --lib
-          cargo test --locked --release -p chaos-amphetamine --lib
-          cargo build --locked --release --bin chaos --bin chaos_journald --bin alcatraz --bin chaos-forkve-wrapper
+          mbx test --locked --release -p chaos-clamp --lib
+          mbx test --locked --release -p chaos-amphetamine --lib
+          mbx build --locked --release --bin chaos --bin chaos_journald --bin alcatraz --bin chaos-forkve-wrapper
       - name: Package and smoke-test
         run: |
           set -euo pipefail
@@ -76,7 +80,6 @@ jobs:
     env:
       CARGO_INCREMENTAL: '0'
       CARGO_BUILD_JOBS: '2'
-      RUSTC_WRAPPER: ''
     steps:
       - uses: actions/checkout@v7
       - uses: seuros/setup-upkg@master
@@ -91,13 +94,18 @@ jobs:
         with:
           install_args: rust
           cache: false
-      - uses: Swatinem/rust-cache@v2.9.1
+      - name: Set up mbx
+        uses: jdx/mr-boxington-action@135272c4f3b4a44642b52dab5df66a49403b8dd9 # v1.8.0
         with:
-          key: macos-aarch64-release
+          version: "2.0.0"
+          backend: github
+          github-cache-mode: target
+          save-on-workflow-dispatch: "false"
+          cache-generation: macos-aarch64-release-mbx-2.0.0
       - name: Test clamp and build portable runtime binaries
         run: |
-          cargo test --locked --release -p chaos-clamp --lib
-          cargo build --locked --release --bin chaos --bin chaos_journald --bin alcatraz --bin chaos-forkve-wrapper
+          mbx test --locked --release -p chaos-clamp --lib
+          mbx build --locked --release --bin chaos --bin chaos_journald --bin alcatraz --bin chaos-forkve-wrapper
       - name: Package and smoke-test
         run: |
           set -euo pipefail

@@ -9,6 +9,13 @@ should. The build identifies its source commit rather than a patch level.
 
 ## [Unreleased]
 
+## [47.19.1] - 2026-12-15
+
+### Fixed
+- Chat Completions backends that require a tool name on tool results,
+  such as Kimi K3 on Unleashed API, no longer reject turns that follow a
+  tool call.
+
 ## [47.19.0] - 2026-12-09
 
 ### Changed

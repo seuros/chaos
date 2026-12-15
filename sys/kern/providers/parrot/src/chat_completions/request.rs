@@ -200,6 +200,7 @@ pub(super) fn convert_content_item_to_value(c: &ContentItem) -> Option<Value> {
 
 pub(super) fn convert_input_to_messages(input: &[ResponseItem]) -> Vec<ChatMessage> {
     let mut messages = Vec::new();
+    let mut call_names: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
 
     for item in input {
         match item {
@@ -251,6 +252,7 @@ pub(super) fn convert_input_to_messages(input: &[ResponseItem]) -> Vec<ChatMessa
                 provider_metadata,
                 ..
             } => {
+                call_names.insert(call_id.as_str(), name.as_str());
                 // Assistant turn that issued a tool call.
                 let mut tool_call = serde_json::json!({
                     "id": call_id,
@@ -284,7 +286,7 @@ pub(super) fn convert_input_to_messages(input: &[ResponseItem]) -> Vec<ChatMessa
                     content: Some(Value::String(content_text)),
                     tool_calls: None,
                     tool_call_id: Some(call_id.clone()),
-                    name: None,
+                    name: call_names.get(call_id.as_str()).map(|n| (*n).to_string()),
                 });
             }
 
@@ -295,6 +297,7 @@ pub(super) fn convert_input_to_messages(input: &[ResponseItem]) -> Vec<ChatMessa
                     chaos_ipc::models::LocalShellAction::Exec(exec) => exec.command.join(" "),
                 };
                 if let Some(id) = call_id {
+                    call_names.insert(id.as_str(), "shell");
                     messages.push(ChatMessage {
                         role: "assistant".to_string(),
                         content: None,

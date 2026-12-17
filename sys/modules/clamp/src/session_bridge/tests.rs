@@ -1,5 +1,6 @@
 use super::*;
 use chaos_ipc::models::FunctionCallOutputPayload;
+use mcp_host::protocol::types::JsonRpcRequest;
 
 fn tool_spec(name: &str) -> BridgeToolSpec {
     BridgeToolSpec {
@@ -348,4 +349,84 @@ fn mcp_results_match_the_declared_call_result_envelope() {
     )
     .expect("MCP call result");
     assert_eq!(output.into_response_value()["structuredContent"], expected);
+}
+
+#[tokio::test]
+async fn bridge_serves_sessions_only_and_reaches_the_kernel_socket() {
+    let server = bridge_server();
+    let stateless = serde_json::json!({"_meta":{
+        "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities":{}
+    }});
+    for method in ["server/discover", "tools/list"] {
+        let request = JsonRpcRequest::new(serde_json::json!(1), method, Some(stateless.clone()));
+        assert!(!server.is_stateless_request(&request), "{method}");
+        let response = server
+            .handle_request("probe", request)
+            .await
+            .expect("answer");
+        assert!(response.error.is_some(), "{response:?}");
+    }
+
+    let dir = tempfile::tempdir().expect("socket dir");
+    let socket = dir.path().join("bridge.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).expect("bind");
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("accept");
+        let mut request = String::new();
+        BufReader::new(&mut stream)
+            .read_line(&mut request)
+            .await
+            .expect("request");
+        assert!(request.contains("exec_command"), "{request}");
+        let mut reply = serde_json::to_vec(&ClampBridgeResponse::Error {
+            message: "kernel reached".into(),
+        })
+        .expect("reply");
+        reply.push(b'\n');
+        stream.write_all(&reply).await.expect("write");
+    });
+    let state = Arc::new(BridgeState::new(
+        socket,
+        "token".to_string(),
+        server.tool_registry().clone(),
+    ));
+    state
+        .replace_visible_tools(vec![tool_spec("exec_command")])
+        .expect("tool list");
+
+    let initialized = server
+        .handle_request(
+            "claude",
+            JsonRpcRequest::new(
+                serde_json::json!(1),
+                "initialize",
+                Some(serde_json::json!({
+                    "protocolVersion":"2025-11-25","capabilities":{},
+                    "clientInfo":{"name":"claude-code","version":"1"}
+                })),
+            ),
+        )
+        .await
+        .expect("initialize");
+    assert!(initialized.error.is_none(), "{initialized:?}");
+    server
+        .handle_request(
+            "claude",
+            JsonRpcRequest::notification("notifications/initialized", None),
+        )
+        .await;
+    let called = server
+        .handle_request(
+            "claude",
+            JsonRpcRequest::new(
+                serde_json::json!(2),
+                "tools/call",
+                Some(serde_json::json!({"name":"exec_command","arguments":{}})),
+            ),
+        )
+        .await
+        .expect("tool result");
+    let result = called.result.expect("result");
+    assert_eq!(result["content"][0]["text"], "kernel reached", "{result}");
 }

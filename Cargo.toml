@@ -174,7 +174,7 @@ chaos-mcpd = { path = "srv/mcpd" }
 chaos-acpd = { path = "srv/acpd" }
 acp-host = { path = "lib/libacp/host", version = "0.1.0" }
 mcp-goals = { path = "lib/libmcp/goals", version = "0.1.0" }
-mcp-guest = "0.30.0"
+mcp-guest = "0.34.0"
 chaos-mcp-runtime = { path = "lib/libmcp/runtime" }
 chaos-arsenal = { path = "srv/arsenal" }
 chaos_journald = { path = "srv/journald" }
@@ -247,7 +247,7 @@ chaos-test-process = { path = "tests/process" }
 chaos-test-support = { path = "tests/support" }
 core_test_support = { path = "sys/kern/tests/common" }
 mcp_test_support = { path = "srv/mcpd/tests/common" }
-mcp-host = { version = "0.30.0", default-features = false, features = ["stdio", "macros"] }
+mcp-host = { version = "0.38.0", default-features = false, features = ["stdio", "macros"] }
 
 # External
 agent-client-protocol = { version = "5", default-features = false }

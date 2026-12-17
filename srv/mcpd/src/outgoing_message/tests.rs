@@ -224,68 +224,62 @@ async fn closed_client_request_queue_fails_without_a_pending_request() -> Result
 }
 
 #[tokio::test]
-async fn validated_form_requests_preserve_metadata_and_negotiate_versions() -> Result<()> {
-    for version in ["2025-06-18", "2025-11-25"] {
-        let mut f = fixture(version, json!({"elicitation": {}})).await?;
-        let receiver = f.outgoing.request_form(
-            "approve?".into(),
-            json!({
-                "type":"object",
-                "properties":{"approved":{"type":"boolean"}},
-                "required":["approved"]
-            }),
-            Some(serde_json::from_value(
-                json!({"processId":"p", "codex_call_id":"call"}),
-            )?),
-        );
-        let request = f.next().await?;
-        assert_eq!(request.method, "elicitation/create");
-        let params = request.params.as_ref().context("form request params")?;
-        assert_eq!(params["_meta"]["codex_call_id"], "call");
-        assert_eq!(params["_meta"]["processId"], "p");
-        if version == "2025-06-18" {
-            assert!(params.get("mode").is_none());
-        } else {
-            assert!(params.get("mode").is_none_or(|mode| mode == "form"));
-        }
-        f.respond(
-            &request,
-            json!({"action":"accept", "content":{"approved":true},
+async fn validated_form_requests_preserve_metadata() -> Result<()> {
+    let mut f = fixture("2025-11-25", json!({"elicitation": {}})).await?;
+    let receiver = f.outgoing.request_form(
+        "approve?".into(),
+        json!({
+            "type":"object",
+            "properties":{"approved":{"type":"boolean"}},
+            "required":["approved"]
+        }),
+        Some(serde_json::from_value(
+            json!({"processId":"p", "codex_call_id":"call"}),
+        )?),
+    );
+    let request = f.next().await?;
+    assert_eq!(request.method, "elicitation/create");
+    let params = request.params.as_ref().context("form request params")?;
+    assert_eq!(params["_meta"]["codex_call_id"], "call");
+    assert_eq!(params["_meta"]["processId"], "p");
+    assert!(params.get("mode").is_none_or(|mode| mode == "form"));
+    f.respond(
+        &request,
+        json!({"action":"accept", "content":{"approved":true},
                 "_meta":{"receipt":"approval", "nested":{"values":[1,2,3]}}}),
-        );
-        let reply = response(receiver).await?;
-        assert_eq!(reply["action"], "accept");
-        assert_eq!(
-            reply["_meta"],
-            json!({
-                "receipt":"approval", "nested":{"values":[1,2,3]}
-            })
-        );
+    );
+    let reply = response(receiver).await?;
+    assert_eq!(reply["action"], "accept");
+    assert_eq!(
+        reply["_meta"],
+        json!({
+            "receipt":"approval", "nested":{"values":[1,2,3]}
+        })
+    );
 
-        let receiver = f.outgoing.request_form(
-            "approve?".into(),
-            json!({
-                "type":"object",
-                "properties":{"approved":{"type":"boolean"}},
-                "required":["approved"]
-            }),
-            None,
-        );
-        let request = f.next().await?;
-        f.respond(
-            &request,
-            json!({"action":"accept", "content":{"approved":"yes"}}),
-        );
-        assert!(
-            receiver.await?.is_err(),
-            "invalid result must not authorize approval"
-        );
-    }
+    let receiver = f.outgoing.request_form(
+        "approve?".into(),
+        json!({
+            "type":"object",
+            "properties":{"approved":{"type":"boolean"}},
+            "required":["approved"]
+        }),
+        None,
+    );
+    let request = f.next().await?;
+    f.respond(
+        &request,
+        json!({"action":"accept", "content":{"approved":"yes"}}),
+    );
+    assert!(
+        receiver.await?.is_err(),
+        "invalid result must not authorize approval"
+    );
     Ok(())
 }
 
 #[tokio::test]
-async fn missing_capabilities_invalid_schema_and_old_url_mode_never_write() -> Result<()> {
+async fn missing_capabilities_and_invalid_schema_never_write() -> Result<()> {
     let mut f = fixture("2025-11-25", json!({})).await?;
     assert!(!f.outgoing.supports_form_elicitation());
     let receiver = f
@@ -298,18 +292,6 @@ async fn missing_capabilities_invalid_schema_and_old_url_mode_never_write() -> R
     let receiver = f
         .outgoing
         .request_form("ask".into(), json!({"type":"array"}), None);
-    assert!(receiver.await?.is_err());
-    assert!(f.requests.try_recv().is_err());
-
-    let mut f = fixture("2025-06-18", json!({"elicitation":{"url":{}}})).await?;
-    let receiver = f.outgoing.request_url(
-        ProcessId::new(),
-        "inner".into(),
-        "source".into(),
-        "login".into(),
-        "https://example.test/auth".into(),
-        None,
-    );
     assert!(receiver.await?.is_err());
     assert!(f.requests.try_recv().is_err());
     Ok(())

@@ -92,76 +92,73 @@ async fn external_call_uses_kernel_dispatch_and_separate_owner_registry() -> any
 }
 
 #[tokio::test]
-async fn external_interactions_use_negotiated_requester_in_both_protocols() -> anyhow::Result<()> {
-    for version in [ProtocolVersion::V2025_06_18, ProtocolVersion::V2025_11_25] {
-        let caller = caller().await?;
-        let session = external_session(version, json!({"sampling":{},"elicitation":{"form":{}}}))?;
-        let logger = Server::builder("external", "1")
-            .build()
-            .logger_for_session(session.id());
-        let registry = RunRegistry::default();
-        let mux = Arc::new(RequestMultiplexer::new());
-        let (tx, mut rx) = mpsc::channel(4);
-        let requester = ClientRequester::new(tx, mux.clone(), session.clone());
-        // This response pump is the external client, not a model or native picker.
-        let client = async {
-            let ask = rx
-                .recv()
-                .await
-                .ok_or_else(|| anyhow::anyhow!("missing Ask"))?;
-            assert_eq!(ask.method, "elicitation/create");
-            let wire = ask.params.as_ref().unwrap();
-            assert_eq!(wire["message"], "External question");
-            if version == ProtocolVersion::V2025_06_18 {
-                assert!(wire.get("mode").is_none());
-            }
-            assert!(
-                mux.route_response(&serde_json::from_value::<JsonRpcResponse>(json!({
-                    "jsonrpc":"2.0","id":ask.id,"result":{"action":"accept","content":{"ok":true}}
-                }))?)
-            );
-            let sample = rx
-                .recv()
-                .await
-                .ok_or_else(|| anyhow::anyhow!("missing Sample"))?;
-            assert_eq!(sample.method, "sampling/createMessage");
-            assert_eq!(sample.params.as_ref().unwrap()["maxTokens"], 17);
-            assert!(
-                mux.route_response(&serde_json::from_value::<JsonRpcResponse>(json!({
-                    "jsonrpc":"2.0","id":sample.id,
-                    "result":{
-                        "role":"assistant","content":{"type":"text","text":"REMOTE_ONLY"},
-                        "model":"external-model"
-                    }
-                }))?)
-            );
-            anyhow::Ok(())
-        };
-        let run = run(
-            caller,
-            args(json!({"tree":{"type":"sequence","id":"root","children":[
-                {"type":"ask","id":"ask","message":"External question",
-                 "schema":{
-                     "type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]
-                 }},
-                {"type":"sample","id":"sample","prompt":"External prompt","max_tokens":17},
-                {"type":"condition","id":"result","pointer":"/sample",
-                 "predicate":{"op":"equals","value":"REMOTE_ONLY"}}
-            ]}}))?,
-            &registry,
-            Origin::external(
-                ExecutionContext::new(json!({}), &session, &logger)
-                    .with_client_requester(requester),
-            ),
-            CancellationToken::new(),
+async fn external_interactions_use_negotiated_requester() -> anyhow::Result<()> {
+    let caller = caller().await?;
+    let session = external_session(
+        ProtocolVersion::V2025_11_25,
+        json!({"sampling":{},"elicitation":{"form":{}}}),
+    )?;
+    let logger = Server::builder("external", "1")
+        .build()
+        .logger_for_session(session.id());
+    let registry = RunRegistry::default();
+    let mux = Arc::new(RequestMultiplexer::new());
+    let (tx, mut rx) = mpsc::channel(4);
+    let requester = ClientRequester::new(tx, mux.clone(), session.clone());
+    // This response pump is the external client, not a model or native picker.
+    let client = async {
+        let ask = rx
+            .recv()
+            .await
+            .ok_or_else(|| anyhow::anyhow!("missing Ask"))?;
+        assert_eq!(ask.method, "elicitation/create");
+        let wire = ask.params.as_ref().unwrap();
+        assert_eq!(wire["message"], "External question");
+        assert!(
+            mux.route_response(&serde_json::from_value::<JsonRpcResponse>(json!({
+                "jsonrpc":"2.0","id":ask.id,"result":{"action":"accept","content":{"ok":true}}
+            }))?)
         );
-        let (snapshot, ()) = tokio::time::timeout(Duration::from_secs(5), async {
-            tokio::try_join!(async { run.await.map_err(anyhow::Error::from) }, client)
-        })
-        .await??;
-        assert_eq!(snapshot.status, RunStatus::Terminal(RunOutcome::Success));
-        assert_eq!(mux.pending_count(), 0);
-    }
+        let sample = rx
+            .recv()
+            .await
+            .ok_or_else(|| anyhow::anyhow!("missing Sample"))?;
+        assert_eq!(sample.method, "sampling/createMessage");
+        assert_eq!(sample.params.as_ref().unwrap()["maxTokens"], 17);
+        assert!(
+            mux.route_response(&serde_json::from_value::<JsonRpcResponse>(json!({
+                "jsonrpc":"2.0","id":sample.id,
+                "result":{
+                    "role":"assistant","content":{"type":"text","text":"REMOTE_ONLY"},
+                    "model":"external-model"
+                }
+            }))?)
+        );
+        anyhow::Ok(())
+    };
+    let run = run(
+        caller,
+        args(json!({"tree":{"type":"sequence","id":"root","children":[
+            {"type":"ask","id":"ask","message":"External question",
+             "schema":{
+                 "type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]
+             }},
+            {"type":"sample","id":"sample","prompt":"External prompt","max_tokens":17},
+            {"type":"condition","id":"result","pointer":"/sample",
+             "predicate":{"op":"equals","value":"REMOTE_ONLY"}}
+        ]}}))?,
+        &registry,
+        Origin::external(
+            ExecutionContext::new(json!({}), &session, &logger).with_client_requester(requester),
+        ),
+        CancellationToken::new(),
+    );
+    let (snapshot, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::try_join!(async { run.await.map_err(anyhow::Error::from) }, client)
+    })
+    .await??;
+    assert_eq!(snapshot.status, RunStatus::Terminal(RunOutcome::Success));
+    assert_eq!(mux.pending_count(), 0);
     Ok(())
 }
 

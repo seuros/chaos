@@ -100,6 +100,7 @@ pub async fn build_server(
             .with_resource_templates()
             .with_tasks(true, true)
             .with_mcp_apps()
+            .with_sessions_only()
             .with_runtime_config(ServerRuntimeConfig::default())
             .with_instructions("Chaos — provider-agnostic coding agent")
             .build(),

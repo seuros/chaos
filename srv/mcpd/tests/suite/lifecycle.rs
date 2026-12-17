@@ -25,11 +25,7 @@ async fn spawn_mcp_process() -> Result<(TempDir, McpProcess)> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn negotiated_protocol_keeps_resources_templates_and_capability_gates() -> Result<()> {
-    for (requested, negotiated) in [
-        ("2025-06-18", "2025-06-18"),
-        ("2025-11-25", "2025-11-25"),
-        ("2099-01-01", "2025-11-25"),
-    ] {
+    for (requested, negotiated) in [("2025-11-25", "2025-11-25"), ("2099-01-01", "2025-11-25")] {
         let (_home, mut mcp) = spawn_mcp_process().await?;
         timeout(
             DEFAULT_READ_TIMEOUT,

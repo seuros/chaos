@@ -133,20 +133,34 @@ async fn tools(server: &Server, session: &str) -> Result<Vec<Value>> {
 }
 
 #[tokio::test]
-async fn factory_old_client_runs_without_tasks_and_cannot_read_or_cancel_another_owner()
--> Result<()> {
+async fn factory_serves_sessions_only() -> Result<()> {
     let home = tempfile::tempdir()?;
     let mut handle = factory(&home).await?;
     let server = &handle.server;
-    initialize(server, "owner", "2025-06-18", json!({})).await?;
-    initialize(server, "foreign", "2025-06-18", json!({})).await?;
-    let listing = tools(server, "owner").await?;
-    let runner = listing
-        .iter()
-        .find(|tool| tool["name"] == "run_workflow")
-        .context("old client still sees optional-task workflow")?;
-    assert!(runner.get("execution").is_none(), "{runner}");
+    let stateless = json!({"_meta":{
+        "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities":{}
+    }});
+    for method in ["server/discover", "tools/list"] {
+        let request = JsonRpcRequest::new(json!(1), method, Some(stateless.clone()));
+        assert!(!server.is_stateless_request(&request), "{method}");
+        let response = rpc(server, "probe", method, stateless.clone()).await?;
+        assert!(response.get("error").is_some(), "{response}");
+    }
 
+    initialize(server, "owner", "2025-11-25", json!({})).await?;
+    enable(server, "owner").await?;
+    handle.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn factory_synchronous_runs_cannot_be_read_or_cancelled_by_another_owner() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let mut handle = factory(&home).await?;
+    let server = &handle.server;
+    initialize(server, "owner", "2025-11-25", json!({})).await?;
+    initialize(server, "foreign", "2025-11-25", json!({})).await?;
     let disabled = call(server, "owner", "run_workflow", condition()).await?;
     assert_eq!(
         disabled["isError"], true,
@@ -156,9 +170,7 @@ async fn factory_old_client_runs_without_tasks_and_cannot_read_or_cancel_another
     let first = payload(&call(server, "owner", "run_workflow", condition()).await?)?;
     assert_eq!(first["kind"], "workflow");
     assert_eq!(first["status"]["outcome"], "success");
-    let fallback = first["text_fallback"]
-        .as_str()
-        .context("old-client text guidance")?;
+    let fallback = first["text_fallback"].as_str().context("text guidance")?;
     assert!(fallback.contains(first["run_id"].as_str().context("run ID")?));
     assert!(fallback.contains("workflow_status"));
     assert!(fallback.contains("cancel_workflow"));

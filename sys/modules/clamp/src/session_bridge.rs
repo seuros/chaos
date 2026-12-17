@@ -47,10 +47,7 @@ pub async fn run_main() -> IoResult<()> {
     let token = env::var(TOKEN_ENV)
         .map_err(|_| Error::new(ErrorKind::InvalidInput, format!("missing {TOKEN_ENV}")))?;
 
-    let server = Server::builder("chaos-clamp-session-bridge", CHAOS_VERSION)
-        .with_tools(true)
-        .with_instructions(format!("{OS_NAME} session-backed tools for clamp"))
-        .build();
+    let server = bridge_server();
     let state = Arc::new(BridgeState::new(
         socket_path,
         token,
@@ -62,6 +59,14 @@ pub async fn run_main() -> IoResult<()> {
         .run(StdioTransport::new())
         .await
         .map_err(|err| Error::other(format!("clamp bridge MCP server error: {err}")))
+}
+
+fn bridge_server() -> Server {
+    Server::builder("chaos-clamp-session-bridge", CHAOS_VERSION)
+        .with_tools(true)
+        .with_instructions(format!("{OS_NAME} session-backed tools for clamp"))
+        .with_sessions_only()
+        .build()
 }
 
 struct BridgeState {

@@ -112,7 +112,7 @@ impl OutgoingMessageSender {
         &self,
         process_id: ProcessId,
         server_name: String,
-        source_id: String,
+        source_id: Option<String>,
         message: String,
         url: String,
         meta: Option<Map<String, Value>>,
@@ -124,9 +124,10 @@ impl OutgoingMessageSender {
         let Some(requester) = self.requester.clone() else {
             return rx;
         };
-        let mut relay =
+        let mut relay = source_id.map(|source_id| {
             self.urls
-                .reservation(self.session_id.clone(), process_id, server_name, source_id);
+                .reservation(self.session_id.clone(), process_id, server_name, source_id)
+        });
         let lifetime = self.lifetime.clone();
         tokio::spawn(async move {
             let request = async {
@@ -134,7 +135,7 @@ impl OutgoingMessageSender {
                     .request_url_elicitation_reply(
                         message,
                         |id| {
-                            if relay.register(id) {
+                            if relay.as_mut().is_none_or(|relay| relay.register(id)) {
                                 url
                             } else {
                                 String::new()
@@ -147,6 +148,7 @@ impl OutgoingMessageSender {
                     .map_err(|error| ErrorData::internal_error(error.to_string()))?;
                 if result.reply.result.action
                     == mcp_host::protocol::types::ElicitationAction::Accept
+                    && let Some(relay) = relay.as_mut()
                 {
                     relay.retain();
                 }

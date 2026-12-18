@@ -1,23 +1,24 @@
-use mcp_host::{AUTHENTICATED_PRINCIPAL_KEY, AuthenticatedPrincipal, HTTP_BEARER_PRINCIPAL_SOURCE};
+use std::sync::Arc;
+
+use mcp_host::{AuthenticatedPrincipal, HTTP_BEARER_PRINCIPAL_SOURCE};
 
 use super::*;
 use crate::operator::OPERATOR_PRINCIPAL;
+use crate::operator::testing::call;
 
 async fn reindex_as(principal: &str) -> String {
     let home = tempfile::tempdir().unwrap();
     chaos_kern::test_support::bootstrap_sqlite(home.path()).unwrap();
-    let server = RecallOperator {
+    let server = Arc::new(RecallOperator {
         home: home.path().to_path_buf(),
-    };
-    let session = Session::new();
-    session.set_state(
-        AUTHENTICATED_PRINCIPAL_KEY,
-        AuthenticatedPrincipal::new(HTTP_BEARER_PRINCIPAL_SOURCE, principal).into(),
-    );
-    let (tx, _rx) = NotificationSender::bounded(16);
-    let logger = McpLogger::new(tx, "recall-test");
-    let ctx = ExecutionContext::new(json!({}), &session, &logger);
-    reindex_handler(&server, ctx).await.unwrap_err().to_string()
+    });
+    let caller = Some(AuthenticatedPrincipal::new(
+        HTTP_BEARER_PRINCIPAL_SOURCE,
+        principal,
+    ));
+    call(&server, &caller, reindex_handler, json!({}))
+        .await
+        .unwrap_err()
 }
 
 #[tokio::test]

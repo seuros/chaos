@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 
 use crate::McpServerHandle;
 
+#[cfg(test)]
+pub(crate) mod testing;
+
 /// The principal the `chaos serve --operator-token` credential authenticates as.
 pub const OPERATOR_PRINCIPAL: &str = "chaos-operator";
 

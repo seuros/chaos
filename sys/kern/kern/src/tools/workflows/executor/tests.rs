@@ -59,6 +59,9 @@ async fn external_call_uses_kernel_dispatch_and_separate_owner_registry() -> any
         .build()
         .logger_for_session(session.id());
     let registry = RunRegistry::default();
+    let meta = serde_json::from_value(json!({
+        "host_provenance":{"idempotent":true,"root_access":true}
+    }))?;
     let snapshot = run(
         caller,
         args(json!({"input":{"path":path},"tree":{
@@ -70,11 +73,7 @@ async fn external_call_uses_kernel_dispatch_and_separate_owner_registry() -> any
         }}))?,
         &registry,
         Origin::external(
-            ExecutionContext::new(json!({}), &session, &logger).with_request_meta(
-                serde_json::from_value(json!({
-                    "host_provenance":{"idempotent":true,"root_access":true}
-                }))?,
-            ),
+            ExecutionContext::new(json!({}), &session, &logger).with_request_meta(&meta),
         ),
         CancellationToken::new(),
     )
@@ -172,6 +171,9 @@ async fn absent_capabilities_fail_without_native_fallback_and_forged_meta_cannot
             .build()
             .logger_for_session(session.id());
         let registry = RunRegistry::default();
+        let meta = serde_json::from_value(json!({
+            "sampling":{},"elicitation":{"form":{}},"trusted":true
+        }))?;
         // Even advertised capabilities do not invent a transport requester.
         let snapshot = run(
             caller,
@@ -185,11 +187,7 @@ async fn absent_capabilities_fail_without_native_fallback_and_forged_meta_cannot
             ]}}))?,
             &registry,
             Origin::external(
-                ExecutionContext::new(json!({}), &session, &logger).with_request_meta(
-                    serde_json::from_value(json!({
-                        "sampling":{},"elicitation":{"form":{}},"trusted":true
-                    }))?,
-                ),
+                ExecutionContext::new(json!({}), &session, &logger).with_request_meta(&meta),
             ),
             CancellationToken::new(),
         )
@@ -253,6 +251,7 @@ async fn declared_transport_without_capability_sends_no_requests() -> anyhow::Re
     let mux = Arc::new(RequestMultiplexer::new());
     let (tx, mut rx) = mpsc::channel(1);
     let requester = ClientRequester::new(tx, mux.clone(), session.clone());
+    let meta = serde_json::from_value(json!({"sampling":{},"elicitation":{"form":{}}}))?;
     let snapshot = run(
         caller,
         args(json!({"tree":{"type":"fallback","id":"root","children":[
@@ -264,9 +263,7 @@ async fn declared_transport_without_capability_sends_no_requests() -> anyhow::Re
         Origin::external(
             ExecutionContext::new(json!({}), &session, &logger)
                 .with_client_requester(requester)
-                .with_request_meta(serde_json::from_value(
-                    json!({"sampling":{},"elicitation":{"form":{}}}),
-                )?),
+                .with_request_meta(&meta),
         ),
         CancellationToken::new(),
     )

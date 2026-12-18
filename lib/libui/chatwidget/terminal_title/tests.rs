@@ -202,7 +202,7 @@ async fn interactive_requests_enter_and_cancel_attention() {
                 meta: None,
                 message: "Sign in".to_string(),
                 url: "https://example.test/login".to_string(),
-                elicitation_id: "url-1".to_string(),
+                elicitation_id: Some("url-1".to_string()),
             },
         }),
     ];

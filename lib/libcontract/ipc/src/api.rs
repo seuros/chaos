@@ -850,7 +850,8 @@ pub enum McpServerElicitationRequest {
         meta: Option<JsonValue>,
         message: String,
         url: String,
-        elicitation_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        elicitation_id: Option<String>,
     },
 }
 

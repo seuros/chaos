@@ -186,12 +186,14 @@ impl NativeSession {
             if let EventMsg::ElicitationRequest(request) = &event.msg {
                 let (decision, content) = crate::elicitation::request(&context, request).await;
                 if matches!(decision, chaos_ipc::protocol::ElicitationAction::Accept)
-                    && let chaos_ipc::approvals::ElicitationRequest::Url { elicitation_id, .. } =
-                        &request.request
+                    && let chaos_ipc::approvals::ElicitationRequest::Url {
+                        elicitation_id: Some(elicitation_id),
+                        ..
+                    } = &request.request
                 {
                     url_elicitations.insert(
                         (request.server_name.clone(), elicitation_id.clone()),
-                        crate::elicitation::url_id(&context, &request.server_name, elicitation_id),
+                        crate::elicitation::url_id(&context, request, Some(elicitation_id)),
                     );
                 }
                 resolve(

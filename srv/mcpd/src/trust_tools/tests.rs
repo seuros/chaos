@@ -1,8 +1,11 @@
+use std::sync::Arc;
+
 use super::*;
-use mcp_host::{AUTHENTICATED_PRINCIPAL_KEY, AuthenticatedPrincipal, HTTP_BEARER_PRINCIPAL_SOURCE};
+use mcp_host::{AuthenticatedPrincipal, HTTP_BEARER_PRINCIPAL_SOURCE};
 use pretty_assertions::assert_eq;
 
 use crate::operator::OPERATOR_PRINCIPAL;
+use crate::operator::testing::{Handler, call};
 
 fn home() -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
@@ -10,36 +13,11 @@ fn home() -> tempfile::TempDir {
     home
 }
 
-fn session_as(principal: Option<AuthenticatedPrincipal>) -> Session {
-    let session = Session::new();
-    if let Some(principal) = principal {
-        session.set_state(AUTHENTICATED_PRINCIPAL_KEY, principal.into());
-    }
-    session
-}
-
 fn operator() -> Option<AuthenticatedPrincipal> {
     Some(AuthenticatedPrincipal::new(
         HTTP_BEARER_PRINCIPAL_SOURCE,
         OPERATOR_PRINCIPAL,
     ))
-}
-
-type Handler = for<'a> fn(&'a TrustOperator, ExecutionContext<'a>) -> Fut<'a>;
-
-async fn call(
-    server: &TrustOperator,
-    session: &Session,
-    handler: Handler,
-    params: Value,
-) -> Result<Value, String> {
-    let (tx, _rx) = NotificationSender::bounded(16);
-    let logger = McpLogger::new(tx, "trust-test");
-    let ctx = ExecutionContext::new(params, session, &logger);
-    match handler(server, ctx).await {
-        Ok(output) => Ok(output.into_payload()),
-        Err(err) => Err(err.to_string()),
-    }
 }
 
 fn project_key(dir: &Path) -> String {
@@ -52,9 +30,9 @@ fn project_key(dir: &Path) -> String {
 #[tokio::test]
 async fn every_trust_tool_refuses_without_the_operator_principal() {
     let home = home();
-    let server = TrustOperator {
+    let server = Arc::new(TrustOperator {
         home: home.path().to_path_buf(),
-    };
+    });
     let project = tempfile::tempdir().unwrap();
     let callers = [
         None,
@@ -65,7 +43,7 @@ async fn every_trust_tool_refuses_without_the_operator_principal() {
             "someone-else",
         )),
     ];
-    let tools: [(Handler, Value); 6] = [
+    let tools: [(Handler<TrustOperator>, Value); 6] = [
         (list_handler, json!({})),
         (
             show_handler,
@@ -84,9 +62,8 @@ async fn every_trust_tool_refuses_without_the_operator_principal() {
         (apply_handler, json!({"manifest": {}, "digest": "x"})),
     ];
     for caller in callers {
-        let session = session_as(caller.clone());
         for (handler, params) in &tools {
-            let err = call(&server, &session, *handler, params.clone())
+            let err = call(&server, &caller, *handler, params.clone())
                 .await
                 .unwrap_err();
             assert!(
@@ -102,10 +79,10 @@ async fn every_trust_tool_refuses_without_the_operator_principal() {
 #[tokio::test]
 async fn operator_sets_exports_plans_and_applies() {
     let home = home();
-    let server = TrustOperator {
+    let server = Arc::new(TrustOperator {
         home: home.path().to_path_buf(),
-    };
-    let session = session_as(operator());
+    });
+    let session = operator();
     let project = tempfile::tempdir().unwrap();
     let key = project_key(project.path());
 
@@ -166,10 +143,10 @@ async fn operator_sets_exports_plans_and_applies() {
 #[tokio::test]
 async fn apply_refuses_held_grants_unless_partial_is_explicit() {
     let home = home();
-    let server = TrustOperator {
+    let server = Arc::new(TrustOperator {
         home: home.path().to_path_buf(),
-    };
-    let session = session_as(operator());
+    });
+    let session = operator();
     let present = tempfile::tempdir().unwrap();
     let missing = present.path().join("gone");
     let manifest = trust_admin::Manifest {

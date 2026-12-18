@@ -1,9 +1,12 @@
 use super::*;
-use mcp_host::{AUTHENTICATED_PRINCIPAL_KEY, AuthenticatedPrincipal, HTTP_BEARER_PRINCIPAL_SOURCE};
+use std::sync::Arc;
+
+use mcp_host::{AuthenticatedPrincipal, HTTP_BEARER_PRINCIPAL_SOURCE};
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 
 use crate::operator::OPERATOR_PRINCIPAL;
+use crate::operator::testing::{Handler, call};
 
 fn home() -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
@@ -11,36 +14,11 @@ fn home() -> tempfile::TempDir {
     home
 }
 
-fn session_as(principal: Option<AuthenticatedPrincipal>) -> Session {
-    let session = Session::new();
-    if let Some(principal) = principal {
-        session.set_state(AUTHENTICATED_PRINCIPAL_KEY, principal.into());
-    }
-    session
-}
-
 fn operator() -> Option<AuthenticatedPrincipal> {
     Some(AuthenticatedPrincipal::new(
         HTTP_BEARER_PRINCIPAL_SOURCE,
         OPERATOR_PRINCIPAL,
     ))
-}
-
-type Handler = for<'a> fn(&'a ImportOperator, ExecutionContext<'a>) -> Fut<'a>;
-
-async fn call(
-    server: &ImportOperator,
-    session: &Session,
-    handler: Handler,
-    params: Value,
-) -> Result<Value, String> {
-    let (tx, _rx) = NotificationSender::bounded(16);
-    let logger = McpLogger::new(tx, "import-test");
-    let ctx = ExecutionContext::new(params, session, &logger);
-    match handler(server, ctx).await {
-        Ok(output) => Ok(output.into_payload()),
-        Err(err) => Err(err.to_string()),
-    }
 }
 
 fn append_params(cwd: &Path, process_id: &str, start_index: u64) -> Value {
@@ -67,9 +45,9 @@ fn append_params(cwd: &Path, process_id: &str, start_index: u64) -> Value {
 #[tokio::test]
 async fn every_import_tool_refuses_without_the_operator_principal() {
     let home = home();
-    let server = ImportOperator {
+    let server = Arc::new(ImportOperator {
         home: home.path().to_path_buf(),
-    };
+    });
     let cwd = tempfile::tempdir().unwrap();
     let id = ProcessId::new().to_string();
     let callers = [
@@ -80,7 +58,7 @@ async fn every_import_tool_refuses_without_the_operator_principal() {
             "someone-else",
         )),
     ];
-    let tools: [(Handler, Value); 4] = [
+    let tools: [(Handler<ImportOperator>, Value); 4] = [
         (capabilities_handler, json!({})),
         (
             status_handler,
@@ -96,9 +74,8 @@ async fn every_import_tool_refuses_without_the_operator_principal() {
         ),
     ];
     for caller in callers {
-        let session = session_as(caller);
         for (handler, params) in &tools {
-            let err = call(&server, &session, *handler, params.clone())
+            let err = call(&server, &caller, *handler, params.clone())
                 .await
                 .unwrap_err();
             assert!(err.contains("requires the operator token"), "{err}");
@@ -106,7 +83,7 @@ async fn every_import_tool_refuses_without_the_operator_principal() {
     }
     let status = call(
         &server,
-        &session_as(operator()),
+        &operator(),
         status_handler,
         json!({"format": import_admin::FORMAT, "process_id": id}),
     )
@@ -118,10 +95,10 @@ async fn every_import_tool_refuses_without_the_operator_principal() {
 #[tokio::test]
 async fn the_operator_imports_and_resumes_a_session() {
     let home = home();
-    let server = ImportOperator {
+    let server = Arc::new(ImportOperator {
         home: home.path().to_path_buf(),
-    };
-    let session = session_as(operator());
+    });
+    let session = operator();
     let cwd = tempfile::tempdir().unwrap();
     let id = ProcessId::new().to_string();
 
@@ -151,13 +128,13 @@ async fn the_operator_imports_and_resumes_a_session() {
 #[tokio::test]
 async fn a_refusal_is_a_bad_request_not_a_failure() {
     let home = home();
-    let server = ImportOperator {
+    let server = Arc::new(ImportOperator {
         home: home.path().to_path_buf(),
-    };
+    });
     let cwd = tempfile::tempdir().unwrap();
     let err = call(
         &server,
-        &session_as(operator()),
+        &operator(),
         memory_handler,
         json!({
             "format": import_admin::FORMAT,

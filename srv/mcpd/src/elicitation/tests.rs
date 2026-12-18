@@ -75,13 +75,13 @@ fn forwarded_elicitation_preserves_request_fields() {
                 meta: Some(serde_json::json!({ "flow": "oauth" })),
                 message: "Complete sign-in".to_string(),
                 url: "https://example.test/connect".to_string(),
-                elicitation_id: "elicit-123".to_string(),
+                elicitation_id: Some("elicit-123".to_string()),
             },
             ForwardedElicitationRequestParams::Url {
                 meta: Some(serde_json::json!({ "flow": "oauth" })),
                 message: "Complete sign-in".to_string(),
                 url: "https://example.test/connect".to_string(),
-                elicitation_id: "elicit-123".to_string(),
+                elicitation_id: Some("elicit-123".to_string()),
             },
         ),
     ] {

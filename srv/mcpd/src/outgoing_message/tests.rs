@@ -322,7 +322,7 @@ async fn url_ids_are_minted_and_completions_are_session_process_and_source_scope
     let receiver = f.outgoing.request_url(
         process,
         "inner".into(),
-        "source".into(),
+        Some("source".into()),
         "login".into(),
         "https://example.test/auth?opaque=source".into(),
         None,
@@ -368,6 +368,26 @@ async fn url_ids_are_minted_and_completions_are_session_process_and_source_scope
             .complete("owner", process, "inner".into(), "source".into())
             .is_none()
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn url_without_source_id_is_forwarded_without_a_relay() -> Result<()> {
+    let mut f = fixture("2025-11-25", json!({"elicitation":{"url":{}}})).await?;
+    let receiver = f.outgoing.request_url(
+        ProcessId::new(),
+        "inner".into(),
+        None,
+        "login".into(),
+        "https://example.test/auth".into(),
+        None,
+    );
+    let request = f.next().await?;
+    let params = request.params.as_ref().context("URL request params")?;
+    assert!(params["elicitationId"].is_string());
+    assert_eq!(params["url"], "https://example.test/auth");
+    f.respond(&request, json!({"action":"accept"}));
+    assert_eq!(response(receiver).await?["action"], "accept");
     Ok(())
 }
 

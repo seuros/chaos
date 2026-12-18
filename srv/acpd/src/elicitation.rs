@@ -10,9 +10,14 @@ use protocol::v1::schema::{
 };
 use serde_json::{Value, json};
 
-pub(crate) fn url_id(context: &SessionContext, server: &str, id: &str) -> String {
+pub(crate) fn url_id(
+    context: &SessionContext,
+    event: &ElicitationRequestEvent,
+    elicitation_id: Option<&str>,
+) -> String {
     // ACP IDs are connection-wide; MCP IDs are only server-local.
-    json!([context.session_id().0.as_ref(), server, id]).to_string()
+    let session = context.session_id().0.as_ref();
+    json!([session, event.server_name, elicitation_id, event.id]).to_string()
 }
 
 pub(crate) async fn request(
@@ -35,7 +40,7 @@ pub(crate) async fn request(
             ..
         } => ElicitationUrlMode::new(
             scope,
-            url_id(context, &event.server_name, elicitation_id),
+            url_id(context, event, elicitation_id.as_deref()),
             url.clone(),
         )
         .into(),

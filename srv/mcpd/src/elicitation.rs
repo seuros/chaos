@@ -183,8 +183,8 @@ pub(crate) enum ForwardedElicitationRequestParams {
         meta: Option<Value>,
         message: String,
         url: String,
-        #[serde(rename = "elicitationId")]
-        elicitation_id: String,
+        #[serde(rename = "elicitationId", skip_serializing_if = "Option::is_none")]
+        elicitation_id: Option<String>,
     },
 }
 

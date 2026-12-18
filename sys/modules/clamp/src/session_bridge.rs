@@ -302,7 +302,7 @@ fn with_notice_text(message: String, notices: &[String]) -> String {
 
 /// Attach text steered into the running turn to the tool result the external
 /// model is about to read. Structured results carry it as `runtime_notice`;
-/// content results get it as a trailing text block.
+/// content and mixed results get it as a trailing text block.
 fn with_runtime_notices(output: ToolOutput, notices: Vec<String>) -> Result<ToolOutput, ToolError> {
     if notices.is_empty() {
         return Ok(output);
@@ -319,12 +319,24 @@ fn with_runtime_notices(output: ToolOutput, notices: Vec<String>) -> Result<Tool
             Ok(ToolOutput::Structured(map))
         }
         ToolOutput::Content(mut items) => {
-            items.push(ContentBlock::Text(TextContent::new(format!(
-                "[runtime notice]\n{notice}"
-            ))));
+            items.push(notice_block(notice));
             Ok(ToolOutput::Content(items))
         }
+        ToolOutput::Mixed {
+            mut content,
+            structured,
+        } => {
+            content.push(notice_block(notice));
+            Ok(ToolOutput::Mixed {
+                content,
+                structured,
+            })
+        }
     }
+}
+
+fn notice_block(notice: String) -> ContentBlock {
+    ContentBlock::Text(TextContent::new(format!("[runtime notice]\n{notice}")))
 }
 
 fn response_input_to_tool_output(

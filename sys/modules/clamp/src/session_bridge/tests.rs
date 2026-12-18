@@ -129,6 +129,22 @@ fn runtime_notices_ride_on_structured_and_content_results() {
         serde_json::json!("[runtime notice]\nfirst\n\nsecond")
     );
 
+    let mixed = ToolOutput::Mixed {
+        content: vec![ContentBlock::text("shown")],
+        structured: serde_json::Map::from_iter([("output".to_string(), "ok".into())]),
+    };
+    let value = with_runtime_notices(mixed, vec!["steer".to_string()])
+        .expect("mixed notice")
+        .into_response_value();
+    assert_eq!(
+        value["content"][1]["text"],
+        serde_json::json!("[runtime notice]\nsteer")
+    );
+    assert_eq!(
+        value["structuredContent"],
+        serde_json::json!({ "output": "ok" })
+    );
+
     let untouched =
         with_runtime_notices(ToolOutput::text("plain"), Vec::new()).expect("unchanged content");
     assert_eq!(

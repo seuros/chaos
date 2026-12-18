@@ -247,7 +247,7 @@ chaos-test-process = { path = "tests/process" }
 chaos-test-support = { path = "tests/support" }
 core_test_support = { path = "sys/kern/tests/common" }
 mcp_test_support = { path = "srv/mcpd/tests/common" }
-mcp-host = { version = "0.40.0", default-features = false, features = ["stdio", "macros"] }
+mcp-host = { version = "0.42.0", default-features = false, features = ["stdio", "macros"] }
 
 # External
 agent-client-protocol = { version = "5", default-features = false }

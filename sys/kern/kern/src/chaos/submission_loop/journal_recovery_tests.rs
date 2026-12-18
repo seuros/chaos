@@ -85,7 +85,10 @@ async fn journal_recovery_preserves_unrecorded_and_steered_input() {
             .push_pending_input(pending.clone());
     }
 
+    let (mut submission, recovery) = crate::TurnSubmission::new(context.sub_id.clone());
+    session.track_recovery(&submission.id, recovery).await;
     let continuation = pause_for_journal_recovery(&session).await.unwrap();
+    let recovered = submission.recovery.try_recv().expect("linked replacement");
     assert_eq!(continuation.context.sub_id, context.sub_id);
     assert_eq!(continuation.input, input);
     assert_eq!(continuation.pending, vec![pending]);
@@ -97,6 +100,7 @@ async fn journal_recovery_preserves_unrecorded_and_steered_input() {
         let active = session.active_turn.lock().await;
         let task = active.as_ref().unwrap().tasks.values().next().unwrap();
         assert_ne!(task.turn_context.sub_id, context.sub_id);
+        assert_eq!(task.turn_context.sub_id, recovered.id);
         assert_eq!(task.turn_context.model_info.slug, context.model_info.slug);
         assert!(task.task.resumes_after_journal_recovery());
     }

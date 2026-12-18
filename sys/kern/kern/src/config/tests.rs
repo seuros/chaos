@@ -267,6 +267,78 @@ terminal_title_icon = "{invalid}"
 }
 
 #[tokio::test]
+async fn reload_for_turn_recomputes_trust_defaults_but_keeps_explicit_policies()
+-> anyhow::Result<()> {
+    let home = tempdir()?;
+    let trusted = tempdir()?;
+    let untrusted = tempdir()?;
+    crate::test_support::bootstrap_sqlite(home.path())?;
+    set_project_trust_level(home.path(), trusted.path(), TrustLevel::Trusted)?;
+    set_project_trust_level(home.path(), untrusted.path(), TrustLevel::Untrusted)?;
+    let fresh = |dir: &TempDir| {
+        ConfigBuilder::default()
+            .chaos_home(home.path().to_owned())
+            .fallback_cwd(Some(dir.path().to_owned()))
+            .build()
+    };
+    let original = fresh(&trusted).await?;
+    let expected = fresh(&untrusted).await?;
+    let moved = original
+        .reload_for_turn(untrusted.path().to_owned(), None, None)
+        .await?;
+    assert_ne!(
+        original.permissions.vfs_policy,
+        expected.permissions.vfs_policy
+    );
+    assert_ne!(
+        original.permissions.approval_policy.value(),
+        expected.permissions.approval_policy.value()
+    );
+    assert_eq!(moved.permissions, expected.permissions);
+    let pinned = original
+        .reload_for_turn(
+            trusted.path().to_owned(),
+            Some(SandboxMode::WorkspaceWrite),
+            Some(ApprovalPolicy::Interactive),
+        )
+        .await?;
+    let moved = pinned
+        .reload_for_turn(untrusted.path().to_owned(), None, None)
+        .await?;
+    assert_eq!(moved.permissions, pinned.permissions);
+    Ok(())
+}
+
+#[tokio::test]
+async fn reload_for_turn_keeps_explicit_sandbox_when_only_cwd_changes() -> std::io::Result<()> {
+    let home = tempdir()?;
+    let cwd = tempdir()?;
+    crate::test_support::bootstrap_sqlite(home.path()).expect("bootstrap");
+    let config = ConfigBuilder::default()
+        .chaos_home(home.path().to_path_buf())
+        .cli_overrides(vec![(
+            "permissions".into(),
+            toml::toml! { [workspace.filesystem] ":minimal" = "read" }.into(),
+        )])
+        .harness_overrides(ConfigOverrides {
+            cwd: Some(home.path().to_path_buf()),
+            sandbox_mode: Some(SandboxMode::ReadOnly),
+            ..Default::default()
+        })
+        .build()
+        .await?;
+
+    let reloaded = config
+        .reload_for_turn(cwd.path().to_path_buf(), None, None)
+        .await?;
+    assert_eq!(
+        reloaded.permissions.vfs_policy,
+        config.permissions.vfs_policy
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn config_builder_applies_clamp_cli_override() {
     let chaos_home = tempdir().expect("tempdir");
     crate::test_support::bootstrap_sqlite(chaos_home.path()).expect("bootstrap");
@@ -1050,6 +1122,8 @@ fn expected_precedence_fixture_config_baseline(fixture: &PrecedenceTestFixture) 
         minion_jobs_allowed: true,
         background_terminal_max_timeout: DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS,
         active_profile: None,
+        sandbox_mode_override: None,
+        approval_policy_override: None,
         active_project_trust: ProjectTrust { trust_level: None },
         notices: Default::default(),
         disable_paste_burst: false,

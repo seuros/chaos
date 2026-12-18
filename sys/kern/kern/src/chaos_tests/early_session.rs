@@ -976,6 +976,7 @@ async fn set_rate_limits_retains_previous_credits() {
         chaos_home: config.chaos_home.clone(),
         process_name: None,
         original_config_do_not_use: Arc::clone(&config),
+        reloaded_models: None,
         metrics_service_name: None,
         app_server_client_name: None,
         session_source: SessionSource::Exec,

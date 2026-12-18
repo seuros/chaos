@@ -711,6 +711,9 @@ pub struct Config {
     /// The active profile name used to derive this `Config` (if any).
     pub active_profile: Option<String>,
 
+    sandbox_mode_override: Option<SandboxMode>,
+    approval_policy_override: Option<ApprovalPolicy>,
+
     /// The currently effective trust decision for the active project scope,
     /// resolved by checking whether the cwd inherits trust from the cwd itself,
     /// a detected project root, or a git repo root.

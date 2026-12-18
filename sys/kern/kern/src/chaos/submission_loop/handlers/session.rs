@@ -51,7 +51,13 @@ pub async fn set_dynamic_parent_effort(sess: &Session, sub_id: String, enabled: 
     .await;
 }
 
-pub async fn user_turn(sess: &Arc<Session>, sub_id: String, op: Op, scope: crate::TurnScope) {
+pub async fn user_turn(
+    sess: &Arc<Session>,
+    sub_id: String,
+    op: Op,
+    scope: crate::TurnScope,
+    reloaded_config: Option<Arc<Config>>,
+) -> crate::error::Result<Option<String>> {
     let (items, updates) = match op {
         Op::UserTurn {
             cwd,
@@ -67,26 +73,25 @@ pub async fn user_turn(sess: &Arc<Session>, sub_id: String, op: Op, scope: crate
             collaboration_mode,
             personality,
         } => {
-            let collaboration_mode = collaboration_mode.or_else(|| {
-                Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: model.clone(),
-                        reasoning_effort: effort,
-                        developer_instructions: None,
-                    },
-                })
+            let collaboration_mode = collaboration_mode.unwrap_or(CollaborationMode {
+                mode: ModeKind::Default,
+                settings: Settings {
+                    model,
+                    reasoning_effort: effort,
+                    developer_instructions: None,
+                },
             });
             (
                 items,
                 SessionSettingsUpdate {
+                    reloaded_config,
                     cwd: Some(cwd),
                     approval_policy: Some(approval_policy),
                     approvals_reviewer: None,
                     sandbox_policy: None,
                     vfs_policy: Some(vfs_policy),
                     socket_policy: Some(socket_policy),
-                    collaboration_mode,
+                    collaboration_mode: Some(collaboration_mode),
                     reasoning_summary: summary,
                     service_tier,
                     final_output_json_schema: Some(final_output_json_schema),
@@ -97,35 +102,35 @@ pub async fn user_turn(sess: &Arc<Session>, sub_id: String, op: Op, scope: crate
         }
         _ => unreachable!(),
     };
-    let Ok(current_context) = sess
+    let current_context = sess
         .new_scoped_turn_with_sub_id(sub_id, updates, scope)
         .await
-    else {
-        return;
-    };
+        .map_err(|err| crate::error::ChaosErr::InvalidRequest(err.to_string()))?;
     current_context.session_telemetry.user_prompt(&items);
     sess.suspend_completion_wakes(WakePolicy::Enabled).await;
     match sess.steer_input(items, None).await {
+        Ok(turn_id) => Ok(Some(turn_id)),
         Err(SteerInputError::NoActiveTurn(items)) => {
             sess.reconnect_new_logins(&current_context).await;
-            sess.spawn_task(
-                Arc::clone(&current_context),
-                items,
-                crate::tasks::RegularTask::Owner,
-            )
-            .await;
+            sess.spawn_task(current_context, items, crate::tasks::RegularTask::Owner)
+                .await;
+            Ok(None)
         }
         Err(SteerInputError::UnsupportedInput(message)) => {
             sess.send_event(
                 current_context.as_ref(),
                 EventMsg::Error(crate::protocol::ErrorEvent {
-                    message,
+                    message: message.clone(),
                     chaos_error_info: Some(chaos_ipc::protocol::ChaosErrorInfo::BadRequest),
                 }),
             )
             .await;
+            Err(crate::error::ChaosErr::InvalidRequest(message))
         }
-        _ => {}
+        Err(SteerInputError::EmptyInput) => {
+            Err(crate::error::ChaosErr::InvalidRequest("empty input".into()))
+        }
+        Err(SteerInputError::ExpectedTurnMismatch { .. }) => unreachable!(),
     }
 }
 

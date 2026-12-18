@@ -62,9 +62,28 @@ pub struct Chaos {
 }
 
 #[derive(Debug)]
+pub(crate) struct TurnAdmission {
+    pub(crate) new_only: bool,
+    pub(crate) config: Option<Arc<Config>>,
+    pub(crate) reply: tokio::sync::oneshot::Sender<ChaosResult<crate::TurnSubmission>>,
+}
+
+#[derive(Debug)]
 pub(crate) struct Submitted {
     pub(crate) sub: Submission,
     pub(crate) scope: crate::TurnScope,
+    pub(crate) admission: Option<TurnAdmission>,
+}
+
+impl Submitted {
+    pub(crate) fn new(op: chaos_ipc::protocol::Op, trace: Option<W3cTraceContext>) -> Self {
+        Submission {
+            id: Uuid::now_v7().to_string(),
+            op,
+            trace,
+        }
+        .into()
+    }
 }
 
 impl From<Submission> for Submitted {
@@ -72,6 +91,7 @@ impl From<Submission> for Submitted {
         Self {
             sub,
             scope: crate::TurnScope::never(),
+            admission: None,
         }
     }
 }
@@ -326,6 +346,7 @@ impl Chaos {
             chaos_home: config.chaos_home.clone(),
             process_name: None,
             original_config_do_not_use: Arc::clone(&config),
+            reloaded_models: None,
             metrics_service_name,
             app_server_client_name: None,
             session_source,
@@ -408,13 +429,9 @@ impl Chaos {
         op: chaos_ipc::protocol::Op,
         trace: Option<W3cTraceContext>,
     ) -> ChaosResult<String> {
-        let id = Uuid::now_v7().to_string();
-        let sub = Submission {
-            id: id.clone(),
-            op,
-            trace,
-        };
-        self.submit_with_id(sub).await?;
+        let submitted = Submitted::new(op, trace);
+        let id = submitted.sub.id.clone();
+        self.submit_scoped(submitted).await?;
         Ok(id)
     }
 
@@ -424,8 +441,8 @@ impl Chaos {
         self.submit_scoped(sub.into()).await
     }
 
-    pub(crate) async fn submit_scoped(&self, submitted: Submitted) -> ChaosResult<()> {
-        let Submitted { mut sub, scope } = submitted;
+    pub(crate) async fn submit_scoped(&self, mut submitted: Submitted) -> ChaosResult<()> {
+        let sub = &mut submitted.sub;
         if sub.trace.is_none() {
             sub.trace = current_span_w3c_trace_context();
         }
@@ -435,7 +452,7 @@ impl Chaos {
                 .services
                 .model_client
                 .reserve_submission(&sub.op)?;
-        if self.tx_sub.send(Submitted { sub, scope }).await.is_err() {
+        if self.tx_sub.send(submitted).await.is_err() {
             if reserved {
                 self.session.services.model_client.release_submission();
             }

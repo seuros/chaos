@@ -327,7 +327,9 @@ impl McpProcess {
         Ok(())
     }
 
-    async fn read_jsonrpc_message<T: serde::de::DeserializeOwned>(&mut self) -> anyhow::Result<T> {
+    pub async fn read_jsonrpc_message<T: serde::de::DeserializeOwned>(
+        &mut self,
+    ) -> anyhow::Result<T> {
         let mut line = String::new();
         self.stdout.read_line(&mut line).await?;
         eprintln!("read message from stdout: {}", line.trim_end());

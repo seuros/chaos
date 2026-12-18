@@ -1,5 +1,7 @@
 use crate::chaos::Chaos;
 use crate::chaos::SteerInputError;
+use crate::chaos::Submitted;
+use crate::chaos::spawn::TurnAdmission;
 use crate::config::ConstraintResult;
 use crate::error::ChaosErr;
 use crate::error::Result as ChaosResult;
@@ -21,7 +23,9 @@ use chaos_ipc::protocol::SessionSource;
 use chaos_ipc::protocol::W3cTraceContext;
 use chaos_ipc::user_input::UserInput;
 use std::path::PathBuf;
+use std::sync::Arc;
 use tokio::sync::Mutex;
+use tokio::sync::oneshot;
 use tokio::sync::watch;
 
 use crate::runtime_db::RuntimeDbHandle;
@@ -58,6 +62,34 @@ pub struct Process {
     _watch_registration: WatchRegistration,
 }
 
+#[derive(Debug)]
+pub struct TurnSubmission {
+    pub id: String,
+    pub recovery: oneshot::Receiver<TurnSubmission>,
+}
+
+impl TurnSubmission {
+    pub fn new(id: String) -> (Self, oneshot::Sender<Self>) {
+        let (sender, recovery) = oneshot::channel();
+        (Self { id, recovery }, sender)
+    }
+}
+
+struct PendingAdmission<'a> {
+    process: &'a Process,
+    result: oneshot::Receiver<ChaosResult<TurnSubmission>>,
+}
+
+impl Drop for PendingAdmission<'_> {
+    fn drop(&mut self) {
+        // Closing first puts the interrupt on exactly one side of the send.
+        self.result.close();
+        if let Ok(Ok(_)) = self.result.try_recv() {
+            self.process.request_interrupt();
+        }
+    }
+}
+
 /// Conduit for the bidirectional stream of messages that compose a process
 /// (formerly called a thread, and earlier a conversation) in ChaOS.
 impl Process {
@@ -71,6 +103,61 @@ impl Process {
 
     pub async fn submit(&self, op: Op) -> ChaosResult<String> {
         self.chaos.submit(op).await
+    }
+
+    pub fn request_interrupt(&self) {
+        let tx = &self.chaos.tx_sub;
+        if let Err(async_channel::TrySendError::Full(interrupt)) =
+            tx.try_send(Submitted::new(Op::Interrupt, None))
+        {
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let _ = tx.send(interrupt).await;
+            });
+        }
+    }
+
+    /// Admit a user turn without steering or changing the active turn's settings.
+    pub async fn submit_new_turn(
+        &self,
+        op: Op,
+        config: Option<Arc<crate::config::Config>>,
+    ) -> ChaosResult<TurnSubmission> {
+        self.admit_turn(op, true, config).await
+    }
+
+    /// Return the turn ID that will emit the response, even if the input steers.
+    pub async fn submit_or_steer(&self, op: Op) -> ChaosResult<TurnSubmission> {
+        self.admit_turn(op, false, None).await
+    }
+
+    async fn admit_turn(
+        &self,
+        op: Op,
+        new_only: bool,
+        config: Option<Arc<crate::config::Config>>,
+    ) -> ChaosResult<TurnSubmission> {
+        if !matches!(op, Op::UserTurn { .. }) {
+            return Err(ChaosErr::InvalidRequest("expected a user turn".into()));
+        }
+        let (reply, result) = tokio::sync::oneshot::channel();
+        let mut pending = PendingAdmission {
+            process: self,
+            result,
+        };
+        self.chaos
+            .submit_scoped(Submitted {
+                admission: Some(TurnAdmission {
+                    new_only,
+                    config,
+                    reply,
+                }),
+                ..Submitted::new(op, None)
+            })
+            .await?;
+        (&mut pending.result)
+            .await
+            .map_err(|_| ChaosErr::InternalAgentDied)?
     }
 
     /// Install before submitting retained work. Native descendants must obtain
@@ -147,7 +234,11 @@ impl Process {
 
     pub async fn submit_scoped(&self, sub: Submission, scope: crate::TurnScope) -> ChaosResult<()> {
         self.chaos
-            .submit_scoped(crate::chaos::Submitted { sub, scope })
+            .submit_scoped(Submitted {
+                sub,
+                scope,
+                admission: None,
+            })
             .await
     }
 
@@ -211,6 +302,11 @@ impl Process {
 
     pub fn runtime_db(&self) -> Option<RuntimeDbHandle> {
         self.chaos.runtime_db()
+    }
+
+    /// The configuration the process runs with, including its session flags.
+    pub async fn config(&self) -> std::sync::Arc<crate::config::Config> {
+        self.chaos.session.get_config().await
     }
 
     pub async fn config_snapshot(&self) -> ProcessConfigSnapshot {

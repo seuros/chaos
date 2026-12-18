@@ -196,8 +196,11 @@ impl Session {
             || base.provider != model_config.model_provider
         {
             Some(Arc::new(
-                base.with_model_config(model_config, &self.services.models_manager)
-                    .await,
+                base.with_model_config(
+                    model_config,
+                    configuration.models(&self.services.models_manager),
+                )
+                .await,
             ))
         } else {
             None
@@ -231,7 +234,10 @@ impl Session {
             })
             .capabilities;
         let mut config = (*base.config).clone();
-        let models_manager = self.services.models_manager.for_config(&config).await;
+        let models_manager = configuration
+            .models(&self.services.models_manager)
+            .for_config(&config)
+            .await;
         config.model_reasoning_effort = collaboration_mode.reasoning_effort();
         config.mode_policy_override = Some(mode_policy.clone());
         let mut tools_config = ToolsConfig::new(&ToolsConfigParams {

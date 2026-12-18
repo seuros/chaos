@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use chaos_ipc::background_tasks::{ProcessActivity, WakePolicy};
-use chaos_ipc::protocol::{Event, EventMsg};
-use chaos_kern::Process;
+use chaos_ipc::protocol::{Event, EventMsg, TurnAbortReason};
+use chaos_kern::{Process, TurnSubmission};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -27,9 +27,42 @@ pub enum WaitEvent {
 /// forwards every turn event, including intermediate completion turns.
 pub struct BackgroundWait {
     lifecycle: DynamicBackgroundWaitLifecycle<()>,
+    submission: Option<TurnSubmission>,
 }
 
 impl BackgroundWait {
+    /// Ignore queued terminals from earlier turns until this submission completes.
+    pub fn with_submission(mut self, submission: TurnSubmission) -> Self {
+        self.submission = Some(submission);
+        self
+    }
+
+    fn accept_event(&mut self, event: &Event) -> bool {
+        if let Some(turn) = &mut self.submission {
+            if matches!(
+                event.msg,
+                EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_) | EventMsg::Error(_)
+            ) && turn.id != event.id
+            {
+                return false;
+            }
+            if let EventMsg::TurnAborted(abort) = &event.msg
+                && abort.reason == TurnAbortReason::Replaced
+                && let Ok(next) = turn.recovery.try_recv()
+            {
+                *turn = next;
+                return false;
+            }
+        }
+        if matches!(event.msg, EventMsg::TurnComplete(_)) {
+            self.submission = None;
+            if let Some(waiting) = self.lifecycle.waiting_data_mut() {
+                waiting.complete_turn();
+            }
+        }
+        true
+    }
+
     pub fn is_enabled(&self) -> bool {
         !matches!(
             self.lifecycle.current_state(),
@@ -76,7 +109,10 @@ impl BackgroundWait {
                 BackgroundWaitLifecycleState::Forwarding,
             )
         };
-        Self { lifecycle }
+        Self {
+            lifecycle,
+            submission: None,
+        }
     }
 
     fn terminal(&self) -> Option<WaitEvent> {
@@ -133,7 +169,16 @@ impl BackgroundWait {
                 if !waiting.armed {
                     activity.wake_policy = WakePolicy::Enabled;
                 }
-                disposition(&activity, waiting.completed_turn)
+                if self.submission.is_some()
+                    && activity
+                        .blocked
+                        .as_deref()
+                        .is_some_and(|reason| reason.starts_with("background journal unavailable:"))
+                {
+                    None
+                } else {
+                    disposition(&activity, waiting.completed_turn)
+                }
             } else {
                 None
             };
@@ -142,10 +187,8 @@ impl BackgroundWait {
                 event = process.next_event() => {
                     return match event {
                         Ok(event) => {
-                            if let Some(waiting) = self.lifecycle.waiting_data_mut()
-                                && matches!(event.msg, EventMsg::TurnComplete(_))
-                            {
-                                waiting.complete_turn();
+                            if !self.accept_event(&event) {
+                                continue;
                             }
                             if enabled && matches!(event.msg, EventMsg::ExecApprovalRequest(_)
                                 | EventMsg::ApplyPatchApprovalRequest(_) | EventMsg::RequestUserInput(_)

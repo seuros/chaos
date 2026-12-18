@@ -17,12 +17,12 @@ use chaos_ipc::protocol::Event;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::ExecApprovalRequestEvent;
 use chaos_ipc::protocol::Op;
-use chaos_ipc::protocol::Submission;
 use chaos_ipc::protocol::TurnCompleteEvent;
+use chaos_ipc::protocol::WarningEvent;
 use chaos_ipc::user_input::UserInput;
 use chaos_kern::Process;
-use chaos_kern::ProcessTable;
 use chaos_kern::config::Config as ChaosConfig;
+use chaos_kern::models_manager::manager::ModelsManager;
 use chaos_session::background::{BackgroundWait, WaitEvent};
 use mcp_host::managers::progress::Progress;
 use mcp_host::protocol::types::RequestId;
@@ -38,18 +38,60 @@ pub(crate) struct SessionOutcome {
 /// Shared cache for process names observed from ProcessNameUpdated events.
 pub(crate) type ProcessNameCache = Arc<Mutex<HashMap<ProcessId, String>>>;
 
-pub(crate) struct RunChaosSessionArgs {
+pub(crate) struct RunChaosSessionArgs<'a> {
     pub request_id: RequestId,
     pub prompt: String,
-    pub config: Option<ChaosConfig>,
-    pub existing_process_id: Option<ProcessId>,
+    pub config: Option<(ChaosConfig, Arc<ModelsManager>)>,
+    pub existing_process: Option<(ProcessId, Arc<Process>)>,
+    pub turn: TurnOverrides,
+    pub warnings: Vec<String>,
     pub outgoing: Arc<OutgoingMessageSender>,
-    pub process_table: Arc<ProcessTable>,
-    pub running_requests: Arc<RequestMutex<HashMap<RequestId, ProcessId>>>,
-    pub process_names: ProcessNameCache,
+    pub state: &'a crate::session_state::McpSessionState,
+    pub session_id: String,
     pub progress: Option<Progress>,
     pub wait_background: bool,
     pub background_timeout: std::time::Duration,
+}
+
+/// Per-turn settings applied to a resumed process through `Op::UserTurn`. A
+/// turn carrying any of them must start fresh rather than steer a running one.
+#[derive(Default)]
+pub(crate) struct TurnOverrides {
+    pub model: Option<String>,
+    pub config: Option<Arc<ChaosConfig>>,
+}
+
+impl TurnOverrides {
+    fn is_empty(&self) -> bool {
+        self.model.is_none() && self.config.is_none()
+    }
+
+    fn apply(&mut self, op: &mut Op) {
+        let Op::UserTurn {
+            cwd,
+            approval_policy,
+            vfs_policy,
+            socket_policy,
+            model,
+            collaboration_mode,
+            ..
+        } = op
+        else {
+            return;
+        };
+        if let Some(next) = self.model.take() {
+            if let Some(mode) = collaboration_mode {
+                mode.settings.model.clone_from(&next);
+            }
+            *model = next;
+        }
+        if let Some(config) = &self.config {
+            cwd.clone_from(&config.cwd);
+            *approval_policy = config.permissions.approval_policy.value();
+            vfs_policy.clone_from(&config.permissions.vfs_policy);
+            *socket_policy = config.permissions.socket_policy;
+        }
+    }
 }
 
 /// Resolved process — either newly created or resumed from an existing ID.
@@ -73,17 +115,8 @@ impl Drop for ActiveRequest {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&self.id);
-        if !self.complete
-            && let Ok(runtime) = tokio::runtime::Handle::try_current()
-        {
-            let process = self.process.clone();
-            runtime.spawn(async move {
-                let _ = tokio::time::timeout(
-                    std::time::Duration::from_millis(250),
-                    process.submit(Op::Interrupt),
-                )
-                .await;
-            });
+        if !self.complete {
+            self.process.request_interrupt();
         }
     }
 }
@@ -127,16 +160,17 @@ fn progress_message(msg: &EventMsg) -> Option<String> {
 
 /// If request-scoped `progress` is provided, MCP progress notifications are sent at
 /// key milestones so the client can display status.
-pub(crate) async fn run_chaos_session(args: RunChaosSessionArgs) -> SessionOutcome {
+pub(crate) async fn run_chaos_session(args: RunChaosSessionArgs<'_>) -> SessionOutcome {
     let RunChaosSessionArgs {
         request_id,
         prompt,
         config,
-        existing_process_id,
+        existing_process,
+        mut turn,
+        warnings,
         outgoing,
-        process_table,
-        running_requests,
-        process_names,
+        state,
+        session_id,
         progress,
         wait_background,
         background_timeout,
@@ -150,29 +184,24 @@ pub(crate) async fn run_chaos_session(args: RunChaosSessionArgs) -> SessionOutco
     ticker.tick("Resolving process...");
 
     // Phase 1: resolve process
-    let resolved = match existing_process_id {
-        Some(pid) => match process_table.get_process(pid).await {
-            Ok(process) => ResolvedProcess {
-                process_id: pid,
-                process,
-            },
-            Err(e) => {
-                return SessionOutcome {
-                    process_id: pid,
-                    text: format!("Session not found for process_id {pid}: {e}"),
-                    is_error: true,
-                };
-            }
+    let resolved = match existing_process {
+        Some((process_id, process)) => ResolvedProcess {
+            process_id,
+            process,
         },
         None => {
-            let Some(config) = config else {
+            let Some((config, models)) = config else {
                 return SessionOutcome {
                     process_id: ProcessId::new(),
                     text: "config required for new processes".to_string(),
                     is_error: true,
                 };
             };
-            match process_table.start_process(config).await {
+            match state
+                .process_table
+                .start_process_with_models(config, models)
+                .await
+            {
                 Ok(new_process) => {
                     let (process_id, process, session_configured) = new_process.into_parts();
                     let event = Event {
@@ -212,18 +241,7 @@ pub(crate) async fn run_chaos_session(args: RunChaosSessionArgs) -> SessionOutco
     ticker.tick("Configuring session...");
 
     // Phase 2: submit prompt
-    running_requests
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(request_id.clone(), process_id);
-    let mut request = ActiveRequest {
-        id: request_id.clone(),
-        running: running_requests.clone(),
-        process: process.clone(),
-        complete: false,
-    };
-
-    let user_input = process
+    let mut user_input = process
         .user_turn(
             vec![UserInput::Text {
                 text: prompt,
@@ -232,39 +250,67 @@ pub(crate) async fn run_chaos_session(args: RunChaosSessionArgs) -> SessionOutco
             None,
         )
         .await;
-
-    let submit_err = if existing_process_id.is_some() {
-        process.submit(user_input).await.err()
-    } else {
-        process
-            .submit_with_id(Submission {
-                id: request_id.to_string(),
-                op: user_input,
-                trace: None,
-            })
-            .await
-            .err()
-    };
-
-    if let Some(e) = submit_err {
-        tracing::error!("Failed to submit prompt: {e}");
-        return SessionOutcome {
-            process_id,
-            text: format!("Failed to submit prompt: {e}"),
-            is_error: true,
+    for message in warnings {
+        let event = Event {
+            id: String::new(),
+            msg: EventMsg::Warning(WarningEvent { message }),
         };
+        outgoing
+            .send_event_as_notification(
+                &event,
+                Some(OutgoingNotificationMeta {
+                    request_id: Some(request_id.clone()),
+                    process_id: Some(process_id),
+                }),
+            )
+            .await;
     }
+
+    let submission = if turn.is_empty() {
+        process.submit_or_steer(user_input).await
+    } else {
+        turn.apply(&mut user_input);
+        process.submit_new_turn(user_input, turn.config).await
+    };
+    let submission = match submission {
+        Ok(submission) => submission,
+        Err(e) => {
+            tracing::error!("Failed to submit prompt: {e}");
+            return SessionOutcome {
+                process_id,
+                text: e.to_string(),
+                is_error: true,
+            };
+        }
+    };
+    state
+        .running_requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(request_id.clone(), process_id);
+    let mut request = ActiveRequest {
+        id: request_id.clone(),
+        running: state.running_requests.clone(),
+        process: process.clone(),
+        complete: false,
+    };
+    state
+        .session_processes
+        .lock()
+        .await
+        .insert(session_id, process_id);
 
     ticker.tick("Streaming response...");
 
     // Phase 3: event loop
-    let wait = BackgroundWait::new(&process, wait_background, background_timeout);
+    let wait = BackgroundWait::new(&process, wait_background, background_timeout)
+        .with_submission(submission);
     let outcome = run_event_loop(
         process_id,
         process,
         outgoing,
         request_id,
-        process_names,
+        state.process_names.clone(),
         wait,
         &mut ticker,
     )
@@ -354,6 +400,13 @@ async fn run_event_loop(
                         return SessionOutcome {
                             process_id,
                             text: err_event.message,
+                            is_error: true,
+                        };
+                    }
+                    EventMsg::TurnAborted(abort) => {
+                        return SessionOutcome {
+                            process_id,
+                            text: format!("Turn aborted: {:?}", abort.reason),
                             is_error: true,
                         };
                     }
@@ -458,7 +511,6 @@ async fn run_event_loop(
                     | EventMsg::WebSearchEnd(_)
                     | EventMsg::GetHistoryEntryResponse(_)
                     | EventMsg::PlanUpdate(_)
-                    | EventMsg::TurnAborted(_)
                     | EventMsg::UserMessage(_)
                     | EventMsg::ShutdownComplete
                     | EventMsg::ViewImageToolCall(_)

@@ -172,9 +172,8 @@ impl Session {
         final_output_json_schema: Option<Option<serde_json::Value>>,
     ) -> TurnContext {
         let per_turn_config = Self::build_per_turn_config(&session_configuration);
-        let models_manager = self
-            .services
-            .models_manager
+        let models_manager = session_configuration
+            .models(&self.services.models_manager)
             .for_config(&per_turn_config)
             .await;
 
@@ -312,6 +311,28 @@ impl Session {
         }
     }
 
+    pub(crate) async fn track_recovery(
+        &self,
+        id: &str,
+        sender: tokio::sync::oneshot::Sender<crate::TurnSubmission>,
+    ) {
+        if let Some(turn) = self.active_turn.lock().await.as_mut()
+            && turn.tasks.contains_key(id)
+        {
+            turn.recovery = Some(sender);
+        }
+    }
+
+    /// Whether user input submitted now would steer into the active turn.
+    pub(crate) async fn has_steerable_turn(&self) -> bool {
+        self.active_turn
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|active_turn| active_turn.tasks.first())
+            .is_some_and(|(_, task)| takes_steering(task))
+    }
+
     /// Inject additional user input into the currently active turn.
     pub async fn steer_input(
         &self,
@@ -331,9 +352,7 @@ impl Session {
         let Some((active_turn_id, task)) = active_turn.tasks.first() else {
             return Err(SteerInputError::NoActiveTurn(input));
         };
-        // A model-free operation cannot consume conversational steering.
-        // An explicit owner turn will replace it through ordinary spawn_task.
-        if task.kind == crate::state::TaskKind::Workflow {
+        if !takes_steering(task) {
             return Err(SteerInputError::NoActiveTurn(input));
         }
 
@@ -501,4 +520,10 @@ impl Session {
             }
         }
     }
+}
+
+/// A model-free operation cannot consume conversational steering. An explicit
+/// owner turn replaces it through ordinary spawn_task.
+fn takes_steering(task: &crate::state::RunningTask) -> bool {
+    task.kind != crate::state::TaskKind::Workflow
 }

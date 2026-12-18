@@ -201,6 +201,32 @@ pub struct ModelsManager {
 }
 
 impl ModelsManager {
+    pub fn from_config(
+        config: &Config,
+        auth: Arc<AuthManager>,
+        modes: CollaborationModesConfig,
+    ) -> Self {
+        Self::new_with_provider_binding(
+            config.chaos_home.clone(),
+            auth,
+            config.model_catalog.clone(),
+            modes,
+            config.model_provider_id.clone(),
+            config.model_provider.clone(),
+        )
+        .with_automatic_catalog_refresh(!config.clamp)
+    }
+
+    pub(crate) fn for_request(&self, config: &Config) -> Self {
+        let mut target = Self::from_config(
+            config,
+            self.auth_manager.clone(),
+            self.collaboration_modes_config,
+        );
+        target.observed_context_windows = self.observed_context_windows.clone();
+        target
+    }
+
     /// Construct a manager scoped to the provided `AuthManager`.
     ///
     /// Uses `chaos_home` to store cached model metadata and initializes with bundled catalog
@@ -443,7 +469,7 @@ impl ModelsManager {
             } else {
                 Vec::new()
             };
-            if models.is_empty() {
+            if models.is_empty() && !(bound && self.catalog_mode == CatalogMode::Custom) {
                 models = cache
                     .map(|cache| {
                         build_presets(Self::with_provider_model_family(
@@ -475,7 +501,7 @@ impl ModelsManager {
 
     /// Load the exact cached binding, including stale metadata explicitly shown
     /// by the offline picker. Never borrow another endpoint's catalog.
-    pub(super) async fn load_cached_catalog(&self) {
+    pub(crate) async fn load_cached_catalog(&self) {
         match self.cache_manager.load_all().await {
             Ok(catalogs) => {
                 let scope = self.cache_scope();

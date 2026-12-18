@@ -6,9 +6,8 @@ use super::Session;
 impl Session {
     pub(crate) async fn session_controls(&self) -> ProcessSessionControls {
         let config = self.state.lock().await.session_configuration.clone();
-        let model_catalog = self
-            .services
-            .models_manager
+        let model_catalog = config
+            .models(&self.services.models_manager)
             .model_picker_catalog(
                 &config.original_config_do_not_use.model_providers,
                 &config.original_config_do_not_use.model_provider_id,

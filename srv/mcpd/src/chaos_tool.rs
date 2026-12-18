@@ -1,6 +1,6 @@
 //! Unified `chaos` MCP tool — replaces the old `chaos` + `chaos-reply` pair.
 //!
-//! Omit `process_id` → new process via ProcessTable.
+//! Omit `process_id` → auto-resume the session's last process, or start a new one.
 //! Provide `process_id` → resume an existing process.
 
 use std::collections::HashMap;
@@ -16,6 +16,8 @@ use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_kern::AuthManager;
 use chaos_kern::config::Config;
 use chaos_kern::config::ConfigOverrides;
+use chaos_kern::models_manager::catalog::ModelSelection;
+use chaos_kern::models_manager::manager::ModelsManager;
 use mcp_host::prelude::*;
 use mcp_host::registry::router::McpToolRouter;
 use mcp_host::registry::router::tool_info_with_output;
@@ -49,8 +51,11 @@ pub struct ChaosToolParams {
     /// The user prompt to send to Chaos.
     pub prompt: String,
 
-    /// Process ID to resume a specific process.
+    /// Process ID to resume a specific process, or "new" to start a fresh one.
     /// Omit to auto-resume the last process for this session, or start a new one.
+    /// Explicit turn overrides persist. Changing cwd re-evaluates trust defaults.
+    /// Provider, profile, config, the instruction/prompt fields and a model
+    /// qualified with another provider need a new process.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process_id: Option<String>,
 
@@ -71,7 +76,8 @@ pub struct ChaosToolParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
 
-    /// Approval policy: `untrusted`, `on-failure`, `on-request`, `never`.
+    /// Approval policy: `supervised` (ask before commands and edits), `interactive`
+    /// (the model asks when it needs to), `headless` (never ask).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_policy: Option<ChaosApprovalPolicy>,
 
@@ -136,6 +142,33 @@ impl From<ChaosSandboxMode> for SandboxMode {
 }
 
 impl ChaosToolParams {
+    /// Settings a live process cannot change, named as the caller passed them.
+    /// A model qualified with another provider changes the provider.
+    fn process_fields(&self, provider_id: &str) -> Result<Vec<&'static str>, ToolError> {
+        let mut fields: Vec<&'static str> = [
+            ("provider", self.provider.is_some()),
+            ("profile", self.profile.is_some()),
+            ("config", self.config.is_some()),
+            ("base-instructions", self.base_instructions.is_some()),
+            (
+                "developer-instructions",
+                self.developer_instructions.is_some(),
+            ),
+            ("compact-prompt", self.compact_prompt.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(name, set)| set.then_some(name))
+        .collect();
+        if let Some(model) = self.model.as_deref().filter(|m| ModelSelection::is_id(m)) {
+            let selection = ModelSelection::from_id(model)
+                .ok_or_else(|| ToolError::InvalidArguments(format!("invalid model id {model}")))?;
+            if selection.provider_id != provider_id {
+                fields.push("model (another provider)");
+            }
+        }
+        Ok(fields)
+    }
+
     /// Build a `Config` from the supplied parameters and return (prompt, config).
     pub async fn into_config(
         self,
@@ -242,57 +275,87 @@ impl ChaosMcpServer {
 
         // Resolve process_id: explicit > auto-resume from session > new
         // Pass "new" or "" to force a new process instead of auto-resuming.
-        let existing_process_id = match &params.process_id {
+        let requested = match params.process_id.as_deref() {
             Some(pid) if pid.is_empty() || pid.eq_ignore_ascii_case("new") => None,
-            Some(pid) => Some(
+            Some(pid) => Some((
                 ProcessId::from_string(pid)
                     .map_err(|e| ToolError::Execution(format!("invalid process_id: {e}")))?,
-            ),
-            None => {
-                // Auto-resume: reuse the last process for this session
-                state
-                    .session_processes
-                    .lock()
-                    .await
-                    .get(&session_id)
-                    .copied()
-            }
+                true,
+            )),
+            None => state
+                .session_processes
+                .lock()
+                .await
+                .get(&session_id)
+                .copied()
+                .map(|id| (id, false)),
         };
-        // Never consult persistent history for a process belonging to another
-        // MCP session, even when its ID is known to the caller.
-        if let Some(id) = existing_process_id
-            && !state.owns_process(id).await
-        {
-            return Err(ToolError::Execution(
-                "process not owned by this MCP session".into(),
-            ));
-        }
+        let resumed = match requested {
+            Some((id, explicit)) => {
+                // Never consult persistent history for a process belonging to
+                // another MCP session, even when its ID is known to the caller.
+                let process = state.owned_process(id).await.ok_or_else(|| {
+                    ToolError::Execution("process not owned by this MCP session".into())
+                })?;
+                let process_config = process.config().await;
+                let fields = params.process_fields(&process_config.model_provider_id)?;
+                if fields.is_empty() {
+                    Some((id, process, process_config))
+                } else if explicit {
+                    return Err(ToolError::InvalidArguments(format!(
+                        "fixed for an existing process: {}; omit them or pass process-id \"new\"",
+                        fields.join(", ")
+                    )));
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
 
         let wait_background = params.wait_background;
         let background_timeout = params
             .background_timeout_seconds
             .map(|seconds| std::time::Duration::from_secs(seconds.get()))
             .unwrap_or(chaos_session::background::DEFAULT_BACKGROUND_TIMEOUT);
-        // Build config only for new processes
-        let (prompt, config) = if existing_process_id.is_some() {
-            (params.prompt, None)
-        } else {
-            let (prompt, cfg) = params
-                .into_config(self.arg0_paths.clone())
-                .await
-                .map_err(|e| ToolError::Execution(format!("failed to load config: {e}")))?;
-            (prompt, Some(cfg))
+        let (prompt, config, existing_process, turn, warnings) = match resumed {
+            Some((id, process, process_config)) => {
+                let (prompt, turn, warnings) = resume_overrides(&process_config, params).await?;
+                (prompt, None, Some((id, process)), turn, warnings)
+            }
+            None => {
+                let explicit_model = params.model.is_some();
+                let (prompt, mut cfg) = params
+                    .into_config(self.arg0_paths.clone())
+                    .await
+                    .map_err(|e| ToolError::Execution(format!("failed to load config: {e}")))?;
+                let models = Arc::new(ModelsManager::from_config(
+                    &cfg,
+                    self.auth_manager.clone(),
+                    crate::session_state::collaboration_modes(),
+                ));
+                if explicit_model && let Some(model) = cfg.model.take() {
+                    cfg.model = Some(explicit_model_id(model, &cfg.model_provider_id));
+                    models
+                        .resolve_model_selection(&mut cfg)
+                        .await
+                        .map_err(|e| ToolError::InvalidArguments(format!("model: {e}")))?;
+                }
+                let turn = chaos_runner::TurnOverrides::default();
+                (prompt, Some((cfg, models)), None, turn, Vec::new())
+            }
         };
 
         let run = chaos_runner::run_chaos_session(chaos_runner::RunChaosSessionArgs {
             request_id,
             prompt,
             config,
-            existing_process_id,
+            existing_process,
+            turn,
+            warnings,
             outgoing,
-            process_table: state.process_table.clone(),
-            running_requests: state.running_requests.clone(),
-            process_names: state.process_names.clone(),
+            state: &state,
+            session_id,
             progress,
             wait_background,
             background_timeout,
@@ -303,15 +366,6 @@ impl ChaosMcpServer {
             outcome = run => outcome,
         };
 
-        // Track the process for auto-resume on next call from this session.
-        if state.owns_process(outcome.process_id).await {
-            state
-                .session_processes
-                .lock()
-                .await
-                .insert(session_id, outcome.process_id);
-        }
-
         if outcome.is_error {
             Err(ToolError::Execution(outcome.text))
         } else {
@@ -321,6 +375,58 @@ impl ChaosMcpServer {
             }))
         }
     }
+}
+
+fn explicit_model_id(model: String, provider_id: &str) -> String {
+    if ModelSelection::is_id(&model) {
+        return model;
+    }
+    ModelSelection {
+        provider_id: provider_id.to_owned(),
+        model,
+    }
+    .id()
+}
+
+/// Per-turn settings for a resumed process, and the config warnings they raise
+/// that the process has not shown. Cwd and sandbox resolve by reloading the
+/// process's own config, so its session flags and profile still apply.
+async fn resume_overrides(
+    process_config: &Config,
+    params: ChaosToolParams,
+) -> Result<(String, chaos_runner::TurnOverrides, Vec<String>), ToolError> {
+    let ChaosToolParams {
+        prompt,
+        model,
+        cwd,
+        approval_policy,
+        sandbox,
+        ..
+    } = params;
+    let mut turn = chaos_runner::TurnOverrides {
+        model: model.map(|model| explicit_model_id(model, &process_config.model_provider_id)),
+        config: None,
+    };
+    if cwd.is_none() && sandbox.is_none() && approval_policy.is_none() {
+        return Ok((prompt, turn, Vec::new()));
+    }
+    let cwd = cwd.map_or_else(|| process_config.cwd.clone(), PathBuf::from);
+    let cfg = process_config
+        .reload_for_turn(
+            cwd,
+            sandbox.map(Into::into),
+            approval_policy.map(Into::into),
+        )
+        .await
+        .map_err(|e| ToolError::Execution(format!("failed to load config: {e}")))?;
+    let warnings = cfg
+        .startup_warnings
+        .iter()
+        .filter(|warning| !process_config.startup_warnings.contains(warning))
+        .cloned()
+        .collect();
+    turn.config = Some(Arc::new(cfg));
+    Ok((prompt, turn, warnings))
 }
 
 // ---------------------------------------------------------------------------

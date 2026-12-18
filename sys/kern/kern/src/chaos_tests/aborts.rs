@@ -416,3 +416,100 @@ async fn fatal_tool_error_stops_turn_and_reports_error() {
         other => panic!("expected FunctionCallError::Fatal, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn cancellation_after_admission_before_poll_interrupts_only_accepted_turns() {
+    let (session, tc, rx_event) = make_session_and_context_with_rx().await;
+    let (tx_sub, rx) = async_channel::bounded(1);
+    let registration = session.services.file_watcher.register_config(&tc.config);
+    let process = crate::Process::new(
+        Chaos {
+            tracks_submissions: false,
+            tx_sub,
+            rx_event,
+            agent_status: session.agent_status.subscribe(),
+            session,
+            session_loop_termination: crate::chaos::completed_session_loop_termination(),
+        },
+        registration,
+    );
+    for accepted in [false, true] {
+        let op = process.user_turn(Vec::new(), None).await;
+        let mut request = Box::pin(process.submit_new_turn(op, None));
+        assert!(futures::poll!(&mut request).is_pending());
+        let submitted = rx.recv().await.expect("queued");
+        let reply = submitted.admission.expect("admission").reply;
+        let result = if accepted {
+            Ok(crate::TurnSubmission::new(submitted.sub.id).0)
+        } else {
+            Err(crate::error::ChaosErr::InvalidRequest("busy".into()))
+        };
+        reply.send(result).expect("waiting");
+        drop(request);
+        if accepted {
+            assert_eq!(rx.try_recv().expect("cancellation").sub.op, Op::Interrupt);
+        } else {
+            assert!(rx.is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn submit_new_turn_rejects_overlap_without_erroring_the_running_agent() {
+    let (sess, tc, rx) = make_session_and_context_with_rx().await;
+    let (tx_sub, rx_sub) = async_channel::bounded(1);
+    let handle = tokio::spawn(crate::chaos::submission_loop::submission_loop(
+        sess.clone(),
+        sess.get_config().await,
+        rx_sub,
+    ));
+    let process = crate::Process::new(
+        Chaos {
+            tracks_submissions: true,
+            tx_sub,
+            rx_event: rx,
+            agent_status: sess.agent_status.subscribe(),
+            session: sess.clone(),
+            session_loop_termination: session_loop_termination_from_handle(handle),
+        },
+        sess.services.file_watcher.register_config(&tc.config),
+    );
+    sess.spawn_task(
+        Arc::clone(&tc),
+        Vec::new(),
+        NeverEndingTask {
+            kind: TaskKind::Regular,
+            listen_to_cancellation_token: true,
+        },
+    )
+    .await;
+    sess.agent_status.send_replace(AgentStatus::Running);
+    let input = |text: &str| {
+        vec![UserInput::Text {
+            text: text.into(),
+            text_elements: Vec::new(),
+        }]
+    };
+    let mut op = process.user_turn(input("fresh"), None).await;
+    let Op::UserTurn { cwd, .. } = &mut op else {
+        unreachable!("session configuration builds a user turn");
+    };
+    let cwd_before = cwd.clone();
+    cwd.push("elsewhere");
+
+    std::assert_matches!(
+        process.submit_new_turn(op, None).await,
+        Err(crate::error::ChaosErr::InvalidRequest(message)) if message.contains("already running")
+    );
+    assert_eq!(process.agent_status().await, AgentStatus::Running);
+    assert!(process.chaos.rx_event.is_empty());
+    assert!(sess.get_pending_input().await.is_empty());
+    assert_eq!(process.config_snapshot().await.cwd, cwd_before);
+    let steer = process.user_turn(input("steer"), None).await;
+    assert_eq!(
+        process.submit_or_steer(steer).await.expect("steer").id,
+        tc.sub_id
+    );
+    assert!(sess.has_deliverable_input().await);
+    process.shutdown_and_wait().await.expect("shutdown");
+}

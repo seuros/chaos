@@ -76,6 +76,7 @@ use tracing::debug;
 use tracing::warn;
 
 use crate::config::Config;
+use crate::error::ChaosErr;
 use crate::parse_turn_item;
 use crate::protocol::Op;
 use crate::rollout::recorder::JournalWriterStatus;
@@ -153,7 +154,11 @@ pub(crate) async fn submission_loop(
     let mut journal_paused = false;
     let mut interrupted_turn = None;
     loop {
-        let (sub, scope) = tokio::select! {
+        let Submitted {
+            sub,
+            scope,
+            admission,
+        } = tokio::select! {
             biased;
             changed = writer_status.changed(), if status_open => {
                 status_open = changed.is_ok();
@@ -166,6 +171,11 @@ pub(crate) async fn submission_loop(
                     )).await;
                     if !was_paused {
                         interrupted_turn = pause_for_journal_recovery(&sess).await;
+                    }
+                    if status == JournalWriterStatus::Fenced
+                        && let Some(turn) = interrupted_turn.take()
+                    {
+                        turn.cancel(&sess, chaos_ipc::protocol::TurnAbortReason::Replaced).await;
                     }
                 } else if was_paused {
                     match sess.checkpoint_background_tasks().await {
@@ -200,7 +210,7 @@ pub(crate) async fn submission_loop(
                 continue;
             },
             sub = rx_sub.recv() => match sub {
-                Ok(Submitted { sub, scope }) => (sub, scope),
+                Ok(submitted) => submitted,
                 Err(_) => {
                     // Dropping the last client is also a process exit. Session
                     // tasks can retain the recorder, so dropping `sess` alone
@@ -247,14 +257,7 @@ pub(crate) async fn submission_loop(
                 continue;
             },
         };
-        // Never change the startup grant set after work has been admitted.
-        #[cfg(feature = "toolchain-access")]
-        if matches!(
-            &sub.op,
-            Op::UserTurn { .. } | Op::RunUserShellCommand { .. } | Op::Review { .. } | Op::Compact
-        ) {
-            toolchain_prompt = None;
-        }
+        let _pending_submission = sess.services.model_client.dispatch_submission(&sub.op);
         if journal_paused
             && matches!(
                 &sub.op,
@@ -265,10 +268,15 @@ pub(crate) async fn submission_loop(
                     | Op::RunUserShellCommand { .. }
             )
         {
+            let message = "Journal unavailable. Retry after recovery.".to_string();
+            if let Some(request) = admission {
+                let _ = request.reply.send(Err(ChaosErr::InvalidRequest(message)));
+                continue;
+            }
             sess.send_event_raw(Event {
                 id: sub.id,
                 msg: EventMsg::Error(ErrorEvent {
-                    message: "Journal unavailable. Retry after recovery.".into(),
+                    message,
                     chaos_error_info: None,
                 }),
             })
@@ -278,6 +286,24 @@ pub(crate) async fn submission_loop(
         // Owner input wins over background admission, but must see completed
         // foreground work as idle rather than steering into a finished future.
         finalize_finished_tasks(&sess).await;
+        let admission = match admission {
+            Some(request) if request.reply.is_closed() => continue,
+            Some(request) if request.new_only && sess.has_steerable_turn().await => {
+                let _ = request.reply.send(Err(ChaosErr::InvalidRequest(
+                    "a turn is already running; this input needs a new turn".into(),
+                )));
+                continue;
+            }
+            request => request,
+        };
+        // Never change the startup grant set after work has been admitted.
+        #[cfg(feature = "toolchain-access")]
+        if matches!(
+            &sub.op,
+            Op::UserTurn { .. } | Op::RunUserShellCommand { .. } | Op::Review { .. } | Op::Compact
+        ) {
+            toolchain_prompt = None;
+        }
         if matches!(
             &sub.op,
             Op::Interrupt
@@ -291,12 +317,14 @@ pub(crate) async fn submission_loop(
             sess.cancel_machine_recovery_wait().await;
         }
         debug!(?sub, "Submission");
-        let _pending_submission = sess.services.model_client.dispatch_submission(&sub.op);
         let dispatch_span = submission_dispatch_span(&sub);
         let should_exit = async {
-            match sub.op.clone() {
+            match sub.op {
                 Op::Interrupt => {
-                    interrupted_turn = None;
+                    if let Some(turn) = interrupted_turn.take() {
+                        turn.cancel(&sess, chaos_ipc::protocol::TurnAbortReason::Interrupted)
+                            .await;
+                    }
                     handlers::interrupt(&sess).await;
                     false
                 }
@@ -397,8 +425,26 @@ pub(crate) async fn submission_loop(
                     .await;
                     false
                 }
-                Op::UserTurn { .. } => {
-                    handlers::user_turn(&sess, sub.id.clone(), sub.op, scope).await;
+                op @ Op::UserTurn { .. } => {
+                    let (reply, config) = match admission {
+                        Some(request) => (Some((request.reply, sub.id.clone())), request.config),
+                        None => (None, None),
+                    };
+                    let result = handlers::user_turn(&sess, sub.id, op, scope, config).await;
+                    if let Some((reply, id)) = reply {
+                        let result = match result {
+                            Ok(steered) => {
+                                let (turn, recovery) =
+                                    crate::TurnSubmission::new(steered.unwrap_or(id));
+                                sess.track_recovery(&turn.id, recovery).await;
+                                Ok(turn)
+                            }
+                            Err(err) => Err(err),
+                        };
+                        if let Err(Ok(_)) = reply.send(result) {
+                            handlers::interrupt(&sess).await;
+                        }
+                    }
                     false
                 }
                 Op::ExecApproval {
@@ -556,39 +602,63 @@ async fn finalize_finished_tasks(sess: &Arc<Session>) {
 }
 
 struct JournalContinuation {
+    id: String,
+    recovery: Option<tokio::sync::oneshot::Sender<crate::TurnSubmission>>,
     context: Arc<TurnContext>,
     input: Vec<chaos_ipc::user_input::UserInput>,
     pending: Vec<chaos_ipc::models::ResponseInputItem>,
 }
 
+impl JournalContinuation {
+    async fn cancel(self, sess: &Session, reason: chaos_ipc::protocol::TurnAbortReason) {
+        if self.recovery.is_some() {
+            sess.deliver_client_event(Event {
+                id: self.id.clone(),
+                msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
+                    turn_id: Some(self.id),
+                    reason,
+                }),
+            })
+            .await;
+        }
+    }
+}
+
 async fn pause_for_journal_recovery(sess: &Arc<Session>) -> Option<JournalContinuation> {
     finalize_finished_tasks(sess).await;
     let context = {
-        let active = sess.active_turn.lock().await;
-        active.as_ref().and_then(|turn| {
-            turn.tasks.values().find_map(|task| {
-                (task.task.resumes_after_journal_recovery()
+        let mut active = sess.active_turn.lock().await;
+        active.as_mut().and_then(|turn| {
+            let task = turn.tasks.values().find(|task| {
+                task.task.resumes_after_journal_recovery()
                     && !task.handle.is_finished()
-                    && !task.cancellation_token.is_cancelled())
-                .then(|| {
-                    (
-                        Arc::clone(&task.turn_context),
-                        Arc::clone(&task.unrecorded_input),
-                    )
-                })
-            })
+                    && !task.cancellation_token.is_cancelled()
+            })?;
+            let id = sess.next_internal_sub_id_with_prefix("journal-recovery");
+            let recovery = turn.recovery.take().and_then(|sender| {
+                let (next, recovery) = crate::TurnSubmission::new(id.clone());
+                sender.send(next).ok().map(|()| recovery)
+            });
+            Some((
+                task.turn_context.clone(),
+                task.unrecorded_input.clone(),
+                id,
+                recovery,
+            ))
         })
     };
     let pending = sess
         .abort_all_tasks_and_take_pending(chaos_ipc::protocol::TurnAbortReason::Replaced)
         .await;
-    let (context, input) = context?;
+    let (context, input, id, recovery) = context?;
     sess.services
         .internal_task_store
         .continuation_finished(&context.sub_id)
         .await;
     let input = std::mem::take(&mut *input.lock().await);
     Some(JournalContinuation {
+        id,
+        recovery,
         context,
         input,
         pending,
@@ -596,9 +666,7 @@ async fn pause_for_journal_recovery(sess: &Arc<Session>) -> Option<JournalContin
 }
 
 async fn resume_after_journal_recovery(sess: &Arc<Session>, continuation: JournalContinuation) {
-    let mut context = sess
-        .new_default_turn_with_sub_id(sess.next_internal_sub_id_with_prefix("journal-recovery"))
-        .await;
+    let mut context = sess.new_default_turn_with_sub_id(continuation.id).await;
     Arc::make_mut(&mut context).final_output_json_schema =
         continuation.context.final_output_json_schema.clone();
     if !continuation.input.is_empty() {
@@ -630,11 +698,14 @@ async fn resume_after_journal_recovery(sess: &Arc<Session>, continuation: Journa
         }
     }
     sess.spawn_task(
-        context,
+        context.clone(),
         Vec::new(),
         crate::tasks::RegularTask::JournalRecovery,
     )
     .await;
+    if let Some(recovery) = continuation.recovery {
+        sess.track_recovery(&context.sub_id, recovery).await;
+    }
 }
 
 pub(crate) fn submission_dispatch_span(sub: &Submission) -> tracing::Span {

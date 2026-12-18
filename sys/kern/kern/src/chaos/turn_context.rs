@@ -353,6 +353,7 @@ pub(crate) struct SessionConfiguration {
 
     // TODO(pakrym): Remove config from here
     pub(super) original_config_do_not_use: Arc<Config>,
+    pub(super) reloaded_models: Option<Arc<ModelsManager>>,
     /// Optional service name tag for session metrics.
     pub(super) metrics_service_name: Option<String>,
     pub(super) app_server_client_name: Option<String>,
@@ -369,6 +370,10 @@ pub(crate) struct SessionConfiguration {
 }
 
 impl SessionConfiguration {
+    pub(super) fn models<'a>(&'a self, default: &'a ModelsManager) -> &'a ModelsManager {
+        self.reloaded_models.as_deref().unwrap_or(default)
+    }
+
     pub(crate) fn model_selection_id(&self) -> String {
         crate::models_manager::catalog::ModelSelection {
             provider_id: self.original_config_do_not_use.model_provider_id.clone(),
@@ -421,6 +426,11 @@ impl SessionConfiguration {
 
     pub(crate) fn apply(&self, updates: &SessionSettingsUpdate) -> ConstraintResult<Self> {
         let mut next_configuration = self.clone();
+        if let Some(config) = &updates.reloaded_config {
+            next_configuration.original_config_do_not_use = config.clone();
+            next_configuration.provider = config.model_provider.clone();
+            next_configuration.approval_policy = config.permissions.approval_policy.clone();
+        }
         if let Some(collaboration_mode) = updates.collaboration_mode.clone() {
             let current_mode_has_reasoning_override = self
                 .mode_registry
@@ -493,6 +503,7 @@ impl SessionConfiguration {
 
 #[derive(Default, Clone)]
 pub(crate) struct SessionSettingsUpdate {
+    pub(crate) reloaded_config: Option<Arc<Config>>,
     pub(crate) cwd: Option<PathBuf>,
     pub(crate) approval_policy: Option<ApprovalPolicy>,
     pub(crate) approvals_reviewer: Option<ApprovalsReviewer>,

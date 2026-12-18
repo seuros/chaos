@@ -27,6 +27,7 @@ use chaos_ipc::models::PermissionProfile;
 pub(crate) struct ActiveTurn {
     pub(crate) tasks: IndexMap<String, RunningTask>,
     pub(crate) turn_state: Arc<Mutex<TurnState>>,
+    pub(crate) recovery: Option<oneshot::Sender<crate::TurnSubmission>>,
 }
 
 impl Default for ActiveTurn {
@@ -34,6 +35,7 @@ impl Default for ActiveTurn {
         Self {
             tasks: IndexMap::new(),
             turn_state: Arc::new(Mutex::new(TurnState::default())),
+            recovery: None,
         }
     }
 }

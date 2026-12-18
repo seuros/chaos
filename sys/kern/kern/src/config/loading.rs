@@ -1,5 +1,8 @@
 use std::path::PathBuf;
 
+use chaos_ipc::api::ConfigLayerSource;
+use chaos_ipc::config_types::SandboxMode;
+use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_pwd::find_chaos_home;
 use chaos_realpath::AbsolutePathBuf;
 use toml::Value as TomlValue;
@@ -240,6 +243,42 @@ impl Config {
             ConfigLayerStack::default(),
             bootstrap,
         )
+    }
+
+    /// Load this config again for a later turn of the same process: the same
+    /// home, session flags and profile, at `cwd`, with an optional sandbox mode.
+    pub async fn reload_for_turn(
+        &self,
+        cwd: PathBuf,
+        sandbox_mode: Option<SandboxMode>,
+        approval_policy: Option<ApprovalPolicy>,
+    ) -> std::io::Result<Self> {
+        let cli_overrides = self
+            .config_layer_stack
+            .layers_high_to_low()
+            .into_iter()
+            .find(|layer| layer.name == ConfigLayerSource::SessionFlags)
+            .and_then(|layer| layer.config.as_table())
+            .map(|flags| flags.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
+        ConfigBuilder::default()
+            .chaos_home(self.chaos_home.clone())
+            .cli_overrides(cli_overrides)
+            .harness_overrides(ConfigOverrides {
+                cwd: Some(cwd),
+                sandbox_mode: sandbox_mode.or(self.sandbox_mode_override),
+                approval_policy: approval_policy.or(self.approval_policy_override),
+                config_profile: self.active_profile.clone(),
+                model_provider: Some(self.model_provider_id.clone()),
+                model: self.model.clone(),
+                alcatraz_exe: Some(self.alcatraz_exe.clone()),
+                base_instructions: self.base_instructions.clone(),
+                developer_instructions: self.developer_instructions.clone(),
+                compact_prompt: self.compact_prompt.clone(),
+                ..Default::default()
+            })
+            .build()
+            .await
     }
 
     /// Secondary load path for harnesses that need explicit overrides (e.g.

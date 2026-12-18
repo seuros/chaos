@@ -396,6 +396,19 @@ async fn chaos_tool_provider_override() -> anyhow::Result<()> {
     seed_two_providers(chaos_home.path(), &server.uri()).await?;
     let mut mcp = McpProcess::new(chaos_home.path()).await?;
     timeout(DEFAULT_READ_TIMEOUT, mcp.initialize()).await??;
+    mount_model_catalog(&server).await;
+    let refresh = mcp
+        .send_custom_request(
+            "tools/call",
+            Some(json!({"name": "refresh_models", "arguments": {"provider": "mock_provider"}})),
+        )
+        .await?;
+    let refreshed = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_response_or_error_message(refresh),
+    )
+    .await??;
+    assert!(serde_json::to_string(&refreshed)?.contains("mock-model"));
 
     let request_id = mcp
         .send_custom_request(
@@ -536,10 +549,14 @@ async fn create_mcp_process(responses: Vec<String>) -> anyhow::Result<McpHandle>
 /// It also uses `approval_policy = "supervised"` so that we exercise the
 /// elicitation code path for shell commands.
 pub(super) async fn seed_mock_provider(chaos_home: &Path, server_uri: &str) -> anyhow::Result<()> {
+    let catalog = chaos_home.join("models.json");
+    let models = chaos_kern::test_support::test_models_response(&["mock-model", "other-model"]);
+    std::fs::write(&catalog, serde_json::to_vec(&models)?)?;
     seed_installation_settings(
         chaos_home,
         json!({
             "model": "mock-model",
+            "model_catalog_json": catalog,
             "approval_policy": "supervised",
             "sandbox_mode": "workspace-write",
             "model_provider": "mock_provider",
@@ -681,4 +698,511 @@ async fn chaos_tool_task_augmented_call() -> anyhow::Result<()> {
         Some(task_id.as_str())
     );
     Ok(())
+}
+
+async fn offline_fixture(response: String) -> anyhow::Result<(McpProcess, TempDir, PathBuf)> {
+    let home = TempDir::new()?;
+    seed_mock_provider(home.path(), "http://127.0.0.1:1").await?;
+    let fixture = home.path().join("response.sse");
+    std::fs::write(&fixture, response)?;
+    let mut mcp = McpProcess::new_with_env(
+        home.path(),
+        &[("CHAOS_RS_SSE_FIXTURE", fixture.to_str()), ("TMPDIR", None)],
+    )
+    .await?;
+    timeout(DEFAULT_READ_TIMEOUT, mcp.initialize()).await??;
+    Ok((mcp, home, fixture))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn requested_catalog_owns_model_selection_and_rejection_keeps_target() -> anyhow::Result<()> {
+    let (mut mcp, home, _) =
+        offline_fixture(create_final_assistant_message_sse_response("ready")?).await?;
+    let catalog = home.path().join("custom.json");
+    let write_catalog = |model: &str| -> anyhow::Result<()> {
+        let models = chaos_kern::test_support::test_models_response(&[model]);
+        std::fs::write(&catalog, serde_json::to_vec(&models)?)?;
+        Ok(())
+    };
+    write_catalog("custom")?;
+    let config = json!({
+        "model_catalog_json": catalog,
+        "model_providers": {"mock_provider": {
+            "name": "Request endpoint",
+            "base_url": "http://127.0.0.1:2/v1",
+            "wire_api": "responses",
+        }}
+    });
+    let refused = call_chaos(
+        &mut mcp,
+        json!({"prompt":"one", "model":"mock-model", "config":config}),
+    )
+    .await?;
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    let first = call_chaos(
+        &mut mcp,
+        json!({"prompt":"two", "model":"custom", "config":config}),
+    )
+    .await?;
+    let a = structured_field(&first, "processId")?;
+    write_catalog("reloaded")?;
+    let resumed = call_chaos(
+        &mut mcp,
+        json!({
+            "prompt":"three", "cwd":home.path(),
+            "model": r#"chaos:model:["mock_provider","reloaded"]"#,
+        }),
+    )
+    .await?;
+    assert_eq!(structured_field(&resumed, "processId")?, a);
+    let second = call_chaos(&mut mcp, json!({"prompt":"four", "process-id":"new"})).await?;
+    let b = structured_field(&second, "processId")?;
+    assert_ne!(a, b);
+    let rejected = call_chaos(
+        &mut mcp,
+        json!({"prompt":"five", "model":"mock-model", "process-id":a}),
+    )
+    .await?;
+    assert_eq!(rejected["result"]["isError"], true, "{rejected}");
+    let last = call_chaos(&mut mcp, json!({"prompt":"six"})).await?;
+    assert_eq!(structured_field(&last, "processId")?, b);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn explicit_models_are_checked_on_start_and_resume() -> anyhow::Result<()> {
+    let (mut mcp, _home, _) =
+        offline_fixture(create_final_assistant_message_sse_response("ready")?).await?;
+    let first = call_chaos(&mut mcp, json!({"prompt": "one", "model": "mock-model"})).await?;
+    let id = structured_field(&first, "processId")?;
+    for (process, prefix) in [
+        ("new", "model"),
+        (id.as_str(), "model selection is unavailable"),
+    ] {
+        for model in ["missing-model", ""] {
+            let qualified = format!(r#"chaos:model:["mock_provider","{model}"]"#);
+            let expected = format!("{prefix}: account `mock_provider` does not offer `{model}`");
+            for choice in [model, &qualified] {
+                let result = call_chaos(
+                    &mut mcp,
+                    json!({"prompt": "two", "process-id": process, "model": choice}),
+                )
+                .await?;
+                assert_eq!(result["result"]["isError"], true);
+                assert_eq!(result["result"]["content"][0]["text"], expected);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn resume_after_provider_error_waits_for_its_own_response() -> anyhow::Result<()> {
+    let failure = json!({
+        "type": "response.failed",
+        "response": {"error": {"code": "invalid_prompt", "message": "invalid prompt"}},
+    });
+    let (mut mcp, _home, fixture) = offline_fixture(format!("data: {failure}\n\n")).await?;
+    let failed = call_chaos(&mut mcp, json!({"prompt": "fail"})).await?;
+    assert!(failed.to_string().contains("invalid prompt"), "{failed}");
+
+    let response = create_final_assistant_message_sse_response("recovered")?;
+    std::fs::write(fixture, response)?;
+    let invalid = call_chaos(&mut mcp, json!({"prompt": "retry", "model": "missing"})).await?;
+    assert!(
+        invalid
+            .to_string()
+            .contains("model selection is unavailable"),
+        "{invalid}"
+    );
+    let resumed = call_chaos(&mut mcp, json!({"prompt": "retry"})).await?;
+    assert_eq!(structured_field(&resumed, "content")?, "recovered");
+    Ok(())
+}
+
+/// A resumed process takes model, sandbox and approval policy for the turn
+/// through `Op::UserTurn` instead of silently dropping them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_chaos_tool_resume_applies_turn_overrides() {
+    skip_if_no_network!();
+    if let Err(err) = chaos_tool_resume_applies_turn_overrides().await {
+        panic!("failure: {err}");
+    }
+}
+
+async fn chaos_tool_resume_applies_turn_overrides() -> anyhow::Result<()> {
+    let (mut mcp, server, _home) = resume_fixture(vec![
+        create_final_assistant_message_sse_response("first")?,
+        create_final_assistant_message_sse_response("second")?,
+        create_final_assistant_message_sse_response("third")?,
+    ])
+    .await?;
+    let first = call_chaos(&mut mcp, json!({ "prompt": "one" })).await?;
+    let process_id = structured_field(&first, "processId")?;
+
+    let second = call_chaos(
+        &mut mcp,
+        json!({
+            "prompt": "two",
+            "process-id": process_id,
+            "model": "other-model",
+            "sandbox": "read-only",
+            "approval-policy": "headless",
+        }),
+    )
+    .await?;
+    assert_eq!(structured_field(&second, "processId")?, process_id);
+    assert_eq!(structured_field(&second, "content")?, "second");
+
+    let third = call_chaos(&mut mcp, json!({ "prompt": "three" })).await?;
+    assert_eq!(structured_field(&third, "processId")?, process_id);
+    let bodies = model_request_bodies(&server).await?;
+    assert_eq!(bodies.len(), 3);
+    assert_eq!(bodies[0]["model"], json!("mock-model"));
+    assert_eq!(bodies[1]["model"], json!("other-model"));
+    assert_eq!(bodies[2]["model"], json!("other-model"));
+    let rendered = bodies[1].to_string();
+    assert!(
+        rendered.contains("`sandbox_mode` is `read-only`"),
+        "resumed turn should run read-only, got {rendered}"
+    );
+    Ok(())
+}
+
+/// A relative cwd on resume resolves against the server's working directory,
+/// exactly as it does for a new process, even without a sandbox override.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_chaos_tool_resume_resolves_relative_cwd() {
+    skip_if_no_network!();
+    if let Err(err) = chaos_tool_resume_resolves_relative_cwd().await {
+        panic!("failure: {err}");
+    }
+}
+
+async fn chaos_tool_resume_resolves_relative_cwd() -> anyhow::Result<()> {
+    let (mut mcp, server, home) = resume_fixture(vec![
+        create_final_assistant_message_sse_response("first")?,
+        create_final_assistant_message_sse_response("second")?,
+    ])
+    .await?;
+    std::fs::create_dir(home.path().join("work"))?;
+    let first = call_chaos(&mut mcp, json!({ "prompt": "one" })).await?;
+    let process_id = structured_field(&first, "processId")?;
+
+    let second = call_chaos(
+        &mut mcp,
+        json!({ "prompt": "two", "process-id": process_id, "cwd": "work" }),
+    )
+    .await?;
+    assert_eq!(structured_field(&second, "content")?, "second");
+
+    let bodies = model_request_bodies(&server).await?;
+    assert_eq!(bodies.len(), 2);
+    let expected = home.path().canonicalize()?.join("work");
+    let rendered = bodies[1].to_string();
+    assert!(
+        rendered.contains(&format!("<cwd>{}</cwd>", expected.display())),
+        "resumed turn should run in {}, got {rendered}",
+        expected.display()
+    );
+    Ok(())
+}
+
+async fn turn_permissions(
+    mcp: &mut McpProcess,
+    arguments: serde_json::Value,
+) -> anyhow::Result<String> {
+    let id = mcp
+        .send_custom_request(
+            "tools/call",
+            Some(json!({"name": "chaos", "arguments": arguments})),
+        )
+        .await?
+        .to_value();
+    let mut permissions = None;
+    loop {
+        let message: serde_json::Value =
+            timeout(DEFAULT_READ_TIMEOUT, mcp.read_jsonrpc_message()).await??;
+        if message["id"] == id {
+            assert_eq!(structured_field(&message, "content")?, "done");
+            return permissions.context("missing permissions update");
+        }
+        let item = &message["params"]["msg"]["item"];
+        if item["role"] == "system"
+            && let Some(text) = item["content"][0]["text"].as_str()
+            && text.contains("<permissions instructions>")
+        {
+            permissions = Some(text.to_owned());
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cwd_only_resume_applies_new_trust_defaults() -> anyhow::Result<()> {
+    use chaos_ipc::config_types::TrustLevel;
+    use chaos_kern::config::set_project_trust_level;
+
+    let (mut mcp, home, _) =
+        offline_fixture(create_final_assistant_message_sse_response("done")?).await?;
+    let scope = SettingsScope::Installation;
+    let mut snapshot = user_settings::scoped_snapshot(home.path(), scope).await?;
+    let table = snapshot.settings.as_table_mut().context("settings")?;
+    table.remove("sandbox_mode");
+    table.remove("approval_policy");
+    user_settings::commit(home.path(), scope, snapshot.revision, snapshot.settings).await?;
+    let trusted = TempDir::new()?;
+    let untrusted = TempDir::new()?;
+    set_project_trust_level(home.path(), trusted.path(), TrustLevel::Trusted)?;
+    set_project_trust_level(home.path(), untrusted.path(), TrustLevel::Untrusted)?;
+    let first = call_chaos(&mut mcp, json!({"prompt":"one", "cwd": trusted.path()})).await?;
+    let id = structured_field(&first, "processId")?;
+    let text = turn_permissions(
+        &mut mcp,
+        json!({"prompt":"two", "process-id": id, "cwd": untrusted.path()}),
+    )
+    .await?;
+    assert!(text.contains("`sandbox_mode` is `read-only`"), "{text}");
+    assert!(
+        text.contains("`approval_policy` is `unless-trusted`"),
+        "{text}"
+    );
+    Ok(())
+}
+
+/// A sandbox switch on resume keeps the session flags the process started with.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_chaos_tool_resume_sandbox_keeps_process_config() -> anyhow::Result<()> {
+    let (mut mcp, home, _) =
+        offline_fixture(create_final_assistant_message_sse_response("done")?).await?;
+    let first = call_chaos(
+        &mut mcp,
+        json!({
+            "prompt": "one",
+            "sandbox": "read-only",
+            "config": { "sandbox_workspace_write": { "exclude_slash_tmp": true } },
+        }),
+    )
+    .await?;
+    let process_id = structured_field(&first, "processId")?;
+    let text = turn_permissions(
+        &mut mcp,
+        json!({"prompt": "two", "process-id": process_id, "sandbox": "workspace-write"}),
+    )
+    .await?;
+    let cwd = home.path().canonicalize()?;
+    let tmp = Path::new("/tmp").canonicalize()?;
+    assert!(text.contains("`sandbox_mode` is `workspace-write`"));
+    assert!(text.contains(&format!("`{}`", cwd.display())), "{text}");
+    assert!(!text.contains(&format!("`{}`", tmp.display())), "{text}");
+    Ok(())
+}
+
+/// A model qualified with another provider is a provider change: an explicit
+/// resume rejects it, auto-resume starts a new process on that provider. A new
+/// process resolves it as a model switch does, failing when it does not exist.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_chaos_tool_resume_model_on_another_provider() {
+    skip_if_no_network!();
+    if let Err(err) = chaos_tool_resume_model_on_another_provider().await {
+        panic!("failure: {err}");
+    }
+}
+
+async fn mount_model_catalog(server: &MockServer) {
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/v1/models"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+            "object": "list",
+            "data": [
+                { "id": "mock-model", "object": "model" },
+                { "id": "other-model", "object": "model" },
+            ],
+        })))
+        .mount(server)
+        .await;
+}
+
+async fn chaos_tool_resume_model_on_another_provider() -> anyhow::Result<()> {
+    let server = create_mock_responses_server(vec![
+        create_final_assistant_message_sse_response("first")?,
+        create_final_assistant_message_sse_response("second")?,
+    ])
+    .await;
+    mount_model_catalog(&server).await;
+    let home = TempDir::new()?;
+    let provider = json!({
+        "name": "Mock provider for test",
+        "base_url": format!("{}/v1", server.uri()),
+        "wire_api": "responses",
+        "request_max_retries": 0,
+        "stream_max_retries": 0,
+    });
+    seed_installation_settings(
+        home.path(),
+        json!({
+            "model": "mock-model",
+            "approval_policy": "headless",
+            "sandbox_mode": "read-only",
+            "model_provider": "mock_provider",
+            "model_providers": { "mock_provider": provider, "other_provider": provider },
+        }),
+    )
+    .await?;
+    let mut mcp = McpProcess::new(home.path()).await?;
+    timeout(DEFAULT_READ_TIMEOUT, mcp.initialize()).await??;
+    let other_model = r#"chaos:model:["other_provider","other-model"]"#;
+
+    let first = call_chaos(&mut mcp, json!({ "prompt": "one" })).await?;
+    let first_id = structured_field(&first, "processId")?;
+
+    let rejected = call_chaos(
+        &mut mcp,
+        json!({ "prompt": "two", "process-id": first_id, "model": other_model }),
+    )
+    .await?;
+    let rendered = rejected.to_string();
+    assert!(
+        rendered.contains("fixed for an existing process: model (another provider)"),
+        "expected the provider change to be rejected, got {rendered}"
+    );
+
+    let missing = call_chaos(
+        &mut mcp,
+        json!({
+            "prompt": "two",
+            "process-id": "new",
+            "model": r#"chaos:model:["other_provider","missing-model"]"#,
+        }),
+    )
+    .await?;
+    let rendered = missing.to_string();
+    assert!(
+        rendered.contains("does not offer `missing-model`"),
+        "an unknown model must fail instead of falling back, got {rendered}"
+    );
+
+    let second = call_chaos(&mut mcp, json!({ "prompt": "two", "model": other_model })).await?;
+    assert_ne!(structured_field(&second, "processId")?, first_id);
+    assert_eq!(structured_field(&second, "content")?, "second");
+    let bodies = model_request_bodies(&server).await?;
+    assert_eq!(bodies.len(), 2);
+    assert_eq!(bodies[1]["model"], json!("other-model"));
+    Ok(())
+}
+
+/// Auto-resume cannot apply a process-level setting, so it starts a new process.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_chaos_tool_auto_resume_with_process_field_starts_new_process() {
+    skip_if_no_network!();
+    if let Err(err) = chaos_tool_auto_resume_with_process_field_starts_new_process().await {
+        panic!("failure: {err}");
+    }
+}
+
+async fn chaos_tool_auto_resume_with_process_field_starts_new_process() -> anyhow::Result<()> {
+    let (mut mcp, server, _home) = resume_fixture(vec![
+        create_final_assistant_message_sse_response("first")?,
+        create_final_assistant_message_sse_response("second")?,
+    ])
+    .await?;
+    let first = call_chaos(&mut mcp, json!({ "prompt": "one" })).await?;
+    let first_id = structured_field(&first, "processId")?;
+
+    let second = call_chaos(
+        &mut mcp,
+        json!({ "prompt": "two", "base-instructions": "Fresh base instructions." }),
+    )
+    .await?;
+    assert_ne!(structured_field(&second, "processId")?, first_id);
+
+    let bodies = model_request_bodies(&server).await?;
+    assert_eq!(bodies.len(), 2);
+    let instructions = bodies[1]["instructions"]
+        .as_str()
+        .context("responses request should include instructions")?;
+    assert!(instructions.starts_with("Fresh base instructions."));
+    Ok(())
+}
+
+/// An explicit process cannot take a process-level setting: the call fails and
+/// names the fields instead of running the turn without them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_chaos_tool_explicit_resume_rejects_process_fields() {
+    skip_if_no_network!();
+    if let Err(err) = chaos_tool_explicit_resume_rejects_process_fields().await {
+        panic!("failure: {err}");
+    }
+}
+
+async fn chaos_tool_explicit_resume_rejects_process_fields() -> anyhow::Result<()> {
+    let (mut mcp, server, _home) =
+        resume_fixture(vec![create_final_assistant_message_sse_response("first")?]).await?;
+    let first = call_chaos(&mut mcp, json!({ "prompt": "one" })).await?;
+    let process_id = structured_field(&first, "processId")?;
+
+    let rejected = call_chaos(
+        &mut mcp,
+        json!({
+            "prompt": "two",
+            "process-id": process_id,
+            "provider": "mock_provider",
+            "developer-instructions": "Switch gears.",
+        }),
+    )
+    .await?;
+    let rendered = rejected.to_string();
+    assert!(
+        rendered.contains("provider, developer-instructions")
+            && rendered.contains(r#"process-id \"new\""#),
+        "expected the fixed fields to be named, got {rendered}"
+    );
+    assert_eq!(model_request_bodies(&server).await?.len(), 1);
+    Ok(())
+}
+
+async fn resume_fixture(
+    responses: Vec<String>,
+) -> anyhow::Result<(McpProcess, MockServer, TempDir)> {
+    let server = create_mock_responses_server(responses).await;
+    let chaos_home = TempDir::new()?;
+    seed_mock_provider(chaos_home.path(), &server.uri()).await?;
+    let mut mcp = McpProcess::new(chaos_home.path()).await?;
+    timeout(DEFAULT_READ_TIMEOUT, mcp.initialize()).await??;
+    Ok((mcp, server, chaos_home))
+}
+
+async fn call_chaos(
+    mcp: &mut McpProcess,
+    arguments: serde_json::Value,
+) -> anyhow::Result<serde_json::Value> {
+    let request_id = mcp
+        .send_custom_request(
+            "tools/call",
+            Some(json!({ "name": "chaos", "arguments": arguments })),
+        )
+        .await?;
+    let message = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_response_or_error_message(request_id),
+    )
+    .await??;
+    Ok(serde_json::to_value(message)?)
+}
+
+fn structured_field(message: &serde_json::Value, field: &str) -> anyhow::Result<String> {
+    message["result"]["structuredContent"][field]
+        .as_str()
+        .map(str::to_owned)
+        .with_context(|| format!("structuredContent.{field} missing from {message}"))
+}
+
+async fn model_request_bodies(server: &MockServer) -> anyhow::Result<Vec<serde_json::Value>> {
+    server
+        .received_requests()
+        .await
+        .context("mock model server should record requests")?
+        .iter()
+        .filter(|r| r.method == wiremock::http::Method::POST)
+        .map(|r| Ok(r.body_json::<serde_json::Value>()?))
+        .collect()
 }

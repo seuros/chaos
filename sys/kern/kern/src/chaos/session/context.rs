@@ -60,16 +60,13 @@ impl Session {
         }
         developer_sections.push(
             crate::developer_instructions::from_policies(
-                &turn_context.vfs_policy,
+                crate::developer_instructions::resolve_sandbox(
+                    &turn_context.vfs_policy,
+                    &turn_context.cwd,
+                ),
                 turn_context.socket_policy,
                 turn_context.approval_policy.value(),
                 self.services.exec_policy.current().as_ref(),
-                &turn_context.cwd,
-                turn_context.approval_policy.value().allows_escalation(),
-                turn_context
-                    .approval_policy
-                    .value()
-                    .advertises_request_permissions_tool(),
             )
             .into_text(),
         );

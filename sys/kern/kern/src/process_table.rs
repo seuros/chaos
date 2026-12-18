@@ -152,7 +152,7 @@ pub(crate) struct ProcessTableState {
     closed_process_histories: Arc<RwLock<HashMap<ProcessId, Vec<RolloutItem>>>>,
     process_created_tx: broadcast::Sender<ProcessId>,
     auth_manager: Arc<AuthManager>,
-    models_manager: Arc<ModelsManager>,
+    pub(crate) models_manager: Arc<ModelsManager>,
     mcp_manager: Arc<McpManager>,
     file_watcher: Arc<FileWatcher>,
     session_source: SessionSource,
@@ -168,18 +168,11 @@ impl ProcessTable {
         collaboration_modes_config: CollaborationModesConfig,
     ) -> Self {
         let chaos_home = config.chaos_home.clone();
-        // Use the active model provider for discovery, not hardcoded OpenAI.
-        let models_provider = config.model_provider.clone();
-        let models_manager = Arc::new(
-            ModelsManager::new_with_provider(
-                chaos_home.clone(),
-                auth_manager.for_provider(&config.model_provider_id),
-                config.model_catalog.clone(),
-                collaboration_modes_config,
-                models_provider,
-            )
-            .with_automatic_catalog_refresh(!config.clamp),
-        );
+        let models_manager = Arc::new(ModelsManager::from_config(
+            config,
+            auth_manager.clone(),
+            collaboration_modes_config,
+        ));
         Self::assemble(models_manager, auth_manager, session_source, chaos_home)
     }
 
@@ -346,6 +339,27 @@ impl ProcessTable {
             config,
             Vec::new(),
             /*persist_extended_history*/ false,
+        ))
+        .await
+    }
+
+    pub async fn start_process_with_models(
+        &self,
+        config: Config,
+        models: Arc<ModelsManager>,
+    ) -> ChaosResult<NewProcess> {
+        Box::pin(self.state.spawn_process_with_source(
+            config,
+            InitialHistory::New,
+            self.state.auth_manager.clone(),
+            self.agent_control(),
+            self.session_source(),
+            Vec::new(),
+            false,
+            None,
+            None,
+            None,
+            models,
         ))
         .await
     }
@@ -712,6 +726,7 @@ impl ProcessTableState {
             /*metrics_service_name*/ None,
             inherited_shell_environment,
             /*parent_trace*/ None,
+            self.models_manager.clone(),
         )
         .await
     }
@@ -736,6 +751,7 @@ impl ProcessTableState {
             /*metrics_service_name*/ None,
             inherited_shell_environment,
             /*parent_trace*/ None,
+            self.models_manager.clone(),
         )
         .await
     }
@@ -764,6 +780,7 @@ impl ProcessTableState {
             metrics_service_name,
             /*inherited_shell_environment*/ None,
             parent_trace,
+            self.models_manager.clone(),
         )
         .await
     }
@@ -814,6 +831,7 @@ impl ProcessTableState {
         metrics_service_name: Option<String>,
         inherited_shell_environment: Option<Arc<ShellEnvironment>>,
         parent_trace: Option<W3cTraceContext>,
+        models_manager: Arc<ModelsManager>,
     ) -> ChaosResult<NewProcess> {
         let routing_admission = self.admission_epoch.mutate()?;
         let invocation_parent = self.descendant_invocation_parent(&session_source).await?;
@@ -839,7 +857,7 @@ impl ProcessTableState {
         } = Chaos::spawn(ChaosSpawnArgs {
             config,
             auth_manager,
-            models_manager: Arc::clone(&self.models_manager),
+            models_manager,
             mcp_manager: Arc::clone(&self.mcp_manager),
             file_watcher: Arc::clone(&self.file_watcher),
             conversation_history: initial_history,

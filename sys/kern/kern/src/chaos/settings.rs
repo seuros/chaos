@@ -23,6 +23,19 @@ impl Session {
         updates: &SessionSettingsUpdate,
     ) -> ConstraintResult<super::SessionConfiguration> {
         let mut next = configuration.apply(updates)?;
+        if let Some(config) = &updates.reloaded_config {
+            let previous = &configuration.original_config_do_not_use;
+            if previous.model_provider != config.model_provider
+                || previous.model_provider_id != config.model_provider_id
+                || previous.model_catalog != config.model_catalog
+            {
+                let models = self.services.models_manager.for_request(config);
+                if config.model_catalog.is_none() {
+                    models.load_cached_catalog().await;
+                }
+                next.reloaded_models = Some(Arc::new(models));
+            }
+        }
         self.resolve_model_configuration(&mut next).await?;
         Ok(next)
     }
@@ -38,9 +51,8 @@ impl Session {
             return Ok(());
         }
         let mut config = Self::build_per_turn_config(configuration);
-        config.model = Some(requested.to_string());
-        self.services
-            .models_manager
+        configuration
+            .models(&self.services.models_manager)
             .resolve_model_selection(&mut config)
             .await
             .map_err(|error| crate::config::ConstraintError::ModelSelection {

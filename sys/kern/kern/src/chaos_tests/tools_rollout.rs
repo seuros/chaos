@@ -127,6 +127,31 @@ async fn spawn_task_does_not_update_previous_turn_settings_for_non_run_turn_task
 }
 
 #[tokio::test]
+async fn cwd_change_updates_only_permissions_with_changed_writable_roots() {
+    let (session, mut context) = make_session_and_context().await;
+    for (policy, changes) in [
+        (SandboxPolicy::new_workspace_write_policy(), true),
+        (SandboxPolicy::RootAccess, false),
+    ] {
+        context.vfs_policy = VfsPolicy::from(&policy);
+        context.cwd = "/project/a".into();
+        let previous = context.to_turn_context_item();
+        context.cwd = "/project/b".into();
+        let updates = session
+            .build_settings_update_items(Some(&previous), &context)
+            .await;
+        let permissions = developer_input_texts(&updates)
+            .into_iter()
+            .find(|text| text.contains("<permissions instructions>"));
+        assert_eq!(permissions.is_some(), changes);
+        if let Some(text) = permissions {
+            assert!(text.contains("`/project/b`"), "{text}");
+            assert!(!text.contains("`/project/a`"), "{text}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn build_settings_update_items_emits_environment_item_for_network_changes() {
     let (session, previous_context) = make_session_and_context().await;
     let previous_context = Arc::new(previous_context);

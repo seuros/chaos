@@ -8,7 +8,7 @@ use chaos_ipc::ProcessId;
 use chaos_ipc::protocol::SessionSource;
 use chaos_kern::config::Config;
 use chaos_kern::models_manager::CollaborationModesConfig;
-use chaos_kern::{AuthManager, ProcessTable, WorkflowOwner};
+use chaos_kern::{AuthManager, Process, ProcessTable, WorkflowOwner};
 use mcp_host::prelude::{RequestId, Server, Session, ToolError};
 use tokio::sync::{Mutex as AsyncMutex, watch};
 
@@ -32,6 +32,13 @@ pub(crate) struct McpSessionState {
     closed: watch::Sender<bool>,
 }
 
+pub(crate) fn collaboration_modes() -> CollaborationModesConfig {
+    CollaborationModesConfig {
+        default_mode_request_user_input: true,
+        ..Default::default()
+    }
+}
+
 impl McpSessionState {
     fn new(session: &Session, config: &Config, auth: &Arc<AuthManager>) -> Self {
         let table = || {
@@ -39,10 +46,7 @@ impl McpSessionState {
                 config,
                 auth.clone(),
                 SessionSource::Mcp,
-                CollaborationModesConfig {
-                    default_mode_request_user_input: true,
-                    ..Default::default()
-                },
+                collaboration_modes(),
             ))
         };
         Self {
@@ -91,7 +95,14 @@ impl McpSessionState {
     }
 
     pub(crate) async fn owns_process(&self, id: ProcessId) -> bool {
-        !self.is_closed() && self.process_table.get_process(id).await.is_ok()
+        self.owned_process(id).await.is_some()
+    }
+
+    pub(crate) async fn owned_process(&self, id: ProcessId) -> Option<Arc<Process>> {
+        if self.is_closed() {
+            return None;
+        }
+        self.process_table.get_process(id).await.ok()
     }
 
     async fn shutdown(&self) -> std::io::Result<()> {

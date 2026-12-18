@@ -1,6 +1,5 @@
 use super::*;
 use pretty_assertions::assert_eq;
-use std::path::PathBuf;
 
 #[test]
 fn builds_permissions_with_network_access_override() {
@@ -29,13 +28,10 @@ fn builds_permissions_from_policy() {
     }]);
 
     let instructions = from_policies(
-        &file_system_policy,
+        resolve_sandbox(&file_system_policy, Path::new("/tmp")),
         SocketPolicy::Enabled,
         ApprovalPolicy::Supervised,
         &Policy::empty(),
-        &PathBuf::from("/tmp"),
-        false,
-        false,
     );
     let text = instructions.into_text();
     assert!(text.contains("Network access is enabled."));

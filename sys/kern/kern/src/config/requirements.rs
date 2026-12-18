@@ -764,6 +764,8 @@ impl Config {
             minion_jobs_allowed: cfg.minion_jobs_allowed.unwrap_or(true),
             background_terminal_max_timeout,
             active_profile: active_profile_name,
+            sandbox_mode_override: sandbox_mode,
+            approval_policy_override,
             active_project_trust,
             notices: cfg.notice.unwrap_or_default(),
             disable_paste_burst: cfg.disable_paste_burst.unwrap_or(false),

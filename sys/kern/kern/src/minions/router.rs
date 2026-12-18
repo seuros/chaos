@@ -178,6 +178,7 @@ async fn router_loop(
                             metrics_service_name,
                             inherited_shell_environment,
                             parent_trace,
+                            state.models_manager.clone(),
                         ))
                         .await;
                         if reply.send(result).is_err() {

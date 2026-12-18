@@ -1,5 +1,6 @@
 use crate::chaos::PreviousTurnSettings;
 use crate::chaos::TurnContext;
+use crate::developer_instructions::resolve_sandbox;
 use crate::environment_context::EnvironmentContext;
 use crate::shell::Shell;
 use chaos_ipc::config_types::Personality;
@@ -33,23 +34,22 @@ fn build_permissions_update_item(
     exec_policy: &Policy,
 ) -> Option<DeveloperInstructions> {
     let prev = previous?;
-    if prev.vfs_policy == next.vfs_policy
+    let same_policy = prev.vfs_policy == next.vfs_policy
         && prev.socket_policy == next.socket_policy
-        && prev.approval_policy == next.approval_policy.value()
-    {
+        && prev.approval_policy == next.approval_policy.value();
+    if same_policy && prev.cwd == next.cwd {
+        return None;
+    }
+    let sandbox = resolve_sandbox(&next.vfs_policy, &next.cwd);
+    if same_policy && resolve_sandbox(&prev.vfs_policy, &prev.cwd) == sandbox {
         return None;
     }
 
     Some(crate::developer_instructions::from_policies(
-        &next.vfs_policy,
+        sandbox,
         next.socket_policy,
         next.approval_policy.value(),
         exec_policy,
-        &next.cwd,
-        next.approval_policy.value().allows_escalation(),
-        next.approval_policy
-            .value()
-            .advertises_request_permissions_tool(),
     ))
 }
 

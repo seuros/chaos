@@ -191,6 +191,38 @@ async fn update_permissions_changes_running_turn_without_waiting_for_completion(
 }
 
 #[tokio::test]
+async fn reloaded_model_uses_requested_endpoint_and_catalog() -> anyhow::Result<()> {
+    let (session, turn) = make_session_and_context().await;
+    let mut config = (*turn.config).clone();
+    let endpoint = "http://127.0.0.1:2/v1";
+    config.model_provider.base_url = Some(endpoint.into());
+    config.model_provider.experimental_bearer_token = Some("test".into());
+    config.model_catalog = Some(crate::test_support::test_models_response(&["requested"]));
+    let model = crate::models_manager::catalog::ModelSelection {
+        provider_id: config.model_provider_id.clone(),
+        model: "requested".into(),
+    };
+    let updates = SessionSettingsUpdate {
+        collaboration_mode: Some(turn.collaboration_mode.with_updates(
+            Some(model.id()),
+            None,
+            None,
+        )),
+        reloaded_config: Some(Arc::new(config)),
+        ..Default::default()
+    };
+    let resumed = session
+        .new_turn_with_sub_id("resume".into(), updates)
+        .await?;
+    assert_eq!(resumed.provider.base_url.as_deref(), Some(endpoint));
+    assert_eq!(resumed.model_info.slug, model.model);
+    let next = session.new_default_turn().await;
+    assert_eq!(next.provider, resumed.provider);
+    assert_eq!(next.model_info, resumed.model_info);
+    Ok(())
+}
+
+#[tokio::test]
 async fn session_configuration_apply_preserves_split_file_system_policy_on_cwd_only_update() {
     let mut session_configuration = make_session_configuration_for_tests().await;
     let workspace = tempfile::tempdir().expect("create temp dir");

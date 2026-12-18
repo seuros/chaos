@@ -81,46 +81,42 @@ pub(crate) fn from(
     DeveloperInstructions::new(text)
 }
 
+pub(crate) fn resolve_sandbox(
+    policy: &VfsPolicy,
+    cwd: &Path,
+) -> (SandboxMode, Option<Vec<WritableRoot>>) {
+    if policy.kind != chaos_ipc::permissions::VfsPolicyKind::Restricted
+        || has_full_disk_write_access(policy)
+    {
+        return (SandboxMode::RootAccess, None);
+    }
+    let roots = writable_roots(policy, cwd);
+    if roots.is_empty() {
+        (SandboxMode::ReadOnly, None)
+    } else {
+        (SandboxMode::WorkspaceWrite, Some(roots))
+    }
+}
+
 pub(crate) fn from_policies(
-    vfs_policy: &VfsPolicy,
+    (sandbox_mode, writable_roots): (SandboxMode, Option<Vec<WritableRoot>>),
     socket_policy: SocketPolicy,
     approval_policy: ApprovalPolicy,
     exec_policy: &Policy,
-    cwd: &Path,
-    exec_permission_approvals_enabled: bool,
-    request_permissions_tool_enabled: bool,
 ) -> DeveloperInstructions {
     let network_access = if socket_policy.is_enabled() {
         NetworkAccess::Enabled
     } else {
         NetworkAccess::Restricted
     };
-
-    let (sandbox_mode, writable_roots) = match vfs_policy.kind {
-        chaos_ipc::permissions::VfsPolicyKind::Unrestricted => (SandboxMode::RootAccess, None),
-        chaos_ipc::permissions::VfsPolicyKind::ExternalSandbox => (SandboxMode::RootAccess, None),
-        chaos_ipc::permissions::VfsPolicyKind::Restricted => {
-            if has_full_disk_write_access(vfs_policy) {
-                (SandboxMode::RootAccess, None)
-            } else {
-                let roots = writable_roots(vfs_policy, cwd);
-                if roots.is_empty() {
-                    (SandboxMode::ReadOnly, None)
-                } else {
-                    (SandboxMode::WorkspaceWrite, Some(roots))
-                }
-            }
-        }
-    };
-
     from_permissions_with_network(
         sandbox_mode,
         network_access,
         approval_policy,
         exec_policy,
         writable_roots,
-        exec_permission_approvals_enabled,
-        request_permissions_tool_enabled,
+        approval_policy.allows_escalation(),
+        approval_policy.advertises_request_permissions_tool(),
     )
 }
 

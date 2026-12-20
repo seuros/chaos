@@ -201,79 +201,159 @@ pub fn mcp_call_tool_result_output_schema(structured_content_schema: JsonValue) 
 ///   and otherwise defaults to `"string"`.
 /// - Normalizes union types (`["string", "null"]`) to a single type.
 /// - Expands local `$ref` pointers and unwraps nullable `anyOf`/`oneOf`
-///   wrappers into the underlying non-null schema when possible.
+///   wrappers into the underlying non-null schema when possible.  A
+///   recursive reference is cut to the kind of schema it names.
 /// - Projects unions of objects onto their combined properties and common
 ///   required fields. Handlers remain responsible for variant validation.
 /// - Fills required child fields (e.g. array items, object properties) with
 ///   permissive defaults when absent.
 pub fn sanitize_json_schema(value: &mut JsonValue) {
     let root = value.clone();
-    let mut ref_stack = Vec::new();
-    expand_local_schema_references(value, &root, &mut ref_stack);
+    RefExpander {
+        root: &root,
+        stack: Vec::new(),
+        budget: MAX_REF_EXPANSIONS,
+    }
+    .expand(value);
     sanitize_json_schema_subset(value);
 }
 
-fn expand_local_schema_references(
-    value: &mut JsonValue,
-    root: &JsonValue,
-    ref_stack: &mut Vec<String>,
-) {
-    match value {
-        JsonValue::Array(arr) => {
-            for v in arr.iter_mut() {
-                expand_local_schema_references(v, root, ref_stack);
+/// Inline expansions allowed per schema.  Bounds schemas whose references
+/// fan out without recursing; past it every reference is cut.
+const MAX_REF_EXPANSIONS: usize = 512;
+
+/// Inlines local `$ref` pointers.  The wire model cannot express recursion,
+/// so a reference back into a definition that is still being expanded is
+/// cut (see [`cut_reference`]) instead of expanded again.
+struct RefExpander<'a> {
+    root: &'a JsonValue,
+    stack: Vec<String>,
+    budget: usize,
+}
+
+impl RefExpander<'_> {
+    fn expand(&mut self, value: &mut JsonValue) {
+        match value {
+            JsonValue::Array(arr) => {
+                for v in arr.iter_mut() {
+                    self.expand(v);
+                }
+            }
+            JsonValue::Object(map) => {
+                if let Some(reference) = local_reference(map) {
+                    if let Some(expanded) = self.expand_reference(map, reference) {
+                        *value = expanded;
+                    }
+                    return;
+                }
+
+                for child in map.values_mut() {
+                    self.expand(child);
+                }
+
+                if let Some(collapsed) = collapse_single_schema_combiners(map) {
+                    *value = collapsed;
+                    self.expand(value);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The schema that replaces `map`, or `None` to leave an unresolvable
+    /// reference as it is.
+    fn expand_reference(
+        &mut self,
+        map: &serde_json::Map<String, JsonValue>,
+        reference: String,
+    ) -> Option<JsonValue> {
+        let target = if reference == "#" {
+            self.root
+        } else {
+            self.root.pointer(reference.strip_prefix('#')?)?
+        };
+        let cut = self.budget == 0 || self.stack.contains(&reference);
+        let mut expanded = if cut {
+            cut_reference(target)
+        } else {
+            target.clone()
+        };
+        if let JsonValue::Object(expanded_map) = &mut expanded {
+            for (key, value) in map {
+                if key != "$ref" {
+                    expanded_map.insert(key.clone(), value.clone());
+                }
             }
         }
-        JsonValue::Object(map) => {
-            if let Some(expanded) = resolve_local_ref_object(map, root, ref_stack) {
-                *value = expanded;
-                expand_local_schema_references(value, root, ref_stack);
-                return;
-            }
-
-            for child in map.values_mut() {
-                expand_local_schema_references(child, root, ref_stack);
-            }
-
-            if let Some(collapsed) = collapse_single_schema_combiners(map) {
-                *value = collapsed;
-                expand_local_schema_references(value, root, ref_stack);
-            }
+        if cut {
+            return Some(expanded);
         }
-        _ => {}
+        self.budget -= 1;
+        self.stack.push(reference);
+        self.expand(&mut expanded);
+        self.stack.pop();
+        Some(expanded)
     }
 }
 
-fn resolve_local_ref_object(
-    map: &serde_json::Map<String, JsonValue>,
-    root: &JsonValue,
-    ref_stack: &mut Vec<String>,
-) -> Option<JsonValue> {
-    let reference = map.get("$ref")?.as_str()?;
-    if !reference.starts_with('#') || ref_stack.iter().any(|entry| entry == reference) {
-        return None;
-    }
+fn local_reference(map: &serde_json::Map<String, JsonValue>) -> Option<String> {
+    map.get("$ref")
+        .and_then(JsonValue::as_str)
+        .filter(|reference| reference.starts_with('#'))
+        .map(str::to_string)
+}
 
-    ref_stack.push(reference.to_string());
-    let resolved_pointer = if reference == "#" {
-        Some(root.clone())
-    } else {
-        root.pointer(reference.strip_prefix('#')?).cloned()
+/// A cut reference keeps the kind of the schema it pointed at and nothing
+/// else, so a recursive value is still accepted where it appears.
+fn cut_reference(target: &JsonValue) -> JsonValue {
+    match schema_kind(target) {
+        Some(kind) => json!({ "type": kind }),
+        None => json!({}),
+    }
+}
+
+fn schema_kind(schema: &JsonValue) -> Option<&'static str> {
+    const KINDS: [&str; 6] = ["object", "array", "string", "number", "integer", "boolean"];
+    let map = schema.as_object()?;
+    let declared = match map.get("type") {
+        Some(JsonValue::String(ty)) => Some(ty.as_str()),
+        Some(JsonValue::Array(types)) => types
+            .iter()
+            .filter_map(JsonValue::as_str)
+            .find(|ty| *ty != "null"),
+        _ => None,
     };
-    let Some(mut resolved) = resolved_pointer else {
-        ref_stack.pop();
-        return None;
-    };
-    if let JsonValue::Object(resolved_map) = &mut resolved {
-        for (key, value) in map {
-            if key != "$ref" {
-                resolved_map.insert(key.clone(), value.clone());
+    if let Some(ty) = declared {
+        return KINDS.into_iter().find(|kind| *kind == ty);
+    }
+    if ["properties", "required", "additionalProperties"]
+        .iter()
+        .any(|key| map.contains_key(*key))
+    {
+        return Some("object");
+    }
+    if map.contains_key("items") || map.contains_key("prefixItems") {
+        return Some("array");
+    }
+    let mut kind = None;
+    for combiner in ["anyOf", "oneOf", "allOf"] {
+        for branch in map
+            .get(combiner)
+            .and_then(JsonValue::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if is_null_schema(branch) {
+                continue;
             }
+            let branch_kind = schema_kind(branch)?;
+            if kind.is_some_and(|kind| kind != branch_kind) {
+                return None;
+            }
+            kind = Some(branch_kind);
         }
     }
-    expand_local_schema_references(&mut resolved, root, ref_stack);
-    ref_stack.pop();
-    Some(resolved)
+    kind
 }
 
 fn collapse_single_schema_combiners(map: &serde_json::Map<String, JsonValue>) -> Option<JsonValue> {

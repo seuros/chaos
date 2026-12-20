@@ -1,0 +1,243 @@
+{
+ "$defs": {
+  "id": {
+   "maxLength": 128,
+   "minLength": 1,
+   "type": "string"
+  },
+  "key": {
+   "maxLength": 128,
+   "minLength": 1,
+   "not": {
+    "const": "input"
+   },
+   "type": "string"
+  },
+  "node": {
+   "oneOf": [
+    {
+     "additionalProperties": false,
+     "properties": {
+      "children": {
+       "items": {
+        "$ref": "#/$defs/node"
+       },
+       "minItems": 1,
+       "type": "array"
+      },
+      "id": {
+       "$ref": "#/$defs/id"
+      },
+      "type": {
+       "const": "sequence"
+      }
+     },
+     "required": [
+      "type",
+      "id",
+      "children"
+     ],
+     "type": "object"
+    },
+    {
+     "additionalProperties": false,
+     "properties": {
+      "children": {
+       "items": {
+        "$ref": "#/$defs/node"
+       },
+       "minItems": 1,
+       "type": "array"
+      },
+      "id": {
+       "$ref": "#/$defs/id"
+      },
+      "type": {
+       "const": "fallback"
+      }
+     },
+     "required": [
+      "type",
+      "id",
+      "children"
+     ],
+     "type": "object"
+    },
+    {
+     "additionalProperties": false,
+     "properties": {
+      "child": {
+       "$ref": "#/$defs/node"
+      },
+      "id": {
+       "$ref": "#/$defs/id"
+      },
+      "timeout_ms": {
+       "maximum": 120000,
+       "minimum": 1,
+       "type": "integer"
+      },
+      "type": {
+       "const": "timeout"
+      }
+     },
+     "required": [
+      "type",
+      "id",
+      "timeout_ms",
+      "child"
+     ],
+     "type": "object"
+    },
+    {
+     "additionalProperties": false,
+     "properties": {
+      "attempts": {
+       "maximum": 2,
+       "minimum": 1,
+       "type": "integer"
+      },
+      "child": {
+       "$ref": "#/$defs/node"
+      },
+      "id": {
+       "$ref": "#/$defs/id"
+      },
+      "type": {
+       "const": "retry"
+      }
+     },
+     "required": [
+      "type",
+      "id",
+      "attempts",
+      "child"
+     ],
+     "type": "object"
+    },
+    {
+     "additionalProperties": false,
+     "properties": {
+      "id": {
+       "$ref": "#/$defs/id"
+      },
+      "pointer": {
+       "$ref": "#/$defs/pointer"
+      },
+      "predicate": {
+       "oneOf": [
+        {
+         "additionalProperties": false,
+         "properties": {
+          "op": {
+           "const": "exists"
+          }
+         },
+         "required": [
+          "op"
+         ],
+         "type": "object"
+        },
+        {
+         "additionalProperties": false,
+         "properties": {
+          "op": {
+           "const": "equals"
+          },
+          "value": {}
+         },
+         "required": [
+          "op",
+          "value"
+         ],
+         "type": "object"
+        }
+       ]
+      },
+      "type": {
+       "const": "condition"
+      }
+     },
+     "required": [
+      "type",
+      "id",
+      "pointer",
+      "predicate"
+     ],
+     "type": "object"
+    },
+    {
+     "additionalProperties": false,
+     "properties": {
+      "arguments": {
+       "type": "object"
+      },
+      "bindings": {
+       "items": {
+        "additionalProperties": false,
+        "properties": {
+         "source": {
+          "$ref": "#/$defs/pointer"
+         },
+         "target": {
+          "$ref": "#/$defs/pointer"
+         }
+        },
+        "required": [
+         "source",
+         "target"
+        ],
+        "type": "object"
+       },
+       "maxItems": 16,
+       "type": "array"
+      },
+      "id": {
+       "$ref": "#/$defs/id"
+      },
+      "result_key": {
+       "$ref": "#/$defs/key"
+      },
+      "tool": {
+       "minLength": 1,
+       "type": "string"
+      },
+      "type": {
+       "const": "call"
+      }
+     },
+     "required": [
+      "type",
+      "id",
+      "tool"
+     ],
+     "type": "object"
+    }
+   ]
+  },
+  "pointer": {
+   "description": "JSON Pointer, e.g. /input/url",
+   "type": "string"
+  }
+ },
+ "additionalProperties": false,
+ "properties": {
+  "input": {
+   "description": "Read by bindings and conditions under /input",
+   "type": "object"
+  },
+  "timeout_ms": {
+   "maximum": 120000,
+   "minimum": 1,
+   "type": "integer"
+  },
+  "tree": {
+   "$ref": "#/$defs/node",
+   "type": "object"
+  }
+ },
+ "required": [
+  "tree"
+ ],
+ "type": "object"
+}

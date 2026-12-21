@@ -126,7 +126,7 @@ pub(crate) fn build_specs_with_discoverable_tools(
     use crate::tools::handlers::ToolGroupsHandler;
     use crate::tools::handlers::ViewImageHandler;
     use crate::tools::handlers::planning_tool;
-    use chaos_parrot::sanitize::parse_tool_input_schema;
+    use chaos_parrot::sanitize::JsonSchema;
     use chaos_traits::catalog::CatalogRegistration;
 
     let mut builder = ToolRegistryBuilder::new();
@@ -456,7 +456,7 @@ pub(crate) fn build_specs_with_discoverable_tools(
                 );
                 continue;
             }
-            let input_schema = parse_tool_input_schema(&tool.input_schema)
+            let input_schema = JsonSchema::try_from(tool.input_schema)
                 .unwrap_or_else(|e| panic!("catalog tool {} has invalid schema: {e}", tool.name));
             let description = match annotations.as_ref() {
                 Some(ann) => {
@@ -716,13 +716,9 @@ pub(crate) fn build_specs_with_discoverable_tools(
                 );
                 continue;
             }
-            match mcp_tool_to_model_tool(name.clone(), tool.clone()) {
+            tracing::debug!(tool = %name, annotations = ?tool.annotations, "converting MCP tool");
+            match mcp_tool_to_model_tool(name.clone(), tool) {
                 Ok(converted_tool) => {
-                    tracing::debug!(
-                        tool = %name,
-                        annotations = ?tool.annotations,
-                        "registering MCP tool",
-                    );
                     push_tool_spec(
                         &mut builder,
                         ToolSpec::Function(converted_tool),

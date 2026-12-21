@@ -217,6 +217,89 @@ fn none_effort_is_preserved_for_non_kimi_providers() {
 }
 
 #[test]
+fn recursive_mcp_schema_survives_provider_requests() -> Result<(), Box<dyn std::error::Error>> {
+    let schema: Value = serde_json::from_str(include_str!("../sanitize/testdata/run_tree.json"))?;
+    let tool = crate::sanitize::mcp_tool_to_responses_api_tool(
+        "run_tree".into(),
+        None,
+        schema.clone(),
+        None,
+        false,
+    )?;
+    let mut request = make_req(TEST_MODEL);
+    let mut function = serde_json::to_value(&tool)?;
+    function["type"] = json!("function");
+    request
+        .extensions
+        .insert("openai_tools".into(), json!([function]));
+    request.tools.push(ToolDef::Function(FunctionToolDef {
+        name: tool.name,
+        description: tool.description,
+        parameters: Value::from(&tool.parameters),
+        strict: tool.strict,
+    }));
+
+    let chat = crate::chat_completions::build_request_body(&request, TEST_MODEL, true)?;
+    assert_eq!(chat["tools"][0]["function"]["parameters"], schema);
+    let anthropic = crate::anthropic::build_request_body(&request, TEST_MODEL)?;
+    assert_eq!(anthropic["tools"][0]["input_schema"], schema);
+    let responses = turn_request_to_api_request(request.clone(), &ResponsesRepresenter)?;
+    assert_eq!(responses.tools[0]["parameters"], schema);
+    request.extensions.clear();
+    let fallback = turn_request_to_api_request(request, &ResponsesRepresenter)?;
+    assert_eq!(fallback.tools[0]["parameters"], schema);
+    Ok(())
+}
+
+#[test]
+fn openai_defaults_are_local_to_schema_positions_on_the_wire() -> Result<(), AbiError> {
+    let mut request = make_req(TEST_MODEL);
+    for parameters in [
+        json!({"type": "object"}),
+        json!({"$ref": "#/$defs/args", "$defs": {
+            "args": {"type": "object", "properties": {
+                "next": {"$ref": "#"},
+                "values": {"type": "array", "default": [{"type": "array"}]}
+            }}
+        }}),
+    ] {
+        request.tools.push(ToolDef::Function(FunctionToolDef {
+            name: format!("tool_{}", request.tools.len()),
+            description: String::new(),
+            parameters,
+            strict: false,
+        }));
+    }
+    let anthropic = crate::anthropic::build_request_body(&request, TEST_MODEL)?;
+    assert_eq!(
+        anthropic["tools"][0]["input_schema"],
+        json!({"type": "object"})
+    );
+    let chat = crate::chat_completions::build_request_body(&request, TEST_MODEL, true)?;
+    let api = turn_request_to_api_request(request, &ResponsesRepresenter)?;
+    for (i, tool) in api.tools.iter().enumerate() {
+        assert_eq!(
+            chat["tools"][i]["function"]["parameters"],
+            tool["parameters"]
+        );
+    }
+    assert_eq!(
+        api.tools[0]["parameters"],
+        json!({"type": "object", "properties": {}})
+    );
+    let root = &api.tools[1]["parameters"];
+    assert_eq!(root["$ref"], "#/$defs/args");
+    assert!(root.get("properties").is_none());
+    let props = &root["$defs"]["args"]["properties"];
+    assert_eq!(props["next"], json!({"$ref": "#"}));
+    assert_eq!(
+        props["values"],
+        json!({"type": "array", "items": {}, "default": [{"type": "array"}]})
+    );
+    Ok(())
+}
+
+#[test]
 fn turn_request_converts_to_responses_api_request() {
     let req = TurnRequest {
         ephemeral: Vec::new(),

@@ -16,7 +16,6 @@ use chaos_parrot::sanitize::AdditionalProperties;
 use chaos_parrot::sanitize::JsonSchema;
 use chaos_parrot::sanitize::ResponsesApiTool;
 use chaos_parrot::sanitize::mcp_call_tool_result_output_schema;
-use chaos_parrot::sanitize::parse_tool_input_schema;
 use chaos_test_fixtures::TEST_MODEL;
 use pretty_assertions::assert_eq;
 
@@ -281,24 +280,17 @@ fn build_grouped_tools(
 const REPRESENTATIVE_CODE_EDIT_MODEL_SLUG: &str = "gpt-5-codex";
 
 #[test]
-fn mcp_tool_to_model_tool_inserts_empty_properties() {
-    let tool = chaos_mcp_runtime::manager::McpToolInfo {
-        name: "no_props".to_string(),
-        title: None,
-        description: Some("No properties".to_string()),
-        input_schema: serde_json::json!({"type": "object"}),
-        output_schema: None,
-        annotations: None,
-        execution: None,
-        icons: None,
-        meta: None,
-    };
-
-    let model_tool =
-        mcp_tool_to_model_tool("server/no_props".to_string(), tool).expect("convert tool");
-    let parameters = serde_json::to_value(model_tool.parameters).expect("serialize schema");
-
-    assert_eq!(parameters.get("properties"), Some(&serde_json::json!({})));
+fn mcp_tool_keeps_root_reference_without_synthetic_properties() -> serde_json::Result<()> {
+    let schema = json!({
+        "$ref": "#/$defs/args",
+        "$defs": {"args": {
+            "type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]
+        }}
+    });
+    let tool = mcp_tool("lookup", "Lookup", schema.clone());
+    let model = mcp_tool_to_model_tool("server/lookup".into(), tool)?;
+    assert_eq!(serde_json::to_value(model)?["parameters"], schema);
+    Ok(())
 }
 
 #[test]
@@ -467,9 +459,8 @@ fn dynamic_tool_to_model_tool_keeps_output_schema_absent() {
         description: "Fetch a ticket".to_string(),
         input_schema: serde_json::json!({
             "type": "object",
-            "properties": {
-                "id": {"type": "string"}
-            },
+            "properties": {"id": {"$ref": "#/$defs/id"}},
+            "$defs": {"id": {"type": "string", "pattern": "^T-"}},
             "required": ["id"]
         }),
         defer_loading: false,
@@ -480,12 +471,8 @@ fn dynamic_tool_to_model_tool_keeps_output_schema_absent() {
     assert_eq!(model_tool.output_schema, None);
     assert_eq!(model_tool.defer_loading, None);
     assert_eq!(
-        model_tool.parameters,
-        JsonSchema::Object {
-            properties: BTreeMap::from([("id".to_string(), JsonSchema::string(None))]),
-            required: Some(vec!["id".to_string()]),
-            additional_properties: None,
-        }
+        serde_json::Value::from(&model_tool.parameters),
+        tool.input_schema
     );
 }
 
@@ -902,6 +889,8 @@ fn find_tool<'a>(tools: &'a [ConfiguredToolSpec], expected_name: &str) -> &'a Co
 
 fn strip_descriptions_schema(schema: &mut JsonSchema) {
     match schema {
+        // Imported documents are compared in full against the catalog.
+        JsonSchema::Imported(_) => {}
         JsonSchema::Boolean { description }
         | JsonSchema::String { description, .. }
         | JsonSchema::Number { description }
@@ -1055,10 +1044,6 @@ fn test_full_toolset_specs_for_codex_style_exec_web_search_model() {
                 continue;
             }
             for tool in (reg.tools)() {
-                let input_schema =
-                    parse_tool_input_schema(&tool.input_schema).unwrap_or_else(|e| {
-                        panic!("catalog tool {} has invalid schema: {e}", tool.name)
-                    });
                 let description = match tool.annotations.as_ref().and_then(|v| {
                     serde_json::from_value::<chaos_mcp_runtime::ToolAnnotations>(v.clone()).ok()
                 }) {
@@ -1077,7 +1062,7 @@ fn test_full_toolset_specs_for_codex_style_exec_web_search_model() {
                     description,
                     strict: false,
                     defer_loading: None,
-                    parameters: input_schema,
+                    parameters: JsonSchema::Imported(tool.input_schema),
                     output_schema: None,
                 });
                 expected.insert(tool_name(&spec).to_string(), spec);
@@ -1169,16 +1154,10 @@ fn arsenal_tools_keep_closed_object_schemas() {
         else {
             panic!("expected function tool");
         };
-        let JsonSchema::Object {
-            additional_properties,
-            ..
-        } = parameters
-        else {
-            panic!("{name} should use an object schema");
-        };
+        let schema = serde_json::Value::from(parameters);
+        assert_eq!(schema["type"], "object");
         assert_eq!(
-            additional_properties,
-            &Some(false.into()),
+            schema["additionalProperties"], false,
             "{name} should reject unknown arguments"
         );
     }
@@ -1205,27 +1184,15 @@ fn arsenal_read_file_preserves_indentation_object_schema() {
     else {
         panic!("expected function tool");
     };
-    let JsonSchema::Object { properties, .. } = parameters else {
-        panic!("read_file should use an object schema");
-    };
-
-    let Some(JsonSchema::Object {
-        properties: indentation_properties,
-        additional_properties,
-        ..
-    }) = properties.get("indentation")
-    else {
-        panic!("indentation should remain an object schema");
-    };
-
-    assert_eq!(
-        additional_properties,
-        &Some(false.into()),
-        "indentation should reject unknown keys"
-    );
-    assert!(indentation_properties.contains_key("anchor_line"));
-    assert!(indentation_properties.contains_key("max_levels"));
-    assert!(indentation_properties.contains_key("include_siblings"));
+    let schema = serde_json::Value::from(parameters);
+    let original = chaos_arsenal::tools::read_file::tool_info().input_schema;
+    assert_eq!(schema, original);
+    let indentation = &schema["$defs"]["IndentationParams"];
+    assert_eq!(indentation["type"], "object");
+    assert_eq!(indentation["additionalProperties"], false);
+    for field in ["anchor_line", "max_levels", "include_siblings"] {
+        assert!(indentation["properties"].get(field).is_some(), "{field}");
+    }
 }
 
 #[test]
@@ -2147,89 +2114,57 @@ fn test_test_model_info_includes_sync_tool() {
 }
 
 #[test]
-fn test_build_specs_mcp_tools_converted() {
-    let config = test_config();
-    let model_info = ModelsManager::construct_model_info_offline_for_tests("o3", &config);
-
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Live),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
+fn mcp_tools_keep_the_published_parameter_document() -> crate::error::Result<()> {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "query": {"description": "search query"},
+            "page": {"type": "integer", "minimum": 1},
+            "tags": {"type": "array"},
+            "value": {"anyOf": [{"type": "string"}, {"type": "number"}]},
+            "filters": {
+                "type": "object",
+                "properties": {"key": {"type": "string"}, "weight": {"type": "number"}},
+                "required": ["key", "weight"],
+                "additionalProperties": {"$ref": "#/$defs/filter"}
+            }
+        },
+        "$defs": {
+            "filter": {
+                "type": "object",
+                "properties": {"next": {"$ref": "#/$defs/filter"}},
+                "additionalProperties": false
+            }
+        }
     });
+    let name = "test_server/search";
     let (tools, _) = build_specs(
-        &tools_config,
+        &capability_group_test_config(),
         Some(HashMap::from([(
-            "test_server/do_something_cool".to_string(),
-            mcp_tool(
-                "do_something_cool",
-                "Do something cool",
-                serde_json::json!({
-                    "type": "object",
-                    "properties": {
-                        "string_argument": { "type": "string" },
-                        "number_argument": { "type": "number" },
-                        "object_argument": {
-                            "type": "object",
-                            "properties": {
-                                "string_property": { "type": "string" },
-                                "number_property": { "type": "number" },
-                            },
-                            "required": ["string_property", "number_property"],
-                            "additionalProperties": false,
-                        },
-                    },
-                }),
-            ),
+            name.into(),
+            mcp_tool("search", "Search docs", schema.clone()),
         )])),
         None,
         &[],
     )
     .build();
 
-    let tool = find_tool(&tools, "test_server/do_something_cool");
+    let spec = &find_tool(&tools, name).spec;
+    let ToolSpec::Function(tool) = spec else {
+        panic!("expected MCP function tool");
+    };
     assert_eq!(
-        &tool.spec,
-        &ToolSpec::Function(ResponsesApiTool {
-            name: "test_server/do_something_cool".to_string(),
-            parameters: JsonSchema::Object {
-                properties: BTreeMap::from([
-                    ("string_argument".to_string(), JsonSchema::string(None)),
-                    (
-                        "number_argument".to_string(),
-                        JsonSchema::Number { description: None }
-                    ),
-                    (
-                        "object_argument".to_string(),
-                        JsonSchema::Object {
-                            properties: BTreeMap::from([
-                                ("string_property".to_string(), JsonSchema::string(None)),
-                                (
-                                    "number_property".to_string(),
-                                    JsonSchema::Number { description: None }
-                                ),
-                            ]),
-                            required: Some(vec![
-                                "string_property".to_string(),
-                                "number_property".to_string(),
-                            ]),
-                            additional_properties: Some(false.into()),
-                        },
-                    ),
-                ]),
-                required: None,
-                additional_properties: None,
-            },
-            description: "Do something cool".to_string(),
-            strict: false,
-            output_schema: Some(mcp_call_tool_result_output_schema(serde_json::json!({}))),
-            defer_loading: None,
-        })
+        tool.output_schema,
+        Some(mcp_call_tool_result_output_schema(json!({})))
     );
+    assert_eq!(
+        create_tools_json_for_responses_api(std::slice::from_ref(spec))?,
+        vec![json!({
+            "type": "function", "name": name, "description": "Search docs",
+            "strict": false, "parameters": schema
+        })]
+    );
+    Ok(())
 }
 
 #[test]
@@ -2280,125 +2215,25 @@ fn test_build_specs_mcp_tools_sorted_by_name() {
 }
 
 #[test]
-fn test_mcp_tool_property_missing_type_defaults_to_string() {
-    let config = test_config();
-    let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
-
-    let (tools, _) = build_specs(
-        &tools_config,
-        Some(HashMap::from([(
-            "dash/search".to_string(),
-            mcp_tool(
-                "search",
-                "Search docs",
-                serde_json::json!({
-                    "type": "object",
-                    "properties": {
-                        "query": {"description": "search query"}
-                    }
-                }),
-            ),
-        )])),
-        None,
-        &[],
-    )
-    .build();
-
-    let tool = find_tool(&tools, "dash/search");
-    assert_eq!(
-        tool.spec,
-        ToolSpec::Function(ResponsesApiTool {
-            name: "dash/search".to_string(),
-            parameters: JsonSchema::Object {
-                properties: BTreeMap::from([(
-                    "query".to_string(),
-                    JsonSchema::string(Some("search query".to_string()))
-                )]),
-                required: None,
-                additional_properties: None,
-            },
-            description: "Search docs".to_string(),
-            strict: false,
-            output_schema: Some(mcp_call_tool_result_output_schema(serde_json::json!({}))),
-            defer_loading: None,
-        })
-    );
-}
-
-#[test]
-fn test_mcp_tool_integer_preserved() {
-    // Exercise the real catalog schema: Schedule is a referenced tagged union,
-    // not a string containing JSON. Cover all variants through the wire adapter.
+fn catalog_keeps_the_referenced_cron_schedule_and_its_variants() -> crate::error::Result<()> {
     let cron = chaos_cron::tools::create::tool_info();
-    let cron_schema = chaos_parrot::sanitize::parse_tool_input_schema(&cron.input_schema).unwrap();
-    let wire = serde_json::Value::from(&cron_schema);
-    let schedule = &wire["properties"]["schedule"];
-    assert_eq!(schedule["type"], "object");
-    assert_eq!(schedule["required"], serde_json::json!(["kind"]));
-    for field in ["seconds", "hour", "minute"] {
-        assert_eq!(schedule["properties"][field]["type"], "integer", "{field}");
+    let (tools, _) = build_specs(&capability_group_test_config(), None, None, &[]).build();
+    let spec = &find_tool(&tools, &cron.name).spec;
+    let wire = create_tools_json_for_responses_api(std::slice::from_ref(spec))?;
+    let schema = &wire[0]["parameters"];
+    assert_eq!(schema, &cron.input_schema);
+    assert_eq!(schema["properties"]["schedule"]["$ref"], "#/$defs/Schedule");
+    let variants = &schema["$defs"]["Schedule"]["oneOf"];
+    for (index, kind, field) in [
+        (0, "interval", "seconds"),
+        (1, "daily", "hour"),
+        (2, "weekly", "minute"),
+    ] {
+        let properties = &variants[index]["properties"];
+        assert_eq!(properties["kind"]["const"], kind);
+        assert_eq!(properties[field]["type"], "integer");
     }
-    assert_eq!(schedule["properties"]["weekday"]["type"], "string");
-    let config = test_config();
-    let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
-
-    let (tools, _) = build_specs(
-        &tools_config,
-        Some(HashMap::from([(
-            "dash/paginate".to_string(),
-            mcp_tool(
-                "paginate",
-                "Pagination",
-                serde_json::json!({
-                    "type": "object",
-                    "properties": {"page": {"type": "integer"}}
-                }),
-            ),
-        )])),
-        None,
-        &[],
-    )
-    .build();
-
-    let tool = find_tool(&tools, "dash/paginate");
-    assert_eq!(
-        tool.spec,
-        ToolSpec::Function(ResponsesApiTool {
-            name: "dash/paginate".to_string(),
-            parameters: JsonSchema::Object {
-                properties: BTreeMap::from([(
-                    "page".to_string(),
-                    JsonSchema::Integer { description: None }
-                )]),
-                required: None,
-                additional_properties: None,
-            },
-            description: "Pagination".to_string(),
-            strict: false,
-            output_schema: Some(mcp_call_tool_result_output_schema(serde_json::json!({}))),
-            defer_loading: None,
-        })
-    );
+    Ok(())
 }
 
 #[test]
@@ -2453,116 +2288,6 @@ fn kernel_integer_tool_fields_are_advertised_as_integer() {
     assert_eq!(
         output["properties"]["original_token_count"]["type"],
         "integer"
-    );
-}
-
-#[test]
-fn test_mcp_tool_array_without_items_gets_default_string_items() {
-    let config = test_config();
-    let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
-
-    let (tools, _) = build_specs(
-        &tools_config,
-        Some(HashMap::from([(
-            "dash/tags".to_string(),
-            mcp_tool(
-                "tags",
-                "Tags",
-                serde_json::json!({
-                    "type": "object",
-                    "properties": {"tags": {"type": "array"}}
-                }),
-            ),
-        )])),
-        None,
-        &[],
-    )
-    .build();
-
-    let tool = find_tool(&tools, "dash/tags");
-    assert_eq!(
-        tool.spec,
-        ToolSpec::Function(ResponsesApiTool {
-            name: "dash/tags".to_string(),
-            parameters: JsonSchema::Object {
-                properties: BTreeMap::from([(
-                    "tags".to_string(),
-                    JsonSchema::Array {
-                        items: Box::new(JsonSchema::string(None)),
-                        description: None
-                    }
-                )]),
-                required: None,
-                additional_properties: None,
-            },
-            description: "Tags".to_string(),
-            strict: false,
-            output_schema: Some(mcp_call_tool_result_output_schema(serde_json::json!({}))),
-            defer_loading: None,
-        })
-    );
-}
-
-#[test]
-fn test_mcp_tool_anyof_defaults_to_string() {
-    let config = test_config();
-    let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
-
-    let (tools, _) = build_specs(
-        &tools_config,
-        Some(HashMap::from([(
-            "dash/value".to_string(),
-            mcp_tool(
-                "value",
-                "AnyOf Value",
-                serde_json::json!({
-                    "type": "object",
-                    "properties": {
-                        "value": {"anyOf": [{"type": "string"}, {"type": "number"}]}
-                    }
-                }),
-            ),
-        )])),
-        None,
-        &[],
-    )
-    .build();
-
-    let tool = find_tool(&tools, "dash/value");
-    assert_eq!(
-        tool.spec,
-        ToolSpec::Function(ResponsesApiTool {
-            name: "dash/value".to_string(),
-            parameters: JsonSchema::Object {
-                properties: BTreeMap::from([("value".to_string(), JsonSchema::string(None))]),
-                required: None,
-                additional_properties: None,
-            },
-            description: "AnyOf Value".to_string(),
-            strict: false,
-            output_schema: Some(mcp_call_tool_result_output_schema(serde_json::json!({}))),
-            defer_loading: None,
-        })
     );
 }
 
@@ -2683,108 +2408,6 @@ fn test_shell_command_tool() {
         Do not use `cd` unless absolutely necessary."
         .to_string();
     assert_eq!(description, &expected);
-}
-
-#[test]
-fn test_get_model_tools_mcp_tools_with_additional_properties_schema() {
-    let config = test_config();
-    let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
-    let (tools, _) = build_specs(
-        &tools_config,
-        Some(HashMap::from([(
-            "test_server/do_something_cool".to_string(),
-            mcp_tool(
-                "do_something_cool",
-                "Do something cool",
-                serde_json::json!({
-                    "type": "object",
-                    "properties": {
-                        "string_argument": {"type": "string"},
-                        "number_argument": {"type": "number"},
-                        "object_argument": {
-                            "type": "object",
-                            "properties": {
-                                "string_property": {"type": "string"},
-                                "number_property": {"type": "number"}
-                            },
-                            "required": ["string_property", "number_property"],
-                            "additionalProperties": {
-                                "type": "object",
-                                "properties": {
-                                    "addtl_prop": {"type": "string"}
-                                },
-                                "required": ["addtl_prop"],
-                                "additionalProperties": false
-                            }
-                        }
-                    }
-                }),
-            ),
-        )])),
-        None,
-        &[],
-    )
-    .build();
-
-    let tool = find_tool(&tools, "test_server/do_something_cool");
-    assert_eq!(
-        tool.spec,
-        ToolSpec::Function(ResponsesApiTool {
-            name: "test_server/do_something_cool".to_string(),
-            parameters: JsonSchema::Object {
-                properties: BTreeMap::from([
-                    ("string_argument".to_string(), JsonSchema::string(None)),
-                    (
-                        "number_argument".to_string(),
-                        JsonSchema::Number { description: None }
-                    ),
-                    (
-                        "object_argument".to_string(),
-                        JsonSchema::Object {
-                            properties: BTreeMap::from([
-                                ("string_property".to_string(), JsonSchema::string(None)),
-                                (
-                                    "number_property".to_string(),
-                                    JsonSchema::Number { description: None }
-                                ),
-                            ]),
-                            required: Some(vec![
-                                "string_property".to_string(),
-                                "number_property".to_string(),
-                            ]),
-                            additional_properties: Some(
-                                JsonSchema::Object {
-                                    properties: BTreeMap::from([(
-                                        "addtl_prop".to_string(),
-                                        JsonSchema::string(None)
-                                    ),]),
-                                    required: Some(vec!["addtl_prop".to_string(),]),
-                                    additional_properties: Some(false.into()),
-                                }
-                                .into()
-                            ),
-                        },
-                    ),
-                ]),
-                required: None,
-                additional_properties: None,
-            },
-            description: "Do something cool".to_string(),
-            strict: false,
-            output_schema: Some(mcp_call_tool_result_output_schema(serde_json::json!({}))),
-            defer_loading: None,
-        })
-    );
 }
 
 #[test]

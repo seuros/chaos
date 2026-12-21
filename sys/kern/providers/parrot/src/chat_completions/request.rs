@@ -333,14 +333,18 @@ pub(super) fn convert_tools(tools: &[chaos_abi::ToolDef]) -> Vec<ChatTool> {
     tools
         .iter()
         .map(|tool| match tool {
-            chaos_abi::ToolDef::Function(f) => ChatTool {
-                tool_type: "function".to_string(),
-                function: ChatToolFunction {
-                    name: f.name.clone(),
-                    description: Some(f.description.clone()),
-                    parameters: f.parameters.clone(),
-                },
-            },
+            chaos_abi::ToolDef::Function(f) => {
+                let mut parameters = f.parameters.clone();
+                crate::sanitize::sanitize_json_schema(&mut parameters);
+                ChatTool {
+                    tool_type: "function".to_string(),
+                    function: ChatToolFunction {
+                        name: f.name.clone(),
+                        description: Some(f.description.clone()),
+                        parameters,
+                    },
+                }
+            }
             chaos_abi::ToolDef::Freeform(f) => ChatTool {
                 tool_type: "function".to_string(),
                 function: ChatToolFunction {

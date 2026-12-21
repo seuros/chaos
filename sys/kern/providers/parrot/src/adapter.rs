@@ -34,14 +34,19 @@ pub(crate) fn turn_request_to_api_request(
     req: TurnRequest,
     representer: &dyn Representer,
 ) -> Result<ResponsesApiRequest, AbiError> {
-    let req = req.inline_ephemeral();
+    let mut req = req.inline_ephemeral();
     let max_output_tokens = crate::common::max_output_tokens(&req)?;
-    let tools: Vec<Value> = req
-        .extensions
-        .get("openai_tools")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_else(|| req.tools.into_iter().map(tool_def_to_openai).collect());
+    let mut tools = match req.extensions.remove("openai_tools") {
+        Some(Value::Array(tools)) => tools,
+        _ => req.tools.into_iter().map(tool_def_to_openai).collect(),
+    };
+    for tool in &mut tools {
+        if tool["type"] == "function"
+            && let Some(parameters) = tool.get_mut("parameters")
+        {
+            crate::sanitize::sanitize_json_schema(parameters);
+        }
+    }
 
     let reasoning = req.reasoning.map(|r| Reasoning {
         effort: r

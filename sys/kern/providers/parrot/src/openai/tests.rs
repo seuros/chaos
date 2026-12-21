@@ -64,7 +64,7 @@ fn web_search_content_types_follow_endpoint_compatibility() {
                 {
                     "type": "function",
                     "name": "web_search",
-                    "parameters": {"type": "object"},
+                    "parameters": {"type": "object", "properties": null},
                     "search_content_types": ["image"]
                 }
             ]);
@@ -97,6 +97,7 @@ fn web_search_content_types_follow_endpoint_compatibility() {
             )
             .unwrap();
             let mut expected = tools;
+            expected[3]["parameters"]["properties"] = json!({});
             if text_only {
                 expected[0]
                     .as_object_mut()

@@ -43,5 +43,6 @@ pub use mcp_guest::protocol::ElicitationAction;
 pub use mcp_guest::protocol::ElicitationResponse;
 pub use mcp_guest::protocol::RequestId as McpRequestId;
 pub use mcp_guest::protocol::Task as McpTask;
+pub use mcp_guest::protocol::TaskStatus as McpTaskStatus;
 pub use mcp_guest::protocol::TaskSupport as McpTaskSupport;
 pub use mcp_guest::protocol::ToolExecution as McpToolExecution;

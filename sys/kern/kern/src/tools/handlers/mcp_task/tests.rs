@@ -1,6 +1,6 @@
 use super::*;
 use chaos_ipc::models::function_call_output_content_items_to_text;
-use mcp_host::protocol::types::TaskStatus;
+use chaos_mcp_runtime::McpTaskStatus as TaskStatus;
 use serde_json::json;
 
 #[tokio::test]

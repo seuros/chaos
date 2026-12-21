@@ -306,7 +306,7 @@ async fn aggregate_listings_omit_server_only_for_internal_entries() {
 
 #[tokio::test]
 async fn serverless_task_resources_list_poll_and_read_results() {
-    use mcp_host::protocol::types::TaskStatus;
+    use chaos_mcp_runtime::McpTaskStatus as TaskStatus;
     let (session, turn) = crate::chaos::make_session_and_context().await;
     let session = Arc::new(session);
     let turn = Arc::new(turn);

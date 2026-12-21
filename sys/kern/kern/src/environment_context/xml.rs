@@ -11,7 +11,7 @@ use super::platform::PlatformContext;
 impl EnvironmentContext {
     #[allow(clippy::expect_used)]
     pub fn serialize_to_xml(&self) -> String {
-        let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
+        let mut writer = Writer::new_with_indent(Vec::new(), ' ', 2);
         self.write_xml(&mut writer)
             .expect("writing XML to a Vec cannot fail");
         String::from_utf8(writer.into_inner()).expect("XML is written from UTF-8 strings")

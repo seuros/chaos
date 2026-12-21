@@ -16,7 +16,7 @@ impl<'a> McpInstructionsDocument<'a> {
 
     /// Server identity and model-facing capability summaries, with instructions in CDATA.
     pub(super) fn to_xml(&self) -> io::Result<String> {
-        let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
+        let mut writer = Writer::new_with_indent(Vec::new(), ' ', 2);
         writer
             .create_element("mcp_server_instructions")
             .write_inner_content(|writer| {

@@ -174,7 +174,7 @@ chaos-mcpd = { path = "srv/mcpd" }
 chaos-acpd = { path = "srv/acpd" }
 acp-host = { path = "lib/libacp/host", version = "0.1.0" }
 mcp-goals = { path = "lib/libmcp/goals", version = "0.1.0" }
-mcp-guest = "0.35.0"
+mcp-guest = "0.35"
 chaos-mcp-runtime = { path = "lib/libmcp/runtime" }
 chaos-arsenal = { path = "srv/arsenal" }
 chaos_journald = { path = "srv/journald" }
@@ -247,29 +247,29 @@ chaos-test-process = { path = "tests/process" }
 chaos-test-support = { path = "tests/support" }
 core_test_support = { path = "sys/kern/tests/common" }
 mcp_test_support = { path = "srv/mcpd/tests/common" }
-mcp-host = { version = "0.42.0", default-features = false, features = ["stdio", "macros"] }
+mcp-host = { version = "0.44", default-features = false, features = ["stdio", "macros"] }
 
 # External
 agent-client-protocol = { version = "5", default-features = false }
-age = "0.12.1"
+age = "0.13"
 ansi-to-tui = "9"
 anyhow = "1"
 arboard = { version = "3", features = ["wayland-data-control"] }
 assert_cmd = "2"
 async-channel = "2"
-base64 = "0.23.1"
+base64 = "0.23"
 chardetng = "1"
-color-eyre = "0.6.5"
-cookie_store = { version = "0.22.1", default-features = false }
-crossbeam-channel = "0.5.17"
-crossterm = "0.29.0"
+color-eyre = "0.6"
+cookie_store = { version = "0.22", default-features = false }
+crossbeam-channel = "0.5"
+crossterm = "0.29"
 csv = "1"
 ctor = "1"
 derive_more = "2"
-diffy = "0.5.2"
-dotenvy = "0.15.7"
-encoding_rs = "0.8.44"
-env-flags = "0.1.1"
+diffy = "0.5"
+dotenvy = "0.15"
+encoding_rs = "0.8"
+env-flags = "0.1"
 flate2 = "1"
 futures = { version = "0.3", default-features = false }
 gethostname = "1"
@@ -278,27 +278,27 @@ http = "1"
 icu_decimal = "2"
 icu_locale_core = "2"
 icu_provider = { version = "2", features = ["sync"] }
-ignore = "0.4.35"
-image = { version = "^0.25.10", default-features = false }
-mermaid-rs-renderer = { version = "0.3.1", default-features = false }
-resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts"] }
-include_dir = "0.7.4"
-jiff = { version = "1.0.3", features = ["serde"] }
+ignore = "0.4"
+image = { version = "0.25", default-features = false }
+mermaid-rs-renderer = { version = "0.3", default-features = false }
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts"] }
+include_dir = "0.7"
+jiff = { version = "1", features = ["serde"] }
 indexmap = "2"
 insta = "1"
-inventory = "0.3.25"
-itertools = "0.15"
-landlock = "0.4.8"
-libc = "0.2.191"
+inventory = "0.3"
+itertools = "0.16"
+landlock = "0.4"
+libc = "0.2"
 log = "0.4"
-lsd-protocol = "113.1.0"
+lsd-protocol = "113"
 lru = "0.19"
 mime_guess = "2"
 mimalloc = { version = "0.1", default-features = false }
 minijinja = { version = "3", features = ["serde"] }
-mlua = { version = "0.12.3", features = ["lua54", "vendored", "async", "serialize", "send"] }
-model2vec-rs = { version = "=0.6.0", default-features = false, features = ["local-only", "fancy-regex"] }
-multimap = "0.10.1"
+mlua = { version = "0.12", features = ["lua54", "vendored", "async", "serialize", "send"] }
+model2vec-rs = { version = "0.6", default-features = false, features = ["local-only", "fancy-regex"] }
+multimap = "0.10"
 notify = "9"
 # Keep the telemetry family aligned with Rama 0.5's OpenTelemetry 0.33 types.
 opentelemetry-appender-tracing = "0.33"
@@ -309,44 +309,44 @@ os_info = "3"
 owo-colors = "4"
 path-absolutize = "4"
 pathdiff = "0.2"
-pgvector = { version = "0.4.2", default-features = false }
+pgvector = { version = "0.4", default-features = false }
 portable-pty = "0.9"
 predicates = "3"
 pretty_assertions = "1"
 pulldown-cmark = { version = "0.13", default-features = false }
-quick-xml = "0.42"
-atlas-monkey = { version = "0.1.0", default-features = false }
+quick-xml = "0.43"
+atlas-monkey = { version = "0.4", default-features = false }
 rama = { version = "0.5", features = ["http-backend", "dns", "tcp", "ws", "idna", "compression", "rustls", "ring", "socks5", "opentelemetry", "unix"] }
 rama-http-hyperium = { version = "0.5" }
 rama-http-types = { version = "0.5" }
 rand = "0.10"
-ratatui = "0.30.2"
-ratatui-core = "0.1.2"
-ratatui-hypertile = "0.4.2"
-ratatui-hypertile-extras = { version = "0.4.2", default-features = false, features = [
+ratatui = "0.30"
+ratatui-core = "0.1"
+ratatui-hypertile = "0.4"
+ratatui-hypertile-extras = { version = "0.4", default-features = false, features = [
     "crossterm",
 ] }
-ratatui-image = { version = "12.0.0-rc.3", default-features = false, features = ["tokio"] }
+ratatui-image = { version = "12", default-features = false, features = ["tokio"] }
 regex = "1"
-regex-lite = "0.1.9"
-rustls = { version = "0.23.46", default-features = false, features = [
+regex-lite = "0.1"
+rustls = { version = "0.23", default-features = false, features = [
     "ring",
     "std",
 ] }
-rustls-native-certs = "0.8.5"
+rustls-native-certs = "0.8"
 rustls-pki-types = "1"
 schemars = "1"
 seccompiler = "0.5"
 serde = "1"
 serde_json = "1"
-serde_path_to_error = "0.1.20"
+serde_path_to_error = "0.1"
 state-machines = { version = "0.36", features = ["dynamic", "async", "runtime-send"] }
 breaker-machines = { version = "0.27", features = ["async"] }
 chrono-machines = "0.13"
 deadline-machines = { version = "0.6", features = ["tokio", "tokio-util"] }
 throttle-machines = { version = "0.6", features = ["std"] }
 lease-machines = "0.8"
-custody-machines = { version = "0.1.1", features = ["keyring"] }
+custody-machines = { version = "0.1", features = ["keyring"] }
 suspect-machines = "0.7"
 outbox-machines = "0.10"
 dedup-machines = { version = "0.8", features = ["std"] }
@@ -363,7 +363,7 @@ sha2 = "0.11"
 hmac = "0.13"
 shlex = "2"
 similar = "3"
-socket2 = "0.6.5"
+socket2 = "0.6"
 sqlx = { version = "0.9", default-features = false, features = [
     "json",
     "macros",
@@ -378,37 +378,36 @@ sqlx = { version = "0.9", default-features = false, features = [
 strum = "0.28"
 strum_macros = "0.28"
 supports-color = "3"
-termprofile = { version = "0.2.5", features = ["convert"] }
+termprofile = { version = "0.2", features = ["convert"] }
 supports-hyperlinks = "3"
 syntect = { version = "5", default-features = false }
-sys-locale = "0.3.2"
+sys-locale = "0.3"
 unicodeit = "0.2"
 tempfile = "3"
-tar = "0.4.46"
-test-log = "0.2.21"
-textwrap = "0.16.4"
+tar = "0.4"
+test-log = "0.2"
+textwrap = "0.16"
 thiserror = "2"
-# Rama 0.4 pins time to =0.3.47; newer 0.3 releases cannot resolve alongside it.
-time = "0.3.47"
+time = "0.3"
 tiny_http = "0.12"
 tokio = "1"
-tokio-stream = "0.1.19"
+tokio-stream = "0.1"
 tokio-test = "0.4"
-tokio-util = "0.7.20"
+tokio-util = "0.7"
 toml = "1"
-toml_edit = "0.25.21"
-tracing = "0.1.44"
-tracing-test = "0.2.6"
-tree-sitter = "0.27.2"
+toml_edit = "0.25"
+tracing = "0.1"
+tracing-test = "0.2"
+tree-sitter = "0.27"
 tree-sitter-bash = "0.25"
-tui-input = { version = "0.15.5", default-features = false, features = ["crossterm"] }
-tui-tree-widget = "0.24.1"
-unicode-segmentation = "1.13.3"
-unicode-width = "0.2.3"
+tui-input = { version = "0.15", default-features = false, features = ["crossterm"] }
+tui-tree-widget = "0.24"
+unicode-segmentation = "1"
+unicode-width = "0.2"
 url = "2"
 uuid = "1"
-vt100 = "0.18.1"
-walkdir = "2"
+vt100 = "0.18"
+walkdir = "3"
 webbrowser = "1"
 which = "8"
 wildmatch = "2"

@@ -63,7 +63,7 @@ serial_test = { workspace = true }
 shlex = { workspace = true }
 sqlx = { workspace = true }
 tempfile = { workspace = true }
-test-case = "3.4.1"
+test-case = "3"
 test-log = { workspace = true }
 tokio = { workspace = true, features = [
     "net",

@@ -9,7 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-gix = { version = "=0.90.0", default-features = false, features = [
+gix = { version = "0.91", default-features = false, features = [
     "max-performance",
     "blob-diff",
     "status",

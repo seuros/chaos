@@ -9,7 +9,7 @@ use chaos_ipc::background_tasks::{BackgroundTask, TaskSource, TaskState};
 use chaos_ipc::protocol::AgentStatus;
 use chaos_mcp_runtime::ListTasksResult;
 use chaos_mcp_runtime::McpTask;
-use mcp_host::protocol::types::TaskStatus;
+use chaos_mcp_runtime::McpTaskStatus as TaskStatus;
 use serde_json::Value;
 use serde_json::json;
 use time::OffsetDateTime;

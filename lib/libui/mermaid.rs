@@ -3,13 +3,14 @@
 //! Markdown and history remain text. Only this viewport owns terminal graphics;
 //! source is always available in the transcript and on unsupported terminals.
 
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use image::DynamicImage;
 use ratatui::text::Line;
 use ratatui_image::FontSize;
 use ratatui_image::picker::Picker;
 use ratatui_image::sliced::SlicedProtocol;
+use resvg::usvg;
 use tokio::sync::{Semaphore, mpsc};
 use tokio_util::task::AbortOnDropHandle;
 
@@ -208,25 +209,26 @@ fn rasterize(source: &str, font: FontSize, columns: u16) -> Result<DynamicImage,
     if svg.len() > 2 * 1024 * 1024 {
         return Err("diagram exceeds SVG limit".into());
     }
-    static FONTS: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
-    let fonts = FONTS.get_or_init(|| {
-        let mut fonts = resvg::usvg::fontdb::Database::new();
-        fonts.load_system_fonts();
-        #[cfg(target_os = "macos")]
-        fonts.set_sans_serif_family("Arial");
-        Arc::new(fonts)
+    static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(|| {
+        usvg::FontdbResolver::new(|| {
+            let mut fonts = usvg::fontdb::Database::new();
+            fonts.load_system_fonts();
+            #[cfg(target_os = "macos")]
+            fonts.set_sans_serif_family("Arial");
+            fonts
+        })
     });
-    let options = resvg::usvg::Options {
-        fontdb: fonts.clone(),
+    let resolvers = usvg::Resolvers {
+        font: &*FONTS,
         // Keep generated SVG self-contained: reject embedded and external
         // image references.
-        image_href_resolver: resvg::usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, _, _| None),
-            resolve_string: Box::new(|_, _| None),
+        image_href: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _, _| None),
+            resolve_string: Box::new(|_, _, _| None),
         },
-        ..Default::default()
     };
-    let tree = resvg::usvg::Tree::from_str(&svg, &options).map_err(|e| e.to_string())?;
+    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default(), &resolvers)
+        .map_err(|e| e.to_string())?;
     let size = tree.size();
     let max_width = (u32::from(columns) * u32::from(font.width)).min(MAX_SIDE);
     let scale = (f32::from(font.height) / 20.0)

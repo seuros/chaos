@@ -5,8 +5,8 @@ use tokio::process::Command;
 
 use crate::transport::ClampError;
 
-/// The oldest Claude Code clamp protocol v2 drives.
-pub const MIN_CLAUDE_CODE: Version = Version(2, 1, 330);
+/// Clamp protocol v2 requires `--allow-account-switch` for native resumes.
+pub const MIN_CLAUDE_CODE: Version = Version(2, 1, 341);
 
 const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -20,7 +20,7 @@ impl std::fmt::Display for Version {
     }
 }
 
-/// The release in `claude --version` output, such as `2.1.330 (Claude Code)`.
+/// The release in `claude --version` output, such as `2.1.341 (Claude Code)`.
 pub fn parse(output: &str) -> Option<Version> {
     let word = output.split_whitespace().next()?;
     let mut parts = word.split('.').map(str::parse::<u32>);

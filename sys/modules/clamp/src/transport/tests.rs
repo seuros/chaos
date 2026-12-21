@@ -34,9 +34,11 @@ fn build_command_resumes_only_the_explicit_native_session() {
         args.windows(2)
             .any(|pair| pair == ["--resume", "2eb242f5-85ad-4407-b9d3-459c32d06d91"])
     );
+    assert!(args.contains(&std::ffi::OsStr::new("--allow-account-switch")));
     assert!(!args.contains(&std::ffi::OsStr::new("--continue")));
     let (fresh, _files) = build_command(&PathBuf::from("claude"), &ClampConfig::default()).unwrap();
     let args: Vec<_> = fresh.as_std().get_args().collect();
+    assert!(!args.contains(&std::ffi::OsStr::new("--allow-account-switch")));
     assert!(
         !args
             .iter()

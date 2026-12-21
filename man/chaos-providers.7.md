@@ -103,7 +103,7 @@ a compatible current model or uses `gemini-3.1-pro-low`.
 
 Chaos instructions and permissions still apply when clamped.
 
-Claude Code clamp speaks protocol v2 and needs Claude Code 2.1.330 or later; an
+Claude Code clamp speaks protocol v2 and needs Claude Code 2.1.341 or later; an
 older CLI is refused before the turn starts. The CLI's account limits show as
 Chaos rate limits (five-hour and seven-day windows). Its stream timeout follows
 the provider's `stream_idle_timeout_ms`.
@@ -193,7 +193,9 @@ With Claude Code, choose a model and effort advertised by the CLI (for example
 
 Claude Code resumes also require its native session files (normally under
 `~/.claude/projects`) and the same working directory to survive between
-invocations.
+invocations. Clamp passes `--allow-account-switch` on resume. If you change
+Claude accounts or API keys, the current account receives the prior session
+history without a confirmation prompt.
 
 Changed model, instructions, cwd, or rewritten/compacted history may start a new
 provider conversation from the current Chaos transcript.

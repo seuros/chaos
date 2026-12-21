@@ -283,7 +283,9 @@ fn build_command(
     // Skip all setting discovery — we provide everything explicitly.
     cmd.args(["--setting-sources", ""]);
     if let Some(session_id) = &config.resume_session_id {
-        cmd.args(["--resume", session_id]);
+        // The thread belongs to the Chaos user, not the original Claude sign-in.
+        // Scope the switch to this resume so interactive Claude keeps its warning.
+        cmd.args(["--resume", session_id, "--allow-account-switch"]);
     }
 
     // Keep prompt contents out of argv (process listings and argument-size

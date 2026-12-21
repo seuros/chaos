@@ -268,6 +268,7 @@ fn write_config_file(
 fn build_command(
     cli_path: &PathBuf,
     config: &ClampConfig,
+    version: crate::version::Version,
 ) -> Result<(Command, ClampConfigFiles), ClampError> {
     let mut cmd = Command::new(cli_path);
     let mut files = ClampConfigFiles::default();
@@ -284,6 +285,17 @@ fn build_command(
     cmd.args(["--setting-sources", ""]);
     if let Some(session_id) = &config.resume_session_id {
         cmd.args(["--resume", session_id]);
+        // The session id is the one Chaos itself recorded for this thread, so
+        // a resume is never another person's conversation. Without this flag
+        // Claude Code 2.1.341+ stops when the sign-in has changed since the
+        // session began (an owner signing in again with another account),
+        // and every later turn of that thread would fail. Passing it here
+        // keeps the exception to clamp's own child, unlike the image-wide
+        // CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG, which also silences the
+        // interactive cross-organization warning.
+        if version >= crate::version::ALLOW_ACCOUNT_SWITCH {
+            cmd.arg("--allow-account-switch");
+        }
     }
 
     // Keep prompt contents out of argv (process listings and argument-size
@@ -410,7 +422,7 @@ impl ClampTransport {
                 .await?;
         info!(cli = %cli_path.display(), %version, "spawning claude subprocess for clamping");
 
-        let (mut cmd, config_files) = build_command(&cli_path, &config)?;
+        let (mut cmd, config_files) = build_command(&cli_path, &config, version)?;
         let mut child = crate::child::NativeChild::spawn(&mut cmd)?;
         let process = child.child();
 

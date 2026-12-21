@@ -8,6 +8,11 @@ use crate::transport::ClampError;
 /// The oldest Claude Code clamp protocol v2 drives.
 pub const MIN_CLAUDE_CODE: Version = Version(2, 1, 330);
 
+/// The first Claude Code whose `--print` mode can stop before resuming a
+/// session that another account or API key started, and the first that
+/// accepts `--allow-account-switch` (older releases refuse it as unknown).
+pub const ALLOW_ACCOUNT_SWITCH: Version = Version(2, 1, 341);
+
 const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A Claude Code release, `major.minor.patch`.

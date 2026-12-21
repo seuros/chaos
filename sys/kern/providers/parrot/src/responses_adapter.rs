@@ -301,6 +301,8 @@ fn models_from_slice(
             alias = "max_input_tokens"
         )]
         context_length: Option<i64>,
+        // vLLM may advertise this alongside a standard context length.
+        max_model_len: Option<i64>,
         #[serde(default, alias = "max_output_tokens")]
         max_tokens_output: Option<i64>,
         #[serde(default, alias = "supports_thinking")]
@@ -346,7 +348,7 @@ fn models_from_slice(
                 id,
                 model_family: chaos_ipc::openai_models::ModelFamily::default(),
                 description: m.description,
-                max_input_tokens: m.context_length,
+                max_input_tokens: m.context_length.or(m.max_model_len).filter(|n| *n > 0),
                 max_output_tokens: m.max_tokens_output,
                 supports_thinking: caps.reasoning.or(m.supports_reasoning).unwrap_or(false),
                 supports_images: caps.vision.or(m.supports_image_in).unwrap_or(false),

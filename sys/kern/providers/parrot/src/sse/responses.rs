@@ -1,6 +1,7 @@
 use crate::common::ResponseEvent;
 use crate::common::ResponseStream;
 use crate::error::ApiError;
+use crate::error::is_context_window_error;
 use crate::rate_limits::parse_all_rate_limits;
 use crate::rate_limits::parse_rate_limit_event;
 use crate::telemetry::SseTelemetry;
@@ -260,6 +261,16 @@ pub fn process_responses_event(
     match event.kind.as_str() {
         "response.output_item.done" => {
             if let Some(item_val) = event.item {
+                // A token limit can terminate the stream mid-arguments.
+                // Never dispatch an explicitly unfinished tool call.
+                if item_val["status"] == "incomplete"
+                    && matches!(
+                        item_val["type"].as_str(),
+                        Some("function_call" | "custom_tool_call" | "local_shell_call")
+                    )
+                {
+                    return Ok(None);
+                }
                 if let Ok(item) = serde_json::from_value::<ResponseItem>(item_val) {
                     return Ok(Some(ResponseEvent::OutputItemDone(item)));
                 }
@@ -294,6 +305,9 @@ pub fn process_responses_event(
         }
         "response.failed" => {
             if let Some(resp_val) = event.response {
+                if is_context_window_error(&resp_val["error"]) {
+                    return Err(ResponsesEventError::Api(ApiError::ContextWindowExceeded));
+                }
                 let response_error = resp_val
                     .get("error")
                     .and_then(|error| Error::deserialize(error).ok())
@@ -309,6 +323,9 @@ pub fn process_responses_event(
             )));
         }
         "error" => {
+            if event.error.as_ref().is_some_and(is_context_window_error) {
+                return Err(ResponsesEventError::Api(ApiError::ContextWindowExceeded));
+            }
             let Some(error) = event.error.and_then(|error| Error::deserialize(error).ok()) else {
                 return Err(ResponsesEventError::Api(ApiError::Stream(
                     "error event received".into(),
@@ -331,6 +348,17 @@ pub fn process_responses_event(
                     .and_then(Value::as_str)
             });
             let reason = reason.unwrap_or("unknown");
+            if reason == "max_output_tokens" {
+                let usage = event
+                    .response
+                    .as_ref()
+                    .and_then(|response| response.get("usage"))
+                    .and_then(|usage| ResponseCompletedUsage::deserialize(usage).ok())
+                    .map(|usage| Box::new(usage.into()));
+                return Err(ResponsesEventError::Api(ApiError::OutputLimitExceeded {
+                    usage,
+                }));
+            }
             let message = format!("Incomplete response returned, reason: {reason}");
             return Err(ResponsesEventError::Api(ApiError::Stream(message)));
         }
@@ -471,7 +499,17 @@ async fn process_sse_with_options(
             }
             Ok(None) => {}
             Err(error) => {
-                response_error = Some(error.into_api_error());
+                let error = error.into_api_error();
+                if matches!(
+                    error,
+                    ApiError::ContextWindowExceeded | ApiError::OutputLimitExceeded { .. }
+                ) {
+                    // A terminal limit must not wait for EOF or be replaced by
+                    // an idle timeout. A closed receiver needs no notification.
+                    let _ = tx_event.send(Err(error)).await;
+                    return;
+                }
+                response_error = Some(error);
             }
         };
     }
@@ -504,9 +542,7 @@ fn try_parse_retry_after(err: &Error) -> Option<Duration> {
 }
 
 fn classify_error(error: Error) -> ApiError {
-    if is_context_window_error(&error) {
-        ApiError::ContextWindowExceeded
-    } else if is_quota_exceeded_error(&error) {
+    if is_quota_exceeded_error(&error) {
         ApiError::QuotaExceeded
     } else if is_usage_not_included(&error) {
         ApiError::UsageNotIncluded
@@ -536,10 +572,6 @@ pub(crate) fn is_invalid_encrypted_content_code(code: Option<&str>) -> bool {
 
 fn is_invalid_encrypted_content_error(error: &Error) -> bool {
     is_invalid_encrypted_content_code(error.code.as_deref())
-}
-
-fn is_context_window_error(error: &Error) -> bool {
-    error.code.as_deref() == Some("context_length_exceeded")
 }
 
 fn is_quota_exceeded_error(error: &Error) -> bool {

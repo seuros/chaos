@@ -227,7 +227,9 @@ fn neutral_discovery_never_invents_images_or_native_tools() {
             {"id":"grok-4.6"},
             {"id":"grok-4.5","supports_vision":true,"capabilities":{"vision":false}},
             {"id":"gpt-5.6","max_output_tokens":1024,"supports_thinking":true},
-            {"id":"compat-chat","supports_image_input":true}
+            {"id":"compat-chat","supports_image_input":true,
+             "context_length":8192,"max_model_len":16384},
+            {"id":"qwen3.8","max_model_len":262144}
         ]}"#,
     )
     .expect("fixture listing");
@@ -239,6 +241,8 @@ fn neutral_discovery_never_invents_images_or_native_tools() {
     assert_eq!(models[2].max_output_tokens, Some(1024));
     assert!(models[2].supports_thinking);
     assert!(models[3].supports_images);
+    assert_eq!(models[3].max_input_tokens, Some(8192));
+    assert_eq!(models[4].max_input_tokens, Some(262_144));
     assert!(
         models
             .iter()

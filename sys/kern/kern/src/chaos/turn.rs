@@ -54,6 +54,7 @@ mod sampling;
 
 use lifecycle::TurnControlEvent;
 use lifecycle::TurnLifecycle;
+use preparation::compact_before_follow_up;
 use preparation::run_auto_compact;
 use preparation::run_pre_sampling_compact;
 use progress::TurnProgressTracker;
@@ -326,28 +327,6 @@ async fn run_turn_inner(
         collaboration_mode_kind: turn_context.collaboration_mode.mode,
     });
     sess.send_event(&turn_context, event).await;
-    // TODO(ccunningham): Pre-turn compaction runs before context updates and the
-    // new user message are recorded. Estimate pending incoming items (context
-    // diffs/full reinjection + user input) and trigger compaction preemptively
-    // when they would push the thread over the compaction threshold.
-    lifecycle.apply(TurnControlEvent::Compact);
-    if run_pre_sampling_compact(
-        &sess,
-        &turn_context,
-        None,
-        InitialContextInjection::DoNotInject,
-    )
-    .await
-    .is_err()
-    {
-        error!("Failed to run pre-sampling compact");
-        return None;
-    }
-    lifecycle.apply(TurnControlEvent::Compacted);
-
-    sess.record_context_updates_and_set_reference_context_item(turn_context.as_ref())
-        .await;
-
     let _mcp_tools = if turn_context.apps_enabled() {
         match sess
             .services
@@ -421,6 +400,19 @@ async fn run_turn_inner(
     };
     let mut audio_delivered = false;
     let response_item: ResponseItem = initial_input_for_turn.clone().into();
+    lifecycle.apply(TurnControlEvent::Compact);
+    if Box::pin(preparation::prepare_turn_context(
+        &sess,
+        &turn_context,
+        owner_turn.then_some(&response_item),
+    ))
+    .await
+    .is_err()
+    {
+        error!("Failed to run pre-sampling compact");
+        return None;
+    }
+    lifecycle.apply(TurnControlEvent::Compacted);
     let before_turn_input_messages = parse_turn_item(&response_item)
         .and_then(|item| match item {
             TurnItem::UserMessage(user_message) => Some(vec![user_message.message()]),
@@ -467,6 +459,9 @@ async fn run_turn_inner(
 
     let mut last_agent_message: Option<String> = None;
     let mut stop_hook_active = false;
+    let mut recovered_overflow = false;
+    let mut continued_output = false;
+    let mut continuation_pending = false;
     // Although from the perspective of chaos.rs, TurnDiffTracker has the lifecycle of a Task
     // which contains many turns, from the perspective of the user, it is a single turn.
     let turn_diff_tracker = Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new()));
@@ -611,6 +606,7 @@ async fn run_turn_inner(
                 &sampling_turn_context,
                 Some(&turn_context),
                 InitialContextInjection::BeforeLastUserMessage,
+                0,
             ))
             .await
             .is_err()
@@ -634,11 +630,20 @@ async fn run_turn_inner(
         turn_context = sampling_turn_context;
 
         // Construct the input that we will send to the model.
-        let sampling_request_input: Vec<ResponseItem> = {
+        let mut sampling_request_input: Vec<ResponseItem> = {
             sess.clone_history()
                 .await
                 .for_prompt(&turn_context.model_info.input_modalities)
         };
+        if continuation_pending {
+            sampling_request_input.push(
+                DeveloperInstructions::new(
+                    "The previous response reached its output limit. Continue concisely from the \
+                     recorded results and partial answer. Do not repeat completed actions or text.",
+                )
+                .into(),
+            );
+        }
 
         // After a successful sample, compaction may have replaced the user
         // message with a summary. Do not send the clip again without its note.
@@ -673,6 +678,7 @@ async fn run_turn_inner(
         .await
         {
             Ok(sampling_request_output) => {
+                continuation_pending = false;
                 audio_delivered =
                     !turn_audio_attachments.is_empty() && !client_session.client.is_clamped();
                 if sess.machine_recovery_parked().await {
@@ -758,18 +764,9 @@ async fn run_turn_inner(
                 // as long as compaction works well in getting us way below the token limit, we
                 // shouldn't worry about being in an infinite loop.
                 if token_limit_reached && needs_follow_up {
-                    lifecycle.apply(TurnControlEvent::Compact);
-                    if run_auto_compact(
-                        &sess,
-                        &turn_context,
-                        InitialContextInjection::BeforeLastUserMessage,
-                    )
-                    .await
-                    .is_err()
-                    {
-                        return None;
-                    }
-                    lifecycle.apply(TurnControlEvent::Compacted);
+                    compact_before_follow_up(&sess, &turn_context, lifecycle)
+                        .await
+                        .ok()?;
                     continue;
                 }
 
@@ -964,6 +961,41 @@ async fn run_turn_inner(
                 // Aborted turn is reported via a different event.
                 lifecycle.cancel();
                 break;
+            }
+            Err(ChaosErr::ContextWindowExceeded)
+                if !recovered_overflow
+                    && turn_audio_attachments.is_empty()
+                    && sess.state.lock().await.history.has_model_output() =>
+            {
+                // A provider refusal is authoritative even with missing catalog
+                // metadata or an optimistic local estimate. Rebuild at most once.
+                recovered_overflow = true;
+                compact_before_follow_up(&sess, &turn_context, lifecycle)
+                    .await
+                    .ok()?;
+                continue;
+            }
+            Err(ChaosErr::OutputLimitExceeded { .. })
+                if !continued_output
+                    && turn_context.final_output_json_schema.is_none()
+                    && client_session.sample_token_limit.is_none() =>
+            {
+                // This is a new sample, not a retry. Tool futures have settled
+                // and the rebuilt input includes their results and partial text.
+                continued_output = true;
+                continuation_pending = true;
+                audio_delivered =
+                    !turn_audio_attachments.is_empty() && !client_session.client.is_clamped();
+                if sess.compaction_requested(&turn_context).await
+                    || sess.allotment_status(&turn_context, 0).await.limit_reached
+                {
+                    compact_before_follow_up(&sess, &turn_context, lifecycle)
+                        .await
+                        .ok()?;
+                } else {
+                    lifecycle.apply(TurnControlEvent::FollowUp);
+                }
+                continue;
             }
             Err(ChaosErr::InvalidImageRequest()) => {
                 let mut state = sess.state.lock().await;

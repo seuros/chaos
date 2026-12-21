@@ -703,17 +703,12 @@ fn fill_to_context_window_preserves_process_usage_counters() {
         model_context_window: Some(128_000),
     };
 
-    info.fill_to_context_window(200_000);
-
-    assert_eq!(
-        info.total_token_usage,
-        TokenUsage {
-            total_tokens: 200_000,
-            ..cumulative
-        }
-    );
-    assert_eq!(info.last_token_usage.total_tokens, 198_900);
-    assert_eq!(info.model_context_window, Some(200_000));
+    for window in [200_000, 1_000, 1_000] {
+        info.fill_to_context_window(window);
+        assert_eq!(info.total_token_usage, cumulative);
+        assert_eq!(info.last_token_usage.total_tokens, window);
+        assert_eq!(info.model_context_window, Some(window));
+    }
 }
 
 #[test]

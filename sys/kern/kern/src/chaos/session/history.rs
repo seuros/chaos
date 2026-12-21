@@ -418,26 +418,40 @@ impl Session {
         state.reference_context_item()
     }
 
-    /// Persist the latest turn context snapshot for the first real user turn and for
-    /// steady-state turns that emit model-visible context updates.
-    pub(crate) async fn record_context_updates_and_set_reference_context_item(
+    pub(crate) async fn pending_context_updates(
         &self,
         turn_context: &TurnContext,
-    ) {
+    ) -> Vec<ResponseItem> {
         let reference_context_item = {
             let state = self.state.lock().await;
             state.reference_context_item()
         };
-        let should_inject_full_context = reference_context_item.is_none();
-        let context_items = if should_inject_full_context {
+        if reference_context_item.is_none() {
             self.build_initial_context(turn_context).await
         } else {
             self.build_settings_update_items(reference_context_item.as_ref(), turn_context)
                 .await
-        };
+        }
+    }
+
+    pub(crate) async fn record_context_updates_and_set_reference_context_item(
+        &self,
+        turn_context: &TurnContext,
+    ) {
+        let updates = self.pending_context_updates(turn_context).await;
+        self.record_prepared_context_updates(turn_context, &updates)
+            .await;
+    }
+
+    /// Persist the context that was budgeted, unless compaction reset its baseline.
+    pub(crate) async fn record_prepared_context_updates(
+        &self,
+        turn_context: &TurnContext,
+        context_items: &[ResponseItem],
+    ) {
         let turn_context_item = turn_context.to_turn_context_item();
         if !context_items.is_empty() {
-            self.record_conversation_items(turn_context, &context_items)
+            self.record_conversation_items(turn_context, context_items)
                 .await;
         }
         self.persist_rollout_items(&[RolloutItem::TurnContext(turn_context_item.clone())])

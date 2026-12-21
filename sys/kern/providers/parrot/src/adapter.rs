@@ -257,6 +257,9 @@ impl From<crate::error::ApiError> for AbiError {
     fn from(err: crate::error::ApiError) -> Self {
         match err {
             crate::error::ApiError::ContextWindowExceeded => AbiError::ContextWindowExceeded,
+            crate::error::ApiError::OutputLimitExceeded { usage } => {
+                AbiError::OutputLimitExceeded { usage }
+            }
             crate::error::ApiError::QuotaExceeded => AbiError::QuotaExceeded,
             crate::error::ApiError::UsageNotIncluded => AbiError::UsageNotIncluded,
             crate::error::ApiError::ServerOverloaded => AbiError::ServerOverloaded,

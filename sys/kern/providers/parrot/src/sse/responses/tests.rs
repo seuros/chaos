@@ -726,6 +726,19 @@ async fn error_events_are_classified() {
             "context window exceeded",
         ),
         (
+            r#"{"type":"error","error":{"code":"input_too_large"}}"#,
+            "context window exceeded",
+        ),
+        (
+            concat!(
+                r#"{"type":"response.failed","response":{"error":{"code":400,"#,
+                r#""param":"input_tokens","#,
+                r#""message":"The maximum context length is 262144. "#,
+                r#"Your prompt exceeds this limit."}}}"#,
+            ),
+            "context window exceeded",
+        ),
+        (
             r#"{"type":"error","error":{"message":"The server had an error.","type":"server_error","code":null}}"#,
             "retryable error: The server had an error.",
         ),

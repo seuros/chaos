@@ -100,18 +100,14 @@ authentication gateway. Do not forward their ports on a router.
 
 ## MODEL METADATA
 
-The catalog comes from `GET /v1/models`. Context length fields that some
-servers add there (`max_model_len`, `context_length`) are not read for
-custom providers, so an unlisted model receives fallback metadata. Mirror
-the server limit explicitly:
+Override the context window only if detection fails or reports the wrong
+limit. Use the server's actual token limit, for example:
 
 ```bash
 chaos config set model_context_window 32768
 ```
 
-Image input and reasoning effort are not advertised by these servers;
-FreeChaOS treats custom models as text-only unless the catalog says
-otherwise. Duplicate ids returned by the server are shown as-is.
+Use text only unless the catalog lists image support.
 
 ## BACKENDS
 
@@ -163,8 +159,7 @@ falls back cleanly.
 llama-server -m model.gguf --host 0.0.0.0 --port 8080 --jinja -c 32768
 ```
 
-Without `--jinja`, tool calls are emitted as text. `-c` sets the context
-length; mirror it with `model_context_window`.
+Use `--jinja` for structured tool calls and `-c` to set the context window.
 
 ### LocalAI
 

@@ -131,9 +131,14 @@ impl Session {
     pub(crate) async fn allotment_status(
         &self,
         turn_context: &TurnContext,
+        pending_tokens: i64,
     ) -> chaos_context::allotment::AllotmentStatus {
         let mut state = self.state.lock().await;
-        let active_tokens = state.get_total_token_usage(state.server_reasoning_included());
+        let mut active_tokens = state.get_total_token_usage(state.server_reasoning_included());
+        // A first prompt cannot be made smaller by summarizing empty history.
+        if !state.history.raw_items().is_empty() {
+            active_tokens = active_tokens.saturating_add(pending_tokens);
+        }
         let baseline = state
             .pressure
             .baseline()

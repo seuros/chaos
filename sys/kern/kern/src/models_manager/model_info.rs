@@ -78,6 +78,19 @@ pub(crate) fn with_config_overrides(mut model: ModelInfo, config: &Config) -> Mo
     } else if use_observed_chatgpt_window {
         model.auto_compact_token_limit = Some(OBSERVED_CHATGPT_AUTO_COMPACT_TOKEN_LIMIT);
     }
+    // Catalogs (including cached entries) can use the entire context as the
+    // per-tool budget. Leave room for the existing conversation, parallel
+    // calls and generation, without enlarging smaller provider defaults.
+    if config.tool_output_token_limit.is_none()
+        && let Some(window) = model.context_window.filter(|w| *w > 0)
+    {
+        let budget = (window / 10).clamp(1, 25_000);
+        let limit = match model.truncation_policy.mode {
+            chaos_ipc::openai_models::TruncationMode::Bytes => budget * 4,
+            chaos_ipc::openai_models::TruncationMode::Tokens => budget,
+        };
+        model.truncation_policy.limit = model.truncation_policy.limit.min(limit);
+    }
     if let Some(token_limit) = config.tool_output_token_limit {
         use chaos_ipc::openai_models::TruncationMode;
         model.truncation_policy = match model.truncation_policy.mode {

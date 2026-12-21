@@ -74,6 +74,14 @@ pub enum ChaosErr {
     )]
     ContextWindowExceeded,
 
+    #[error(
+        "Incomplete response: the model reached max_output_tokens. \
+         Ask it to continue with a shorter answer."
+    )]
+    OutputLimitExceeded {
+        usage: Option<Box<chaos_ipc::protocol::TokenUsage>>,
+    },
+
     #[error("no thread with id: {0}")]
     ProcessNotFound(ProcessId),
 
@@ -212,6 +220,7 @@ impl ChaosErr {
             | ChaosErr::Sandbox(_)
             | ChaosErr::RetryLimit(_)
             | ChaosErr::ContextWindowExceeded
+            | ChaosErr::OutputLimitExceeded { .. }
             | ChaosErr::ProcessNotFound(_)
             | ChaosErr::SessionInUse(_)
             | ChaosErr::AgentLimitReached { .. }

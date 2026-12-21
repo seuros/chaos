@@ -3,7 +3,9 @@ use std::sync::Arc;
 use chaos_epoll::OrCancelExt;
 use chaos_ipc::config_types::ModeKind;
 use chaos_ipc::items::TurnItem;
+use chaos_ipc::models::ContentItem;
 use chaos_ipc::models::ResponseInputItem;
+use chaos_ipc::models::ResponseItem;
 use chaos_ipc::protocol::EventMsg;
 use rama::futures::future::BoxFuture;
 use rama::futures::prelude::*;
@@ -103,6 +105,7 @@ pub(super) async fn try_run_sampling_request(
     let mut needs_follow_up = false;
     let mut last_agent_message: Option<String> = None;
     let mut active_item: Option<TurnItem> = None;
+    let mut pending_text = String::new();
     let mut should_emit_turn_diff = false;
     let plan_mode = turn_context.collaboration_mode.mode == ModeKind::Plan;
     let mut assistant_message_stream_parsers = AssistantMessageStreamParsers::new(plan_mode);
@@ -136,6 +139,25 @@ pub(super) async fn try_run_sampling_request(
 
         let event = match event {
             Some(Ok(event)) => event,
+            Some(Err(err @ ChaosErr::OutputLimitExceeded { .. })) => {
+                // Some servers send only deltas for the interrupted item. Save
+                // visible assistant text, never unfinished arguments or reasoning.
+                if !pending_text.is_empty()
+                    && let Some(TurnItem::AgentMessage(message)) = &active_item
+                {
+                    let partial = ResponseItem::Message {
+                        id: Some(message.id.clone()),
+                        role: "assistant".into(),
+                        content: vec![ContentItem::OutputText { text: pending_text }],
+                        end_turn: None,
+                        phase: message.phase.clone(),
+                    };
+                    sess.record_conversation_items(&turn_context, &[partial])
+                        .await;
+                }
+                should_emit_turn_diff = true;
+                break Err(err);
+            }
             Some(Err(error)) => break Err(error),
             None => {
                 break Err(ChaosErr::Stream(
@@ -153,6 +175,7 @@ pub(super) async fn try_run_sampling_request(
         match event {
             ResponseEvent::Created => {}
             ResponseEvent::OutputItemDone(item) => {
+                pending_text.clear();
                 let previously_active_item = active_item.take();
                 if let Some(previous) = previously_active_item.as_ref()
                     && matches!(previous, TurnItem::AgentMessage(_))
@@ -205,6 +228,7 @@ pub(super) async fn try_run_sampling_request(
                 needs_follow_up |= output_result.needs_follow_up;
             }
             ResponseEvent::OutputItemAdded(item) => {
+                pending_text.clear();
                 if let Some(turn_item) = handle_non_tool_response_item(
                     sess.as_ref(),
                     turn_context.as_ref(),
@@ -219,6 +243,7 @@ pub(super) async fn try_run_sampling_request(
                     if matches!(turn_item, TurnItem::AgentMessage(_))
                         && let Some(raw_text) = raw_assistant_output_text_from_item(&item)
                     {
+                        pending_text.push_str(&raw_text);
                         let item_id = turn_item.id();
                         let mut seeded =
                             assistant_message_stream_parsers.seed_item_text(&item_id, &raw_text);
@@ -373,6 +398,7 @@ pub(super) async fn try_run_sampling_request(
                 if let Some(active) = active_item.as_ref() {
                     let item_id = active.id();
                     if matches!(active, TurnItem::AgentMessage(_)) {
+                        pending_text.push_str(&delta);
                         let parsed = assistant_message_stream_parsers.parse_delta(&item_id, &delta);
                         emit_streamed_assistant_text_delta(
                             &sess,

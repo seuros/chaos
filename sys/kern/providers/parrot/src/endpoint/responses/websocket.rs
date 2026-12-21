@@ -244,12 +244,13 @@ impl ResponsesWebSocket {
                         .as_str()
                         .unwrap_or("websocket API error")
                         .to_owned();
-                    let error =
-                        if is_invalid_encrypted_content_code(value["error"]["code"].as_str()) {
-                            ApiError::InvalidEncryptedContent { message }
-                        } else {
-                            ApiError::Api { status, message }
-                        };
+                    let error = if crate::error::is_context_window_error(&value["error"]) {
+                        ApiError::ContextWindowExceeded
+                    } else if is_invalid_encrypted_content_code(value["error"]["code"].as_str()) {
+                        ApiError::InvalidEncryptedContent { message }
+                    } else {
+                        ApiError::Api { status, message }
+                    };
                     let _ = tx.send(Err(error)).await;
                     return;
                 }

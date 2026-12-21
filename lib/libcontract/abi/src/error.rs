@@ -11,6 +11,12 @@ pub enum AbiError {
     #[error("context window exceeded")]
     ContextWindowExceeded,
 
+    /// Generation stopped at the provider's output limit, not a disconnect.
+    #[error("Incomplete response: max_output_tokens reached")]
+    OutputLimitExceeded {
+        usage: Option<Box<crate::TokenUsage>>,
+    },
+
     /// Billing quota exhausted.
     #[error("quota exceeded")]
     QuotaExceeded,
@@ -72,6 +78,7 @@ impl WireFormatError for AbiError {
                 *status == 408 || *status == 429 || (*status >= 500 && *status < 600)
             }
             Self::ContextWindowExceeded
+            | Self::OutputLimitExceeded { .. }
             | Self::QuotaExceeded
             | Self::UsageNotIncluded
             | Self::InvalidRequest { .. }

@@ -6,22 +6,80 @@ use crate::distill::should_use_remote_distill_task;
 use crate::distill_remote::run_inline_remote_auto_distill_task;
 use crate::error::ChaosErr;
 use crate::error::Result as ChaosResult;
+use chaos_ipc::models::ResponseItem;
 use tracing::warn;
 
 use super::super::Session;
 use super::super::TurnContext;
+use super::lifecycle::{TurnControlEvent, TurnLifecycle};
+
+pub(super) async fn compact_before_follow_up(
+    sess: &Arc<Session>,
+    turn_context: &Arc<TurnContext>,
+    lifecycle: &mut TurnLifecycle,
+) -> ChaosResult<()> {
+    lifecycle.apply(TurnControlEvent::Compact);
+    Box::pin(run_auto_compact(
+        sess,
+        turn_context,
+        InitialContextInjection::BeforeLastUserMessage,
+    ))
+    .await?;
+    lifecycle.apply(TurnControlEvent::Compacted);
+    Ok(())
+}
+
+/// Budget the actual incoming message and settings before committing either.
+/// This keeps a large new user message out of the summarization request.
+pub(super) async fn prepare_turn_context(
+    sess: &Arc<Session>,
+    turn_context: &Arc<TurnContext>,
+    user_input: Option<&ResponseItem>,
+) -> ChaosResult<()> {
+    let updates = sess.pending_context_updates(turn_context).await;
+    let pending_tokens = updates
+        .iter()
+        .chain(user_input)
+        .map(crate::context_manager::estimate_item_token_count)
+        .fold(0i64, i64::saturating_add);
+    if run_pre_sampling_compact(
+        sess,
+        turn_context,
+        None,
+        InitialContextInjection::DoNotInject,
+        pending_tokens,
+    )
+    .await?
+    {
+        // Compaction cleared the reference item; regenerate the full context.
+        sess.record_context_updates_and_set_reference_context_item(turn_context)
+            .await;
+    } else {
+        sess.record_prepared_context_updates(turn_context, &updates)
+            .await;
+    }
+    Ok(())
+}
 
 pub(super) async fn run_pre_sampling_compact(
     sess: &Arc<Session>,
     turn_context: &Arc<TurnContext>,
     previous_context: Option<&Arc<TurnContext>>,
     initial_context_injection: InitialContextInjection,
-) -> ChaosResult<()> {
+    pending_tokens: i64,
+) -> ChaosResult<bool> {
     if sess.compaction_requested(turn_context).await {
         run_auto_compact(sess, turn_context, initial_context_injection).await?;
-        return Ok(());
+        return Ok(true);
     }
-    if maybe_run_previous_model_inline_compact(
+    if !sess
+        .allotment_status(turn_context, pending_tokens)
+        .await
+        .limit_reached
+    {
+        return Ok(false);
+    }
+    if !maybe_run_previous_model_inline_compact(
         sess,
         turn_context,
         previous_context,
@@ -29,12 +87,9 @@ pub(super) async fn run_pre_sampling_compact(
     )
     .await?
     {
-        return Ok(());
-    }
-    if sess.allotment_status(turn_context).await.limit_reached {
         run_auto_compact(sess, turn_context, initial_context_injection).await?;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Runs pre-sampling compaction against the previous model when switching to a smaller
@@ -69,8 +124,7 @@ async fn maybe_run_previous_model_inline_compact(
     let Some(new_context_window) = turn_context.model_context_window() else {
         return Ok(false);
     };
-    let should_run = sess.allotment_status(turn_context).await.limit_reached
-        && previous_model_turn_context.model_info.slug != turn_context.model_info.slug
+    let should_run = previous_model_turn_context.model_info.slug != turn_context.model_info.slug
         && old_context_window > new_context_window;
     if should_run {
         match run_auto_compact(

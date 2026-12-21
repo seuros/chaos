@@ -186,16 +186,11 @@ impl TokenUsageInfo {
     }
 
     pub fn fill_to_context_window(&mut self, context_window: i64) {
-        let previous_total = self.total_token_usage.total_tokens;
-        let delta = (context_window - previous_total).max(0);
-
         self.model_context_window = Some(context_window);
-        // This method substitutes an estimated context load after the provider
-        // reports that the context window is full. It must not erase the
-        // process-lifetime billing counters accumulated before that error.
-        self.total_token_usage.total_tokens = context_window;
+        // A rejected prompt tells us the active context is full, not how many
+        // tokens were billed. Lifetime usage can span many context windows.
         self.last_token_usage = TokenUsage {
-            total_tokens: delta,
+            total_tokens: context_window,
             ..TokenUsage::default()
         };
     }

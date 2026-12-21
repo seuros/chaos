@@ -245,102 +245,38 @@ session. Enabled WebSocket v2 selects Responses directly.
 
 ## EXAMPLES
 
-### OpenAI ChatGPT context window
+### Context limits and compaction
 
-For GPT-5.6 Sol, Chaos uses the context window advertised by the provider
-catalog by default:
+Use the provider's catalog by default. Set `model_context_window` only if
+the catalog omits the limit or reports it incorrectly.
+Set `model_auto_compact_token_limit` to compact earlier and
+`tool_output_token_limit` to cap each tool result.
 
-```bash
-chaos config set chatgpt_context_window '"catalog"'
-```
+On a continuity notice, save a short checkpoint with the goal, progress,
+and next step. Let compaction proceed unless you need a brief deferral.
 
-The optional `observed-400k` preset applies to `gpt-5.6-sol` on the built-in
-OpenAI ChatGPT OAuth route:
-
-```bash
-chaos config set chatgpt_context_window '"observed-400k"'
-```
-
-You can also persist either choice from the TUI:
-
-```text
-/context-window catalog
-/context-window observed-400k
-```
-
-Run `/context-window` or `/context-window status` to show the active preset.
-Changes made through the command apply to newly started Chaos sessions.
-
-For `gpt-5.6-sol` on the built-in OpenAI provider, this selects a 400,000-token
-window and automatic compaction at 350,000 tokens. It does not change other
-models or providers. The provider's enforced context limit may differ from
-the configured preset.
-
-Explicit numeric settings are also available:
-
-```bash
-chaos config set model_context_window 400000
-chaos config set model_auto_compact_token_limit 350000
-```
-
-An explicit `model_context_window` disables the named preset. An explicit
-`model_auto_compact_token_limit` overrides the preset's 350,000-token
-compaction point.
-
-Before compaction, a continuity notice gives the agent a chance to save important
-state. Use it for concise checkpoints; do not assume all history will remain in
-context afterward.
-
-A deferral extends the current pressure window by at most one reflex reserve
-past the compaction limit (the smaller of the gap to the effective window and a
-quarter of the limit), and never past the fixed safety ceiling. With a 1M
-window and a 400k limit the warning arrives around 300k and a deferral may run
-to 500k; the named ChatGPT preset keeps its 360k ceiling. Under
-`model_auto_compact_token_limit_scope = "body-after-prefix"` the limit is
-relative to a pressure-window baseline that is not persisted across processes,
-so a deferral there keeps the window-derived safety ceiling instead.
-
-To enable bounded agent control over compaction timing:
+To allow one deferral per compaction cycle (disabled by default):
 
 ```bash
 chaos config set agent_compaction_control '"bounded"'
 ```
 
-The default is `"disabled"`. Bounded mode permits one deferral per pressure
-window, not unlimited extension. The hard ceiling is the smaller of 90% of the
-raw window and effective input capacity minus 20,000 tokens (360,000 for
-`observed-400k`). Doing nothing retains automatic compaction.
-Decisions survive resume, not forks.
-
 ### Protected context
 
-A compaction summary keeps the gist of a session but not its exact words.
-Use `protected_context_files` for any file that has to survive compaction
-word for word, such as the agent's identity document or memory index:
+Use `protected_context_files` for text that must survive compaction verbatim:
 
 ```toml
 protected_context_files = ["soul.md", "/home/agent/identity/memory/MEMORY.md"]
 protected_context_max_bytes = 131072  # default; the cap covers all files together
 ```
 
-Relative paths resolve against the session's working directory. The files are
-read **once, when the session is created**. The snapshot is stored in the
-session's meta record and sent as a developer section after
-`developer_instructions`, in every initial context. That includes the context
-rebuilt after each compaction, and the clamp replay. Editing a file later does
-not change a running session. A resumed or forked session keeps the snapshot
-it was created with. Fresh sub-agents do not read the files.
+Use readable UTF-8 files. Resolve relative paths from the session's working
+directory. List essential files first and keep the total under the byte cap.
 
-The section appears exactly once in the prompt. A fork removes the inherited
-protected section before adding its own initial context, including when that
-section came from a compaction checkpoint. Repeated forks do not multiply it.
+Start a new session after editing these files. Resumes and forks keep the
+original text. Pass needed context to new sub-agents explicitly.
 
-A missing, unreadable, non-regular (a FIFO, device or socket) or non-UTF-8
-file produces a startup warning and is
-skipped. If the cap cuts a file short, the file is trimmed at a character
-boundary, a warning names it, and the section is marked truncated. Files that
-come after the cut are left out. The snapshot counts toward the compaction
-limit. A host with a large stable prefix can measure only growth with
+To count only tokens added after a large fixed prefix, set
 `model_auto_compact_token_limit_scope = "body-after-prefix"`.
 
 ### Terminal session titles

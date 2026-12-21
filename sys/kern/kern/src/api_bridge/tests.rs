@@ -3,6 +3,36 @@ use base64::Engine;
 use pretty_assertions::assert_eq;
 
 #[test]
+fn compatible_context_refusals_are_not_generic_bad_requests() {
+    for body in [
+        r#"{"error":{"code":"input_too_large"}}"#,
+        r#"{"code":"input_too_large","error":"The prompt is too long"}"#,
+        r#"{"error":{"code":"context_length_exceeded"}}"#,
+        r#"{"error":"Failed to start sampling: [input_too_large] The prompt is too long"}"#,
+        r#"{"error":{"type":"BadRequestError","param":"input_tokens","code":400,
+            "message":"The maximum context length is 262144. Your prompt exceeds this limit."}}"#,
+    ] {
+        let err = map_api_error(abi_error_to_api_error(AbiError::Transport {
+            status: 400,
+            message: body.to_string(),
+        }));
+        std::assert_matches!(err, ChaosErr::ContextWindowExceeded, "{body}");
+    }
+    for body in [
+        r#"{"error":{"param":"input_tokens","code":400,"message":"expected a positive number"}}"#,
+        r#"{"error":{"param":"max_output_tokens",
+            "message":"maximum context length: output exceeds this limit"}}"#,
+        r#"{"error":{"message":"invalid tool argument: input_too_large"}}"#,
+    ] {
+        let err = map_api_error(abi_error_to_api_error(AbiError::Transport {
+            status: 400,
+            message: body.to_string(),
+        }));
+        std::assert_matches!(err, ChaosErr::InvalidRequest(_), "{body}");
+    }
+}
+
+#[test]
 fn payment_required_maps_to_non_retryable_quota_error() {
     for body in [
         r#"{"error":"Grok Build usage balance exhausted"}"#,

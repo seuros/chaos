@@ -264,7 +264,22 @@ pub(super) async fn run_sampling_request(
             Err(ChaosErr::ContextWindowExceeded) => {
                 sess.discard_machine_wait_request(&turn_context).await;
                 sess.set_total_tokens_full(&turn_context).await;
+                if tool_runtime.call_count() != 0 {
+                    return Err(ChaosErr::Fatal(
+                        "Context window exceeded after tool dispatch. \
+                         Inspect tool results before continuing."
+                            .into(),
+                    ));
+                }
                 return Err(ChaosErr::ContextWindowExceeded);
+            }
+            Err(ChaosErr::OutputLimitExceeded { usage }) => {
+                sess.discard_machine_wait_request(&turn_context).await;
+                if let Some(usage) = usage.as_deref() {
+                    sess.update_token_usage_info(&turn_context, Some(usage))
+                        .await;
+                }
+                return Err(ChaosErr::OutputLimitExceeded { usage });
             }
             Err(ChaosErr::UsageLimitReached(e)) => {
                 sess.discard_machine_wait_request(&turn_context).await;

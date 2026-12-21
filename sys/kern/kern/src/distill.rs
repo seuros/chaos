@@ -94,7 +94,13 @@ async fn run_distill_task_inner(
         turn_context.truncation_policy,
     );
 
-    let mut truncated_count = 0usize;
+    let base_instructions = sess.get_base_instructions().await;
+    let mut truncated_count =
+        crate::distill_remote::trim_function_call_history_to_fit_context_window(
+            &mut history,
+            &turn_context,
+            &base_instructions,
+        );
 
     let max_retries = turn_context.provider.stream_max_retries();
     let mut retry = stream_retry(max_retries);
@@ -118,7 +124,7 @@ async fn run_distill_task_inner(
         let turn_input_len = turn_input.len();
         let prompt = Prompt {
             input: turn_input,
-            base_instructions: sess.get_base_instructions().await,
+            base_instructions: base_instructions.clone(),
             personality: turn_context.personality,
             ..Default::default()
         };
@@ -172,6 +178,15 @@ async fn run_distill_task_inner(
                 sess.set_total_tokens_full(turn_context.as_ref()).await;
                 let event = EventMsg::Error(e.to_error_event(/*message_prefix*/ None));
                 sess.send_event(&turn_context, event).await;
+                return Err(e);
+            }
+            Err(e @ ChaosErr::OutputLimitExceeded { .. }) => {
+                // An incomplete summary must not replace the original conversation.
+                sess.send_event(
+                    &turn_context,
+                    EventMsg::Error(e.to_error_event(Some("Compaction stopped".into()))),
+                )
+                .await;
                 return Err(e);
             }
             Err(e) => {

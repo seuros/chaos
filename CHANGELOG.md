@@ -9,10 +9,19 @@ should. The build identifies its source commit rather than a patch level.
 
 ## [Unreleased]
 
+## [47.19.2] - 2026-12-21
+
 ### Changed
 - Claude Code clamp now requires Claude Code 2.1.341 or later. Resuming a
   thread after switching accounts or API keys shares its history with the
   current account without prompting.
+
+### Fixed
+- Long sessions now account for pending input and limit large tool results
+  before sampling. If xAI or vLLM rejects an oversized prompt, Chaos compacts
+  the session and retries once (#242, #248).
+- When a Responses turn hits its output limit, Chaos can continue once
+  without replaying tools that already ran (#248).
 
 ## [47.19.1] - 2026-12-15
 

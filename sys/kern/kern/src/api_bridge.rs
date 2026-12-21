@@ -3,6 +3,7 @@ use chaos_abi::AbiError;
 use chaos_parrot::AuthProvider as ApiAuthProvider;
 use chaos_parrot::TransportError;
 use chaos_parrot::error::ApiError;
+use chaos_parrot::error::is_context_window_body;
 use chaos_parrot::rate_limits::parse_rate_limit_for_limit;
 use jiff::Timestamp;
 use rama::http;
@@ -25,6 +26,7 @@ use crate::model_provider_info::is_anthropic_wire;
 pub(crate) fn map_api_error(err: ApiError) -> ChaosErr {
     match err {
         ApiError::ContextWindowExceeded => ChaosErr::ContextWindowExceeded,
+        ApiError::OutputLimitExceeded { usage } => ChaosErr::OutputLimitExceeded { usage },
         ApiError::QuotaExceeded => ChaosErr::QuotaExceeded,
         ApiError::UsageNotIncluded => ChaosErr::QuotaExceeded,
         ApiError::Retryable { message, delay } => ChaosErr::Stream(message, delay),
@@ -35,6 +37,10 @@ pub(crate) fn map_api_error(err: ApiError) -> ChaosErr {
             status: StatusCode::PAYMENT_REQUIRED,
             ..
         } => ChaosErr::QuotaExceeded,
+        ApiError::Api {
+            status: StatusCode::BAD_REQUEST,
+            message,
+        } if is_context_window_body(&message) => ChaosErr::ContextWindowExceeded,
         ApiError::Api { status, message } => ChaosErr::UnexpectedStatus(UnexpectedResponseError {
             status,
             body: message,
@@ -76,7 +82,9 @@ pub(crate) fn map_api_error(err: ApiError) -> ChaosErr {
                 }
 
                 if status == StatusCode::BAD_REQUEST {
-                    if body_text
+                    if is_context_window_body(&body_text) {
+                        ChaosErr::ContextWindowExceeded
+                    } else if body_text
                         .contains("The image data you provided does not represent a valid image")
                     {
                         ChaosErr::InvalidImageRequest()
@@ -142,6 +150,7 @@ pub(crate) fn map_api_error(err: ApiError) -> ChaosErr {
 pub(crate) fn abi_error_to_api_error(err: AbiError) -> ApiError {
     match err {
         AbiError::ContextWindowExceeded => ApiError::ContextWindowExceeded,
+        AbiError::OutputLimitExceeded { usage } => ApiError::OutputLimitExceeded { usage },
         AbiError::QuotaExceeded => ApiError::QuotaExceeded,
         AbiError::UsageNotIncluded => ApiError::UsageNotIncluded,
         AbiError::ServerOverloaded => ApiError::ServerOverloaded,

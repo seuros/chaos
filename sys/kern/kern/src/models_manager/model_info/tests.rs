@@ -6,6 +6,24 @@ use crate::config::test_config;
 use chaos_abi::AbiModelInfo;
 
 #[test]
+fn tool_output_budget_leaves_room_in_known_windows_and_respects_overrides() {
+    let mut config = test_config();
+    config.tool_output_token_limit = None;
+    for (window, tokens) in [(500_000, 25_000), (32_768, 3276)] {
+        let model = model_info_from_abi(&AbiModelInfo {
+            max_input_tokens: Some(window),
+            ..unknown_model_abi()
+        });
+        let updated = with_config_overrides(model.clone(), &config);
+        assert_eq!(updated.truncation_policy.limit, tokens * 4);
+        config.tool_output_token_limit = Some(30_000);
+        let updated = with_config_overrides(model, &config);
+        assert_eq!(updated.truncation_policy.limit, 120_000);
+        config.tool_output_token_limit = None;
+    }
+}
+
+#[test]
 fn with_config_overrides_never_yields_empty_base_instructions() {
     let model = unknown_model();
     // Catalog-only ModelInfo has empty base_instructions.

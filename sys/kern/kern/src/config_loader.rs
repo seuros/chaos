@@ -1,7 +1,6 @@
 #[cfg(test)]
 mod tests;
 
-use crate::async_breaker::BreakerError;
 use crate::config::ConfigToml;
 use crate::git_info::resolve_root_git_project_for_trust;
 use crate::user_settings::ResolvedBootstrap;
@@ -112,7 +111,8 @@ pub(crate) async fn load_config_layers_state_with_bootstrap(
         for key in ["storage_url", "sqlite_home", "egress_url"] {
             if cli_overrides_layer.get(key).is_some() {
                 return Err(io::Error::other(format!(
-                    "{key} must be configured through bootstrap or its environment variable, not session overrides"
+                    "{key} must be configured through bootstrap or its environment variable, \
+                     not session overrides"
                 )));
             }
         }
@@ -517,7 +517,8 @@ async fn project_trust_context(
         Err(err) => {
             warn!(
                 error = %err,
-                "runtime storage unavailable while loading project trust; treating the project as untrusted"
+                "runtime storage unavailable while loading project trust; \
+                 treating the project as untrusted"
             );
             return Ok(ProjectTrustContext {
                 project_root,
@@ -537,11 +538,13 @@ async fn project_trust_context(
                 trust_levels_by_path.insert(candidate.to_string_lossy().to_string(), trust_level);
             }
             Ok(None) => {}
-            Err(BreakerError::Open) => break,
-            Err(BreakerError::Operation(err)) => {
+            Err(err) => {
+                // An unread key may deny an earlier root grant. Never use a partial load.
+                trust_levels_by_path.clear();
                 warn!(
                     error = %err,
-                    "runtime storage failed while loading project trust; treating unresolved paths as untrusted"
+                    path = %candidate.display(),
+                    "failed to load project trust; discarding incomplete decisions"
                 );
                 break;
             }
@@ -576,7 +579,9 @@ pub(crate) fn reject_legacy_global_mcp_servers_in_cli_overrides(
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "top-level `mcp_servers` no longer belongs in config; use `chaos mcp add/remove/list/get` for global MCP servers or `.mcp.json` for project-local MCP servers",
+            "top-level `mcp_servers` no longer belongs in config; \
+             use `chaos mcp add/remove/list/get` for global MCP servers \
+             or `.mcp.json` for project-local MCP servers",
         ));
     }
     Ok(())

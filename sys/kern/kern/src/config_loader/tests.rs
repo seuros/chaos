@@ -99,6 +99,38 @@ async fn make_config_for_test(
         .map_err(std::io::Error::other)
 }
 
+#[tokio::test]
+async fn failed_directory_trust_read_does_not_inherit_root_grant() -> anyhow::Result<()> {
+    let home = tempdir()?;
+    let project = tempdir()?;
+    let root = project.path().canonicalize()?;
+    std::fs::create_dir(root.join(".git"))?;
+    let child = AbsolutePathBuf::from_absolute_path(root.join("child"))?;
+    std::fs::create_dir(child.as_path())?;
+    make_config_for_test(home.path(), &root, TrustLevel::Trusted, None).await?;
+    let bootstrap = ResolvedBootstrap::sqlite_in(home.path());
+    let markers = super::default_project_root_markers();
+    let context = super::project_trust_context(&child, &markers, &bootstrap).await?;
+    assert!(context.decision_for_dir(&child).is_trusted());
+
+    // A malformed decision fails only the more specific read, after the root grant.
+    let chaos_proc::RuntimeDbHandle::Sqlite(runtime) =
+        crate::user_settings::open(home.path()).await?
+    else {
+        anyhow::bail!("expected sqlite");
+    };
+    sqlx::query(
+        "INSERT INTO project_trust (project_path, trust_level, created_at, updated_at)
+         VALUES (?, 'invalid', 0, 0)",
+    )
+    .bind(child.as_path().to_string_lossy())
+    .execute(runtime.pool())
+    .await?;
+    let context = super::project_trust_context(&child, &markers, &bootstrap).await?;
+    assert_eq!(context.decision_for_dir(&child).trust_level, None);
+    Ok(())
+}
+
 async fn load_layers(
     chaos_home: &Path,
     cwd: &Path,

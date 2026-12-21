@@ -9,6 +9,10 @@ should. The build identifies its source commit rather than a patch level.
 
 ## [Unreleased]
 
+### Security
+- Project trust now fails closed if any directory decision cannot be read.
+  A failed lookup can no longer inherit an earlier root grant (#146).
+
 ## [47.19.2] - 2026-12-21
 
 ### Changed

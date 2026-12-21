@@ -285,12 +285,15 @@ fn build_command(
     cmd.args(["--setting-sources", ""]);
     if let Some(session_id) = &config.resume_session_id {
         cmd.args(["--resume", session_id]);
-        // The session id is the one Chaos itself recorded for this thread, so
-        // a resume is never another person's conversation. Without this flag
-        // Claude Code 2.1.341+ stops when the sign-in has changed since the
-        // session began (an owner signing in again with another account),
-        // and every later turn of that thread would fail. Passing it here
-        // keeps the exception to clamp's own child, unlike the image-wide
+        // Policy: a Chaos thread belongs to whoever runs this Chaos, not to
+        // the Claude sign-in that served its earlier turns. The session id is
+        // the one Chaos recorded for the thread; it identifies the thread but
+        // does not prove the current sign-in was the one that started it.
+        // Claude Code 2.1.341+ stops a resume when the sign-in has changed
+        // (another claude.ai account, or between a subscription and an API
+        // key), which would fail every later turn of that thread. Passing the
+        // flag here lets the new sign-in continue the thread and receive its
+        // history. It reaches only clamp's own child, unlike the image-wide
         // CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG, which also silences the
         // interactive cross-organization warning.
         if version >= crate::version::ALLOW_ACCOUNT_SWITCH {

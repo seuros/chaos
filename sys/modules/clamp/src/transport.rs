@@ -268,7 +268,6 @@ fn write_config_file(
 fn build_command(
     cli_path: &PathBuf,
     config: &ClampConfig,
-    version: crate::version::Version,
 ) -> Result<(Command, ClampConfigFiles), ClampError> {
     let mut cmd = Command::new(cli_path);
     let mut files = ClampConfigFiles::default();
@@ -284,21 +283,9 @@ fn build_command(
     // Skip all setting discovery — we provide everything explicitly.
     cmd.args(["--setting-sources", ""]);
     if let Some(session_id) = &config.resume_session_id {
-        cmd.args(["--resume", session_id]);
-        // Policy: a Chaos thread belongs to whoever runs this Chaos, not to
-        // the Claude sign-in that served its earlier turns. The session id is
-        // the one Chaos recorded for the thread; it identifies the thread but
-        // does not prove the current sign-in was the one that started it.
-        // Claude Code 2.1.341+ stops a resume when the sign-in has changed
-        // (another claude.ai account, or between a subscription and an API
-        // key), which would fail every later turn of that thread. Passing the
-        // flag here lets the new sign-in continue the thread and receive its
-        // history. It reaches only clamp's own child, unlike the image-wide
-        // CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG, which also silences the
-        // interactive cross-organization warning.
-        if version >= crate::version::ALLOW_ACCOUNT_SWITCH {
-            cmd.arg("--allow-account-switch");
-        }
+        // The thread belongs to the Chaos user, not the original Claude sign-in.
+        // Scope the switch to this resume so interactive Claude keeps its warning.
+        cmd.args(["--resume", session_id, "--allow-account-switch"]);
     }
 
     // Keep prompt contents out of argv (process listings and argument-size
@@ -425,7 +412,7 @@ impl ClampTransport {
                 .await?;
         info!(cli = %cli_path.display(), %version, "spawning claude subprocess for clamping");
 
-        let (mut cmd, config_files) = build_command(&cli_path, &config, version)?;
+        let (mut cmd, config_files) = build_command(&cli_path, &config)?;
         let mut child = crate::child::NativeChild::spawn(&mut cmd)?;
         let process = child.child();
 

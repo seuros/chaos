@@ -9,6 +9,11 @@ should. The build identifies its source commit rather than a patch level.
 
 ## [Unreleased]
 
+### Changed
+- Claude Code clamp now requires Claude Code 2.1.341 or later. Resuming a
+  thread after switching accounts or API keys shares its history with the
+  current account without prompting.
+
 ## [47.19.1] - 2026-12-15
 
 ### Fixed

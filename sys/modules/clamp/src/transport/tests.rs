@@ -1,5 +1,4 @@
 use super::*;
-use crate::version::{ALLOW_ACCOUNT_SWITCH, MIN_CLAUDE_CODE, Version};
 
 #[test]
 fn native_command_removes_daemon_credentials_after_environment_overrides() {
@@ -12,8 +11,7 @@ fn native_command_removes_daemon_credentials_after_environment_overrides() {
         env_remove: names.iter().map(|name| (*name).into()).collect(),
         ..Default::default()
     };
-    let (command, _files) =
-        build_command(&PathBuf::from("claude"), &config, MIN_CLAUDE_CODE).unwrap();
+    let (command, _files) = build_command(&PathBuf::from("claude"), &config).unwrap();
     for name in names {
         assert!(
             command
@@ -30,21 +28,17 @@ fn build_command_resumes_only_the_explicit_native_session() {
         resume_session_id: Some("2eb242f5-85ad-4407-b9d3-459c32d06d91".into()),
         ..Default::default()
     };
-    let (command, _files) =
-        build_command(&PathBuf::from("claude"), &config, MIN_CLAUDE_CODE).unwrap();
+    let (command, _files) = build_command(&PathBuf::from("claude"), &config).unwrap();
     let args: Vec<_> = command.as_std().get_args().collect();
     assert!(
         args.windows(2)
             .any(|pair| pair == ["--resume", "2eb242f5-85ad-4407-b9d3-459c32d06d91"])
     );
+    assert!(args.contains(&std::ffi::OsStr::new("--allow-account-switch")));
     assert!(!args.contains(&std::ffi::OsStr::new("--continue")));
-    let (fresh, _files) = build_command(
-        &PathBuf::from("claude"),
-        &ClampConfig::default(),
-        MIN_CLAUDE_CODE,
-    )
-    .unwrap();
+    let (fresh, _files) = build_command(&PathBuf::from("claude"), &ClampConfig::default()).unwrap();
     let args: Vec<_> = fresh.as_std().get_args().collect();
+    assert!(!args.contains(&std::ffi::OsStr::new("--allow-account-switch")));
     assert!(
         !args
             .iter()
@@ -61,29 +55,6 @@ fn build_command_resumes_only_the_explicit_native_session() {
             .get_envs()
             .any(|(key, _)| key == "ANTHROPIC_BASE_URL")
     );
-}
-
-#[test]
-fn resumes_allow_an_account_switch_only_where_claude_code_accepts_it() {
-    let resuming = ClampConfig {
-        resume_session_id: Some("2eb242f5-85ad-4407-b9d3-459c32d06d91".into()),
-        ..Default::default()
-    };
-    let has_flag = |config: &ClampConfig, version: Version| {
-        let (command, _files) = build_command(&PathBuf::from("claude"), config, version).unwrap();
-        command
-            .as_std()
-            .get_args()
-            .any(|arg| arg == "--allow-account-switch")
-    };
-    // 2.1.341 is the first release that both stops on a changed sign-in and
-    // knows the flag; 2.1.337 exits with "unknown option" if it is passed.
-    assert!(has_flag(&resuming, ALLOW_ACCOUNT_SWITCH));
-    assert!(has_flag(&resuming, Version(2, 1, 353)));
-    assert!(!has_flag(&resuming, Version(2, 1, 340)));
-    assert!(!has_flag(&resuming, MIN_CLAUDE_CODE));
-    // A fresh session has nothing to resume, so nothing to allow.
-    assert!(!has_flag(&ClampConfig::default(), Version(2, 1, 353)));
 }
 
 #[test]
@@ -296,7 +267,7 @@ fn build_command_passes_endpoint_and_tool_restrictions() {
         ..Default::default()
     };
     let (command, _config_files) =
-        build_command(&PathBuf::from("claude"), &config, MIN_CLAUDE_CODE).expect("build command");
+        build_command(&PathBuf::from("claude"), &config).expect("build command");
     let envs: Vec<_> = command
         .as_std()
         .get_envs()
@@ -325,7 +296,7 @@ fn build_command_includes_allowed_tools_when_builtin_tools_disabled() {
         ..Default::default()
     };
     let (command, _config_files) =
-        build_command(&PathBuf::from("claude"), &config, MIN_CLAUDE_CODE).expect("build command");
+        build_command(&PathBuf::from("claude"), &config).expect("build command");
     let args: Vec<_> = command
         .as_std()
         .get_args()
@@ -355,8 +326,7 @@ fn config_files_keep_private_contents_out_of_argv() {
         mcp_config: Some(mcp.clone()),
         ..Default::default()
     };
-    let (command, files) =
-        build_command(&PathBuf::from("claude"), &config, MIN_CLAUDE_CODE).expect("build command");
+    let (command, files) = build_command(&PathBuf::from("claude"), &config).expect("build command");
     let args: Vec<_> = command.as_std().get_args().collect();
     assert!(!args.iter().any(|arg| *arg == "--system-prompt"));
     assert!(
@@ -399,8 +369,8 @@ fn empty_configuration_preserves_blank_prompt_without_files() {
             system_prompt,
             ..Default::default()
         };
-        let (command, files) = build_command(&PathBuf::from("claude"), &config, MIN_CLAUDE_CODE)
-            .expect("build command");
+        let (command, files) =
+            build_command(&PathBuf::from("claude"), &config).expect("build command");
         let args: Vec<_> = command.as_std().get_args().collect();
 
         assert!(files.system_prompt.is_none() && files.mcp.is_none());

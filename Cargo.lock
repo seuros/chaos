@@ -569,9 +569,9 @@ dependencies = [
 
 [[package]]
 name = "atlas-monkey"
-version = "0.4.2"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc9e19731f0f6a4748c426cecf0805db0f7e41c9ae23260d0c982be06828b233"
+checksum = "6c35284f056cc412a80bd09dc7a7eaa7ffcf9c6adb88e3cbe87d292cd5c79d73"
 
 [[package]]
 name = "atoi"

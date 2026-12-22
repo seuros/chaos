@@ -9,7 +9,7 @@
 .dial-value { position: absolute; top: 30px; font-size: 16px; font-variant-numeric: tabular-nums; }
 .dial figcaption { display: grid; justify-items: center; margin-top: -8px; }
 .dial-label { font-size: 10px; letter-spacing: var(--track); text-transform: uppercase; color: var(--muted); }
-.dial-note { font-size: 10px; color: var(--faint); }
+.dial-note { font-size: 10px; color: var(--muted); }
 .split { display: grid; gap: 6px; }
 .split-label { font-size: 10px; letter-spacing: var(--track); text-transform: uppercase; color: var(--muted); }
 .split-bar { display: flex; height: 4px; border-radius: 2px; background: var(--accent); overflow: hidden; }

@@ -41,8 +41,8 @@
 .route-label { color: var(--accent); letter-spacing: var(--track); text-transform: uppercase; font-size: 10px; margin-right: var(--space-1); }
 .route-stop { color: var(--text); }
 .route-stop:last-child { color: var(--accent); }
-.route-stop.is-empty { color: var(--faint); }
-.route-arrow { color: var(--faint); }
+.route-stop.is-empty { color: var(--muted); }
+.route-arrow { color: var(--muted); }
 
 /* Minions at work circle the core. */
 .orbit { animation: orbit 14s linear infinite; }

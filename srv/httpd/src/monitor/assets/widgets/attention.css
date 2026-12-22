@@ -6,7 +6,7 @@
 .attention-item[data-tone="bad"]::before { content: "fail"; background: var(--bad); }
 .attention-item[data-tone="ask"]::before { content: "look"; background: var(--ask); }
 .attention-title { color: var(--text); }
-.attention-session { color: var(--faint); font-size: 11px; }
+.attention-session { color: var(--muted); font-size: 11px; }
 .attention-detail { grid-column: 2 / -1; color: var(--muted); font-size: 11px; }
 .attention-clear { display: flex; align-items: center; gap: var(--space-2); color: var(--ok); }
 .attention-clear::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }

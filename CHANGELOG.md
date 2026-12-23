@@ -18,6 +18,9 @@ should. The build identifies its source commit rather than a patch level.
 - Recall downloads its model in the background and asks callers to retry when
   ready instead of blocking the session. A cached model still loads right away.
 
+### Fixed
+- Losing the terminal no longer turns an error message into a crash.
+
 ### Security
 - Project trust now fails closed if any directory decision cannot be read.
   A failed lookup can no longer inherit an earlier root grant (#146).

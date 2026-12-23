@@ -1147,6 +1147,10 @@ impl AccountsWidget {
             .auth_for_provider(&selected_provider_id)
             .as_ref()
             .is_some_and(|auth| auth.auth_mode() == auth_mode)
+            && self
+                .auth_manager
+                .refresh_failure(&selected_provider_id)
+                .is_none()
         {
             self.sign_in_state
                 .write()

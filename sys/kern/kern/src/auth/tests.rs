@@ -284,6 +284,72 @@ async fn provider_scoped_xai_auth_refreshes_and_preserves_identity() {
     server.verify().await;
 }
 
+async fn xai_refresh_attempts(status: u16, body: serde_json::Value) -> (usize, bool, bool) {
+    use wiremock::Mock;
+    use wiremock::MockServer;
+    use wiremock::ResponseTemplate;
+    use wiremock::matchers::method;
+
+    let chaos_home = tempdir().unwrap();
+    let identity_token = build_fake_jwt(None, None);
+    let login = |refresh_token: &str| {
+        login_with_xai_oauth_tokens(
+            chaos_home.path(),
+            Some(&identity_token),
+            &access_token_with_expiration(0),
+            refresh_token,
+            AuthCredentialsStoreMode::File,
+        )
+        .expect("xAI login should persist");
+    };
+    login("dead-refresh");
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(status).set_body_json(body))
+        .mount(&server)
+        .await;
+    let _guard = EnvVarGuard::set(
+        crate::auth::XAI_REFRESH_TOKEN_URL_OVERRIDE_ENV_VAR,
+        server.uri(),
+    );
+
+    let manager = AuthManager::shared(
+        chaos_home.path().to_path_buf(),
+        false,
+        AuthCredentialsStoreMode::File,
+    );
+    for _ in 0..3 {
+        manager.fresh_auth_for_provider("xai").await;
+    }
+    let attempts = server.received_requests().await.unwrap().len();
+    let failed = manager.refresh_failure("xai").is_some();
+    login("new-refresh");
+    let failed_after_login = manager.refresh_failure("xai").is_some();
+    (attempts, failed, failed_after_login)
+}
+
+#[tokio::test]
+#[serial(xai_refresh_token_url_override)]
+async fn rejected_refresh_token_is_not_replayed_until_the_next_login() {
+    skip_if_no_network!();
+
+    let body = serde_json::json!({
+        "error": "invalid_grant",
+        "error_description": "Invalid or unknown refresh token"
+    });
+    assert_eq!(xai_refresh_attempts(400, body).await, (1, true, false));
+}
+
+#[tokio::test]
+#[serial(xai_refresh_token_url_override)]
+async fn unrecognized_refresh_rejection_is_retried() {
+    skip_if_no_network!();
+
+    let body = serde_json::json!({ "message": "blocked" });
+    assert_eq!(xai_refresh_attempts(403, body).await, (3, false, false));
+}
+
 #[test]
 fn login_with_api_key_overwrites_existing_auth_json() {
     let dir = tempdir().unwrap();

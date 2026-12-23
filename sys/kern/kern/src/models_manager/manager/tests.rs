@@ -176,6 +176,56 @@ async fn compatible_catalog_routes_official_xai_alias_through_xai_adapter() {
 }
 
 #[tokio::test]
+#[serial_test::serial(xai_refresh_token_url_override)]
+async fn rejected_account_fails_catalog_without_retrying() {
+    let home = tempdir().unwrap();
+    let server = MockServer::start().await;
+    crate::auth::login_with_xai_oauth_tokens(
+        home.path(),
+        None,
+        "e30.eyJleHAiOjB9.sig",
+        "dead-refresh",
+        AuthCredentialsStoreMode::File,
+    )
+    .unwrap();
+    Mock::given(method("POST"))
+        .and(path("/oauth2/token"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "error": "invalid_grant",
+            "error_description": "Invalid or unknown refresh token"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(401))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let _guard = crate::test_support::EnvVarGuard::set(
+        crate::auth::XAI_REFRESH_TOKEN_URL_OVERRIDE_ENV_VAR,
+        format!("{}/oauth2/token", server.uri()),
+    );
+    let auth = AuthManager::shared(
+        home.path().to_path_buf(),
+        false,
+        AuthCredentialsStoreMode::File,
+    )
+    .for_provider("xai");
+    let provider = ModelProviderInfo {
+        name: "xAI".into(),
+        ..provider_for(server.uri())
+    };
+    let manager = manager_over_own_cache(home.path().to_path_buf(), auth, provider).await;
+
+    for _ in 0..2 {
+        let error = manager.fetch_and_update_models().await.unwrap_err();
+        assert!(matches!(error, ChaosErr::RefreshTokenFailed(_)), "{error}");
+    }
+    server.verify().await;
+}
+
+#[tokio::test]
 async fn refresh_models_forces_network_and_propagates_failure() {
     for automatic in [true, false] {
         let home = tempdir().unwrap();

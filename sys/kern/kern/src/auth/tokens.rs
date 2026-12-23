@@ -4,6 +4,7 @@
 //! persisting and refreshing managed provider OAuth tokens.
 
 use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::RwLock;
@@ -197,17 +198,21 @@ async fn request_xai_token_refresh(
     }
 
     let body = response.text().await.unwrap_or_default();
-    let message = try_parse_error_message(&body);
-    let error_code = serde_json::from_str::<serde_json::Value>(&body)
-        .ok()
-        .and_then(|value| value.get("error")?.as_str().map(str::to_owned));
-    if matches!(
-        error_code.as_deref(),
-        Some("invalid_grant" | "invalid_client")
-    ) || matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+    let oauth_error = serde_json::from_str::<serde_json::Value>(&body).unwrap_or_default();
+    let error_code = oauth_error["error"].as_str();
+    let message = oauth_error["error_description"]
+        .as_str()
+        .map_or_else(|| try_parse_error_message(&body), str::to_owned);
+    if matches!(error_code, Some("invalid_grant" | "invalid_client"))
+        || matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
     {
+        let reason = if error_code == Some("invalid_grant") {
+            RefreshTokenFailedReason::Revoked
+        } else {
+            RefreshTokenFailedReason::Other
+        };
         return Err(RefreshTokenError::Permanent(RefreshTokenFailedError::new(
-            RefreshTokenFailedReason::Other,
+            reason,
             format!("Your xAI connection could not be refreshed: {message}. Please sign in again."),
         )));
     }
@@ -324,7 +329,32 @@ pub struct AuthManager {
     pub(super) forced_chatgpt_workspace_id: RwLock<Option<String>>,
     /// Single-flights `refresh_token_from_authority`.
     pub(super) refresh_lock: Arc<tokio::sync::Mutex<()>>,
+    rejected_refreshes: Arc<RejectedRefreshes>,
     pinned_sources: Option<Arc<PinnedSources>>,
+}
+
+#[derive(Default)]
+struct RejectedRefreshes(RwLock<HashMap<String, RefreshTokenFailedError>>);
+
+impl RejectedRefreshes {
+    fn get(&self, refresh_token: &str) -> Option<RefreshTokenFailedError> {
+        self.0.read().ok()?.get(refresh_token).cloned()
+    }
+
+    fn record(&self, refresh_token: String, error: &RefreshTokenError) {
+        if let RefreshTokenError::Permanent(failed) = error
+            && failed.reason != RefreshTokenFailedReason::Other
+            && let Ok(mut rejected) = self.0.write()
+        {
+            rejected.insert(refresh_token, failed.clone());
+        }
+    }
+}
+
+impl std::fmt::Debug for RejectedRefreshes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RejectedRefreshes").finish_non_exhaustive()
+    }
 }
 
 struct PinnedSources(BTreeMap<String, Option<ChaosAuth>>);
@@ -370,6 +400,7 @@ impl AuthManager {
             auth_credentials_store_mode,
             forced_chatgpt_workspace_id: RwLock::new(None),
             refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
+            rejected_refreshes: Arc::default(),
             pinned_sources: None,
         }
     }
@@ -390,6 +421,7 @@ impl AuthManager {
             auth_credentials_store_mode: AuthCredentialsStoreMode::File,
             forced_chatgpt_workspace_id: RwLock::new(None),
             refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
+            rejected_refreshes: Arc::default(),
             pinned_sources: None,
         })
     }
@@ -412,6 +444,7 @@ impl AuthManager {
             auth_credentials_store_mode: AuthCredentialsStoreMode::File,
             forced_chatgpt_workspace_id: RwLock::new(None),
             refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
+            rejected_refreshes: Arc::default(),
             pinned_sources: None,
         })
     }
@@ -430,6 +463,15 @@ impl AuthManager {
             return Some(auth);
         }
         self.auth_cached()
+    }
+
+    pub fn refresh_failure(&self, provider_id: &str) -> Option<RefreshTokenFailedError> {
+        match self.auth_for_provider(provider_id)? {
+            ChaosAuth::Chatgpt(auth) | ChaosAuth::Xai(auth) => self
+                .rejected_refreshes
+                .get(&auth.current_token_data()?.refresh_token),
+            ChaosAuth::ApiKey(_) | ChaosAuth::ChatgptAuthTokens(_) => None,
+        }
     }
 
     /// Force a reload of the auth information from auth.json. Returns
@@ -578,6 +620,7 @@ impl AuthManager {
             auth_credentials_store_mode: self.auth_credentials_store_mode,
             forced_chatgpt_workspace_id: RwLock::new(None),
             refresh_lock: Arc::clone(&self.refresh_lock),
+            rejected_refreshes: Arc::clone(&self.rejected_refreshes),
             pinned_sources: self.pinned_sources.clone(),
         })
     }
@@ -617,6 +660,7 @@ impl AuthManager {
             auth_credentials_store_mode: scoped.auth_credentials_store_mode,
             forced_chatgpt_workspace_id: RwLock::new(scoped.forced_chatgpt_workspace_id()),
             refresh_lock: Arc::clone(&scoped.refresh_lock),
+            rejected_refreshes: Arc::clone(&scoped.rejected_refreshes),
             pinned_sources: Some(sources),
         })
     }
@@ -980,24 +1024,29 @@ impl AuthManager {
         auth: &ChatgptAuth,
         refresh_token: String,
     ) -> Result<(), RefreshTokenError> {
-        let refresh_response = match request_chatgpt_token_refresh(refresh_token, auth.client())
-            .await
-        {
-            Ok(response) => response,
-            Err(err) => {
-                // A reused refresh token means the authority already rotated it
-                // (typically a write the previous run never persisted), so the
-                // on-disk token is permanently spent. Clear it now; otherwise
-                // every subsequent launch replays the same dead token and loops
-                // on "log out and sign in again" until the user does it by hand.
-                if err.failed_reason() == Some(RefreshTokenFailedReason::Exhausted)
-                    && let Err(logout_err) = self.logout()
-                {
-                    tracing::warn!("Failed to clear auth after reused refresh token: {logout_err}");
+        if let Some(failed) = self.rejected_refreshes.get(&refresh_token) {
+            return Err(failed.into());
+        }
+        let refresh_response =
+            match request_chatgpt_token_refresh(refresh_token.clone(), auth.client()).await {
+                Ok(response) => response,
+                Err(err) => {
+                    self.rejected_refreshes.record(refresh_token, &err);
+                    // A reused refresh token means the authority already rotated it
+                    // (typically a write the previous run never persisted), so the
+                    // on-disk token is permanently spent. Clear it now; otherwise
+                    // every subsequent launch replays the same dead token and loops
+                    // on "log out and sign in again" until the user does it by hand.
+                    if err.failed_reason() == Some(RefreshTokenFailedReason::Exhausted)
+                        && let Err(logout_err) = self.logout()
+                    {
+                        tracing::warn!(
+                            "Failed to clear auth after reused refresh token: {logout_err}"
+                        );
+                    }
+                    return Err(err);
                 }
-                return Err(err);
-            }
-        };
+            };
 
         persist_tokens(
             auth.storage(),
@@ -1017,7 +1066,17 @@ impl AuthManager {
         auth: &ChatgptAuth,
         refresh_token: String,
     ) -> Result<(), RefreshTokenError> {
-        let refresh_response = request_xai_token_refresh(refresh_token, auth.client()).await?;
+        if let Some(failed) = self.rejected_refreshes.get(&refresh_token) {
+            return Err(failed.into());
+        }
+        let refresh_response =
+            match request_xai_token_refresh(refresh_token.clone(), auth.client()).await {
+                Ok(response) => response,
+                Err(err) => {
+                    self.rejected_refreshes.record(refresh_token, &err);
+                    return Err(err);
+                }
+            };
         persist_tokens(
             auth.storage(),
             auth.provider_id(),

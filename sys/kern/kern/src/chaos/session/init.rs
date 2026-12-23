@@ -349,10 +349,17 @@ impl Session {
         .await;
         let mut post_session_configured_events = Vec::<Event>::new();
 
+        let auth_warning = session_configuration
+            .provider
+            .supports_account_auth()
+            .then(|| auth_manager.refresh_failure(&config.model_provider_id))
+            .flatten()
+            .map(|failed| failed.message);
         for message in config
             .startup_warnings
             .iter()
             .chain(&session_configuration.protected_context_warnings)
+            .chain(&auth_warning)
         {
             post_session_configured_events.push(Event {
                 id: "".to_owned(),

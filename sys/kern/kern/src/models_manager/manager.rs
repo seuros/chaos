@@ -850,6 +850,7 @@ impl ModelsManager {
         let result = loop {
             match self.fetch_catalog().await {
                 ok @ Ok(_) => break ok,
+                Err(err) if !err.is_retryable() => break Err(err),
                 Err(err) => match retry.failed(chaos_ipc::backoff::draw()) {
                     Ok(delay) => {
                         warn!(
@@ -877,6 +878,17 @@ impl ModelsManager {
         }
     }
 
+    async fn catalog_auth(&self) -> CoreResult<Option<ChaosAuth>> {
+        let auth = self.auth_manager.auth().await;
+        match self
+            .auth_manager
+            .refresh_failure(self.auth_manager.provider_id())
+        {
+            Some(failed) => Err(ChaosErr::RefreshTokenFailed(failed)),
+            None => Ok(auth),
+        }
+    }
+
     async fn fetch_catalog(&self) -> CoreResult<FetchedCatalog> {
         // Anthropic models come from its native API.
         if crate::model_provider_info::is_anthropic_wire(self.provider.base_url.as_deref()) {
@@ -894,7 +906,7 @@ impl ModelsManager {
     }
 
     async fn fetch_catalog_via_models_client(&self) -> CoreResult<FetchedCatalog> {
-        let auth = self.auth_manager.auth().await;
+        let auth = self.catalog_auth().await?;
         let auth_mode = auth.as_ref().map(ChaosAuth::auth_mode);
         let api_provider = self.provider.to_api_provider(auth_mode)?;
         let api_auth = auth_provider_from_auth(auth.clone(), &self.provider)?;
@@ -925,7 +937,7 @@ impl ModelsManager {
         use chaos_abi::ModelAdapter;
         use chaos_parrot::anthropic::AnthropicAdapter;
 
-        let auth_mode = self.auth_manager.auth().await;
+        let auth_mode = self.catalog_auth().await?;
         let auth_mode_ref = auth_mode.as_ref().map(ChaosAuth::auth_mode);
         let api_provider = self.provider.to_api_provider(auth_mode_ref)?;
 
@@ -974,7 +986,7 @@ impl ModelsManager {
         use chaos_abi::ModelAdapter;
         use chaos_parrot::openai::OpenAiAdapter;
 
-        let auth = self.auth_manager.auth().await;
+        let auth = self.catalog_auth().await?;
         let auth_mode = auth.as_ref().map(ChaosAuth::auth_mode);
         let api_provider = self.provider.to_api_provider(auth_mode)?;
 

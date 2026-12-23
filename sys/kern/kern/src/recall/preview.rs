@@ -27,15 +27,14 @@ pub(crate) async fn inject(
     if !turn.config.recall_automatic || !enabled || input.trim().is_empty() {
         return;
     }
-    let Some(service) = session
-        .services
-        .recall
-        .as_ref()
-        .and_then(|runtime| runtime.ready_service())
-    else {
+    let Some(runtime) = session.services.recall.as_ref() else {
         return;
     };
     let operation = async {
+        let Some(service) = runtime.cached(&turn.config.chaos_home).await else {
+            return Ok(None);
+        };
+        let service = service.map_err(|_| RecallError::InvalidInput("recall unavailable"))?;
         let installation = crate::user_settings::installation_id(&turn.config.chaos_home)
             .map_err(|_| RecallError::InvalidInput("installation unavailable"))?;
         let scope = project_scope(

@@ -554,6 +554,9 @@ impl Session {
         };
 
         let recall = crate::recall::for_session(config.chaos_home.clone(), &config.storage_home);
+        if let Some(recall) = &recall {
+            recall.warm(&config.chaos_home);
+        }
 
         let tool_group_catalog = crate::tools::groups::build_session_catalog(recall.is_some())
             .context("failed to build tool group catalog")?;

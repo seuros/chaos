@@ -193,16 +193,53 @@ async fn preenabled_failure_disables_only_recall_and_does_not_retry_each_turn() 
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
+fn create_snapshot(home: &Path) {
+    let snapshot = cache_root(home).join("snapshots").join(assets::REVISION);
+    std::fs::create_dir_all(snapshot).unwrap();
+}
+
+#[tokio::test]
+async fn warming_loads_only_a_cached_model() {
+    let home = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let runtime = failing_runtime(calls.clone());
+    runtime.warm(home.path());
+    assert!(matches!(
+        runtime.preparation.status(),
+        preparation::Status::Idle
+    ));
+    create_snapshot(home.path());
+    runtime.warm(home.path());
+    wait_for_failure(&runtime).await;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn first_turn_preview_waits_for_a_cached_model() {
+    let (mut session, mut turn) = crate::chaos::make_session_and_context().await;
+    let home = tempfile::tempdir().unwrap();
+    create_snapshot(home.path());
+    let config = Arc::make_mut(&mut turn.config);
+    config.chaos_home = home.path().to_path_buf();
+    config.recall_automatic = true;
+    let calls = Arc::new(AtomicUsize::new(0));
+    session.services.recall = Some(failing_runtime(calls.clone()));
+    session
+        .services
+        .tool_group_catalog
+        .set_groups_enabled(&session.services.tool_group_state, ["recall"], true)
+        .unwrap();
+    inject(&session, &turn, "hello".into(), CancellationToken::new()).await;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
 #[tokio::test]
 async fn cached_model_is_loaded_before_activation_returns() {
     let (mut session, mut turn) = crate::chaos::make_session_and_context().await;
     let home = tempfile::tempdir().unwrap();
     let config = Arc::make_mut(&mut turn.config);
     config.chaos_home = home.path().to_path_buf();
-    let snapshot = cache_root(home.path())
-        .join("snapshots")
-        .join(assets::REVISION);
-    std::fs::create_dir_all(snapshot).unwrap();
+    create_snapshot(home.path());
     session.services.recall = Some(failing_runtime(Arc::default()));
     assert!(
         activate(&session, &turn)

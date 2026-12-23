@@ -54,6 +54,25 @@ impl RecallRuntime {
             .start(move |cancellation| loader(route, cancellation))
     }
 
+    /// Load an already cached model in the background so the first turn finds it
+    /// ready. Homes that never fetched the model stay untouched.
+    pub(crate) fn warm(&self, home: &Path) {
+        if assets::is_cached(&cache_root(home)) {
+            self.start(cached_route());
+        }
+    }
+
+    /// The service, waiting for a cached model but never for a download.
+    async fn cached(&self, home: &Path) -> Option<Initialized> {
+        if let Some(service) = self.ready_service() {
+            return Some(Ok(service));
+        }
+        if !assets::is_cached(&cache_root(home)) {
+            return None;
+        }
+        Some(self.prepare(cached_route()).await)
+    }
+
     async fn prepare(&self, route: assets::DownloadRoute) -> Initialized {
         let loader = self.loader.clone();
         self.preparation
@@ -62,7 +81,7 @@ impl RecallRuntime {
     }
 }
 
-/// Recall for the backend serving `storage_home`; loads nothing until enabled.
+/// Recall for the backend serving `storage_home`; loads nothing by itself.
 pub(crate) fn for_session(chaos_home: PathBuf, storage_home: &Path) -> Option<Arc<RecallRuntime>> {
     for_mount(
         chaos_vfs::root_for(storage_home).ok(),
@@ -110,6 +129,10 @@ fn runtime_for_mount(mount: Vfs, chaos_home: PathBuf) -> RecallRuntime {
             }
         })
     }))
+}
+
+fn cached_route() -> assets::DownloadRoute {
+    Err("the cached model needs no download".into())
 }
 
 fn cache_root(home: &Path) -> PathBuf {
@@ -185,12 +208,8 @@ pub(crate) async fn activate(session: &Session, turn: &TurnContext) -> Result<()
         .recall
         .as_ref()
         .ok_or_else(|| "Recall requires a PostgreSQL VFS mount with pgvector".to_owned())?;
-    if runtime.ready_service().is_some() {
-        return Ok(());
-    }
-    if assets::is_cached(&cache_root(&config.chaos_home)) {
-        let route = Err("the cached model needs no download".into());
-        return runtime.prepare(route).await.map(|_| ()).map_err(|error| {
+    if let Some(result) = runtime.cached(&config.chaos_home).await {
+        return result.map(|_| ()).map_err(|error| {
             format!(
                 "Recall activation failed: {error}. Check local artifacts and PostgreSQL/pgvector \
                  permissions, then retry enable_tools. After a model change, reindex with the \

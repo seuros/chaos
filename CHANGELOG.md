@@ -19,6 +19,7 @@ should. The build identifies its source commit rather than a patch level.
   ready instead of blocking the session. A cached model still loads right away.
 
 ### Fixed
+- Automatic recall now covers the first message of a session.
 - Losing the terminal no longer turns an error message into a crash.
 
 ### Security

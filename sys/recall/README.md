@@ -16,7 +16,7 @@ vector-search sidecar.
 - **Local inference:** lazy, process-shared Model2Vec with fingerprint-pinned
   artifacts. PostgreSQL/pgvector only. No silent SQLite fallback.
 
-A cached model loads during activation. Otherwise the first activation starts a
+A cached model loads in the background when a session starts. Otherwise the first activation starts a
 single background preparation attempt and asks the caller to retry. Use the read-only `chaos://recall` resource to check the
 pinned embedding model's verified cache, runtime readiness, and last error.
 When it reports `ready`, retry `enable_tools` for `recall`. Switching the

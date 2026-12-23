@@ -266,7 +266,7 @@ where
 {
     let mut folder = ChunkFolder::default();
     let mut stored_trip = None;
-    crate::sse::process_json_sse(data_stream, idle_timeout, tx, |json, response_id| {
+    crate::sse::process_json_sse(data_stream, idle_timeout, tx, |json, state| {
         if let Some(message) = json.get("error").and_then(Value::as_str) {
             return Err(match error_body(&json.to_string()) {
                 Some(body) => protocol_error(AbiError::Transport {
@@ -283,7 +283,7 @@ where
             serde_json::from_value(json.clone()).map_err(|error| {
                 AbiError::Stream(format!("LSD sent a chunk outside the protocol: {error}"))
             })?;
-        let (events, finished) = folder.fold(chunk, response_id)?;
+        let (events, finished) = folder.fold(chunk, &mut state.response_id)?;
         if let Some(finished) = finished {
             stored_trip = Some(finished.trip_id);
         }

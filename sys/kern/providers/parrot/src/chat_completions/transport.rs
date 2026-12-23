@@ -146,12 +146,15 @@ where
     let mut tool_acc: BTreeMap<usize, ToolCallAccumulator> = BTreeMap::new();
     let mut text_acc: Option<TextAccumulator> = None;
     let mut server_model: Option<String> = None;
-    crate::sse::process_json_sse(data_stream, idle_timeout, tx, |json, response_id| {
+    crate::sse::process_json_sse(data_stream, idle_timeout, tx, |json, state| {
+        state.finished |= json
+            .pointer("/choices/0/finish_reason")
+            .is_some_and(Value::is_string);
         parse_chunk(
             json,
             &mut tool_acc,
             &mut text_acc,
-            response_id,
+            &mut state.response_id,
             &mut server_model,
         )
     })

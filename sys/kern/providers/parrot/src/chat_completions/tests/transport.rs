@@ -146,3 +146,32 @@ async fn process_sse_stream_completes_on_done_without_usage() {
         TurnEvent::Completed { response_id, token_usage: None } if response_id == "chatcmpl-1"
     )));
 }
+
+#[tokio::test]
+async fn finish_frame_completes_a_stream_that_never_closes() {
+    use rama::futures::StreamExt;
+
+    let finish = serde_json::json!({
+        "id": "chatcmpl-1",
+        "choices": [{"delta": {"content": "Hello"}, "finish_reason": "stop"}]
+    });
+    let stream = futures::stream::iter([Ok::<_, std::io::Error>(Bytes::from(format!(
+        "data: {finish}\n\n"
+    )))])
+    .chain(futures::stream::pending())
+    .boxed();
+    let (tx, mut rx) = mpsc::channel(16);
+
+    process_sse_data_stream(stream, Duration::from_millis(20), tx)
+        .await
+        .expect("finish frame ends the response");
+
+    let mut last = None;
+    while let Ok(event) = rx.try_recv() {
+        last = Some(event.expect("event should be ok"));
+    }
+    std::assert_matches!(
+        last,
+        Some(TurnEvent::Completed { response_id, token_usage: None }) if response_id == "chatcmpl-1"
+    );
+}

@@ -15,9 +15,9 @@ async fn done_and_eof_complete_once_after_fragmented_json_and_ignored_frames() {
         ]);
         let (tx, mut rx) = mpsc::channel(8);
         let mut parsed = 0;
-        process_json_sse(stream, Duration::from_secs(1), tx, |json, response_id| {
+        process_json_sse(stream, Duration::from_secs(1), tx, |json, state| {
             parsed += 1;
-            *response_id = json["id"].as_str().expect("response id").to_string();
+            state.response_id = json["id"].as_str().expect("response id").to_string();
             Ok(vec![TurnEvent::OutputTextDelta("text".into())])
         })
         .await
@@ -110,4 +110,30 @@ async fn disconnected_receiver_stops_parsing_after_first_send() {
     .await
     .expect("disconnection is not a provider failure");
     assert_eq!(parsed, 1);
+}
+
+#[tokio::test]
+async fn finished_response_completes_when_the_stream_stalls_or_breaks() {
+    let frame = || futures::stream::iter([Ok(Bytes::from_static(b"data: {}\n\n"))]);
+    let stalled = frame().chain(futures::stream::pending()).boxed();
+    let broken = frame()
+        .chain(futures::stream::iter([Err(io::Error::other("reset"))]))
+        .boxed();
+    for stream in [stalled, broken] {
+        let (tx, mut rx) = mpsc::channel(8);
+        process_json_sse(stream, Duration::from_millis(20), tx, |_, state| {
+            state.finished = true;
+            Ok(Vec::new())
+        })
+        .await
+        .expect("a finished response is not a provider failure");
+        assert_matches!(
+            rx.try_recv(),
+            Ok(Ok(TurnEvent::Completed {
+                token_usage: None,
+                ..
+            }))
+        );
+        assert!(rx.try_recv().is_err(), "completion must not be duplicated");
+    }
 }

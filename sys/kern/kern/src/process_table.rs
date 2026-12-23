@@ -49,6 +49,7 @@ use tracing::warn;
 
 const PROCESS_CREATED_CHANNEL_CAPACITY: usize = 1024;
 mod descendants;
+mod residency;
 pub(crate) use descendants::PendingAdmission;
 /// Test-only override for enabling process-table behaviors used by integration
 /// tests.

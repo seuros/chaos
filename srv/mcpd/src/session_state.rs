@@ -1,6 +1,6 @@
 //! Mutable state belongs to an SDK session, never to a transport connection.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -8,6 +8,7 @@ use chaos_ipc::ProcessId;
 use chaos_ipc::protocol::SessionSource;
 use chaos_kern::config::Config;
 use chaos_kern::models_manager::CollaborationModesConfig;
+use chaos_kern::models_manager::manager::ModelsManager;
 use chaos_kern::{AuthManager, Process, ProcessTable, WorkflowOwner};
 use mcp_host::prelude::{RequestId, Server, Session, ToolError};
 use tokio::sync::{Mutex as AsyncMutex, watch};
@@ -15,6 +16,22 @@ use tokio::sync::{Mutex as AsyncMutex, watch};
 use crate::outgoing_message::UrlElicitations;
 
 pub(crate) const CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
+
+const MAX_LOADED_CONVERSATIONS: usize = 4;
+
+#[derive(Default)]
+struct Conversations {
+    loaded: Vec<ProcessId>,
+    unloaded: HashMap<ProcessId, Config>,
+}
+
+impl Conversations {
+    fn touch(&mut self, id: ProcessId) {
+        self.unloaded.remove(&id);
+        self.loaded.retain(|loaded| *loaded != id);
+        self.loaded.push(id);
+    }
+}
 
 pub(crate) struct McpSessionState {
     sdk_session: Session,
@@ -29,6 +46,7 @@ pub(crate) struct McpSessionState {
     pub(crate) session_processes: Arc<AsyncMutex<HashMap<String, ProcessId>>>,
     pub(crate) process_names: Arc<AsyncMutex<HashMap<ProcessId, String>>>,
     pub(crate) conversation: AsyncMutex<()>,
+    conversations: AsyncMutex<Conversations>,
     closed: watch::Sender<bool>,
 }
 
@@ -61,6 +79,7 @@ impl McpSessionState {
             session_processes: Arc::default(),
             process_names: Arc::default(),
             conversation: AsyncMutex::new(()),
+            conversations: AsyncMutex::default(),
             closed: watch::channel(false).0,
         }
     }
@@ -95,14 +114,86 @@ impl McpSessionState {
     }
 
     pub(crate) async fn owns_process(&self, id: ProcessId) -> bool {
-        self.owned_process(id).await.is_some()
+        !self.is_closed() && self.owned_process_ids().await.contains(&id)
     }
 
-    pub(crate) async fn owned_process(&self, id: ProcessId) -> Option<Arc<Process>> {
+    pub(crate) async fn owned_process_ids(&self) -> HashSet<ProcessId> {
+        let conversations = self.conversations.lock().await;
+        let mut ids: HashSet<_> = conversations.unloaded.keys().copied().collect();
+        ids.extend(self.process_table.list_process_ids().await);
+        ids
+    }
+
+    pub(crate) async fn touch_conversation(&self, id: ProcessId) {
+        self.conversations.lock().await.touch(id);
+    }
+
+    pub(crate) async fn load_process(
+        &self,
+        id: ProcessId,
+        auth: &Arc<AuthManager>,
+    ) -> Result<Arc<Process>, ToolError> {
+        let not_owned = || ToolError::Execution("process not owned by this MCP session".into());
         if self.is_closed() {
-            return None;
+            return Err(not_owned());
         }
-        self.process_table.get_process(id).await.ok()
+        if let Ok(process) = self.process_table.get_process(id).await {
+            return Ok(process);
+        }
+        let config = self
+            .conversations
+            .lock()
+            .await
+            .unloaded
+            .get(&id)
+            .cloned()
+            .ok_or_else(not_owned)?;
+        let models = Arc::new(ModelsManager::from_config(
+            &config,
+            auth.clone(),
+            collaboration_modes(),
+        ));
+        let process = self
+            .process_table
+            .reload_process(config, id, models)
+            .await
+            .map_err(|e| ToolError::Execution(format!("failed to reload process {id}: {e}")))?;
+        self.touch_conversation(id).await;
+        Ok(process)
+    }
+
+    pub(crate) fn spawn_unload_idle(self: &Arc<Self>) {
+        let state = self.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                _ = state.cancelled() => {}
+                () = state.unload_idle() => {}
+            }
+        });
+    }
+
+    async fn unload_idle(&self) {
+        let _conversation = self.conversation.lock().await;
+        let candidates = {
+            let loaded = &self.conversations.lock().await.loaded;
+            let excess = loaded.len().saturating_sub(MAX_LOADED_CONVERSATIONS);
+            loaded[..excess].to_vec()
+        };
+        for id in candidates {
+            match self.process_table.unload_idle_process(id).await {
+                Ok(Some(config)) => {
+                    tracing::debug!(process_id = %id, "unloaded idle conversation");
+                    let mut conversations = self.conversations.lock().await;
+                    conversations.loaded.retain(|loaded| *loaded != id);
+                    conversations.unloaded.insert(id, config);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(process_id = %id, %error, "failed to unload idle conversation");
+                }
+            }
+        }
     }
 
     async fn shutdown(&self) -> std::io::Result<()> {
@@ -127,6 +218,7 @@ impl McpSessionState {
             .clear();
         self.session_processes.lock().await.clear();
         self.process_names.lock().await.clear();
+        *self.conversations.lock().await = Conversations::default();
         if !conversation.submit_failed.is_empty()
             || !conversation.timed_out.is_empty()
             || !workflows.submit_failed.is_empty()

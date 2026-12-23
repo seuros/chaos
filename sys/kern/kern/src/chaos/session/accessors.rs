@@ -85,6 +85,19 @@ impl Session {
         config
     }
 
+    pub(crate) async fn config_for_reload(&self) -> crate::config::Config {
+        let mut config = self.effective_config_for_spawn().await;
+        let state = self.state.lock().await;
+        let configuration = &state.session_configuration;
+        let permissions = &mut config.permissions;
+        permissions
+            .approval_policy
+            .clone_from(&configuration.approval_policy);
+        permissions.vfs_policy.clone_from(&configuration.vfs_policy);
+        permissions.socket_policy = configuration.socket_policy;
+        config
+    }
+
     /// The session's own `SessionSource`. Used to derive a
     /// `SubAgentSource::ProcessSpawn` for child spawns so depth
     /// and parent linkage are tagged correctly.

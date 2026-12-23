@@ -318,10 +318,13 @@ async fn reusing_completed_process_returns_unknown_process() -> anyhow::Result<(
 
     let open_shell = exec_command(&session, &turn, "bash -i", 2_500).await?;
     let process_id = open_shell.process_id.expect("expected process id");
+    let exec_manager = &session.services.exec_manager;
+    assert!(exec_manager.has_live_processes().await);
 
     write_stdin(&session, process_id, "exit\n", 2_500).await?;
 
     tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!exec_manager.has_live_processes().await);
 
     let err = write_stdin(&session, process_id, "", 100)
         .await

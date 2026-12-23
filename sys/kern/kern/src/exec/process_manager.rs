@@ -817,6 +817,15 @@ impl ExecProcessManager {
             .map(|(process_id, _, _)| process_id)
     }
 
+    pub(crate) async fn has_live_processes(&self) -> bool {
+        self.process_store
+            .lock()
+            .await
+            .processes
+            .values()
+            .any(|entry| !entry.process.has_exited())
+    }
+
     pub(crate) async fn terminate_all_processes(&self) {
         let entries: Vec<ProcessEntry> = {
             let mut processes = self.process_store.lock().await;

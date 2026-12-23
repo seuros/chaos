@@ -58,7 +58,7 @@ impl builtin_mcp_resources::ChaosBuiltinResourceBackend for McpHostBuiltinResour
     async fn sessions_json(&self) -> Result<String, String> {
         // The database is shared by CLI/TUI and other MCP principals. It is not
         // an ownership index and must never be used for an unfiltered listing.
-        let process_ids = self.state.process_table.list_process_ids().await;
+        let process_ids = self.state.owned_process_ids().await;
         let names = self.state.process_names.lock().await;
         let sessions = process_ids
             .iter()
@@ -84,11 +84,6 @@ impl builtin_mcp_resources::ChaosBuiltinResourceBackend for McpHostBuiltinResour
             .await;
         }
 
-        self.state
-            .process_table
-            .get_process(process_id)
-            .await
-            .map_err(|err| format!("process not found: {err}"))?;
         let title = self
             .state
             .process_names
@@ -110,7 +105,7 @@ impl builtin_mcp_resources::ChaosBuiltinResourceBackend for McpHostBuiltinResour
         let json = chaos_cron::resource::list_crons().await?;
         let mut jobs: Vec<serde_json::Value> =
             serde_json::from_str(&json).map_err(|err| format!("invalid cron resource: {err}"))?;
-        let owned = self.state.process_table.list_process_ids().await;
+        let owned = self.state.owned_process_ids().await;
         jobs.retain(|job| {
             job.get("session_id")
                 .and_then(serde_json::Value::as_str)

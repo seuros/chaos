@@ -1160,6 +1160,54 @@ async fn chaos_tool_explicit_resume_rejects_process_fields() -> anyhow::Result<(
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unloaded_conversation_resumes_with_its_history_and_settings() -> anyhow::Result<()> {
+    skip_if_no_network!(Ok(()));
+    let replies = ["first", "second", "a", "b", "c", "d", "e", "last"];
+    let (mut mcp, server, _home) = resume_fixture(
+        replies
+            .iter()
+            .map(|reply| create_final_assistant_message_sse_response(reply))
+            .collect::<anyhow::Result<_>>()?,
+    )
+    .await?;
+    let first = call_chaos(&mut mcp, json!({"prompt": "remember-me"})).await?;
+    let id = structured_field(&first, "processId")?;
+    call_chaos(
+        &mut mcp,
+        json!({
+            "prompt": "override",
+            "process-id": id,
+            "model": "other-model",
+            "sandbox": "read-only",
+        }),
+    )
+    .await?;
+    for prompt in ["a", "b", "c", "d", "e"] {
+        let other = call_chaos(&mut mcp, json!({"prompt": prompt, "process-id": "new"})).await?;
+        assert_eq!(structured_field(&other, "content")?, prompt);
+    }
+
+    let resumed = call_chaos(&mut mcp, json!({"prompt": "again", "process-id": id})).await?;
+    assert_eq!(structured_field(&resumed, "processId")?, id);
+    assert_eq!(structured_field(&resumed, "content")?, "last");
+    let bodies = model_request_bodies(&server).await?;
+    let last = bodies.last().context("resumed request")?;
+    assert_eq!(last["model"], json!("other-model"));
+    let rendered = last.to_string();
+    for expected in ["remember-me", "second"] {
+        assert!(
+            rendered.contains(expected),
+            "missing {expected}: {rendered}"
+        );
+    }
+    let (_, sandbox) = rendered
+        .rsplit_once("`sandbox_mode` is ")
+        .context("sandbox instructions")?;
+    assert!(sandbox.starts_with("`read-only`"), "{sandbox}");
+    Ok(())
+}
+
 async fn resume_fixture(
     responses: Vec<String>,
 ) -> anyhow::Result<(McpProcess, MockServer, TempDir)> {

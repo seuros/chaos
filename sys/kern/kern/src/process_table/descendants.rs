@@ -114,7 +114,10 @@ impl ProcessTableState {
 }
 
 impl ProcessTable {
-    async fn process_tree(&self, root: ProcessId) -> ChaosResult<Vec<(ProcessId, Arc<Process>)>> {
+    pub(super) async fn process_tree(
+        &self,
+        root: ProcessId,
+    ) -> ChaosResult<Vec<(ProcessId, Arc<Process>)>> {
         let processes: Vec<_> = self
             .state
             .processes

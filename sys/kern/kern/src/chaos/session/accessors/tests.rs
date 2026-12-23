@@ -103,3 +103,30 @@ async fn effective_config_for_spawn_prefers_active_turn_config() {
         ApprovalPolicy::Interactive
     );
 }
+
+#[tokio::test]
+async fn config_for_reload_keeps_live_permissions() {
+    let (session, _turn) = make_session_and_context().await;
+    let vfs_policy = chaos_ipc::permissions::VfsPolicy::unrestricted();
+    {
+        let mut state = session.state.lock().await;
+        let configuration = &mut state.session_configuration;
+        configuration.vfs_policy = vfs_policy.clone();
+        configuration
+            .approval_policy
+            .set(ApprovalPolicy::Interactive)
+            .expect("approval policy set");
+    }
+    assert_ne!(
+        session.get_config().await.permissions.vfs_policy,
+        vfs_policy
+    );
+
+    let got = session.config_for_reload().await;
+
+    assert_eq!(got.permissions.vfs_policy, vfs_policy);
+    assert_eq!(
+        got.permissions.approval_policy.value(),
+        ApprovalPolicy::Interactive
+    );
+}

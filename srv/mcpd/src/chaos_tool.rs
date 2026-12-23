@@ -294,9 +294,7 @@ impl ChaosMcpServer {
             Some((id, explicit)) => {
                 // Never consult persistent history for a process belonging to
                 // another MCP session, even when its ID is known to the caller.
-                let process = state.owned_process(id).await.ok_or_else(|| {
-                    ToolError::Execution("process not owned by this MCP session".into())
-                })?;
+                let process = state.load_process(id, &self.auth_manager).await?;
                 let process_config = process.config().await;
                 let fields = params.process_fields(&process_config.model_provider_id)?;
                 if fields.is_empty() {
@@ -365,6 +363,7 @@ impl ChaosMcpServer {
             _ = state.cancelled() => return Err(ToolError::Execution("MCP session closed".into())),
             outcome = run => outcome,
         };
+        state.spawn_unload_idle();
 
         if outcome.is_error {
             Err(ToolError::Execution(outcome.text))

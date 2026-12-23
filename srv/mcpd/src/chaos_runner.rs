@@ -237,6 +237,7 @@ pub(crate) async fn run_chaos_session(args: RunChaosSessionArgs<'_>) -> SessionO
         process_id,
         process,
     } = resolved;
+    state.touch_conversation(process_id).await;
 
     ticker.tick("Configuring session...");
 

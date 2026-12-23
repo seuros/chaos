@@ -20,6 +20,8 @@ should. The build identifies its source commit rather than a patch level.
 
 ### Fixed
 - Automatic recall now covers the first message of a session.
+- Interrupting a user shell command now terminates its process tree instead of
+  abandoning the command's children. These commands no longer stop after an hour.
 - Losing the terminal no longer turns an error message into a crash.
 
 ### Security

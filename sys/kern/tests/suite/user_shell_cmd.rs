@@ -11,6 +11,8 @@ use chaos_ipc::protocol::TurnAbortReason;
 use chaos_ipc::user_input::UserInput;
 
 use core_test_support::assert_regex_match;
+use core_test_support::process::wait_for_pid_file;
+use core_test_support::process::wait_for_process_exit;
 use core_test_support::responses;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
@@ -91,7 +93,7 @@ async fn user_shell_cmd_ls_and_cat_in_temp_dir() {
 }
 
 #[tokio::test]
-async fn user_shell_cmd_can_be_interrupted() {
+async fn user_shell_cmd_interrupt_terminates_child_process() {
     // Set up isolated config and conversation.
     let server = start_mock_server().await;
     let mut builder = test_chaos();
@@ -101,28 +103,44 @@ async fn user_shell_cmd_can_be_interrupted() {
         .expect("create new conversation");
     let chaos = &fixture.process;
 
-    // Start a long-running command and then interrupt it.
-    let sleep_cmd = "sleep 5".to_string();
+    let cwd = TempDir::new().unwrap();
+    let pid_file = cwd.path().join("child.pid");
+    let sleep_cmd = format!("sleep 30 & echo $! > {}; wait", pid_file.display());
     chaos
         .submit(Op::RunUserShellCommand { command: sleep_cmd })
         .await
         .unwrap();
 
-    // Wait until it has started (ExecCommandBegin), then interrupt.
-    let _begin = wait_for_event_match(chaos, |ev| match ev {
-        EventMsg::ExecCommandBegin(event) if event.source == ExecCommandSource::UserShell => {
-            Some(event.clone())
-        }
-        _ => None,
-    })
-    .await;
+    let pid = wait_for_pid_file(&pid_file)
+        .await
+        .expect("child process should start");
     chaos.submit(Op::Interrupt).await.unwrap();
 
-    // Expect a TurnAborted(Interrupted) notification.
+    wait_for_process_exit(&pid)
+        .await
+        .expect("cancellation should terminate the child process");
+    let msg = wait_for_event_with_timeout(
+        chaos,
+        |ev| {
+            matches!(
+                ev,
+                EventMsg::ExecCommandEnd(event)
+                    if event.source == ExecCommandSource::UserShell
+            )
+        },
+        Duration::from_secs(10),
+    )
+    .await;
+    let EventMsg::ExecCommandEnd(event) = msg else {
+        unreachable!()
+    };
+    assert_eq!(event.exit_code, -1);
+    assert_eq!(event.stderr, "command aborted by user");
+
     let msg = wait_for_event_with_timeout(
         chaos,
         |ev| matches!(ev, EventMsg::TurnAborted(_)),
-        Duration::from_secs(60),
+        Duration::from_secs(10),
     )
     .await;
     let EventMsg::TurnAborted(ev) = msg else {

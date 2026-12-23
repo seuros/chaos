@@ -3,14 +3,13 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chaos_epoll::CancelErr;
-use chaos_epoll::OrCancelExt;
 use chaos_ipc::user_input::UserInput;
 use tokio_util::sync::CancellationToken;
 use tracing::error;
 use uuid::Uuid;
 
 use crate::chaos::TurnContext;
+use crate::exec::ExecExpiration;
 use crate::exec::ExecToolCallOutput;
 use crate::exec::SandboxType;
 use crate::exec::StdoutStream;
@@ -40,8 +39,6 @@ use chaos_ipc::models::ResponseInputItem;
 use chaos_ipc::models::ResponseItem;
 use chaos_ipc::permissions::SocketPolicy;
 use chaos_ipc::permissions::VfsPolicy;
-
-const USER_SHELL_TIMEOUT_MS: u64 = 60 * 60 * 1000; // 1 hour
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum UserShellCommandMode {
@@ -170,9 +167,7 @@ pub(crate) async fn execute_user_shell_command(
         cwd: cwd.clone(),
         env: shell_env,
         network: turn_context.network.clone(),
-        // TODO(zhao-oai): Now that we have ExecExpiration::Cancellation, we
-        // should use that instead of an "arbitrarily large" timeout here.
-        expiration: USER_SHELL_TIMEOUT_MS.into(),
+        expiration: ExecExpiration::Cancellation(cancellation_token.clone()),
         sandbox: SandboxType::None,
         sandbox_permissions: SandboxPermissions::UseDefault,
         vfs_policy: VfsPolicy::from(&sandbox_policy),
@@ -190,12 +185,10 @@ pub(crate) async fn execute_user_shell_command(
         tx_event: session.get_tx_event(),
     });
 
-    let exec_result = execute_exec_request(exec_env, stdout_stream, /*after_spawn*/ None)
-        .or_cancel(&cancellation_token)
-        .await;
+    let exec_result = execute_exec_request(exec_env, stdout_stream, /*after_spawn*/ None).await;
 
     match exec_result {
-        Err(CancelErr::Cancelled) => {
+        Err(_) if cancellation_token.is_cancelled() => {
             let aborted_message = "command aborted by user".to_string();
             let exec_output = ExecToolCallOutput {
                 exit_code: -1,
@@ -236,7 +229,7 @@ pub(crate) async fn execute_user_shell_command(
                 )
                 .await;
         }
-        Ok(Ok(output)) => {
+        Ok(output) => {
             session
                 .send_event(
                     turn_context.as_ref(),
@@ -270,7 +263,7 @@ pub(crate) async fn execute_user_shell_command(
             persist_user_shell_output(&session, turn_context.as_ref(), &raw_command, &output, mode)
                 .await;
         }
-        Ok(Err(err)) => {
+        Err(err) => {
             error!("user shell command failed: {err:?}");
             let message = format!("execution error: {err:?}");
             let exec_output = ExecToolCallOutput {

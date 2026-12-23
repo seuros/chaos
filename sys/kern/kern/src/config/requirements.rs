@@ -47,7 +47,7 @@ use super::{
     DEFAULT_AGENT_MAX_DEPTH, DEFAULT_AGENT_MAX_THREADS, DEFAULT_MINION_JOB_MAX_RUNTIME_SECONDS,
 };
 
-pub(super) fn resolve_egress_url(
+pub(crate) fn resolve_egress_url(
     configured: Option<String>,
     environment: Option<std::ffi::OsString>,
 ) -> std::io::Result<Option<String>> {

@@ -24,6 +24,7 @@ pub const CHAOS_SESSIONS_URI_TEMPLATE: &str = "chaos://sessions/{id}";
 pub const CHAOS_CRONS_URI: &str = "chaos://crons";
 pub const CHAOS_SPOOL_URI: &str = "chaos://spool";
 pub const CHAOS_MODELS_URI: &str = "chaos://models";
+pub const CHAOS_RECALL_URI: &str = "chaos://recall";
 pub const CHAOS_MODES_URI: &str = "chaos://modes";
 pub const CHAOS_MCP_URI: &str = "chaos://mcp";
 pub const CHAOS_HOOKS_URI: &str = "chaos://hooks";
@@ -47,6 +48,7 @@ pub enum ChaosBuiltinResourceKind {
     Manual,
     Machine,
     Recovery,
+    Recall,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,7 +77,7 @@ pub struct ChaosBuiltinResourceTemplateSpec {
     pub mime_type: &'static str,
 }
 
-const RESOURCE_SPECS: [ChaosBuiltinResourceSpec; 10] = [
+const RESOURCE_SPECS: [ChaosBuiltinResourceSpec; 11] = [
     ChaosBuiltinResourceSpec {
         kind: ChaosBuiltinResourceKind::Sessions,
         uri: CHAOS_SESSIONS_URI,
@@ -152,6 +154,14 @@ const RESOURCE_SPECS: [ChaosBuiltinResourceSpec; 10] = [
                       Requires an attached ChaOS model session.",
         mime_type: JSON_MIME_TYPE,
     },
+    ChaosBuiltinResourceSpec {
+        kind: ChaosBuiltinResourceKind::Recall,
+        uri: CHAOS_RECALL_URI,
+        name: "recall",
+        description: "Read Recall's pinned embedding model cache and preparation status, \
+                      including the last error. Does not download or activate Recall.",
+        mime_type: JSON_MIME_TYPE,
+    },
 ];
 
 const RESOURCE_TEMPLATE_SPECS: [ChaosBuiltinResourceTemplateSpec; 4] = [
@@ -203,6 +213,7 @@ pub enum ResolvedChaosBuiltinResource {
     Crons,
     Spool,
     Models,
+    Recall,
     Modes,
     Mcp,
     Machine,
@@ -254,6 +265,7 @@ pub fn resolve_resource_uri(uri: &str) -> Result<Option<ResolvedChaosBuiltinReso
         CHAOS_CRONS_URI => Ok(Some(ResolvedChaosBuiltinResource::Crons)),
         CHAOS_SPOOL_URI => Ok(Some(ResolvedChaosBuiltinResource::Spool)),
         CHAOS_MODELS_URI => Ok(Some(ResolvedChaosBuiltinResource::Models)),
+        CHAOS_RECALL_URI => Ok(Some(ResolvedChaosBuiltinResource::Recall)),
         CHAOS_MODES_URI => Ok(Some(ResolvedChaosBuiltinResource::Modes)),
         CHAOS_MCP_URI => Ok(Some(ResolvedChaosBuiltinResource::Mcp)),
         CHAOS_MACHINE_URI => Ok(Some(ResolvedChaosBuiltinResource::Machine)),
@@ -561,6 +573,7 @@ pub trait ChaosBuiltinResourceBackend {
     async fn crons_json(&self) -> Result<String, String>;
     async fn spool_json(&self) -> Result<String, String>;
     async fn models_json(&self) -> Result<String, String>;
+    async fn recall_json(&self) -> Result<String, String>;
     async fn modes_json(&self) -> Result<String, String>;
     async fn mcp_json(&self) -> Result<String, String>;
     async fn machine_json(&self) -> Result<String, String>;
@@ -605,6 +618,9 @@ pub async fn read_resource<B: ChaosBuiltinResourceBackend + Sync>(
         }
         Some(ResolvedChaosBuiltinResource::Models) => {
             backend.models_json().await.map(json_resource).map(Some)
+        }
+        Some(ResolvedChaosBuiltinResource::Recall) => {
+            backend.recall_json().await.map(json_resource).map(Some)
         }
         Some(ResolvedChaosBuiltinResource::Modes) => {
             backend.modes_json().await.map(json_resource).map(Some)

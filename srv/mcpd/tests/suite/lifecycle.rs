@@ -44,6 +44,7 @@ async fn negotiated_protocol_keeps_resources_templates_and_capability_gates() ->
                     "chaos://crons",
                     "chaos://spool",
                     "chaos://models",
+                    "chaos://recall",
                     "chaos://modes",
                     "chaos://mcp",
                     "chaos://man",
@@ -505,6 +506,20 @@ async fn read_active_model_group(
     let group = active.next().context("missing active provider")?;
     assert!(active.next().is_none(), "multiple active providers");
     Ok(group)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn recall_resource_reports_cache_without_starting_preparation() -> Result<()> {
+    let (home, mut mcp) = spawn_mcp_process().await?;
+    mcp.initialize().await?;
+
+    let text = read_json_resource(&mut mcp, "chaos://recall").await?;
+    let status: serde_json::Value = serde_json::from_str(&text)?;
+    assert_eq!(status["model"], "minishlab/potion-base-8M");
+    assert_eq!(status["cache"], "missing");
+    assert_eq!(status["state"], "unavailable");
+    assert!(!home.path().join("models/recall").exists());
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

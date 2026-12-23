@@ -278,7 +278,7 @@ enum PermissionCommand {
         reply: oneshot::Sender<()>,
     },
     Snapshot {
-        turn_id: String,
+        turn_id: Option<String>,
         reply: oneshot::Sender<Result<PermissionSnapshot, PermissionUpdateError>>,
     },
     Update {
@@ -325,10 +325,13 @@ impl PermissionActor {
                         let _ = reply.send(());
                     }
                     PermissionCommand::Snapshot { turn_id, reply } => {
-                        let result = turns
-                            .get(&turn_id)
-                            .map(|turn| effective_turn_snapshot(&session, turn))
-                            .ok_or(PermissionUpdateError::UnknownTurn(turn_id));
+                        let result = match turn_id {
+                            Some(id) => turns
+                                .get(&id)
+                                .map(|turn| effective_turn_snapshot(&session, turn))
+                                .ok_or(PermissionUpdateError::UnknownTurn(id)),
+                            None => Ok(session.snapshot()),
+                        };
                         let _ = reply.send(result);
                     }
                     PermissionCommand::Update {
@@ -429,6 +432,19 @@ impl PermissionActor {
     pub(crate) async fn snapshot(
         &self,
         turn_id: String,
+    ) -> Result<PermissionSnapshot, PermissionUpdateError> {
+        self.read_snapshot(Some(turn_id)).await
+    }
+
+    pub(crate) async fn session_snapshot(
+        &self,
+    ) -> Result<PermissionSnapshot, PermissionUpdateError> {
+        self.read_snapshot(None).await
+    }
+
+    async fn read_snapshot(
+        &self,
+        turn_id: Option<String>,
     ) -> Result<PermissionSnapshot, PermissionUpdateError> {
         let (reply, response) = oneshot::channel();
         self.mailbox

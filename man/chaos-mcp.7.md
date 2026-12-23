@@ -223,6 +223,7 @@ effects are unacceptable.
 | `chaos://crons` | List scheduled jobs |
 | `chaos://spool` | List persisted spool jobs |
 | `chaos://models` | List available model presets |
+| `chaos://recall` | Check Recall's embedding model cache, readiness, and last error |
 | `chaos://modes` | List the caller-visible collaboration mode catalog |
 | `chaos://mcp` | List configured MCP servers with auth and startup status |
 | `chaos://hooks` | List database lifecycle hooks visible to the caller, revisions, and activation status |

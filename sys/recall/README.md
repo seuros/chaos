@@ -16,6 +16,23 @@ vector-search sidecar.
 - **Local inference:** lazy, process-shared Model2Vec with fingerprint-pinned
   artifacts. PostgreSQL/pgvector only. No silent SQLite fallback.
 
+A cached model loads during activation. Otherwise the first activation starts a
+single background preparation attempt and asks the caller to retry. Use the read-only `chaos://recall` resource to check the
+pinned embedding model's verified cache, runtime readiness, and last error.
+When it reports `ready`, retry `enable_tools` for `recall`. Switching the
+session's chat model does not change Recall's embedding model.
+Background downloads require session-level network access; a turn-only grant
+does not authorize a download that can outlive the turn.
+
+If Recall is needed in a network-disabled session and the cache is missing, run
+`chaos recall prefetch` as the same user with the same `CHAOS_HOME` from a
+network-enabled terminal. It verifies or fills the pinned snapshot under
+`$CHAOS_HOME/models/recall/snapshots/<revision>` without connecting to PostgreSQL
+or changing session permissions. It honors the bootstrap `egress_url` and
+`CHAOS_EGRESS_URL`. For an air-gapped host, copy the snapshot directory from an
+online host running the same version and use `chaos recall prefetch --offline`
+to verify it without network access.
+
 `recall_store → recall_search → recall_open → recall_use` · `recall_delete`
 
 Relevance leads; charge breaks ties; scope/ID makes ordering deterministic.

@@ -56,7 +56,7 @@ impl ToolHandler for ToolGroupsHandler {
                 .iter()
                 .any(|group| group == crate::tools::groups::RECALL)
         {
-            crate::recall::prepare(&invocation.session, &invocation.turn)
+            crate::recall::activate(&invocation.session, &invocation.turn)
                 .await
                 .map_err(FunctionCallError::RespondToModel)?;
         }

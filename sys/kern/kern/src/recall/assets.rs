@@ -5,14 +5,14 @@ use std::future::Future;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use chaos_client::{Egress, RamaTransport, Request};
+use chaos_client::{Egress, RamaTransport, Request, TransportError};
 use rama::futures::StreamExt;
 use rama::http::{Method, StatusCode, header};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 pub(super) const REVISION: &str = "bf8b056651a2c21b8d2565580b8569da283cab23";
-const MODEL: &str = "minishlab/potion-base-8M";
+pub(super) const MODEL: &str = "minishlab/potion-base-8M";
 pub(super) type DownloadRoute = Result<Option<Egress>, String>;
 
 pub(super) struct Artifact {
@@ -44,6 +44,25 @@ fn snapshot(root: &Path) -> PathBuf {
     root.join("snapshots").join(REVISION)
 }
 
+/// A published snapshot is only ever verified, never downloaded again.
+pub(super) fn is_cached(root: &Path) -> bool {
+    std::fs::symlink_metadata(snapshot(root)).is_ok()
+}
+
+/// Read-only probe used by the status resource, including for offline deployments.
+pub(super) async fn cache_status(root: PathBuf) -> Result<&'static str, String> {
+    tokio::task::spawn_blocking(move || {
+        let directory = snapshot(&root);
+        match std::fs::symlink_metadata(&directory) {
+            Ok(_) if verify(&directory, &root, &MANIFEST).is_ok() => "verified",
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => "missing",
+            _ => "invalid",
+        }
+    })
+    .await
+    .map_err(|error| format!("inspect Recall model cache: {error}"))
+}
+
 /// Cache hits only read/validate existing files; no sockets, API client, token
 /// reads or cache directory creation occur.
 pub(super) async fn ensure(
@@ -62,12 +81,14 @@ pub(super) async fn ensure(
         if ambient_proxy() {
             return Err(
                 "Recall model is not cached; ambient HTTP proxies are not supported. \
-                 Use configured egress_url or a verified managed model snapshot.".into(),
+                 Use configured egress_url or a verified managed model snapshot."
+                    .into(),
             );
         }
         if std::fs::symlink_metadata(&directory).is_ok() {
             return Err(format!(
-                "Recall snapshot is invalid; remove {} and retry, or replace it with verified artifacts",
+                "Recall snapshot is invalid; remove {} and retry, \
+                 or replace it with verified artifacts",
                 directory.display()
             ));
         }
@@ -81,16 +102,20 @@ pub(super) async fn ensure(
         let client = RamaTransport::default_client_with_egress(egress);
         tracing::info!("recall downloading pinned model artifacts");
         for artifact in &MANIFEST {
-            tracing::info!(artifact = artifact.name, "recall downloading model artifact");
+            tracing::info!(
+                artifact = artifact.name,
+                "recall downloading model artifact"
+            );
             download(&client, artifact, staging.path()).await?;
         }
         verify(staging.path(), staging.path(), &MANIFEST)?;
-        // Another process may already have published the same pinned files.
-        if verify(&directory, &cache_root, &MANIFEST).is_ok() {
-            return Ok(directory);
+        if let Err(error) = std::fs::rename(staging.path(), &directory) {
+            // A session or another prefetch may have won the publish race.
+            if verify(&directory, &cache_root, &MANIFEST).is_ok() {
+                return Ok(directory);
+            }
+            return Err(format!("publish recall model snapshot: {error}"));
         }
-        std::fs::rename(staging.path(), &directory)
-            .map_err(|e| format!("publish recall model snapshot: {e}"))?;
         verify(&directory, &cache_root, &MANIFEST)?;
         Ok(directory)
     })
@@ -107,7 +132,7 @@ async fn download(
         "https://huggingface.co/{MODEL}/resolve/{REVISION}/{}",
         artifact.name
     ))
-    .map_err(|_| failure())?;
+    .map_err(|error| format!("{}: invalid artifact URL: {error}", failure()))?;
     for hop in 0..=5 {
         if url.scheme() != "https"
             || !url.username().is_empty()
@@ -139,7 +164,10 @@ async fn download(
             header::ACCEPT_ENCODING,
             rama::http::HeaderValue::from_static("identity"),
         );
-        let mut response = client.stream_raw(request).await.map_err(|_| failure())?;
+        let mut response = client
+            .stream_raw(request)
+            .await
+            .map_err(|error| format!("{}: {}", failure(), transport_detail(error, &url)))?;
         if matches!(response.status.as_u16(), 301 | 302 | 303 | 307 | 308) {
             if hop == 5 {
                 return Err(format!(
@@ -150,9 +178,12 @@ async fn download(
             let location = response
                 .headers
                 .get(header::LOCATION)
-                .and_then(|value| value.to_str().ok())
-                .ok_or_else(failure)?;
-            url = url.join(location).map_err(|_| failure())?;
+                .ok_or_else(|| format!("{}: redirect missing Location", failure()))?
+                .to_str()
+                .map_err(|error| format!("{}: invalid redirect header: {error}", failure()))?;
+            url = url
+                .join(location)
+                .map_err(|error| format!("{}: invalid redirect URL: {error}", failure()))?;
             continue;
         }
         if response.status != StatusCode::OK {
@@ -178,7 +209,13 @@ async fn download(
             .map_err(|e| format!("write {}: {e}", artifact.name))?;
         let mut received = 0_u64;
         while let Some(chunk) = response.bytes.next().await {
-            let chunk = chunk.map_err(|_| failure())?;
+            let chunk = chunk.map_err(|error| {
+                format!(
+                    "{}: response body: {}",
+                    failure(),
+                    transport_detail(error, &url)
+                )
+            })?;
             if chunk.len() as u64 > artifact.size - received {
                 return Err(format!(
                     "Recall artifact {} exceeds its pinned size",
@@ -194,6 +231,19 @@ async fn download(
         return verify_file(&path, directory, artifact);
     }
     Err(failure())
+}
+
+fn transport_detail(error: TransportError, url: &url::Url) -> String {
+    // A signed CDN URL can appear in transport context, including a rewritten
+    // gateway URI. Do not echo its query, or any HTTP body or headers.
+    if let TransportError::Http { status, .. } = error {
+        return format!("HTTP {}", status.as_u16());
+    }
+    let detail = error.to_string();
+    match url.query().filter(|query| !query.is_empty()) {
+        Some(query) => detail.replace(query, "[redacted]"),
+        None => detail,
+    }
 }
 
 fn ambient_proxy() -> bool {

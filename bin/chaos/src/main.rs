@@ -45,6 +45,7 @@ mod hooks_cmd;
 mod mcp_cmd;
 mod models_cmd;
 mod planning_cmd;
+mod recall_cmd;
 mod reflex_cmd;
 mod rules_cmd;
 #[cfg(feature = "self-update")]
@@ -203,6 +204,9 @@ enum Subcommand {
 
     /// List available models for the active provider.
     Models(ModelsCli),
+
+    /// Prepare Recall's local embedding model.
+    Recall(recall_cmd::RecallCommand),
 
     /// Replace this installation with the latest GitHub release.
     #[cfg(feature = "self-update")]
@@ -624,6 +628,7 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
         Some(Subcommand::Models(cli)) => {
             models_cmd::run(cli, models_profile, models_provider).await?;
         }
+        Some(Subcommand::Recall(command)) => recall_cmd::run(command).await?,
         #[cfg(feature = "self-update")]
         Some(Subcommand::Update(command)) => update_cmd::run(command).await?,
         Some(Subcommand::ClampSessionBridge) => {

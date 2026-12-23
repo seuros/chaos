@@ -173,6 +173,17 @@ Install the extension package on the server; FreeChaOS issues
 create extensions. Recall is PostgreSQL-only and reports a backend error under
 a SQLite mount.
 
+If the embedding model is not cached, first activation downloads it in the
+background. Read `chaos://recall` to
+check the embedding model cache, preparation state, and last error. Retry
+`enable_tools` for `recall` when it reports `ready`.
+
+If the session cannot download the model, run `chaos recall prefetch` from a
+network-enabled terminal with the same `CHAOS_HOME`. This fills the cache
+without connecting to the database or changing session permissions. For an
+offline host, provision the pinned artifacts in the cache and verify them
+with `chaos recall prefetch --offline`.
+
 ## RESOLUTION ORDER
 
 The backend is decided once, in this order:

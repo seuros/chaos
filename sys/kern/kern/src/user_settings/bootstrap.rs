@@ -167,17 +167,19 @@ impl BootstrapConfig {
         };
         let storage_url = crate::config::normalize_storage_url(Some(&storage_url))?
             .context("storage_url is empty")?;
-        let egress_url = self
-            .egress_url
-            .as_deref()
-            .filter(|v| !v.trim().is_empty())
-            .map(|value| resolve_reference(home, value.trim()))
-            .transpose()?;
         Ok(ResolvedBootstrap {
             storage_url,
             storage_home: home.to_path_buf(),
-            egress_url,
+            egress_url: self.resolved_egress_url(home)?,
         })
+    }
+
+    pub(crate) fn resolved_egress_url(&self, home: &Path) -> anyhow::Result<Option<String>> {
+        self.egress_url
+            .as_deref()
+            .filter(|v| !v.trim().is_empty())
+            .map(|value| resolve_reference(home, value.trim()))
+            .transpose()
     }
 }
 

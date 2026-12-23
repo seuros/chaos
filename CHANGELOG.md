@@ -9,6 +9,15 @@ should. The build identifies its source commit rather than a patch level.
 
 ## [Unreleased]
 
+### Added
+- `chaos://recall` reports the pinned embedding model's cache, readiness, and
+  last preparation error. Operators can use `chaos recall prefetch` to stage the
+  model and `chaos recall prefetch --offline` to verify it without network access.
+
+### Changed
+- Recall downloads its model in the background and asks callers to retry when
+  ready instead of blocking the session. A cached model still loads right away.
+
 ### Security
 - Project trust now fails closed if any directory decision cannot be read.
   A failed lookup can no longer inherit an earlier root grant (#146).

@@ -442,10 +442,12 @@ fn template_with_server_serializes_server_field() {
 fn inline_resources_include_builtin_resources() {
     let resources = chaos_inline_resources();
 
-    assert_eq!(resources.len(), 10);
+    assert_eq!(resources.len(), 11);
     assert_eq!(resources[8].uri, builtin_mcp_resources::CHAOS_HOOKS_URI);
     assert_eq!(resources[9].uri, builtin_mcp_resources::CHAOS_RECOVERY_URI);
     assert_eq!(resources[9].name, "recovery");
+    assert_eq!(resources[10].uri, builtin_mcp_resources::CHAOS_RECALL_URI);
+    assert_eq!(resources[10].name, "recall");
     let machine = resources
         .iter()
         .find(|resource| resource.uri == builtin_mcp_resources::CHAOS_MACHINE_URI)

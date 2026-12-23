@@ -133,6 +133,11 @@ impl builtin_mcp_resources::ChaosBuiltinResourceBackend for McpHostBuiltinResour
         builtin_mcp_resources::models_json_from_provider_models(&groups)
     }
 
+    async fn recall_json(&self) -> Result<String, String> {
+        let config = &self.server.config;
+        chaos_kern::recall_admin::status_json(&config.chaos_home, &config.storage_home).await
+    }
+
     async fn modes_json(&self) -> Result<String, String> {
         let config = &self.server.config;
         builtin_mcp_resources::modes_json_from_chaos_home(&config.chaos_home).await
@@ -220,6 +225,13 @@ fn models_list_handler<'a>(
     ctx: ExecutionContext<'a>,
 ) -> ResourceReadFuture<'a> {
     read_static_resource_handler(server, ctx, builtin_mcp_resources::CHAOS_MODELS_URI)
+}
+
+fn recall_handler<'a>(
+    server: &'a ChaosMcpServer,
+    ctx: ExecutionContext<'a>,
+) -> ResourceReadFuture<'a> {
+    read_static_resource_handler(server, ctx, builtin_mcp_resources::CHAOS_RECALL_URI)
 }
 
 fn modes_list_handler<'a>(
@@ -385,6 +397,7 @@ pub(crate) fn resource_router() -> McpResourceRouter<ChaosMcpServer> {
             builtin_mcp_resources::ChaosBuiltinResourceKind::Crons => crons_list_handler,
             builtin_mcp_resources::ChaosBuiltinResourceKind::Spool => spool_list_handler,
             builtin_mcp_resources::ChaosBuiltinResourceKind::Models => models_list_handler,
+            builtin_mcp_resources::ChaosBuiltinResourceKind::Recall => recall_handler,
             builtin_mcp_resources::ChaosBuiltinResourceKind::Modes => modes_list_handler,
             builtin_mcp_resources::ChaosBuiltinResourceKind::Mcp => mcp_list_handler,
             builtin_mcp_resources::ChaosBuiltinResourceKind::Hooks => hooks_list_handler,

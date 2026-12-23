@@ -435,6 +435,14 @@ impl builtin_mcp_resources::ChaosBuiltinResourceBackend for KernelBuiltinResourc
         builtin_mcp_resources::models_json_from_provider_models(&groups)
     }
 
+    async fn recall_json(&self) -> Result<String, String> {
+        crate::recall::resource_json(
+            &self.turn.config.chaos_home,
+            self.session.services.recall.as_deref(),
+        )
+        .await
+    }
+
     async fn modes_json(&self) -> Result<String, String> {
         self.session.modes_json().await
     }

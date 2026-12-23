@@ -219,7 +219,8 @@ check:
 
 # Run tests with production/default features
 test *args:
-    scripts/with-local-qa-tmp.sh {{cargo}} nextest run --workspace --no-fail-fast "$@"
+    scripts/with-local-qa-tmp.sh {{cargo}} build -p chaos_journald -p chaos-test-process --bins
+    CHAOS_JOURNALD_BIN="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/chaos_journald" scripts/with-local-qa-tmp.sh {{cargo}} nextest run --workspace --no-fail-fast "$@"
 
 # Refuse alternate crypto providers in the production/default workspace graph.
 qa-dependencies:

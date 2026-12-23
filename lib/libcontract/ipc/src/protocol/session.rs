@@ -249,7 +249,7 @@ pub struct SessionMeta {
     /// Text read once from `protected_context_files` when the session was
     /// created. Rendered into every initial context, including the one
     /// rebuilt after a compaction, so it is never summarised away.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protected_context: Option<ProtectedContext>,
 }
 
@@ -258,6 +258,7 @@ pub struct SessionMeta {
 pub struct ProtectedContext {
     pub files: Vec<ProtectedContextFile>,
     /// True when the configured byte cap cut the snapshot short.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
 }
 

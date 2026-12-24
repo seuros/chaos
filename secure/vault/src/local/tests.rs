@@ -267,6 +267,45 @@ fn version_one_named_secrets_survive_the_first_credential_write() -> Result<()> 
     Ok(())
 }
 
+fn work_factor(ciphertext: &[u8]) -> u8 {
+    let header = String::from_utf8_lossy(ciphertext);
+    let stanza = header.lines().nth(1).expect("scrypt stanza");
+    let log_n = stanza.rsplit(' ').next().expect("work factor");
+    log_n.parse().expect("numeric work factor")
+}
+
+#[test]
+fn only_generated_keys_skip_passphrase_stretching() -> Result<()> {
+    let generated = encrypt_with_passphrase(b"data", &generate_passphrase()?)?;
+    assert_eq!(work_factor(&generated), GENERATED_KEY_LOG_N);
+
+    let provisioned = SecretString::from("correct horse battery staple".to_owned());
+    let sealed = encrypt_with_passphrase(b"data", &provisioned)?;
+    assert!(work_factor(&sealed) > GENERATED_KEY_LOG_N);
+    Ok(())
+}
+
+#[test]
+fn a_vault_sealed_with_a_stretched_key_still_opens_and_is_resealed() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let (_key, store) = memory_vault(home.path());
+    store.save_credential("auth", "old")?;
+    let passphrase = store.passphrase(&mut VaultState::default(), false)?;
+    let plaintext = decrypt_with_passphrase(&fs::read(store.secrets_path())?, &passphrase)?;
+    let mut recipient = ScryptRecipient::new(passphrase);
+    recipient.set_work_factor(GENERATED_KEY_LOG_N + 2);
+    fs::write(store.secrets_path(), encrypt(&recipient, &plaintext)?)?;
+
+    assert_eq!(store.load_credential("auth")?.as_deref(), Some("old"));
+    store.save_credential("auth", "new")?;
+    assert_eq!(
+        work_factor(&fs::read(store.secrets_path())?),
+        GENERATED_KEY_LOG_N
+    );
+    assert_eq!(store.load_credential("auth")?.as_deref(), Some("new"));
+    Ok(())
+}
+
 #[test]
 fn corrupted_ciphertext_never_returns_the_cached_snapshot() -> Result<()> {
     let home = tempfile::tempdir()?;

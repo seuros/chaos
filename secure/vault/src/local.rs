@@ -14,6 +14,7 @@ use age::decrypt;
 use age::encrypt;
 use age::scrypt::Identity as ScryptIdentity;
 use age::scrypt::Recipient as ScryptRecipient;
+use age::secrecy::ExposeSecret;
 use age::secrecy::SecretString;
 use anyhow::Context;
 use anyhow::Result;
@@ -37,6 +38,9 @@ use super::custody::VaultSources;
 
 const SECRETS_VERSION: u8 = 2;
 const LOCAL_SECRETS_FILENAME: &str = "local.age";
+const GENERATED_KEY_BYTES: usize = 32;
+/// Stretching adds nothing to a random 256-bit key, only a delay at every start.
+const GENERATED_KEY_LOG_N: u8 = 10;
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 struct SecretsFile {
@@ -387,7 +391,7 @@ fn write_file_atomically(path: &Path, contents: &[u8]) -> Result<()> {
 }
 
 fn generate_passphrase() -> Result<SecretString> {
-    let mut bytes = [0_u8; 32];
+    let mut bytes = [0_u8; GENERATED_KEY_BYTES];
     let mut rng = SysRng;
     rng.try_fill_bytes(&mut bytes)
         .context("failed to generate random secrets key")?;
@@ -406,8 +410,20 @@ fn wipe_bytes(bytes: &mut [u8]) {
     compiler_fence(Ordering::SeqCst);
 }
 
+/// An operator can provision any string as the key; those may be guessable and
+/// keep the calibrated work factor.
+fn is_generated_key(passphrase: &SecretString) -> bool {
+    BASE64_STANDARD
+        .decode(passphrase.expose_secret())
+        .map(Zeroizing::new)
+        .is_ok_and(|key| key.len() == GENERATED_KEY_BYTES)
+}
+
 fn encrypt_with_passphrase(plaintext: &[u8], passphrase: &SecretString) -> Result<Vec<u8>> {
-    let recipient = ScryptRecipient::new(passphrase.clone());
+    let mut recipient = ScryptRecipient::new(passphrase.clone());
+    if is_generated_key(passphrase) {
+        recipient.set_work_factor(GENERATED_KEY_LOG_N);
+    }
     encrypt(&recipient, plaintext).context("failed to encrypt secrets file")
 }
 

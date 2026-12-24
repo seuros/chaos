@@ -17,6 +17,8 @@ should. The build identifies its source commit rather than a patch level.
 ### Changed
 - Recall downloads its model in the background and asks callers to retry when
   ready instead of blocking the session. A cached model still loads right away.
+- Unlocking the credential vault is faster at startup, once its next write has
+  resealed it. Vaults under an operator-provided passphrase are unchanged.
 
 ### Fixed
 - Automatic recall now covers the first message of a session.

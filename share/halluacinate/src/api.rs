@@ -1,6 +1,6 @@
 //! Lua API surface — the `chaos` global table.
 //!
-//! Exposes `chaos.log.*`, `chaos.on()`, `chaos.tool()`, and read-only
+//! Exposes `chaos.log.*`, `chaos.on()`, `chaos.tool()`, `chaos.call()`, and read-only
 //! session context to Lua scripts. This is the only bridge between the
 //! Lua world and Rust internals.
 
@@ -16,6 +16,7 @@ use mlua::RegistryKey;
 use mlua::Result as LuaResult;
 use mlua::Table;
 use mlua::Value;
+use mlua::serde::SerializeOptions;
 use serde_json::Value as JsonValue;
 
 use crate::handle::ScriptTool;
@@ -59,6 +60,15 @@ impl ScriptRegistrations {
     }
 }
 
+const CALL: &str = r#"
+local yield = coroutine.yield
+return function(name, args)
+  local ok, value = yield(name, args)
+  if ok then return value end
+  error(value, 2)
+end
+"#;
+
 /// Build the `chaos` table as a plain Lua table with functions and fields.
 ///
 /// Uses plain functions (not methods) so `chaos.on(...)` dot-syntax works.
@@ -101,6 +111,7 @@ pub fn create_chaos_table(
             let name: String = spec.get("name")?;
             let description: String = spec.get("description")?;
             let input_schema: Value = spec.get("input_schema")?;
+            let calls: Option<Vec<String>> = spec.get("calls")?;
             let handler: Function = spec.get("handler")?;
 
             let schema_json = json_from_lua_value(lua, &input_schema)?;
@@ -110,6 +121,7 @@ pub fn create_chaos_table(
                 name: name.clone(),
                 description,
                 input_schema: schema_json,
+                calls: calls.unwrap_or_default(),
             };
 
             let mut guard = regs
@@ -119,6 +131,10 @@ pub fn create_chaos_table(
             Ok(())
         })?,
     )?;
+
+    // chaos.call(tool_name, args): suspends the handler until the host has
+    // run the call, so nothing here ever touches the outside world.
+    chaos.set("call", lua.load(CALL).eval::<Function>()?)?;
 
     // chaos.statusline(handler_fn)
     let regs = registrations.clone();
@@ -173,12 +189,14 @@ pub fn create_log_table(lua: &Lua, script_name: &str) -> LuaResult<Table> {
 }
 
 /// Convert a Lua value to serde_json::Value (best effort).
-fn json_from_lua_value(lua: &Lua, value: &Value) -> LuaResult<JsonValue> {
+pub fn json_from_lua_value(lua: &Lua, value: &Value) -> LuaResult<JsonValue> {
     let json: JsonValue = lua.from_value(value.clone())?;
     Ok(json)
 }
 
 /// Convert serde_json::Value to a Lua value.
 pub fn lua_value_from_json(lua: &Lua, json: &JsonValue) -> LuaResult<Value> {
-    lua.to_value(json)
+    // JSON null becomes nil: the default sentinel is truthy in Lua.
+    let options = SerializeOptions::new().serialize_unit_to_null(false);
+    lua.to_value_with(json, options)
 }

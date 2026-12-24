@@ -7,9 +7,6 @@
 use std::path::Path;
 use std::path::PathBuf;
 
-/// Known script extensions and their engine backends.
-const SCRIPT_EXTENSIONS: &[&str] = &["lua", "wasm"];
-
 /// Project-layer scripts under `<cwd>/.chaos/scripts`, sorted by file name.
 pub fn discover_project_scripts(cwd: &Path) -> Vec<PathBuf> {
     let mut scripts = Vec::new();
@@ -26,11 +23,7 @@ fn collect_script_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut files: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .map(|e| e.path())
-        .filter(|p| {
-            p.extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|ext| SCRIPT_EXTENSIONS.contains(&ext))
-        })
+        .filter(|p| p.extension().is_some_and(|ext| ext == "lua"))
         .filter(|p| p.is_file())
         .collect();
 

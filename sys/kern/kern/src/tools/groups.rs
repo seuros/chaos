@@ -18,6 +18,7 @@ pub(crate) const CRON: &str = "cron";
 pub(crate) const MCP_MANAGEMENT: &str = "mcp-management";
 pub(crate) const RECALL: &str = "recall";
 pub(crate) const WORKFLOWS: &str = "workflows";
+pub(crate) const SCRIPTING: &str = "scripting";
 
 pub(crate) struct ToolGroupFilter<'a> {
     pub(crate) catalog: &'a ToolGroupCatalog,
@@ -67,6 +68,10 @@ pub(crate) fn build_session_catalog(
         (CRON, "Recurring job controls"),
         (MCP_MANAGEMENT, "Add and administer configured MCP servers"),
         (WORKFLOWS, "Execute bounded, session-owned tool workflows"),
+        (
+            SCRIPTING,
+            "Write new Lua tools for this session that can call other tools",
+        ),
     ] {
         catalog.define_group(ToolGroupDefinition::new(id, description, false))?;
     }
@@ -158,6 +163,11 @@ pub(crate) fn build_session_catalog(
         ["web_search", "image_generation"],
         ToolExposure::groups([WEB]),
     )?;
+    assign(
+        &catalog,
+        ["create_lua_tool", "save_lua_tool"],
+        ToolExposure::groups([SCRIPTING]),
+    )?;
     assign(&catalog, ["view_image"], ToolExposure::groups([FILESYSTEM]))?;
     if recall_supported {
         catalog.define_group(ToolGroupDefinition::new(
@@ -198,6 +208,8 @@ pub(crate) fn build_session_catalog(
         "hooks_set_enabled",
         "hooks_delete",
         "hooks_preview",
+        "create_lua_tool",
+        "save_lua_tool",
         "request_user_input",
         "request_permissions",
         "shell",

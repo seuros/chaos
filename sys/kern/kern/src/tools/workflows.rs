@@ -1,6 +1,6 @@
 //! Native entry points backed by private, policy-aware SDK leaf adapters.
 
-mod dispatch;
+pub(crate) mod dispatch;
 pub(crate) mod executor;
 mod external;
 mod interactions;

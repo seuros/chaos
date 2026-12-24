@@ -89,7 +89,39 @@ chaos.tool({
 })
 ```
 
-Use JSON Schema for `input_schema`; handlers receive a Lua table and return a string.
+Use JSON Schema for `input_schema`; handlers receive a Lua table and return a
+string, or a table that is sent as JSON.
+
+### Calling other tools
+
+List the tools in `calls`, then use `chaos.call`:
+
+```lua
+chaos.tool({
+    name = "count_todos",
+    description = "Count TODOs in a file",
+    calls = { "read_file" },
+    input_schema = { type = "object", properties = { path = { type = "string" } } },
+    handler = function(args)
+        local file = chaos.call("read_file", { file_path = args.path })
+        local _, count = file.text:gsub("TODO", "")
+        return tostring(count)
+    end
+})
+```
+
+- Each call follows the session's tool groups, mode, approvals, and sandbox.
+- It returns a table (plain text is in `.text`) or raises an error.
+- Control tools and other Lua tools that use `calls` are refused.
+- It does not work inside your own coroutines or `table.sort`/`gsub` callbacks.
+- Workflows can only run Lua tools without `calls`.
+
+### Tools written by the model
+
+With the `scripting` tool group enabled, the model can add a tool with
+`create_lua_tool`. Names start with `lua_`, and the tool lasts for the session.
+`save_lua_tool` shows you the source and stores it as a user script if you
+approve; headless sessions cannot save.
 
 ### Hooks
 
@@ -194,7 +226,7 @@ The following are **blocked**:
 - `os`, `io`, `debug`, `package`
 - `require`, `load`, `loadfile`, `dofile`, `collectgarbage`
 
-Each script gets its own isolated environment — scripts cannot interfere
+Each script runs in its own Lua VM — scripts cannot interfere
 with each other.
 
 ## LIMITS
@@ -202,7 +234,9 @@ with each other.
 | Limit | Value |
 |-------|-------|
 | Memory per script | 8 MiB |
-| Execution time per tool call | 10 seconds |
+| Lua time per tool call | 10 seconds, excluding `chaos.call` |
+| `chaos.call` per tool call | 128 |
+| Tools written by the model | 32 per session |
 | Batch load timeout | 30 seconds |
 
 If a script exceeds these limits, the call fails and FreeChaOS continues
@@ -217,8 +251,7 @@ extension. Check logs for load errors.
 **Script fails silently** — Look at `~/.chaos/log/` for error details.
 Common causes: syntax errors, exceeding memory or time limits.
 
-**Tool returns wrong result** — The handler must return a string. If you
-return a table or nil, the result will be empty.
+**Tool returns nothing** — The handler returned nil. Return a string or table.
 
 ## SEE ALSO
 

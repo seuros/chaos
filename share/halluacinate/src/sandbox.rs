@@ -22,6 +22,8 @@ const MEMORY_LIMIT: usize = 8 * 1024 * 1024;
 /// Check the deadline every N VM instructions.
 const INSTRUCTION_INTERVAL: u32 = 100_000;
 
+const DEADLINE_EXCEEDED: &str = "script exceeded execution deadline";
+
 /// Globals that get nuked from orbit.
 const DANGEROUS_GLOBALS: &[&str] = &[
     "os",
@@ -77,6 +79,7 @@ pub fn apply(lua: &Lua) -> LuaResult<Deadline> {
     strip_globals(lua)?;
     set_memory_limit(lua)?;
     let deadline = set_instruction_limit(lua)?;
+    guard_error_traps(lua, &deadline)?;
     Ok(deadline)
 }
 
@@ -101,12 +104,13 @@ fn set_instruction_limit(lua: &Lua) -> LuaResult<Deadline> {
     let deadline = Deadline::new();
     let dl = deadline.clone();
 
-    lua.set_hook(
+    // Global: a plain hook covers only the main thread, not coroutines.
+    lua.set_global_hook(
         HookTriggers::new().every_nth_instruction(INSTRUCTION_INTERVAL),
         move |_lua, _debug| {
             if dl.is_expired() {
                 dl.killed.store(true, Ordering::Relaxed);
-                Err(mlua::Error::runtime("script exceeded execution deadline"))
+                Err(mlua::Error::runtime(DEADLINE_EXCEEDED))
             } else {
                 Ok(VmState::Continue)
             }
@@ -114,6 +118,43 @@ fn set_instruction_limit(lua: &Lua) -> LuaResult<Deadline> {
     )?;
 
     Ok(deadline)
+}
+
+/// Make the deadline uncatchable. `pcall`, `xpcall` and `coroutine.resume`
+/// would otherwise hand it to the script as an ordinary error to loop on.
+fn guard_error_traps(lua: &Lua, deadline: &Deadline) -> LuaResult<()> {
+    let killed = deadline.killed.clone();
+    let check = lua.create_function(move |_, ()| {
+        if killed.load(Ordering::Relaxed) {
+            Err(mlua::Error::runtime(DEADLINE_EXCEEDED))
+        } else {
+            Ok(())
+        }
+    })?;
+    lua.load(
+        r#"
+local check = ...
+local raw_pcall, raw_resume = pcall, coroutine.resume
+local function pass(...)
+  check()
+  return ...
+end
+function pcall(...)
+  return pass(raw_pcall(...))
+end
+function coroutine.resume(...)
+  return pass(raw_resume(...))
+end
+local function handled(handler, ok, ...)
+  if ok then return true, ... end
+  return false, handler(...)
+end
+function xpcall(f, handler, ...)
+  return handled(handler, pcall(f, ...))
+end
+"#,
+    )
+    .call(check)
 }
 
 /// Create a sandboxed environment table for a script.

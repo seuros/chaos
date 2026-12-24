@@ -6,7 +6,6 @@ use crate::tools::parallel::ToolCallRuntime;
 use crate::tools::router::{ToolCallSource, ToolRouter};
 use chaos_ipc::models::{ResponseInputItem, ResponseItem};
 use chaos_parrot::sanitize::JsonSchema;
-use chaos_synopsis::runs::RunId;
 use chaos_synopsis::tree::{Domain, TreeNode, ValidatedTree, compile_workflow};
 use mcp_host::bt::{Node, Step};
 use mcp_host::prelude::{ExecutionContext, ToolError, ToolOutput};
@@ -124,11 +123,12 @@ pub(super) struct LeafAdapter {
 }
 
 #[derive(Clone)]
-pub(super) struct Caller {
-    pub(super) invocation: Arc<ToolInvocation>,
-    pub(super) cancellation: CancellationToken,
-    pub(super) run_id: RunId,
-    pub(super) tasks: tokio_util::task::TaskTracker,
+pub(crate) struct Caller {
+    pub(crate) invocation: Arc<ToolInvocation>,
+    pub(crate) cancellation: CancellationToken,
+    /// Separates this run's call IDs from any other under the same parent.
+    pub(crate) scope: String,
+    pub(crate) tasks: tokio_util::task::TaskTracker,
 }
 impl Tool for LeafAdapter {
     fn name(&self) -> &str {
@@ -165,6 +165,27 @@ impl Caller {
         replay: bool,
         params: Value,
     ) -> Result<ToolOutput, ToolError> {
+        match self
+            .call_value(tool, node_id, attempt, replay, params)
+            .await?
+        {
+            Value::Object(value) => Ok(ToolOutput::json(value)),
+            value => Ok(ToolOutput::json(serde_json::Map::from_iter([(
+                "value".into(),
+                value,
+            )]))),
+        }
+    }
+
+    /// Run one tool under the caller's live policy, never the script's or tree's.
+    pub(crate) async fn call_value(
+        &self,
+        tool: &str,
+        node_id: &str,
+        attempt: usize,
+        replay: bool,
+        params: Value,
+    ) -> Result<Value, ToolError> {
         if self.cancellation.is_cancelled() {
             return Err(ToolError::Execution("workflow cancelled".into()));
         }
@@ -186,7 +207,7 @@ impl Caller {
                 arguments: params.to_string(),
                 call_id: format!(
                     "{}/{}/{}/{}",
-                    original.call_id, self.run_id, node_id, attempt
+                    original.call_id, self.scope, node_id, attempt
                 ),
                 provider_metadata: None,
             },
@@ -213,7 +234,7 @@ impl Caller {
         if !result.result.success_for_logging() {
             return Err(ToolError::Execution(result.result.log_preview()));
         }
-        let value = match result.into_response() {
+        Ok(match result.into_response() {
             ResponseInputItem::McpToolCallOutput { output, .. } => output
                 .structured_content
                 .unwrap_or_else(|| json!({"content":output.content})),
@@ -227,13 +248,6 @@ impl Caller {
                 }
             }
             _ => return Err(ToolError::Execution("unsupported workflow output".into())),
-        };
-        match value {
-            Value::Object(value) => Ok(ToolOutput::json(value)),
-            value => Ok(ToolOutput::json(serde_json::Map::from_iter([(
-                "value".into(),
-                value,
-            )]))),
-        }
+        })
     }
 }

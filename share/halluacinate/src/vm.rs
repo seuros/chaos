@@ -1,21 +1,26 @@
 //! Halluacinate engine — owns the Lua VM, runs on a dedicated thread.
 //!
 //! The engine receives `ScriptRequest` messages via an mpsc channel and
-//! dispatches them to the sandboxed Lua state. Each script gets its own
-//! `_ENV` table for namespace isolation.
+//! dispatches them to the sandboxed scripts, each in its own VM.
 
+use std::collections::BTreeMap;
 use std::collections::HashMap;
-use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::Weak;
 use std::time::Duration;
+use std::time::Instant;
 
 use chaos_snitch::tracing;
 use mlua::Function;
+use mlua::IntoLuaMulti;
 use mlua::Lua;
-use mlua::RegistryKey;
+use mlua::MultiValue;
+use mlua::Thread;
 use mlua::Value;
+use mlua::chunk::ChunkMode;
+use mlua::thread::ThreadStatus;
 use serde_json::Value as JsonValue;
 use tokio::sync::mpsc;
 
@@ -24,20 +29,23 @@ use crate::api::ScriptSource;
 use crate::api::SessionInfo;
 use crate::api::{self};
 use crate::discovery;
+use crate::handle::AuthoredTool;
 use crate::handle::HalluacinateHandle;
 use crate::handle::HookResult;
+use crate::handle::PendingCall;
 use crate::handle::ReloadResult;
 use crate::handle::ScriptRequest;
 use crate::handle::ScriptTool;
 use crate::handle::StatusLineSpan;
 use crate::handle::ToolResult;
+use crate::handle::ToolStep;
 use crate::sandbox::Deadline;
 use crate::sandbox::{self};
 
 const DEFAULT_STATUSLINE_SCRIPT_NAME: &str = "__chaos_default_statusline__";
 const DEFAULT_STATUSLINE_SCRIPT: &str = include_str!("../scripts/default_statusline.lua");
 
-/// Default per-invocation execution deadline.
+/// Lua time one invocation may use. Time spent waiting on `chaos.call` is free.
 const INVOCATION_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Generous deadline for initial script loading (multiple scripts).
@@ -46,17 +54,83 @@ const LOAD_DEADLINE: Duration = Duration::from_secs(30);
 /// Channel buffer size.
 const CHANNEL_BUFFER: usize = 64;
 
-/// The Lua engine. Not `Send` — lives on a dedicated OS thread.
-pub struct HalluacinateEngine {
+/// Tool calls one invocation may make.
+const MAX_CALLS: usize = 128;
+
+/// Every authored tool owns a VM, so their number bounds their memory.
+const MAX_AUTHORED_TOOLS: usize = 32;
+
+const MAX_AUTHORED_SOURCE: usize = 64 * 1024;
+
+/// One loaded script in its own VM.
+struct Script {
     lua: Lua,
     /// Shared deadline handle — reset before each Lua call.
     deadline: Deadline,
-    /// Hook event name → list of handler registry keys.
-    hooks: HashMap<String, Vec<RegistryKey>>,
-    /// Tool name → (spec, handler key).
-    tools: HashMap<String, (ScriptTool, RegistryKey)>,
-    /// Optional status-line renderer function key.
-    statusline_renderer: Option<RegistryKey>,
+    registrations: ScriptRegistrations,
+    /// Set for tools the model defined in this session.
+    authored: Option<AuthoredTool>,
+}
+
+impl Script {
+    fn load(
+        info: &Arc<SessionInfo>,
+        name: &str,
+        source: &str,
+        limit: Duration,
+    ) -> anyhow::Result<Self> {
+        let lua = Lua::new();
+        let deadline = sandbox::apply(&lua)?;
+        deadline.reset(limit);
+        let env = sandbox::new_script_env(&lua)?;
+        let registrations = Arc::new(Mutex::new(ScriptRegistrations::new()));
+        env.set(
+            "chaos",
+            api::create_chaos_table(&lua, info, &registrations, name)?,
+        )?;
+        // Text only: hand-made bytecode can break out of the VM.
+        lua.load(source)
+            .set_name(name)
+            .set_mode(ChunkMode::Text)
+            .set_environment(env)
+            .exec()?;
+        let registrations = std::mem::take(
+            &mut *registrations
+                .lock()
+                .map_err(|e| anyhow::anyhow!("lock poisoned: {e}"))?,
+        );
+        Ok(Self {
+            lua,
+            deadline,
+            registrations,
+            authored: None,
+        })
+    }
+
+    fn is_authored(&self, name: &str) -> bool {
+        self.authored.as_ref().is_some_and(|a| a.tool.name == name)
+    }
+}
+
+/// A tool invocation in progress. Holds its VM, so replacing the script
+/// does not disturb it.
+struct Invocation {
+    lua: Lua,
+    deadline: Deadline,
+    thread: Thread,
+    tool: String,
+    allowed: Vec<String>,
+    budget: Duration,
+    calls: usize,
+}
+
+/// The Lua engine. Not `Send` — lives on a dedicated OS thread.
+pub struct HalluacinateEngine {
+    /// In load order; later registrations override earlier ones.
+    scripts: Vec<Script>,
+    /// Invocations waiting for the host to run a tool call.
+    parked: HashMap<u64, (Weak<u64>, Invocation)>,
+    next_ticket: u64,
     /// Session info shared with scripts.
     info: Arc<SessionInfo>,
     /// Working directory (for project script discovery).
@@ -69,255 +143,259 @@ pub struct HalluacinateEngine {
 
 impl HalluacinateEngine {
     /// Create a new engine and load scripts from the standard directories.
-    pub fn new(info: SessionInfo) -> anyhow::Result<Self> {
-        let lua = Lua::new();
-        let deadline = sandbox::apply(&lua)?;
-
+    pub fn new(info: SessionInfo) -> Self {
         let cwd = PathBuf::from(&info.cwd);
         let mut user_scripts = info.user_scripts.clone();
         user_scripts.sort_by(|a, b| a.name.cmp(&b.name));
-        let project_scripts_enabled = info.project_scripts_enabled;
-        let info = Arc::new(info);
-
         let mut engine = Self {
-            lua,
-            deadline,
-            hooks: HashMap::new(),
-            tools: HashMap::new(),
-            statusline_renderer: None,
-            info,
+            scripts: Vec::new(),
+            parked: HashMap::new(),
+            next_ticket: 0,
+            project_scripts_enabled: info.project_scripts_enabled,
+            info: Arc::new(info),
             cwd,
             user_scripts,
-            project_scripts_enabled,
         };
-
         engine.load_scripts();
-        Ok(engine)
+        engine
     }
 
-    /// Load the built-in statusline, stored user scripts, then project scripts.
-    fn load_scripts(&mut self) {
-        self.deadline.reset(LOAD_DEADLINE);
-        self.load_default_statusline_script();
-        let errors = self.load_user_and_project_scripts();
-        for error in errors {
-            tracing::warn!("failed to load lua script: {error}");
+    /// Load the built-in statusline, stored user scripts, then project
+    /// scripts. Project scripts are discovered per load so a trusted
+    /// project's edits show up on reload.
+    fn load_scripts(&mut self) -> ReloadResult {
+        let started = Instant::now();
+        let mut result = ReloadResult {
+            scripts_loaded: 0,
+            errors: Vec::new(),
+        };
+        let mut load = |name: &str, source: &str| {
+            let limit = LOAD_DEADLINE.saturating_sub(started.elapsed());
+            match Script::load(&self.info, name, source, limit) {
+                Ok(script) => {
+                    self.scripts.push(script);
+                    result.scripts_loaded += 1;
+                }
+                Err(e) => result.errors.push(format!("{name}: {e}")),
+            }
+        };
+        load(DEFAULT_STATUSLINE_SCRIPT_NAME, DEFAULT_STATUSLINE_SCRIPT);
+        for script in &self.user_scripts {
+            load(&script.name, &script.source);
         }
-    }
-
-    /// Project scripts are discovered per load so a trusted project's edits
-    /// show up on reload; user scripts are the stored snapshot.
-    fn project_script_paths(&self) -> Vec<PathBuf> {
-        if self.project_scripts_enabled {
+        let project_scripts = if self.project_scripts_enabled {
             discovery::discover_project_scripts(&self.cwd)
         } else {
             Vec::new()
-        }
-    }
-
-    /// Returns one error string per script that failed to load.
-    fn load_user_and_project_scripts(&mut self) -> Vec<String> {
-        let mut errors = Vec::new();
-        let user_scripts = self.user_scripts.clone();
-        for script in &user_scripts {
-            if let Err(e) = self.load_script_source(&script.name, &script.source) {
-                errors.push(format!("{}: {e}", script.name));
+        };
+        for path in &project_scripts {
+            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+            match std::fs::read_to_string(path) {
+                Ok(source) => load(&name, &source),
+                Err(e) => tracing::warn!("cannot read {}: {e}", path.display()),
             }
         }
-        let paths = self.project_script_paths();
-        for path in &paths {
-            if let Err(e) = self.load_script(path) {
-                errors.push(format!("{}: {e}", path.display()));
-            }
+        for error in &result.errors {
+            tracing::warn!("failed to load lua script: {error}");
         }
-        let total = user_scripts.len() + paths.len();
-        if total > 0 {
-            tracing::info!(
-                count = total - errors.len(),
-                "halluacinate: loaded lua scripts"
-            );
-        }
-        errors
-    }
-
-    fn load_default_statusline_script(&mut self) {
-        if let Err(e) =
-            self.load_script_source(DEFAULT_STATUSLINE_SCRIPT_NAME, DEFAULT_STATUSLINE_SCRIPT)
-        {
-            tracing::warn!("failed to load built-in lua statusline script: {e}");
-        }
-    }
-
-    /// Load a single script file into its own sandboxed environment.
-    fn load_script(&mut self, path: &Path) -> anyhow::Result<()> {
-        let source = std::fs::read_to_string(path)?;
-        let script_name = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("unknown");
-        self.load_script_source(script_name, &source)
-    }
-
-    /// Load a single script source into its own sandboxed environment.
-    fn load_script_source(&mut self, script_name: &str, source: &str) -> anyhow::Result<()> {
-        // Each script gets its own _ENV + chaos table (plain table, not userdata).
-        let env = sandbox::new_script_env(&self.lua)?;
-        let regs = Arc::new(Mutex::new(ScriptRegistrations::new()));
-
-        let chaos_table = api::create_chaos_table(&self.lua, &self.info, &regs, script_name)?;
-        env.set("chaos", chaos_table)?;
-
-        // Execute the script in its sandboxed env.
-        self.lua
-            .load(source)
-            .set_name(script_name)
-            .set_environment(env)
-            .exec()?;
-
-        // Transfer ownership of registrations from the script context.
-        let mut regs = regs
-            .lock()
-            .map_err(|e| anyhow::anyhow!("lock poisoned: {e}"))?;
-
-        for (event, keys) in regs.hooks.drain() {
-            self.hooks.entry(event).or_default().extend(keys);
-        }
-        for (name, (tool, key)) in regs.tools.drain() {
-            self.tools.insert(name, (tool, key));
-        }
-        if let Some(key) = regs.statusline_renderer.take() {
-            self.statusline_renderer = Some(key);
-        }
-
-        Ok(())
+        result
     }
 
     /// Dispatch a hook event to all registered Lua handlers.
     fn dispatch_hook(&self, event: &str, payload: &JsonValue) -> HookResult {
-        let Some(handlers) = self.hooks.get(event) else {
-            return HookResult::Success;
-        };
-
-        self.deadline.reset(INVOCATION_DEADLINE);
-
-        let lua_payload = match api::lua_value_from_json(&self.lua, payload) {
-            Ok(v) => v,
-            Err(e) => {
-                return HookResult::FailedContinue(format!(
-                    "failed to convert payload to lua: {e}"
-                ));
-            }
-        };
-
-        for key in handlers {
-            let Ok(func) = self.lua.registry_value::<Function>(key) else {
+        for script in &self.scripts {
+            let Some(handlers) = script.registrations.hooks.get(event) else {
                 continue;
             };
-            if let Err(e) = func.call::<()>(lua_payload.clone()) {
+            script.deadline.reset(INVOCATION_DEADLINE);
+            let run = || -> mlua::Result<()> {
+                let payload = api::lua_value_from_json(&script.lua, payload)?;
+                for key in handlers {
+                    script
+                        .lua
+                        .registry_value::<Function>(key)?
+                        .call::<()>(&payload)?;
+                }
+                Ok(())
+            };
+            if let Err(e) = run() {
                 tracing::warn!(event, "lua hook error: {e}");
                 return HookResult::FailedContinue(e.to_string());
             }
         }
-
         HookResult::Success
     }
 
-    /// Call a Lua-defined tool.
-    fn call_tool(&self, name: &str, args: &JsonValue) -> ToolResult {
-        let Some((_spec, key)) = self.tools.get(name) else {
-            return ToolResult {
-                success: false,
-                output: format!("no lua tool named '{name}'"),
-            };
+    /// Start a Lua-defined tool as a coroutine, so `chaos.call` can suspend it.
+    fn call_tool(&mut self, name: &str, args: &JsonValue) -> ToolStep {
+        let Some((script, (tool, key))) = self
+            .scripts
+            .iter()
+            .rev()
+            .find_map(|script| Some((script, script.registrations.tools.get(name)?)))
+        else {
+            return failed(format!("no lua tool named '{name}'"));
         };
-
-        self.deadline.reset(INVOCATION_DEADLINE);
-
-        let Ok(func) = self.lua.registry_value::<Function>(key) else {
-            return ToolResult {
-                success: false,
-                output: format!("lua tool '{name}' handler is invalid"),
-            };
+        let start = || -> mlua::Result<(Thread, Value)> {
+            let handler = script.lua.registry_value::<Function>(key)?;
+            Ok((
+                script.lua.create_thread(handler)?,
+                api::lua_value_from_json(&script.lua, args)?,
+            ))
         };
-
-        let lua_args = match api::lua_value_from_json(&self.lua, args) {
-            Ok(v) => v,
-            Err(e) => {
-                return ToolResult {
-                    success: false,
-                    output: format!("failed to convert args: {e}"),
-                };
-            }
+        let (thread, args) = match start() {
+            Ok(started) => started,
+            Err(e) => return failed(format!("lua tool '{name}' error: {e}")),
         };
+        let invocation = Invocation {
+            lua: script.lua.clone(),
+            deadline: script.deadline.clone(),
+            thread,
+            tool: name.to_owned(),
+            allowed: tool.calls.clone(),
+            budget: INVOCATION_DEADLINE,
+            calls: 0,
+        };
+        self.advance(invocation, MultiValue::from_vec(vec![args]))
+    }
 
-        match func.call::<Value>(lua_args) {
-            Ok(result) => {
-                let output = match result {
-                    Value::String(s) => s.to_string_lossy(),
-                    other => format!("{other:?}"),
-                };
-                ToolResult {
-                    success: true,
-                    output,
-                }
-            }
-            Err(e) => ToolResult {
-                success: false,
-                output: format!("lua tool '{name}' error: {e}"),
-            },
+    fn resume_tool(&mut self, ticket: u64, result: Result<JsonValue, String>) -> ToolStep {
+        let Some((_, invocation)) = self.parked.remove(&ticket) else {
+            return failed("this lua tool is no longer running".to_owned());
+        };
+        match call_outcome(&invocation.lua, result) {
+            Ok(input) => self.advance(invocation, input),
+            Err(e) => failed(format!("lua tool '{}' error: {e}", invocation.tool)),
         }
     }
 
-    /// List all tools registered by scripts.
+    /// Run a tool until it returns or asks for a call it is allowed to make.
+    fn advance(&mut self, mut run: Invocation, mut input: MultiValue) -> ToolStep {
+        loop {
+            run.deadline.reset(run.budget);
+            let started = Instant::now();
+            let resumed = run.thread.resume::<MultiValue>(input);
+            run.budget = run.budget.saturating_sub(started.elapsed());
+            let mut values = match resumed {
+                Ok(values) => values,
+                Err(e) => return failed(format!("lua tool '{}' error: {e}", run.tool)),
+            };
+            let first = values.pop_front().unwrap_or(Value::Nil);
+            if run.thread.status() != ThreadStatus::Resumable {
+                return match tool_output(&run.lua, first) {
+                    Ok(output) => ToolStep::Done(ToolResult {
+                        success: true,
+                        output,
+                    }),
+                    Err(e) => failed(format!("lua tool '{}' returned {e}", run.tool)),
+                };
+            }
+            run.calls += 1;
+            if run.calls > MAX_CALLS {
+                return failed(format!(
+                    "lua tool '{}' made more than {MAX_CALLS} calls",
+                    run.tool
+                ));
+            }
+            let refusal = match requested_call(&run, first, values.pop_front()) {
+                Ok((tool, args)) => {
+                    let id = self.next_ticket;
+                    self.next_ticket += 1;
+                    let ticket = Arc::new(id);
+                    self.parked.insert(id, (Arc::downgrade(&ticket), run));
+                    return ToolStep::Call(PendingCall { tool, args, ticket });
+                }
+                Err(refusal) => refusal,
+            };
+            input = match call_outcome(&run.lua, Err(refusal)) {
+                Ok(input) => input,
+                Err(e) => return failed(format!("lua tool '{}' error: {e}", run.tool)),
+            };
+        }
+    }
+
+    /// Load a script the model wrote. It may define one tool and nothing else.
+    fn define_tool(
+        &mut self,
+        source: String,
+        check: fn(&ScriptTool) -> Result<(), String>,
+    ) -> Result<ScriptTool, String> {
+        if source.len() > MAX_AUTHORED_SOURCE {
+            return Err(format!("script exceeds {MAX_AUTHORED_SOURCE} bytes"));
+        }
+        let mut script = Script::load(&self.info, "tool", &source, INVOCATION_DEADLINE)
+            .map_err(|e| e.to_string())?;
+        let registered = &script.registrations;
+        if !registered.hooks.is_empty() || registered.statusline_renderer.is_some() {
+            return Err("only chaos.tool is available here".to_owned());
+        }
+        let mut tools = registered.tools.values();
+        let (Some((tool, _)), None) = (tools.next(), tools.next()) else {
+            return Err("the script must call chaos.tool exactly once".to_owned());
+        };
+        check(tool)?;
+        let tool = tool.clone();
+        script.authored = Some(AuthoredTool {
+            tool: tool.clone(),
+            source,
+        });
+        self.scripts.retain(|s| !s.is_authored(&tool.name));
+        let authored = self.scripts.iter().filter(|s| s.authored.is_some());
+        if authored.count() >= MAX_AUTHORED_TOOLS {
+            return Err(format!(
+                "a session holds at most {MAX_AUTHORED_TOOLS} such tools; redefine one"
+            ));
+        }
+        self.scripts.push(script);
+        Ok(tool)
+    }
+
+    fn authored_tool(&self, name: &str) -> Option<AuthoredTool> {
+        self.scripts
+            .iter()
+            .find(|script| script.is_authored(name))
+            .and_then(|script| script.authored.clone())
+    }
+
+    /// List all tools registered by scripts, by name.
     fn list_tools(&self) -> Vec<ScriptTool> {
-        self.tools.values().map(|(spec, _)| spec.clone()).collect()
+        self.scripts
+            .iter()
+            .flat_map(|script| &script.registrations.tools)
+            .map(|(name, (tool, _))| (name, tool))
+            .collect::<BTreeMap<_, _>>()
+            .into_values()
+            .cloned()
+            .collect()
     }
 
     /// Render a status line using the registered Lua function.
     fn render_statusline(&self, ctx: &JsonValue) -> Option<Vec<StatusLineSpan>> {
-        let key = self.statusline_renderer.as_ref()?;
-        self.deadline.reset(INVOCATION_DEADLINE);
-        let func = self.lua.registry_value::<Function>(key).ok()?;
-        let lua_ctx = api::lua_value_from_json(&self.lua, ctx).ok()?;
+        let (script, key) = self.scripts.iter().rev().find_map(|script| {
+            Some((script, script.registrations.statusline_renderer.as_ref()?))
+        })?;
+        script.deadline.reset(INVOCATION_DEADLINE);
+        let func = script.lua.registry_value::<Function>(key).ok()?;
+        let lua_ctx = api::lua_value_from_json(&script.lua, ctx).ok()?;
         let result = func.call::<Value>(lua_ctx).ok()?;
         parse_statusline_result(result)
     }
 
-    /// Reload all scripts from disk.
+    /// Reload user and project scripts. Tools defined in this session stay.
     fn reload(&mut self) -> ReloadResult {
-        self.hooks.clear();
-        self.tools.clear();
-        self.statusline_renderer = None;
-
-        // Re-create the Lua VM for a clean slate.
-        let lua = Lua::new();
-        match sandbox::apply(&lua) {
-            Ok(dl) => {
-                self.lua = lua;
-                self.deadline = dl;
-            }
-            Err(e) => {
-                return ReloadResult {
-                    scripts_loaded: 0,
-                    errors: vec![format!("sandbox setup failed: {e}")],
-                };
-            }
-        }
-
-        self.deadline.reset(LOAD_DEADLINE);
-        self.load_default_statusline_script();
-        let total = self.user_scripts.len() + self.project_script_paths().len();
-        let errors = self.load_user_and_project_scripts();
-
-        ReloadResult {
-            scripts_loaded: total.saturating_sub(errors.len()),
-            errors,
-        }
+        let (authored, _) = std::mem::take(&mut self.scripts)
+            .into_iter()
+            .partition::<Vec<_>, _>(|script| script.authored.is_some());
+        let result = self.load_scripts();
+        self.scripts.extend(authored);
+        result
     }
 
     /// Run the engine recv loop. Blocks until shutdown.
     pub fn run(mut self, mut rx: mpsc::Receiver<ScriptRequest>) {
         while let Some(req) = rx.blocking_recv() {
+            self.parked
+                .retain(|_, (ticket, _)| ticket.strong_count() > 0);
             match req {
                 ScriptRequest::DispatchHook {
                     event,
@@ -330,6 +408,23 @@ impl HalluacinateEngine {
                 ScriptRequest::CallTool { name, args, reply } => {
                     let result = self.call_tool(&name, &args);
                     let _ = reply.send(result);
+                }
+                ScriptRequest::ResumeTool {
+                    ticket,
+                    result,
+                    reply,
+                } => {
+                    let _ = reply.send(self.resume_tool(*ticket, result));
+                }
+                ScriptRequest::DefineTool {
+                    source,
+                    check,
+                    reply,
+                } => {
+                    let _ = reply.send(self.define_tool(source, check));
+                }
+                ScriptRequest::AuthoredTool { name, reply } => {
+                    let _ = reply.send(self.authored_tool(&name));
                 }
                 ScriptRequest::ListTools { reply } => {
                     let _ = reply.send(self.list_tools());
@@ -348,6 +443,52 @@ impl HalluacinateEngine {
                 }
             }
         }
+    }
+}
+
+fn failed(output: String) -> ToolStep {
+    ToolStep::Done(ToolResult {
+        success: false,
+        output,
+    })
+}
+
+/// What `chaos.call` sees when it wakes up: `true, value` or `false, message`.
+fn call_outcome(lua: &Lua, result: Result<JsonValue, String>) -> mlua::Result<MultiValue> {
+    match result {
+        Ok(value) => (true, api::lua_value_from_json(lua, &value)?),
+        Err(message) => (false, Value::String(lua.create_string(message)?)),
+    }
+    .into_lua_multi(lua)
+}
+
+fn requested_call(
+    run: &Invocation,
+    name: Value,
+    args: Option<Value>,
+) -> Result<(String, JsonValue), String> {
+    let Value::String(name) = name else {
+        return Err("chaos.call needs a tool name".to_owned());
+    };
+    let name = name.to_string_lossy();
+    if !run.allowed.contains(&name) {
+        return Err(format!("'{name}' is not listed in this tool's `calls`"));
+    }
+    let args = match args {
+        None | Some(Value::Nil) => JsonValue::Object(serde_json::Map::new()),
+        Some(args) => api::json_from_lua_value(&run.lua, &args).map_err(|e| e.to_string())?,
+    };
+    if !args.is_object() {
+        return Err("chaos.call arguments must be a table with named fields".to_owned());
+    }
+    Ok((name, args))
+}
+
+fn tool_output(lua: &Lua, value: Value) -> mlua::Result<String> {
+    match value {
+        Value::Nil => Ok(String::new()),
+        Value::String(text) => Ok(text.to_string_lossy()),
+        value => Ok(api::json_from_lua_value(lua, &value)?.to_string()),
     }
 }
 
@@ -389,7 +530,7 @@ fn parse_statusline_result(value: Value) -> Option<Vec<StatusLineSpan>> {
 /// Spawn the engine on a blocking thread and return an async handle.
 pub fn spawn(info: SessionInfo) -> anyhow::Result<HalluacinateHandle> {
     let (tx, rx) = mpsc::channel(CHANNEL_BUFFER);
-    let engine = HalluacinateEngine::new(info)?;
+    let engine = HalluacinateEngine::new(info);
 
     std::thread::Builder::new()
         .name("halluacinate".to_owned())

@@ -111,6 +111,50 @@ pub(crate) fn create_refresh_models_tool() -> ToolSpec {
     })
 }
 
+pub(crate) fn lua_tool_specs() -> [ToolSpec; 2] {
+    let spec = |name: &str, description: &str, field: &str, about: &str| {
+        ToolSpec::Function(ResponsesApiTool {
+            name: name.into(),
+            description: description.into(),
+            strict: false,
+            defer_loading: None,
+            parameters: JsonSchema::Object {
+                properties: BTreeMap::from([(
+                    field.into(),
+                    JsonSchema::string(Some(about.into())),
+                )]),
+                required: Some(vec![field.into()]),
+                additional_properties: Some(false.into()),
+            },
+            output_schema: None,
+        })
+    };
+    [
+        spec(
+            "create_lua_tool",
+            "Define a tool in sandboxed Lua 5.4; callable from your next response \
+             until the session ends. Reusing a name replaces it. The script calls \
+             once: chaos.tool({name=\"lua_...\", description=..., \
+             input_schema={type=\"object\",properties={...}}, \
+             calls={\"read_file\"}, handler=function(args) ... end}). Return a \
+             string or table. chaos.call(name, args) runs an enabled tool listed \
+             in `calls` with your usual approvals and returns a table (plain \
+             text is in .text) or raises an error; not inside a coroutine or \
+             sort/gsub callback. No os, io, require or load. Limits: 10s Lua \
+             time, 8 MiB, 128 calls; no control tools or other calling Lua tools.",
+            "source",
+            "Complete Lua script.",
+        ),
+        spec(
+            "save_lua_tool",
+            "Ask the user to keep a tool you created, so it loads in every new \
+             session. Only when they want to reuse it.",
+            "name",
+            "Name of a tool created in this session.",
+        ),
+    ]
+}
+
 pub(crate) fn create_hook_tool(name: &str) -> ToolSpec {
     let string = |description: &str| JsonSchema::string(Some(description.into()));
     let integer = |description: &str| JsonSchema::Integer {

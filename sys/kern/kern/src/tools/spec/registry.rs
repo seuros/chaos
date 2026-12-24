@@ -108,6 +108,7 @@ pub(crate) fn build_specs_with_discoverable_tools(
     use crate::tools::handlers::DynamicToolHandler;
     use crate::tools::handlers::ExecHandler;
     use crate::tools::handlers::HalluacinateHandler;
+    use crate::tools::handlers::LuaToolHandler;
     use crate::tools::handlers::McpHandler;
     use crate::tools::handlers::McpResourceHandler;
     use crate::tools::handlers::McpTaskHandler;
@@ -313,6 +314,19 @@ pub(crate) fn build_specs_with_discoverable_tools(
         builder.register_handler(name, Arc::new(crate::tools::handlers::HooksHandler));
     }
 
+    if let Some(ref handle) = halluacinate {
+        for spec in super::tool_builders::lua_tool_specs() {
+            let name = spec.name().to_string();
+            push_tool_spec(&mut builder, spec, false);
+            builder.register_handler(
+                name,
+                Arc::new(LuaToolHandler {
+                    handle: handle.clone(),
+                }),
+            );
+        }
+    }
+
     if config.planning_records
         && config.planning.available
         && (config.planning_authoring || config.attached_plan.is_some())
@@ -456,8 +470,14 @@ pub(crate) fn build_specs_with_discoverable_tools(
                 );
                 continue;
             }
-            let input_schema = JsonSchema::try_from(tool.input_schema)
-                .unwrap_or_else(|e| panic!("catalog tool {} has invalid schema: {e}", tool.name));
+            let input_schema = match JsonSchema::try_from(tool.input_schema) {
+                Ok(schema) => schema,
+                Err(error) if source == "halluacinate" => {
+                    tracing::warn!(tool = %tool.name, %error, "skipping lua tool");
+                    continue;
+                }
+                Err(e) => panic!("catalog tool {} has invalid schema: {e}", tool.name),
+            };
             let description = match annotations.as_ref() {
                 Some(ann) => {
                     let suffix = annotation_suffix(ann);
@@ -484,6 +504,7 @@ pub(crate) fn build_specs_with_discoverable_tools(
                     if let Some(ref handle) = halluacinate {
                         let handler = Arc::new(HalluacinateHandler {
                             handle: handle.clone(),
+                            calls_tools: !parallel,
                         });
                         builder.register_handler_with_idempotency(&tool.name, handler, idempotent);
                     }

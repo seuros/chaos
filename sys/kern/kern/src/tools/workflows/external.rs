@@ -111,7 +111,7 @@ mod tests {
                     json!({}),
                 )),
                 cancellation: lease.cancellation(),
-                run_id: lease.id(),
+                scope: lease.id().to_string(),
                 tasks: tokio_util::task::TaskTracker::new(),
             };
             let interactions = ExternalInteractions {

@@ -10,6 +10,10 @@ should. The build identifies its source commit rather than a patch level.
 ## [Unreleased]
 
 ### Added
+- The model can write its own Lua tools during a session (`scripting` tool
+  group). They run sandboxed and reach other tools only through the session's
+  normal approvals. Keeping one for later sessions needs your approval.
+- Lua scripts can call other tools with `chaos.call`.
 - `chaos://recall` reports the pinned embedding model's cache, readiness, and
   last preparation error. Operators can use `chaos recall prefetch` to stage the
   model and `chaos recall prefetch --offline` to verify it without network access.
@@ -21,6 +25,8 @@ should. The build identifies its source commit rather than a patch level.
   resealed it. Vaults under an operator-provided passphrase are unchanged.
 
 ### Fixed
+- Lua scripts can no longer outrun their time limit with `pcall` or coroutines,
+  and one script can no longer use up another's memory.
 - Automatic recall now covers the first message of a session.
 - Interrupting a user shell command now terminates its process tree instead of
   abandoning the command's children. These commands no longer stop after an hour.

@@ -167,3 +167,152 @@ async fn stored_user_scripts_load_and_untrusted_project_scripts_do_not() {
         vec!["from_project".to_string(), "from_store".to_string()]
     );
 }
+
+fn session() -> HalluacinateHandle {
+    crate::spawn(SessionInfo {
+        session_id: "session".to_string(),
+        cwd: "/nonexistent".to_string(),
+        provider: "test".to_string(),
+        user_scripts: Vec::new(),
+        project_scripts_enabled: false,
+    })
+    .unwrap()
+}
+
+fn tool(calls: &str, body: &str) -> String {
+    format!(
+        r#"chaos.tool({{ name = "lua_t", description = "d", calls = {{ {calls} }},
+  input_schema = {{ type = "object" }}, handler = function(args) {body} end }})"#
+    )
+}
+
+async fn define(handle: &HalluacinateHandle, source: String) -> Result<ScriptTool, String> {
+    handle.define_tool(source, |_| Ok(())).await
+}
+
+fn done(step: ToolStep) -> ToolResult {
+    match step {
+        ToolStep::Done(result) => result,
+        ToolStep::Call(call) => panic!("unexpected call to {}", call.tool),
+    }
+}
+
+fn call(step: ToolStep) -> PendingCall {
+    match step {
+        ToolStep::Call(call) => call,
+        ToolStep::Done(result) => panic!("finished early: {}", result.output),
+    }
+}
+
+#[tokio::test]
+async fn chaos_call_suspends_until_the_host_answers() {
+    let handle = session();
+    let body = r#"
+local first = chaos.call("read_file", { path = args.path })
+local ok, err = pcall(chaos.call, "read_file")
+return { text = first.text, missing = first.nothing == nil, ok = ok, err = err }"#;
+    define(&handle, tool(r#""read_file""#, body)).await.unwrap();
+
+    let pending = call(handle.call_tool("lua_t", json!({"path": "/a"})).await);
+    assert_eq!(
+        (pending.tool.as_str(), &pending.args),
+        ("read_file", &json!({"path": "/a"}))
+    );
+    // The engine keeps serving everyone else while a call is outstanding.
+    assert_eq!(handle.list_tools().await.len(), 1);
+
+    let answer = json!({"text": "hello", "nothing": null});
+    let pending = call(handle.resume_tool(pending, Ok(answer)).await);
+    assert_eq!(pending.args, json!({}));
+    let result = done(handle.resume_tool(pending, Err("denied".to_string())).await);
+    assert!(result.success, "{}", result.output);
+    let output: JsonValue = serde_json::from_str(&result.output).unwrap();
+    assert_eq!(output["text"], "hello");
+    assert_eq!(output["missing"], true);
+    assert_eq!(output["ok"], false);
+    assert!(output["err"].as_str().unwrap().contains("denied"));
+}
+
+#[tokio::test]
+async fn undeclared_calls_never_reach_the_host() {
+    let handle = session();
+    for body in [
+        r#"return chaos.call("exec_command", { cmd = "id" })"#,
+        r#"return coroutine.yield("exec_command", { cmd = "id" })"#,
+    ] {
+        define(&handle, tool(r#""read_file""#, body)).await.unwrap();
+        let result = done(handle.call_tool("lua_t", json!({})).await);
+        assert!(!result.output.contains("uid="));
+        if !result.success {
+            assert!(result.output.contains("exec_command"), "{}", result.output);
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_endless_tool_calls_loop_is_stopped() {
+    let handle = session();
+    let body = r#"while true do pcall(chaos.call, "read_file", {}) end"#;
+    define(&handle, tool(r#""read_file""#, body)).await.unwrap();
+    let mut step = handle.call_tool("lua_t", json!({})).await;
+    for _ in 0..MAX_CALLS {
+        step = handle.resume_tool(call(step), Ok(json!({}))).await;
+    }
+    let result = done(step);
+    assert!(!result.success);
+    assert!(result.output.contains("more than"), "{}", result.output);
+}
+
+#[tokio::test]
+async fn define_tool_accepts_one_tool_and_nothing_else() {
+    let handle = session();
+    let good = tool("", "return 1");
+    for (source, reason) in [
+        ("return 1".to_string(), "exactly once"),
+        (
+            "chaos.on('stop', function() end)".to_string(),
+            "only chaos.tool",
+        ),
+        (
+            "chaos.statusline(function() return 'x' end)".to_string(),
+            "only chaos.tool",
+        ),
+        ("\u{1b}Lua".to_string(), "binary"),
+        ("x".repeat(MAX_AUTHORED_SOURCE + 1), "exceeds"),
+        (
+            format!("{good}\n{}", good.replace("lua_t", "lua_u")),
+            "exactly once",
+        ),
+    ] {
+        let error = define(&handle, source).await.unwrap_err();
+        assert!(error.contains(reason), "{reason}: {error}");
+    }
+    let vetoed = handle
+        .define_tool(good.clone(), |_| Err("vetoed".to_string()))
+        .await;
+    assert_eq!(vetoed.unwrap_err(), "vetoed");
+    assert!(handle.list_tools().await.is_empty());
+
+    define(&handle, good).await.unwrap();
+    let newer = tool("", "return 2");
+    define(&handle, newer.clone()).await.unwrap();
+    assert_eq!(handle.list_tools().await.len(), 1);
+    assert_eq!(done(handle.call_tool("lua_t", json!({})).await).output, "2");
+    assert_eq!(handle.authored_tool("lua_t").await.unwrap().source, newer);
+}
+
+#[tokio::test]
+async fn a_tool_that_exhausts_memory_leaves_the_others_alone() {
+    let handle = session();
+    let body = r#"local t = {} while true do t[#t + 1] = ("x"):rep(100000) .. #t end"#;
+    define(&handle, tool("", body)).await.unwrap();
+    let result = done(handle.call_tool("lua_t", json!({})).await);
+    assert!(!result.success);
+    assert!(result.output.contains("memory"), "{}", result.output);
+    assert!(
+        handle
+            .render_statusline(json!({"model": "m"}))
+            .await
+            .is_some()
+    );
+}

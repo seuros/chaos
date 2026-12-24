@@ -116,7 +116,7 @@ async fn setup(server: &MockServer, sink: Arc<Sink>) -> Caller {
             json!({}),
         )),
         cancellation: tokio_util::sync::CancellationToken::new(),
-        run_id: serde_json::from_value(json!(uuid::Uuid::new_v4())).unwrap(),
+        scope: "test".into(),
         tasks: tokio_util::task::TaskTracker::new(),
     }
 }

@@ -248,56 +248,11 @@ impl PreparedHookChange {
         session: &crate::chaos::Session,
         turn: &crate::chaos::TurnContext,
     ) -> anyhow::Result<i64> {
-        use chaos_ipc::api::{McpServerElicitationRequest, McpServerElicitationRequestParams};
-        use chaos_ipc::protocol::ApprovalPolicy;
-        use chaos_mcp_runtime::{ElicitationAction, McpRequestId};
-        if turn.config.hook_approval_policy == crate::config::HookApprovalPolicy::Automatic {
-            return self.commit().await;
+        if turn.config.hook_approval_policy != crate::config::HookApprovalPolicy::Automatic {
+            let message = self.approval_message()?;
+            crate::human_approval::confirm(session, turn, "chaos-hooks", "hook change", message)
+                .await?;
         }
-        let policy = session.permission_snapshot(turn).await.approval_policy;
-        ensure!(
-            match policy {
-                ApprovalPolicy::Headless => false,
-                ApprovalPolicy::Granular(g) => g.allows_mcp_elicitations(),
-                _ => true,
-            },
-            "human elicitation is unavailable; hook change denied"
-        );
-        let params = McpServerElicitationRequestParams {
-            process_id: session.conversation_id.to_string(),
-            turn_id: Some(turn.sub_id.clone()),
-            server_name: "chaos-hooks".into(),
-            request: McpServerElicitationRequest::Form {
-                meta: None,
-                message: self.approval_message()?,
-                requested_schema: serde_json::from_value(serde_json::json!({
-                    "type": "object", "properties": {
-                        "approve": {"type": "boolean", "title": "Approve this exact change", "default": false}
-                    }, "required": ["approve"]
-                }))?,
-            },
-        };
-        let response = tokio::time::timeout(
-            std::time::Duration::from_secs(300),
-            session.request_mcp_server_elicitation(
-                turn,
-                McpRequestId::String(uuid::Uuid::new_v4().to_string()),
-                params,
-            ),
-        )
-        .await
-        .context("hook approval timed out; no change made")?
-        .context("hook approval cancelled; no change made")?;
-        ensure!(
-            response.action == ElicitationAction::Accept
-                && response
-                    .content
-                    .as_ref()
-                    .and_then(|v| v.get("approve"))
-                    .and_then(serde_json::Value::as_bool)
-                    == Some(true),
-            "hook change declined; no change made"
-        );
         self.commit().await
     }
 }

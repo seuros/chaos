@@ -88,7 +88,7 @@ pub(crate) async fn run(
     let caller = dispatch::Caller {
         invocation: Arc::new(invocation),
         cancellation: cancellation.clone(),
-        run_id: lease.id(),
+        scope: lease.id().to_string(),
         tasks: tasks.clone(),
     };
     for leaf in prepared.leaves {

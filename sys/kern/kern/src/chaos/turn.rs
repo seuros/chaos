@@ -1091,7 +1091,7 @@ pub(crate) async fn built_tools(
             .collect::<Vec<_>>()
     };
 
-    // Add script tools from the halluacinate engine (Lua/WASM user scripts).
+    // Add script tools from the halluacinate engine (user, project and session).
     if let Some(ref handle) = sess.services.halluacinate {
         let script_tools = handle.list_tools().await;
         for tool in script_tools {
@@ -1103,7 +1103,8 @@ pub(crate) async fn built_tools(
                     input_schema: tool.input_schema,
                     annotations: None,
                     read_only_hint: None,
-                    supports_parallel_tool_calls: true,
+                    // Tools that call others run as containers instead.
+                    supports_parallel_tool_calls: tool.calls.is_empty(),
                 },
             ));
         }

@@ -26,7 +26,7 @@ impl TreeInteractions for NativeInteractions {
         Box::pin(async move {
             let id = ctx.step.id.as_deref().ok_or("missing host step identity")?;
             tracing::debug!(
-                run_id = %self.caller.run_id, node_id = id, attempt = ctx.attempt,
+                run_id = %self.caller.scope, node_id = id, attempt = ctx.attempt,
                 "native workflow sample started"
             );
             super::sampling::sample(&self.caller, params).await

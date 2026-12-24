@@ -50,6 +50,7 @@ pub mod config;
 pub mod config_loader;
 mod context_manager;
 pub mod hooks;
+mod human_approval;
 pub mod import_admin;
 pub mod inference;
 pub mod trust_admin;

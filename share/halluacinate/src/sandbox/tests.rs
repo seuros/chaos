@@ -94,3 +94,53 @@ fn instruction_limit_enforced() {
     let result = lua.load("while true do end").set_environment(env).exec();
     assert!(result.is_err());
 }
+
+/// Every way a script can trap an error or leave the main thread.
+#[test]
+fn the_deadline_cannot_be_caught() {
+    for source in [
+        "while true do pcall(function() while true do end end) end",
+        "local f = function() while true do end end; while true do xpcall(f, f) end",
+        "while true do pcall(coroutine.wrap(function() while true do end end)) end",
+        "while true do coroutine.resume(coroutine.create(function() while true do end end)) end",
+    ] {
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lua = Lua::new();
+            let deadline = apply(&lua).unwrap();
+            deadline.reset(Duration::from_millis(50));
+            let env = new_script_env(&lua).unwrap();
+            let handler = lua
+                .load(source)
+                .set_environment(env)
+                .into_function()
+                .unwrap();
+            let thread = lua.create_thread(handler).unwrap();
+            let _ = done.send(thread.resume::<()>(()).is_err());
+        });
+        assert_eq!(
+            finished.recv_timeout(Duration::from_secs(5)),
+            Ok(true),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn guarded_traps_still_report_ordinary_errors() {
+    let (lua, _dl) = sandboxed_lua();
+    let env = new_script_env(&lua).unwrap();
+    let result: String = lua
+        .load(
+            r#"
+local ok, err = pcall(error, "a", 0)
+local xok, xerr = xpcall(error, function(e) return e .. "!" end, "b", 0)
+local xgood, value = xpcall(function(v) return v end, error, "c")
+return table.concat({ tostring(ok), err, tostring(xok), xerr, tostring(xgood), value }, " ")
+"#,
+        )
+        .set_environment(env)
+        .eval()
+        .unwrap();
+    assert_eq!(result, "false a false b! true c");
+}

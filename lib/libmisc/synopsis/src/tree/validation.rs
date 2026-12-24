@@ -463,6 +463,8 @@ pub fn is_control_tool(name: &str) -> bool {
             | "hooks_update"
             | "hooks_set_enabled"
             | "hooks_delete"
+            | "create_lua_tool"
+            | "save_lua_tool"
             | "mcp_add_server"
             | "mcp_server"
             | "wait_for_machine_recovery"

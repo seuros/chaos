@@ -165,10 +165,7 @@ async fn caller() -> Caller {
             json!({}),
         )),
         cancellation: tokio_util::sync::CancellationToken::new(),
-        run_id: chaos_synopsis::runs::RunRegistry::default()
-            .start(chaos_synopsis::runs::RunKind::Workflow)
-            .unwrap()
-            .id(),
+        scope: "test".into(),
         tasks: tokio_util::task::TaskTracker::new(),
     }
 }

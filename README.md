@@ -183,7 +183,24 @@ OS/CPU into `~/.local/bin`. Override the destination with
 The installer verifies the release's SHA-256 checksum before extraction and
 checks the complete binary bundle before installation.
 
-To build from source instead:
+### Build from source
+
+On FreeBSD `powerpc64le` (`ppc64le`), build from source. We don't publish
+prebuilt binaries for that platform.
+
+Install [Rust and Cargo](https://rustup.rs/) and check the
+[build requirements](./man/chaos-install.7.md#requirements). Then install
+[`just`](https://just.systems/man/en/packages.html), the command runner
+that runs the project's build recipes:
+
+```bash
+cargo install just --locked
+just --version
+```
+
+If your shell can't find `just`, run `export PATH="$HOME/.cargo/bin:$PATH"`.
+
+Clone and install FreeChaOS:
 
 ```bash
 git clone https://github.com/seuros/chaos.git

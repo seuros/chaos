@@ -28,7 +28,12 @@ main() {
             esac
             ;;
         FreeBSD)
+            # FreeBSD reports the CPU architecture with uname -p.
             case "$arch" in
+                powerpc) arch="$(uname -p)" ;;
+            esac
+            case "$arch" in
+                ppc64le|powerpc64le) err "No prebuilt FreeBSD binary for $arch. Build from source: https://github.com/seuros/chaos#build-from-source" ;;
                 x86_64|amd64) target="x86_64-unknown-freebsd" ;;
                 *) err "unsupported FreeBSD architecture: $arch" ;;
             esac

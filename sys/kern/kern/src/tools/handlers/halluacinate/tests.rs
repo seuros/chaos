@@ -38,6 +38,14 @@ struct Fixture {
 
 impl Fixture {
     async fn new(enabled: &[&str], policy: ApprovalPolicy) -> anyhow::Result<Self> {
+        Self::with_script(enabled, policy, "").await
+    }
+
+    async fn with_script(
+        enabled: &[&str],
+        policy: ApprovalPolicy,
+        script: &str,
+    ) -> anyhow::Result<Self> {
         let home = tempfile::tempdir()?;
         crate::test_support::bootstrap_sqlite(home.path())?;
         let (mut session, mut turn, events) =
@@ -48,7 +56,10 @@ impl Fixture {
                 session_id: "session".into(),
                 cwd: home.path().to_string_lossy().into_owned(),
                 provider: "test".into(),
-                user_scripts: Vec::new(),
+                user_scripts: vec![chaos_halluacinate::ScriptSource {
+                    name: "user".into(),
+                    source: script.into(),
+                }],
                 project_scripts_enabled: false,
             },
         )?);
@@ -200,5 +211,87 @@ async fn saving_stores_exactly_what_the_user_approved() -> anyhow::Result<()> {
         assert!(shown?.contains(COUNT_LINES));
         assert_eq!(fixture.stored().await?, expected);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_before_tool_veto_also_covers_calls_made_by_lua_tools() -> anyhow::Result<()> {
+    let fixture = Fixture::with_script(
+        &[groups::SCRIPTING, groups::FILESYSTEM],
+        ApprovalPolicy::Interactive,
+        r#"chaos.on("before_tool", function(e)
+             if e.tool == "read_file" and e.arguments.file_path:find("secret") then
+               return { deny = "keep out" }
+             end
+           end)"#,
+    )
+    .await?;
+    let secret = fixture.home.path().join("secret.txt");
+    let open = fixture.home.path().join("open.txt");
+    std::fs::write(&secret, "needle\n")?;
+    std::fs::write(&open, "needle\n")?;
+
+    let (output, ok) = fixture
+        .call("read_file", json!({"file_path": secret}))
+        .await?;
+    assert!(!ok && output.contains("keep out"), "{output}");
+    let (output, ok) = fixture
+        .call("read_file", json!({"file_path": open}))
+        .await?;
+    assert!(ok, "{output}");
+
+    let (output, ok) = fixture
+        .call("create_lua_tool", json!({"source": COUNT_LINES}))
+        .await?;
+    assert!(ok, "{output}");
+    let (output, _) = fixture.call("lua_count", json!({"path": secret})).await?;
+    assert!(
+        output.contains("refused: ") && output.contains("keep out"),
+        "{output}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_broken_guard_refuses_the_call() -> anyhow::Result<()> {
+    let fixture = Fixture::with_script(
+        &[groups::FILESYSTEM],
+        ApprovalPolicy::Interactive,
+        r#"chaos.on("before_tool", function(e) return e.nothing.here end)"#,
+    )
+    .await?;
+    let path = fixture.home.path().join("open.txt");
+    std::fs::write(&path, "text\n")?;
+    let (output, ok) = fixture
+        .call("read_file", json!({"file_path": path}))
+        .await?;
+    assert!(
+        !ok && output.contains("before_tool hook failed"),
+        "{output}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn after_tool_sees_the_result() -> anyhow::Result<()> {
+    let fixture = Fixture::with_script(
+        &[groups::FILESYSTEM],
+        ApprovalPolicy::Interactive,
+        r#"local seen = "nothing"
+           chaos.on("after_tool", function(e)
+             local found = e.output:find("text") ~= nil
+             seen = e.tool .. " " .. tostring(e.success) .. " " .. tostring(found)
+           end)
+           chaos.tool({ name = "seen", description = "d", input_schema = { type = "object" },
+             handler = function() return seen end })"#,
+    )
+    .await?;
+    let path = fixture.home.path().join("open.txt");
+    std::fs::write(&path, "text\n")?;
+    fixture
+        .call("read_file", json!({"file_path": path}))
+        .await?;
+    let (output, _) = fixture.call("seen", json!({})).await?;
+    assert_eq!(output, "read_file true true");
     Ok(())
 }

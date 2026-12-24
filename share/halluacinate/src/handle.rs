@@ -4,6 +4,7 @@
 //! to talk to the script engine thread. All communication goes through an
 //! mpsc channel; responses come back via oneshot.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde_json::Value as JsonValue;
@@ -19,15 +20,28 @@ pub struct StatusLineSpan {
     pub line_break: bool,
 }
 
-/// Result of dispatching a hook to Lua scripts.
-#[derive(Debug, Clone)]
-pub enum HookResult {
-    /// All handlers succeeded (or none were registered).
-    Success,
-    /// A handler failed but execution should continue.
-    FailedContinue(String),
-    /// A handler failed and requests abort.
-    FailedAbort(String),
+/// Lifecycle events `chaos.on` accepts, with the fields a handler may return.
+pub(crate) const HOOK_EVENTS: &[(&str, &[&str])] = &[
+    ("session_start", &["context", "stop"]),
+    ("before_turn", &["context", "stop"]),
+    ("before_tool", &["deny"]),
+    ("after_tool", &[]),
+    ("stop", &["stop", "continue"]),
+];
+
+/// What the handlers of one event decided together.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HookVerdict {
+    /// Text to add to the conversation, in handler order.
+    pub context: Vec<String>,
+    /// End the turn, with the first reason given.
+    pub stop: Option<String>,
+    /// Refuse the tool call, with the first reason given.
+    pub deny: Option<String>,
+    /// Keep working, with the first prompt given.
+    pub resume: Option<String>,
+    /// Handlers that failed or answered nonsense.
+    pub errors: Vec<String>,
 }
 
 /// A tool defined by a script.
@@ -76,7 +90,7 @@ pub enum ScriptRequest {
     DispatchHook {
         event: String,
         payload: JsonValue,
-        reply: oneshot::Sender<HookResult>,
+        reply: oneshot::Sender<HookVerdict>,
     },
     /// Invoke a Lua-defined tool.
     CallTool {
@@ -105,10 +119,6 @@ pub enum ScriptRequest {
     ListTools {
         reply: oneshot::Sender<Vec<ScriptTool>>,
     },
-    /// Reload all scripts from disk.
-    Reload {
-        reply: oneshot::Sender<ReloadResult>,
-    },
     /// Render the status line via a Lua function.
     RenderStatusLine {
         ctx: JsonValue,
@@ -118,38 +128,54 @@ pub enum ScriptRequest {
     Shutdown,
 }
 
-/// Outcome of a reload operation.
-#[derive(Debug, Clone)]
-pub struct ReloadResult {
-    pub scripts_loaded: usize,
-    pub errors: Vec<String>,
-}
-
 /// Async handle to the Halluacinate engine. Clone-friendly.
 #[derive(Clone)]
 pub struct HalluacinateHandle {
     tx: mpsc::Sender<ScriptRequest>,
+    loaded: Arc<Loaded>,
+}
+
+/// Fixed once the user and project scripts have loaded.
+#[derive(Debug, Default)]
+pub(crate) struct Loaded {
+    pub hooks: BTreeSet<String>,
+    pub errors: Vec<String>,
 }
 
 impl HalluacinateHandle {
-    /// Create a new handle from a channel sender.
-    pub fn new(tx: mpsc::Sender<ScriptRequest>) -> Self {
-        Self { tx }
+    pub(crate) fn new(tx: mpsc::Sender<ScriptRequest>, loaded: Loaded) -> Self {
+        Self {
+            tx,
+            loaded: Arc::new(loaded),
+        }
     }
 
-    /// Dispatch a hook event. Returns `HookResult::Success` if the engine
-    /// is unreachable (graceful degradation).
-    pub async fn dispatch_hook(&self, event: &str, payload: JsonValue) -> HookResult {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        let req = ScriptRequest::DispatchHook {
-            event: event.to_owned(),
-            payload,
-            reply: reply_tx,
-        };
-        if self.tx.send(req).await.is_err() {
-            return HookResult::Success;
-        }
-        reply_rx.await.unwrap_or(HookResult::Success)
+    /// Whether any script handles `event`. Cheap enough to ask per tool call.
+    pub fn has_hook(&self, event: &str) -> bool {
+        self.loaded.hooks.contains(event)
+    }
+
+    /// Scripts that failed to load, one message each.
+    pub fn load_errors(&self) -> &[String] {
+        &self.loaded.errors
+    }
+
+    /// Run every handler of `event`. A dead engine is reported as an error.
+    pub async fn dispatch_hook(&self, event: &str, payload: JsonValue) -> HookVerdict {
+        let (reply, reply_rx) = oneshot::channel();
+        let event = event.to_owned();
+        let _ = self
+            .tx
+            .send(ScriptRequest::DispatchHook {
+                event,
+                payload,
+                reply,
+            })
+            .await;
+        reply_rx.await.unwrap_or_else(|_| HookVerdict {
+            errors: vec!["halluacinate engine unavailable".to_owned()],
+            ..Default::default()
+        })
     }
 
     /// Start a Lua-defined tool. It runs until it finishes or needs a tool call.
@@ -230,22 +256,6 @@ impl HalluacinateHandle {
             return Vec::new();
         }
         reply_rx.await.unwrap_or_default()
-    }
-
-    /// Trigger a hot-reload of all scripts.
-    pub async fn reload(&self) -> ReloadResult {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        let req = ScriptRequest::Reload { reply: reply_tx };
-        if self.tx.send(req).await.is_err() {
-            return ReloadResult {
-                scripts_loaded: 0,
-                errors: vec!["engine unavailable".to_owned()],
-            };
-        }
-        reply_rx.await.unwrap_or(ReloadResult {
-            scripts_loaded: 0,
-            errors: vec!["engine did not respond".to_owned()],
-        })
     }
 
     /// Render a status line using a registered Lua function.

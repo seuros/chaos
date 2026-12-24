@@ -169,11 +169,22 @@ async fn stored_user_scripts_load_and_untrusted_project_scripts_do_not() {
 }
 
 fn session() -> HalluacinateHandle {
+    session_with(&[])
+}
+
+fn session_with(scripts: &[&str]) -> HalluacinateHandle {
     crate::spawn(SessionInfo {
         session_id: "session".to_string(),
         cwd: "/nonexistent".to_string(),
         provider: "test".to_string(),
-        user_scripts: Vec::new(),
+        user_scripts: scripts
+            .iter()
+            .enumerate()
+            .map(|(index, source)| ScriptSource {
+                name: format!("s{index}"),
+                source: source.to_string(),
+            })
+            .collect(),
         project_scripts_enabled: false,
     })
     .unwrap()
@@ -315,4 +326,53 @@ async fn a_tool_that_exhausts_memory_leaves_the_others_alone() {
             .await
             .is_some()
     );
+}
+
+#[tokio::test]
+async fn every_handler_runs_and_the_first_veto_wins() {
+    let handle = session_with(&[
+        r#"chaos.on("before_tool", function(e) error("broken") end)"#,
+        r#"chaos.on("before_tool", function(e)
+             if e.tool == "shell" then return { deny = "no shell" } end end)
+           chaos.on("before_tool", function() return { deny = "second" } end)"#,
+        r#"chaos.on("before_turn", function() return { context = "a" } end)
+           chaos.on("before_turn", function() return { context = "b", stop = "s" } end)"#,
+    ]);
+    assert!(handle.has_hook("before_tool") && !handle.has_hook("stop"));
+
+    let verdict = handle
+        .dispatch_hook("before_tool", json!({"tool": "shell"}))
+        .await;
+    assert_eq!(verdict.deny.as_deref(), Some("no shell"));
+    assert_eq!(verdict.errors.len(), 1);
+    assert!(verdict.errors[0].contains("broken"));
+
+    let verdict = handle.dispatch_hook("before_turn", json!({})).await;
+    assert_eq!(verdict.context, ["a", "b"]);
+    assert_eq!(verdict.stop.as_deref(), Some("s"));
+}
+
+#[tokio::test]
+async fn unusable_answers_are_errors_not_consent() {
+    for answer in [
+        "false",
+        "{ denny = 'x' }",
+        "{ deny = '' }",
+        "{ deny = true and {} }",
+        "{ context = 'x' }",
+        "{ 'x' }",
+    ] {
+        let script = format!("chaos.on('before_tool', function() return {answer} end)");
+        let verdict = session_with(&[&script])
+            .dispatch_hook("before_tool", json!({}))
+            .await;
+        assert_eq!(verdict.deny, None, "{answer}");
+        assert_eq!(verdict.errors.len(), 1, "{answer}");
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_event_fails_the_script() {
+    let handle = session_with(&["chaos.on('before_tol', function() end)"]);
+    assert!(handle.load_errors()[0].contains("unknown event 'before_tol'"));
 }

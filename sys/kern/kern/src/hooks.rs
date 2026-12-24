@@ -260,7 +260,7 @@ impl PreparedHookChange {
 fn confirm_terminal(message: &str, yes: bool) -> anyhow::Result<()> {
     use std::io::{BufRead, IsTerminal, Write};
     ensure!(
-        std::env::var_os(crate::exec_env::CHAOS_THREAD_ID_ENV_VAR).is_none(),
+        !crate::exec_env::in_agent_shell(),
         "agent shell commands must use hooks_* tools and the configured hook approval policy"
     );
     if yes {

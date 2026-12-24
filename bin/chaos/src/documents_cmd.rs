@@ -37,6 +37,13 @@ pub async fn run(kind: DocumentKind, command: DocumentsCommand) -> anyhow::Resul
     let home = chaos_pwd::find_chaos_home()?;
     chaos_kern::user_settings::install_persistence();
     let label = kind.as_str();
+    let changes = !matches!(
+        command.action,
+        DocumentsAction::List | DocumentsAction::Show { .. } | DocumentsAction::Export { .. }
+    );
+    if kind == DocumentKind::Script && changes && chaos_kern::exec_env::in_agent_shell() {
+        bail!("agent shell commands cannot change stored scripts; use save_lua_tool");
+    }
     match command.action {
         DocumentsAction::List => {
             let documents = user_documents::list(&home, kind).await?;

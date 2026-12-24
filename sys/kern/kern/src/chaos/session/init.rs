@@ -546,7 +546,18 @@ impl Session {
             user_scripts,
             project_scripts_enabled: config.active_project_trust.is_trusted(),
         }) {
-            Ok(handle) => Some(handle),
+            Ok(handle) => {
+                // A guard script that did not load must not go unnoticed.
+                for error in handle.load_errors() {
+                    post_session_configured_events.push(Event {
+                        id: INITIAL_SUBMIT_ID.to_owned(),
+                        msg: EventMsg::Warning(WarningEvent {
+                            message: format!("Lua script failed to load: {error}"),
+                        }),
+                    });
+                }
+                Some(handle)
+            }
             Err(e) => {
                 tracing::warn!("halluacinate engine failed to start: {e}");
                 None

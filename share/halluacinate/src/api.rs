@@ -19,6 +19,7 @@ use mlua::Value;
 use mlua::serde::SerializeOptions;
 use serde_json::Value as JsonValue;
 
+use crate::handle::HOOK_EVENTS;
 use crate::handle::ScriptTool;
 
 /// A user script stored in the runtime database.
@@ -94,6 +95,13 @@ pub fn create_chaos_table(
     chaos.set(
         "on",
         lua.create_function(move |lua, (event, handler): (String, Function)| {
+            if !HOOK_EVENTS.iter().any(|(name, _)| *name == event) {
+                let known: Vec<_> = HOOK_EVENTS.iter().map(|(name, _)| *name).collect();
+                return Err(mlua::Error::runtime(format!(
+                    "unknown event '{event}'; expected one of {}",
+                    known.join(", ")
+                )));
+            }
             let key = lua.create_registry_value(handler)?;
             let mut guard = regs
                 .lock()

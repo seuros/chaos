@@ -9,6 +9,12 @@ use std::collections::HashSet;
 
 pub const CHAOS_THREAD_ID_ENV_VAR: &str = "CHAOS_THREAD_ID";
 
+/// Whether this process was started by an agent's shell tool, where nobody
+/// can vouch that the user is the one typing.
+pub fn in_agent_shell() -> bool {
+    std::env::var_os(CHAOS_THREAD_ID_ENV_VAR).is_some()
+}
+
 /// Construct an environment map based on the rules in the specified policy. The
 /// resulting map can be passed directly to `Command::envs()` after calling
 /// `env_clear()` to ensure no unintended variables are leaked to the spawned

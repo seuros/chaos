@@ -30,10 +30,11 @@ use crate::api::SessionInfo;
 use crate::api::{self};
 use crate::discovery;
 use crate::handle::AuthoredTool;
+use crate::handle::HOOK_EVENTS;
 use crate::handle::HalluacinateHandle;
-use crate::handle::HookResult;
+use crate::handle::HookVerdict;
+use crate::handle::Loaded;
 use crate::handle::PendingCall;
-use crate::handle::ReloadResult;
 use crate::handle::ScriptRequest;
 use crate::handle::ScriptTool;
 use crate::handle::StatusLineSpan;
@@ -143,7 +144,7 @@ pub struct HalluacinateEngine {
 
 impl HalluacinateEngine {
     /// Create a new engine and load scripts from the standard directories.
-    pub fn new(info: SessionInfo) -> Self {
+    fn new(info: SessionInfo) -> (Self, Loaded) {
         let cwd = PathBuf::from(&info.cwd);
         let mut user_scripts = info.user_scripts.clone();
         user_scripts.sort_by(|a, b| a.name.cmp(&b.name));
@@ -156,32 +157,33 @@ impl HalluacinateEngine {
             cwd,
             user_scripts,
         };
-        engine.load_scripts();
-        engine
+        let errors = engine.load_scripts();
+        let hooks = engine
+            .scripts
+            .iter()
+            .flat_map(|script| script.registrations.hooks.keys().cloned())
+            .collect();
+        (engine, Loaded { hooks, errors })
     }
 
     /// Load the built-in statusline, stored user scripts, then project
-    /// scripts. Project scripts are discovered per load so a trusted
-    /// project's edits show up on reload.
-    fn load_scripts(&mut self) -> ReloadResult {
+    /// scripts. Returns one message per script that failed.
+    fn load_scripts(&mut self) -> Vec<String> {
         let started = Instant::now();
-        let mut result = ReloadResult {
-            scripts_loaded: 0,
-            errors: Vec::new(),
-        };
-        let mut load = |name: &str, source: &str| {
+        let mut errors = Vec::new();
+        let mut load = |name: &str, source: anyhow::Result<&str>| {
             let limit = LOAD_DEADLINE.saturating_sub(started.elapsed());
-            match Script::load(&self.info, name, source, limit) {
-                Ok(script) => {
-                    self.scripts.push(script);
-                    result.scripts_loaded += 1;
-                }
-                Err(e) => result.errors.push(format!("{name}: {e}")),
+            match source.and_then(|source| Script::load(&self.info, name, source, limit)) {
+                Ok(script) => self.scripts.push(script),
+                Err(e) => errors.push(format!("{name}: {e}")),
             }
         };
-        load(DEFAULT_STATUSLINE_SCRIPT_NAME, DEFAULT_STATUSLINE_SCRIPT);
+        load(
+            DEFAULT_STATUSLINE_SCRIPT_NAME,
+            Ok(DEFAULT_STATUSLINE_SCRIPT),
+        );
         for script in &self.user_scripts {
-            load(&script.name, &script.source);
+            load(&script.name, Ok(&script.source));
         }
         let project_scripts = if self.project_scripts_enabled {
             discovery::discover_project_scripts(&self.cwd)
@@ -190,40 +192,33 @@ impl HalluacinateEngine {
         };
         for path in &project_scripts {
             let name = path.file_stem().unwrap_or_default().to_string_lossy();
-            match std::fs::read_to_string(path) {
-                Ok(source) => load(&name, &source),
-                Err(e) => tracing::warn!("cannot read {}: {e}", path.display()),
-            }
+            let source = std::fs::read_to_string(path);
+            load(&name, source.as_deref().map_err(|e| anyhow::anyhow!("{e}")));
         }
-        for error in &result.errors {
+        for error in &errors {
             tracing::warn!("failed to load lua script: {error}");
         }
-        result
+        errors
     }
 
-    /// Dispatch a hook event to all registered Lua handlers.
-    fn dispatch_hook(&self, event: &str, payload: &JsonValue) -> HookResult {
+    /// Run every handler of `event`; one failing does not silence the rest.
+    fn dispatch_hook(&self, event: &str, payload: &JsonValue) -> HookVerdict {
+        let mut verdict = HookVerdict::default();
         for script in &self.scripts {
-            let Some(handlers) = script.registrations.hooks.get(event) else {
-                continue;
-            };
-            script.deadline.reset(INVOCATION_DEADLINE);
-            let run = || -> mlua::Result<()> {
-                let payload = api::lua_value_from_json(&script.lua, payload)?;
-                for key in handlers {
-                    script
-                        .lua
-                        .registry_value::<Function>(key)?
-                        .call::<()>(&payload)?;
+            for key in script.registrations.hooks.get(event).into_iter().flatten() {
+                script.deadline.reset(INVOCATION_DEADLINE);
+                let answer = (|| {
+                    let payload = api::lua_value_from_json(&script.lua, payload)?;
+                    let handler = script.lua.registry_value::<Function>(key)?;
+                    apply_answer(event, handler.call(payload)?, &mut verdict)
+                })();
+                if let Err(e) = answer {
+                    tracing::warn!(event, "lua hook error: {e}");
+                    verdict.errors.push(e.to_string());
                 }
-                Ok(())
-            };
-            if let Err(e) = run() {
-                tracing::warn!(event, "lua hook error: {e}");
-                return HookResult::FailedContinue(e.to_string());
             }
         }
-        HookResult::Success
+        verdict
     }
 
     /// Start a Lua-defined tool as a coroutine, so `chaos.call` can suspend it.
@@ -381,16 +376,6 @@ impl HalluacinateEngine {
         parse_statusline_result(result)
     }
 
-    /// Reload user and project scripts. Tools defined in this session stay.
-    fn reload(&mut self) -> ReloadResult {
-        let (authored, _) = std::mem::take(&mut self.scripts)
-            .into_iter()
-            .partition::<Vec<_>, _>(|script| script.authored.is_some());
-        let result = self.load_scripts();
-        self.scripts.extend(authored);
-        result
-    }
-
     /// Run the engine recv loop. Blocks until shutdown.
     pub fn run(mut self, mut rx: mpsc::Receiver<ScriptRequest>) {
         while let Some(req) = rx.blocking_recv() {
@@ -429,10 +414,6 @@ impl HalluacinateEngine {
                 ScriptRequest::ListTools { reply } => {
                     let _ = reply.send(self.list_tools());
                 }
-                ScriptRequest::Reload { reply } => {
-                    let result = self.reload();
-                    let _ = reply.send(result);
-                }
                 ScriptRequest::RenderStatusLine { ctx, reply } => {
                     let result = self.render_statusline(&ctx);
                     let _ = reply.send(result);
@@ -451,6 +432,50 @@ fn failed(output: String) -> ToolStep {
         success: false,
         output,
     })
+}
+
+/// Fold one handler's return value into the verdict. Anything unexpected is an
+/// error: a misspelled `deny` must not read as consent.
+fn apply_answer(event: &str, answer: Value, verdict: &mut HookVerdict) -> mlua::Result<()> {
+    let table = match answer {
+        Value::Nil => return Ok(()),
+        Value::Table(table) => table,
+        other => {
+            return Err(mlua::Error::runtime(format!(
+                "{event} handler returned a {}; return a table or nothing",
+                other.type_name()
+            )));
+        }
+    };
+    let allowed = HOOK_EVENTS
+        .iter()
+        .find(|(name, _)| *name == event)
+        .map_or(&[][..], |(_, fields)| *fields);
+    let mut answers = Vec::new();
+    for pair in table.pairs::<String, String>() {
+        let (field, text) = pair?;
+        if !allowed.contains(&field.as_str()) || text.trim().is_empty() {
+            return Err(mlua::Error::runtime(format!(
+                "{event} handler returned an unusable '{field}'"
+            )));
+        }
+        answers.push((field, text));
+    }
+    for (field, text) in answers {
+        match field.as_str() {
+            "context" => verdict.context.push(text),
+            "stop" => {
+                verdict.stop.get_or_insert(text);
+            }
+            "deny" => {
+                verdict.deny.get_or_insert(text);
+            }
+            _ => {
+                verdict.resume.get_or_insert(text);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What `chaos.call` sees when it wakes up: `true, value` or `false, message`.
@@ -530,13 +555,13 @@ fn parse_statusline_result(value: Value) -> Option<Vec<StatusLineSpan>> {
 /// Spawn the engine on a blocking thread and return an async handle.
 pub fn spawn(info: SessionInfo) -> anyhow::Result<HalluacinateHandle> {
     let (tx, rx) = mpsc::channel(CHANNEL_BUFFER);
-    let engine = HalluacinateEngine::new(info);
+    let (engine, loaded) = HalluacinateEngine::new(info);
 
     std::thread::Builder::new()
         .name("halluacinate".to_owned())
         .spawn(move || engine.run(rx))?;
 
-    Ok(HalluacinateHandle::new(tx))
+    Ok(HalluacinateHandle::new(tx, loaded))
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ pub use api::ScriptSource;
 pub use api::SessionInfo;
 pub use handle::AuthoredTool;
 pub use handle::HalluacinateHandle;
-pub use handle::HookResult;
+pub use handle::HookVerdict;
 pub use handle::PendingCall;
 pub use handle::ScriptTool;
 pub use handle::StatusLineSpan;

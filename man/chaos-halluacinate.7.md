@@ -56,6 +56,8 @@ the project is trusted. `~/.config/chaos/scripts/` is no longer read.
 
 Only `.lua` files are loaded.
 
+Commands run by an agent's shell cannot import, remove, enable or disable scripts.
+
 ## API
 
 ### Session context
@@ -125,14 +127,37 @@ approve; headless sessions cannot save.
 
 ### Hooks
 
-React to events during the session:
+Run a function when something happens in the session. Return a table to act on
+it, or nothing to just observe:
 
 ```lua
-chaos.on("event_name", function(payload)
-    -- payload is a Lua table
-    chaos.log.info("event fired")
+chaos.on("before_tool", function(event)
+    local args = event.arguments
+    if event.tool == "exec_command" and (args.cmd or ""):find("git push") then
+        return { deny = "ask me before pushing" }
+    end
 end)
 ```
+
+| Event | Payload | May return |
+|-------|---------|------------|
+| `session_start` | `source`, `model` | `context`, `stop` |
+| `before_turn` | `input` (messages), `model` | `context`, `stop` |
+| `before_tool` | `tool`, `arguments`, `mutating`, `call_id`; MCP adds `server`, `server_tool` | `deny` |
+| `after_tool` | the same plus `success`, `duration_ms`, `output` (preview) | |
+| `stop` | `last_assistant_message`, `stop_hook_active` | `stop`, `continue` |
+
+- Values are text: `context` is added to the conversation, `stop` and `deny`
+  give a reason, `continue` is the next prompt. Every payload has `turn_id`.
+- All handlers run, after any [command hooks](./chaos-hooks.7.md). A refusal
+  always wins, and a hook can never grant permission.
+- A `before_tool` handler that fails or returns anything unexpected refuses the
+  call. Failures in other handlers show a warning and the turn goes on.
+- `before_tool` covers calls made by Lua tools and workflows, but not tools the
+  model provider runs itself.
+- Check `stop_hook_active` before returning `continue`, or the turn never ends.
+- Handlers share state with tools in the same script. They cannot use
+  `chaos.call`.
 
 ### Logging
 
@@ -243,6 +268,8 @@ If a script exceeds these limits, the call fails and FreeChaOS continues
 without it.
 
 ## TROUBLESHOOTING
+
+**Script doesn't load** — The session shows a warning with the reason.
 
 **Tool doesn't appear** — Check `chaos scripts list` shows it enabled, or that
 the project is trusted and the file is in `.chaos/scripts/` with a `.lua`

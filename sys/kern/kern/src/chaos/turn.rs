@@ -161,6 +161,16 @@ impl From<chaos_dtrace::SessionStartOutcome> for ContextHookOutcome {
     }
 }
 
+impl From<chaos_halluacinate::HookVerdict> for ContextHookOutcome {
+    fn from(value: chaos_halluacinate::HookVerdict) -> Self {
+        Self {
+            completed_events: Vec::new(),
+            should_stop: value.stop.is_some(),
+            additional_context: (!value.context.is_empty()).then(|| value.context.join("\n\n")),
+        }
+    }
+}
+
 impl From<chaos_dtrace::BeforeTurnOutcome> for ContextHookOutcome {
     fn from(value: chaos_dtrace::BeforeTurnOutcome) -> Self {
         Self {
@@ -532,14 +542,37 @@ async fn run_turn_inner(
             if finalize_context_hook(&sess, &turn_context, outcome.into(), lifecycle).await {
                 break;
             }
+            let verdict = crate::lua_hooks::run(&sess, &turn_context, "session_start", || {
+                serde_json::json!({
+                    "source": session_start_source.as_str(),
+                    "model": turn_context.model_info.slug,
+                })
+            })
+            .await;
+            if finalize_context_hook(&sess, &turn_context, verdict.into(), lifecycle).await {
+                break;
+            }
         }
 
         if let Some(before_turn_request) = before_turn_request.take() {
+            let lua_payload = crate::lua_hooks::listens(&sess, "before_turn").then(|| {
+                serde_json::json!({
+                    "input": before_turn_request.input_messages,
+                    "model": before_turn_request.model,
+                })
+            });
             let previews = hooks.preview_before_turn(&before_turn_request);
             emit_hook_started_events(&sess, &turn_context, previews).await;
             let outcome = hooks.run_before_turn(before_turn_request).await;
             if finalize_context_hook(&sess, &turn_context, outcome.into(), lifecycle).await {
                 break;
+            }
+            if let Some(payload) = lua_payload {
+                let verdict =
+                    crate::lua_hooks::run(&sess, &turn_context, "before_turn", || payload).await;
+                if finalize_context_hook(&sess, &turn_context, verdict.into(), lifecycle).await {
+                    break;
+                }
             }
         }
 
@@ -822,10 +855,22 @@ async fn run_turn_inner(
                         }
                     };
                     emit_hook_started_events(&sess, &turn_context, stop_previews).await;
-                    let stop_outcome = hooks.run_stop(stop_request).await;
+                    let mut stop_outcome = hooks.run_stop(stop_request).await;
                     // The path is intentionally valid only while Stop handlers
                     // execute. A background hook must copy it before returning.
                     drop(stop_transcript_snapshot);
+                    crate::lua_hooks::run_stop(
+                        &sess,
+                        &turn_context,
+                        || {
+                            serde_json::json!({
+                                "last_assistant_message": last_agent_message,
+                                "stop_hook_active": stop_hook_active,
+                            })
+                        },
+                        &mut stop_outcome,
+                    )
+                    .await;
                     for completed in stop_outcome.hook_events {
                         sess.send_event(&turn_context, EventMsg::HookCompleted(completed))
                             .await;

@@ -337,6 +337,11 @@ impl ToolRegistry {
                 invocation.turn.mode_id
             )));
         }
+        if let Some(reason) = crate::lua_hooks::veto(&invocation, is_mutating).await {
+            return Err(FunctionCallError::RespondToModel(format!(
+                "tool `{tool_name}` was refused by a Lua hook: {reason}"
+            )));
+        }
         let response_cell = tokio::sync::Mutex::new(None);
         let invocation_for_tool = invocation.clone();
 
@@ -373,6 +378,8 @@ impl ToolRegistry {
             Ok((preview, success)) => (preview.clone(), *success),
             Err(err) => (err.to_string(), false),
         };
+        crate::lua_hooks::after_tool(&invocation, is_mutating, success, duration, &output_preview)
+            .await;
         // Memory subsystem evicted — tool-read metric removed.
         let hook_abort_error = dispatch_after_tool_use_hook(AfterToolUseHookDispatch {
             invocation: &invocation,

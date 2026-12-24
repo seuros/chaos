@@ -14,6 +14,9 @@ should. The build identifies its source commit rather than a patch level.
   group). They run sandboxed and reach other tools only through the session's
   normal approvals. Keeping one for later sessions needs your approval.
 - Lua scripts can call other tools with `chaos.call`.
+- Lua `chaos.on` hooks now run, on `session_start`, `before_turn`, `before_tool`,
+  `after_tool` and `stop`. `before_tool` can refuse a call. An unknown event name
+  now fails the script, and scripts that fail to load show a warning.
 - `chaos://recall` reports the pinned embedding model's cache, readiness, and
   last preparation error. Operators can use `chaos recall prefetch` to stage the
   model and `chaos recall prefetch --offline` to verify it without network access.

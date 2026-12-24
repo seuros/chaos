@@ -27,14 +27,14 @@ build *args:
     {{cargo}} build --bin chaos {{args}}
 
 # Install chaos into ~/.cargo/bin (release).
-install: (_install "")
+install: (_install "release")
 
 # Install the release build tuned for this CPU.
 install-native:
     RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C target-cpu=native" just cargo="{{cargo}}" install
 
 # Install chaos into ~/.cargo/bin with debug assertions and line info.
-debug: (_install "--profile debug-install")
+debug: (_install "debug-install")
 
 # Install every driver using its own install recipe.
 install-drivers:
@@ -46,7 +46,7 @@ install-drivers:
         just --justfile "$driver/justfile" install
     done
 
-_install profile_flag:
+_install profile:
     #!/usr/bin/env sh
     set -e
     os=$(uname -s)
@@ -182,8 +182,21 @@ _install profile_flag:
     if [ -n "${RUSTUP_TOOLCHAIN:-}" ]; then
         set -- "+$RUSTUP_TOOLCHAIN"
     fi
-    {{cargo}} "$@" install --path bin/chaos --locked --force {{profile_flag}}
-    {{cargo}} "$@" install --path srv/journald --locked --force {{profile_flag}}
+    case "{{profile}}" in
+        release|debug-install) ;;
+        *)
+            echo "error: unsupported install profile: {{profile}}" >&2
+            exit 1
+            ;;
+    esac
+    {{cargo}} "$@" build --locked --profile "{{profile}}" -p chaos-cli -p chaos_journald --bin chaos --bin chaos_journald
+    install_root="${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}"
+    install_bin="$install_root/bin"
+    mkdir -p "$install_bin"
+    target_dir="${CARGO_TARGET_DIR:-target}"
+    for bin in chaos chaos_journald; do
+        install -m 755 "$target_dir/{{profile}}/$bin" "$install_bin/$bin"
+    done
 
 # Build a portable release tarball: chaos + install.sh.
 # Usage: just dist [output=chaos-dist.tar.gz]

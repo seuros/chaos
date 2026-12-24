@@ -312,41 +312,31 @@ fn clamp_usage_leaves_context_unknown_without_assistant_usage() {
     assert_eq!(usage.output_tokens, 19);
     assert_eq!(usage.total_tokens, 0);
 }
-#[test]
-fn claude_failures_cannot_replay_a_native_turn_through_sampling_retries() {
-    for error in [
-        chaos_clamp::ClampError::Closed,
-        chaos_clamp::ClampError::TurnFailed {
-            subtype: None,
-            detail: None,
-        },
-        chaos_clamp::ClampError::AuthenticationUnavailable,
-        chaos_clamp::ClampError::Timeout("initialize".into()),
-    ] {
-        let error =
-            crate::api_bridge::map_api_error(super::clamp_failure(&error, "clamp_runtime_failed"));
-        assert!(!error.is_retryable());
-    }
-}
 
 #[test]
-fn claude_failed_results_say_why_in_the_runtime_failure() {
-    let error = chaos_clamp::ClampError::TurnFailed {
+fn claude_failures_keep_their_marker_without_replaying_the_native_turn() {
+    use chaos_clamp::ClampError::{
+        AuthenticationUnavailable, Closed, SubscriptionUnavailable, Timeout, TurnFailed,
+    };
+
+    let runtime = "clamp_runtime_failed";
+    let challenge = "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare";
+    let failed = TurnFailed {
         subtype: Some("success".into()),
-        detail: Some(
-            "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare".into(),
-        ),
+        detail: Some(challenge.into()),
     };
-    let chaos_parrot::error::ApiError::InvalidRequest { message } =
-        super::clamp_failure(&error, "clamp_runtime_failed")
-    else {
-        panic!("clamp failures are invalid requests");
-    };
-    assert_eq!(
-        message,
-        "clamp_runtime_failed: Claude Code reported a failed result: \
-         Failed to authenticate. API Error: 403 Attention Required! | Cloudflare"
-    );
+    let detail = format!("{runtime}: Claude Code reported a failed result: {challenge}");
+    for (error, expected) in [
+        (Closed, runtime),
+        (failed, detail.as_str()),
+        (AuthenticationUnavailable, "clamp_auth_unavailable: "),
+        (SubscriptionUnavailable, "clamp_subscription_unavailable: "),
+        (Timeout("initialize".into()), runtime),
+    ] {
+        let error = crate::api_bridge::map_api_error(super::clamp_failure(&error, runtime));
+        assert!(!error.is_retryable());
+        assert!(error.to_string().starts_with(expected), "{error}");
+    }
 }
 
 #[test]

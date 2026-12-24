@@ -37,6 +37,8 @@ should. The build identifies its source commit rather than a patch level.
   stream open, instead of failing after the idle timeout.
 - An unreachable OpenTelemetry collector no longer delays exit by up to a minute.
 - Losing the terminal no longer turns an error message into a crash.
+- Claude Code clamp reports `clamp_subscription_unavailable` with a billing
+  link instead of a generic runtime error when Claude refuses the subscription.
 
 ### Security
 - Project trust now fails closed if any directory decision cannot be read.

@@ -383,6 +383,12 @@ pub enum ClampError {
     #[error("Claude Code subscription authentication is unavailable")]
     AuthenticationUnavailable,
 
+    #[error(
+        "Claude Code can't use your Claude subscription. Check your plan or payment at \
+         https://claude.ai/settings/billing (if you just paid, try again shortly)."
+    )]
+    SubscriptionUnavailable,
+
     /// Claude Code ended the turn with an error result. `detail` is what it
     /// said (its `result` text, or its `errors` list), bounded and with
     /// credential shapes redacted, so a host can tell an upstream blip (an
@@ -689,19 +695,21 @@ impl ClampTransport {
         // Give the stderr drain task one scheduling turn to record diagnostics
         // emitted immediately before the subprocess closed stdout.
         tokio::task::yield_now().await;
-        if stderr_indicates_auth_failure(&self.stderr_tail) {
-            ClampError::AuthenticationUnavailable
-        } else {
-            ClampError::Closed
-        }
+        self.stderr_account_error().unwrap_or(ClampError::Closed)
+    }
+
+    fn stderr_account_error(&self) -> Option<ClampError> {
+        let tail = self
+            .stderr_tail
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        tail.iter().rev().find_map(|line| account_error(line))
     }
 
     fn classify_control_error(&self, error: String) -> ClampError {
-        if text_indicates_auth_failure(&error) || stderr_indicates_auth_failure(&self.stderr_tail) {
-            ClampError::AuthenticationUnavailable
-        } else {
-            ClampError::ControlError(error)
-        }
+        account_error(&error)
+            .or_else(|| self.stderr_account_error())
+            .unwrap_or(ClampError::ControlError(error))
     }
 
     fn classify_result_error(
@@ -710,12 +718,7 @@ impl ClampTransport {
         subtype: Option<&str>,
         errors: &[Value],
     ) -> ClampError {
-        classify_failed_result(
-            result,
-            subtype,
-            errors,
-            stderr_indicates_auth_failure(&self.stderr_tail),
-        )
+        classify_failed_result(result, subtype, errors, self.stderr_account_error())
     }
 
     async fn write_json(&mut self, value: &Value) -> Result<(), ClampError> {
@@ -916,15 +919,13 @@ impl ClampTransport {
     }
 }
 
-fn stderr_indicates_auth_failure(stderr_tail: &StdMutex<VecDeque<String>>) -> bool {
-    let tail = stderr_tail
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    tail.iter().any(|line| text_indicates_auth_failure(line))
-}
-
-fn text_indicates_auth_failure(text: &str) -> bool {
+/// Claude Code reports the same subscription refusal in a failed result and
+/// in a `set_model` control error (which adds “model not changed”).
+fn account_error(text: &str) -> Option<ClampError> {
     let text = text.to_ascii_lowercase();
+    if text.contains("claude code can't use your claude subscription") {
+        return Some(ClampError::SubscriptionUnavailable);
+    }
     [
         "not logged in",
         "not authenticated",
@@ -937,6 +938,7 @@ fn text_indicates_auth_failure(text: &str) -> bool {
     ]
     .iter()
     .any(|marker| text.contains(marker))
+    .then_some(ClampError::AuthenticationUnavailable)
 }
 
 fn result_indicates_error(subtype: Option<&str>, is_error: bool) -> bool {
@@ -964,17 +966,15 @@ fn classify_failed_result(
     result: &Value,
     subtype: Option<&str>,
     errors: &[Value],
-    stderr_says_auth: bool,
+    stderr_error: Option<ClampError>,
 ) -> ClampError {
     let reason = failed_result_reason(result, errors).unwrap_or_default();
-    if stderr_says_auth || text_indicates_auth_failure(&reason) {
-        ClampError::AuthenticationUnavailable
-    } else {
-        ClampError::TurnFailed {
+    account_error(&reason)
+        .or(stderr_error)
+        .unwrap_or_else(|| ClampError::TurnFailed {
             subtype: subtype.map(str::to_owned),
             detail: failed_result_detail(result, errors),
-        }
-    }
+        })
 }
 
 /// What Claude Code said about a failed turn, raw: the result text, or the

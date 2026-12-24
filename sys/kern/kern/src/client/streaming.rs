@@ -1928,6 +1928,7 @@ fn clamp_failure(
         chaos_clamp::ClampError::CliNotFound(_) => "clamp_cli_not_found",
         chaos_clamp::ClampError::UnsupportedClaudeCode { .. } => "clamp_cli_unsupported",
         chaos_clamp::ClampError::AuthenticationUnavailable => "clamp_auth_unavailable",
+        chaos_clamp::ClampError::SubscriptionUnavailable => "clamp_subscription_unavailable",
         _ => fallback,
     };
     // A native turn can have executed tools before its stream fails. Do not let

@@ -68,16 +68,16 @@ fn explicit_missing_cli_path_is_distinguishable() {
 }
 
 #[test]
-fn authentication_failures_are_classified_without_exposing_stderr() {
-    assert!(text_indicates_auth_failure(
-        "Not logged in. Please run claude auth login."
-    ));
-    assert!(text_indicates_auth_failure(
-        "Authentication failed: invalid OAuth token"
-    ));
-    assert!(!text_indicates_auth_failure(
-        "unexpected control protocol response"
-    ));
+fn account_errors_distinguish_login_failures_from_usage_limits() {
+    use ClampError::AuthenticationUnavailable;
+
+    for text in [
+        "Not logged in. Please run claude auth login.",
+        "Authentication failed: invalid OAuth token",
+    ] {
+        std::assert_matches!(account_error(text), Some(AuthenticationUnavailable));
+    }
+    assert!(account_error("You've hit your Claude subscription limit · resets at 9pm").is_none());
 }
 
 #[test]
@@ -92,23 +92,7 @@ fn failed_result_detection_preserves_legacy_success_messages() {
 }
 
 #[test]
-fn failed_results_carry_what_claude_code_said() {
-    let detail = failed_result_detail(
-        &serde_json::json!(
-            "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare"
-        ),
-        &[],
-    );
-    assert_eq!(
-        detail.as_deref(),
-        Some("Failed to authenticate. API Error: 403 Attention Required! | Cloudflare")
-    );
-    // A Cloudflare 403 is an upstream challenge, not a missing login: it
-    // must stay a failed turn that says so, not become auth-unavailable.
-    assert!(!text_indicates_auth_failure(
-        detail.as_deref().unwrap_or_default()
-    ));
-
+fn failed_result_display_includes_only_available_details() {
     let error = ClampError::TurnFailed {
         subtype: Some("error_during_execution".into()),
         detail: Some("overloaded_error".into()),
@@ -126,16 +110,19 @@ fn failed_results_carry_what_claude_code_said() {
 
 #[test]
 fn failed_results_classify_from_the_same_reason_as_their_detail() {
-    // An errors-only login failure is still a missing login.
-    assert!(matches!(
-        classify_failed_result(
-            &serde_json::Value::Null,
-            Some("error_during_execution"),
-            &[serde_json::json!("Not logged in. Please run /login")],
-            false,
-        ),
+    let refusal = serde_json::json!(
+        "Claude Code can't use your Claude subscription, usually because your plan \
+         has ended or a payment is past due"
+    );
+    std::assert_matches!(
+        classify_failed_result(&refusal, Some("success"), &[], None),
+        ClampError::SubscriptionUnavailable
+    );
+    let errors = [serde_json::json!("Not logged in. Please run /login")];
+    std::assert_matches!(
+        classify_failed_result(&Value::Null, Some("error_during_execution"), &errors, None),
         ClampError::AuthenticationUnavailable
-    ));
+    );
     // A Cloudflare challenge, in result or errors, is a failed turn that says so.
     let challenge = "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare";
     for (result, errors) in [
@@ -143,17 +130,17 @@ fn failed_results_classify_from_the_same_reason_as_their_detail() {
         (serde_json::Value::Null, vec![serde_json::json!(challenge)]),
     ] {
         let ClampError::TurnFailed { detail, .. } =
-            classify_failed_result(&result, Some("error_during_execution"), &errors, false)
+            classify_failed_result(&result, Some("error_during_execution"), &errors, None)
         else {
             panic!("a Cloudflare challenge is not a missing login");
         };
         assert_eq!(detail.as_deref(), Some(challenge));
     }
-    // Auth wording on stderr still wins.
-    assert!(matches!(
-        classify_failed_result(&serde_json::json!(challenge), None, &[], true),
+    let stderr = Some(ClampError::AuthenticationUnavailable);
+    std::assert_matches!(
+        classify_failed_result(&serde_json::json!(challenge), None, &[], stderr),
         ClampError::AuthenticationUnavailable
-    ));
+    );
 }
 
 #[test]

@@ -114,3 +114,38 @@ fn test_otel_settings() -> OtelSettings {
         runtime_metrics: false,
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_does_not_wait_for_a_collector_that_never_answers() {
+    use rama::telemetry::opentelemetry::trace::{Tracer as _, TracerProvider as _};
+
+    let collector = std::net::TcpListener::bind("127.0.0.1:0").expect("bind collector");
+    let endpoint = format!("http://{}", collector.local_addr().expect("address"));
+    let exporter = OtelExporter::OtlpHttp {
+        endpoint,
+        headers: Default::default(),
+        protocol: OtelHttpProtocol::Json,
+        tls: None,
+    };
+    let mut settings = test_otel_settings();
+    settings.exporter = exporter.clone();
+    settings.trace_exporter = exporter;
+    let provider = OtelProvider::from(&settings)
+        .expect("build provider")
+        .expect("enabled provider");
+    provider
+        .tracer_provider
+        .as_ref()
+        .expect("traces enabled")
+        .tracer("test")
+        .in_span("pending", |_| {});
+
+    let started = std::time::Instant::now();
+    drop(provider);
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= SHUTDOWN_TIMEOUT,
+        "the span export must be pending"
+    );
+    assert!(elapsed < SHUTDOWN_TIMEOUT * 2, "exit took {elapsed:?}");
+}

@@ -32,6 +32,7 @@ use rama::telemetry::opentelemetry::sdk::trace::span_processor_with_async_runtim
 use rama::telemetry::opentelemetry::semantic_conventions as semconv;
 use rama::telemetry::opentelemetry::trace::TracerProvider as _;
 use std::error::Error;
+use std::time::Duration;
 use tracing_subscriber::Layer;
 use tracing_subscriber::registry::LookupSpan;
 
@@ -44,6 +45,8 @@ enum ResourceKind {
     Traces,
 }
 
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+
 pub struct OtelProvider {
     pub logger: Option<SdkLoggerProvider>,
     pub tracer_provider: Option<SdkTracerProvider>,
@@ -52,19 +55,28 @@ pub struct OtelProvider {
 }
 
 impl OtelProvider {
+    /// Best effort: whatever an unreachable collector has not accepted within
+    /// `SHUTDOWN_TIMEOUT` is lost, so telemetry never holds up process exit.
     pub fn shutdown(&self) {
-        // Shutdown is best-effort, including from Drop; exporter failures must
-        // not panic during cleanup or prevent the remaining exporters closing.
-        if let Some(tracer_provider) = &self.tracer_provider {
-            let _ = tracer_provider.force_flush();
-            let _ = tracer_provider.shutdown();
-        }
-        if let Some(metrics) = &self.metrics {
+        let tracer_provider = self.tracer_provider.clone();
+        let metrics = self.metrics.clone();
+        let logger = self.logger.clone();
+        let (done, finished) = std::sync::mpsc::channel::<()>();
+        // The SDK's async span processor ignores shutdown timeouts, so the bound
+        // has to come from outside. Exporters run side by side to share it.
+        spawn_shutdown(&done, tracer_provider, |provider| {
+            let _ = provider.force_flush();
+            let _ = provider.shutdown();
+        });
+        spawn_shutdown(&done, metrics, |metrics| {
             let _ = metrics.shutdown();
-        }
-        if let Some(logger) = &self.logger {
+        });
+        spawn_shutdown(&done, logger, |logger| {
             let _ = logger.shutdown();
-        }
+        });
+        drop(done);
+        // Nothing is ever sent: this returns once every exporter is done.
+        let _ = finished.recv_timeout(SHUTDOWN_TIMEOUT);
     }
 
     pub fn from(settings: &OtelSettings) -> Result<Option<Self>, Box<dyn Error>> {
@@ -161,6 +173,23 @@ impl OtelProvider {
     pub fn metrics(&self) -> Option<&MetricsClient> {
         self.metrics.as_ref()
     }
+}
+
+fn spawn_shutdown<T: Send + 'static>(
+    done: &std::sync::mpsc::Sender<()>,
+    exporter: Option<T>,
+    stop: fn(T),
+) {
+    let Some(exporter) = exporter else {
+        return;
+    };
+    let done = done.clone();
+    let _ = std::thread::Builder::new()
+        .name("otel-shutdown".into())
+        .spawn(move || {
+            stop(exporter);
+            drop(done);
+        });
 }
 
 impl Drop for OtelProvider {

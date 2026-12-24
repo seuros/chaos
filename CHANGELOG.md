@@ -24,6 +24,7 @@ should. The build identifies its source commit rather than a patch level.
   abandoning the command's children. These commands no longer stop after an hour.
 - Chat Completions turns now finish when the provider omits usage and leaves the
   stream open, instead of failing after the idle timeout.
+- An unreachable OpenTelemetry collector no longer delays exit by up to a minute.
 - Losing the terminal no longer turns an error message into a crash.
 
 ### Security

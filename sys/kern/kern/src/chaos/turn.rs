@@ -767,20 +767,22 @@ async fn run_turn_inner(
                         .await;
                 let token_limit_reached = allotment.limit_reached;
 
-                let estimated_token_count =
-                    sess.get_estimated_token_count(turn_context.as_ref()).await;
-
-                tracing::trace!(
-                    turn_id = %turn_context.sub_id,
-                    scope_tokens = allotment.scope_tokens,
-                    tokens_until_distillation = ?allotment.tokens_until_distillation,
-                    estimated_token_count = ?estimated_token_count,
-                    token_limit_reached,
-                    needs_follow_up,
-                    compaction_reflex_injected,
-                    compaction_reflex_follow_up_allowed,
-                    "post sampling token usage"
-                );
+                // Estimating tokens walks the entire history under the session lock.
+                if tracing::event_enabled!(tracing::Level::TRACE) {
+                    let estimated_token_count =
+                        sess.get_estimated_token_count(turn_context.as_ref()).await;
+                    tracing::trace!(
+                        turn_id = %turn_context.sub_id,
+                        scope_tokens = allotment.scope_tokens,
+                        tokens_until_distillation = ?allotment.tokens_until_distillation,
+                        estimated_token_count = ?estimated_token_count,
+                        token_limit_reached,
+                        needs_follow_up,
+                        compaction_reflex_injected,
+                        compaction_reflex_follow_up_allowed,
+                        "post sampling token usage"
+                    );
+                }
 
                 // Ordinarily the persisted reflex rides into the next natural
                 // sampling iteration or user turn. If this response already

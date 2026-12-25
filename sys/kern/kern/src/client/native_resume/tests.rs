@@ -219,15 +219,17 @@ fn rendered_delta_delivers_new_hook_and_system_items_without_replaying_consumed_
         let history_len = prompt.input.len();
         prompt.request_local_start = Some(history_len);
         prompt.input.push(message("system", "old runtime guidance"));
-        let first = rendered_history_input(&prompt);
-        assert_eq!(first.len(), history_len);
+        let first = RenderedInput::new(&prompt);
         assert!(
-            rendered_input(&prompt)
+            first
+                .items()
                 .last()
                 .unwrap()
                 .contains("old runtime guidance"),
             "request-local guidance must still reach the native provider"
         );
+        let first = first.into_history();
+        assert_eq!(first.len(), history_len);
         assert!(
             first
                 .iter()
@@ -249,16 +251,19 @@ fn rendered_delta_delivers_new_hook_and_system_items_without_replaying_consumed_
             message("developer", "Stop hook: continue once"),
             message("system", "<mcp_resource_update>new</mcp_resource_update>"),
             message("system", "new canonical system notice"),
+            // Omitted from rendering: the raw and rendered suffix offsets differ.
+            ResponseItem::CompactionTrigger {},
         ]);
         prompt.request_local_start = Some(prompt.input.len());
         prompt.input.push(message("system", "new runtime guidance"));
+        let input = RenderedInput::new(&prompt);
         let (_, delta) = cp
             .continuation(
                 backend,
                 "model",
                 "system",
                 std::path::Path::new("/work"),
-                &rendered_input(&prompt),
+                input.items(),
             )
             .unwrap();
         assert!(delta.contains("role=\"developer\""));
@@ -269,8 +274,9 @@ fn rendered_delta_delivers_new_hook_and_system_items_without_replaying_consumed_
         assert!(!delta.contains("old runtime guidance"));
         assert!(!delta.contains("<mcp_resource_update>old"));
         assert!(!delta.contains("first"));
+        let history = input.into_history();
         assert!(
-            rendered_history_input(&prompt)
+            history
                 .iter()
                 .all(|item| !item.contains("runtime guidance")),
             "transient instructions must not enter the next durable checkpoint"
@@ -285,7 +291,7 @@ fn rendered_delta_delivers_new_hook_and_system_items_without_replaying_consumed_
             "model",
             "system",
             "/work".into(),
-            rendered_history_input(&prompt),
+            history,
             "second answer",
         )
         .unwrap();
@@ -301,7 +307,7 @@ fn rendered_delta_delivers_new_hook_and_system_items_without_replaying_consumed_
                 "model",
                 "system",
                 std::path::Path::new("/work"),
-                &rendered_input(&prompt),
+                RenderedInput::new(&prompt).items(),
             ),
             Some((
                 ID.into(),

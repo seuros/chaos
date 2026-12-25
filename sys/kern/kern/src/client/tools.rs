@@ -21,7 +21,6 @@ use mcp_host::protocol::types::JsonRpcRequest;
 use mcp_host::protocol::types::JsonRpcResponse;
 use serde_json::Value;
 
-use crate::client_common::Prompt;
 use crate::exec_policy::ExecApprovalRequest;
 
 pub(crate) const CLAMP_NATIVE_PASSTHROUGH_TOOLS: &[&str] = &["WebSearch", "WebFetch"];
@@ -657,13 +656,7 @@ pub(crate) fn render_clamp_response_item(item: &ResponseItem) -> Option<String> 
     }
 }
 
-pub(crate) fn render_clamp_full_prompt(prompt: &Prompt) -> String {
-    let rendered_items = prompt
-        .get_formatted_input()
-        .iter()
-        .filter_map(render_clamp_response_item)
-        .collect::<Vec<_>>();
-
+pub(crate) fn render_clamp_full_prompt(rendered_items: &[String]) -> String {
     if rendered_items.is_empty() {
         return "Chaos restored an empty conversation state. Respond to the latest user request."
             .to_string();

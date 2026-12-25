@@ -66,23 +66,32 @@ fn fingerprint(items: &[String]) -> String {
         .collect()
 }
 
-pub(super) fn rendered_input(prompt: &Prompt) -> Vec<String> {
-    prompt
-        .get_formatted_input()
-        .iter()
-        .filter_map(render_clamp_response_item)
-        .collect()
+pub(super) struct RenderedInput {
+    items: Vec<String>,
+    history_len: usize,
 }
 
-pub(super) fn rendered_history_input(prompt: &Prompt) -> Vec<String> {
-    let mut input = prompt.get_formatted_input();
-    if let Some(start) = prompt.request_local_start {
-        input.truncate(start);
+impl RenderedInput {
+    pub(super) fn new(prompt: &Prompt) -> Self {
+        let input = prompt.get_formatted_input();
+        let start = prompt.request_local_start.unwrap_or(input.len());
+        let (history, local) = input.split_at(start.min(input.len()));
+        let mut items = Vec::with_capacity(input.len());
+        items.extend(history.iter().filter_map(render_clamp_response_item));
+        // Rendering can omit items, so the raw suffix offset isn't a checkpoint boundary.
+        let history_len = items.len();
+        items.extend(local.iter().filter_map(render_clamp_response_item));
+        Self { items, history_len }
     }
-    input
-        .iter()
-        .filter_map(render_clamp_response_item)
-        .collect()
+
+    pub(super) fn items(&self) -> &[String] {
+        &self.items
+    }
+
+    pub(super) fn into_history(mut self) -> Vec<String> {
+        self.items.truncate(self.history_len);
+        self.items
+    }
 }
 
 impl Checkpoint {

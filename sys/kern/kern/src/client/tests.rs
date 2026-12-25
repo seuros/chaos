@@ -500,7 +500,8 @@ fn render_clamp_full_prompt_preserves_prior_messages_and_tool_outputs() {
         ..Default::default()
     };
 
-    let rendered = render_clamp_full_prompt(&prompt);
+    let input = super::native_resume::RenderedInput::new(&prompt);
+    let rendered = render_clamp_full_prompt(input.items());
 
     assert!(rendered.contains("look at this"));
     assert!(rendered.contains("[image: inline data omitted]"));
@@ -540,8 +541,8 @@ fn native_delta_keeps_non_text_content() {
         ..Default::default()
     };
 
-    let input = super::native_resume::rendered_input(&prompt);
-    let rendered = &input[1];
+    let input = super::native_resume::RenderedInput::new(&prompt);
+    let rendered = &input.items()[1];
 
     assert!(rendered.contains("latest prompt"));
     assert!(rendered.contains("[image: https://example.com/cat.png]"));

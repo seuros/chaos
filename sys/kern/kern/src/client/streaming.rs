@@ -58,6 +58,7 @@ use crate::response_debug_context::extract_response_debug_context;
 use crate::tools::spec::create_tools_json_for_responses_api;
 use crate::util::emit_feedback_auth_recovery_tags;
 
+use super::native_resume::RenderedInput;
 use super::tools::{
     CLAMP_MCP_ALLOWED_TOOL_RULE, build_clamp_mcp_config, clamp_permission_mode,
     handle_clamp_hook_callback, handle_clamp_mcp_message, handle_clamp_tool_permission,
@@ -759,9 +760,7 @@ impl ModelClientSession {
             .clone();
         let settings = clamp_settings.antigravity;
         let system_prompt = crate::clamp_bridge::antigravity_system_prompt(prompt);
-        let full_prompt_state = render_clamp_full_prompt(prompt);
-        let continuation_input = super::native_resume::rendered_input(prompt);
-        let checkpoint_input = super::native_resume::rendered_history_input(prompt);
+        let input = RenderedInput::new(prompt);
         let clamp_cwd = match settings.cwd.clone() {
             Some(cwd) => cwd,
             None => std::env::current_dir()?,
@@ -808,7 +807,7 @@ impl ModelClientSession {
                     &model,
                     &system_prompt,
                     &clamp_cwd,
-                    &continuation_input,
+                    input.items(),
                 )
             });
             // Neither an in-memory ID nor a legacy ID-only file establishes that
@@ -1002,18 +1001,20 @@ impl ModelClientSession {
                     return;
                 }
             };
-            let content = match continuation.as_ref() {
+            let content = match continuation {
                 None => format!(
                     "Use the Chaos MCP server as your sole action surface. Native Antigravity \
                      tools are unavailable. You may call multiple Chaos tools before answering. \
                      Tool results are authoritative. Return only the user-facing answer without \
-                     checkpoint or timestamp boilerplate.\n\n{full_prompt_state}"
+                     checkpoint or timestamp boilerplate.\n\n{}",
+                    render_clamp_full_prompt(input.items())
                 ),
                 Some((_, delta)) => format!(
                     "Continue using only the Chaos MCP server for actions. Return only the \
                      user-facing answer.\n\n{delta}"
                 ),
             };
+            let checkpoint_input = input.into_history();
 
             let _ = tx_event.send(Ok(ResponseEvent::Created)).await;
             let _ = tx_event
@@ -1096,7 +1097,9 @@ impl ModelClientSession {
                     if !audio_attachments.is_empty() && spliced_audio_requests == 0 {
                         let _ = tx_event
                             .send(Err(chaos_parrot::error::ApiError::InvalidRequest {
-                                message: "attached audio clip was not delivered to any authorized Antigravity generation request; retry the turn".to_string(),
+                                message: "attached audio clip was not delivered to any authorized \
+                                          Antigravity generation request; retry the turn"
+                                    .to_string(),
                             }))
                             .await;
                         return;
@@ -1183,9 +1186,7 @@ impl ModelClientSession {
         use chaos_clamp::ClampTransport;
         use chaos_clamp::Message as ClampMessage;
         let system_prompt = prompt.base_instructions.text.clone();
-        let full_prompt_state = render_clamp_full_prompt(prompt);
-        let continuation_input = super::native_resume::rendered_input(prompt);
-        let checkpoint_input = super::native_resume::rendered_history_input(prompt);
+        let input = RenderedInput::new(prompt);
         let clamp_settings = self
             .client
             .state
@@ -1224,7 +1225,7 @@ impl ModelClientSession {
                     &clamp_model_slug,
                     &system_prompt,
                     &clamp_cwd,
-                    &continuation_input,
+                    input.items(),
                 )
             });
             if continuation.is_none()
@@ -1396,16 +1397,17 @@ impl ModelClientSession {
                 .await;
 
             let content = continuation
-                .as_ref()
-                .map(|(_, delta)| delta.as_str())
-                .unwrap_or(full_prompt_state.as_str());
+                .map(|(_, delta)| delta)
+                .unwrap_or_else(|| render_clamp_full_prompt(input.items()));
+            let checkpoint_input = input.into_history();
 
-            if let Err(e) = transport.send_user_message(content).await {
+            if let Err(e) = transport.send_user_message(&content).await {
                 let _ = tx_event
                     .send(Err(clamp_failure(&e, "clamp_runtime_failed")))
                     .await;
                 return;
             }
+            drop(content);
 
             let mut full_text = String::new();
             let mut last_assistant_usage = None;
@@ -1487,7 +1489,7 @@ impl ModelClientSession {
                                 &clamp_model_slug,
                                 &system_prompt,
                                 clamp_cwd.clone(),
-                                checkpoint_input.clone(),
+                                checkpoint_input,
                                 &full_text,
                             )
                         }) && let Err(error) = clamp_state.claude_resume.save(checkpoint)

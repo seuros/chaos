@@ -468,18 +468,23 @@ prefix_rule {pattern={"rm"}, decision="forbidden"}
         .await;
 
     assert_eq!(
-            requirement,
-            ExecApprovalRequirement::Forbidden {
-                reason: "`bash -lc 'rm -rf /some/important/folder'` rejected: policy forbids commands starting with `rm`".to_string()
-            }
-        );
+        requirement,
+        ExecApprovalRequirement::Forbidden {
+            reason: concat!(
+                "`bash -lc 'rm -rf /some/important/folder'` rejected: ",
+                "policy forbids commands starting with `rm`"
+            )
+            .to_string()
+        }
+    );
 }
 
 #[test]
 fn commands_for_exec_policy_falls_back_for_empty_shell_script() {
     let command = vec!["bash".to_string(), "-lc".to_string(), "".to_string()];
 
-    assert_eq!(commands_for_exec_policy(&command), (vec![command], false));
+    let (sequence, complex) = commands_for_exec_policy(&command);
+    assert_eq!((sequence.commands, complex), (vec![command], false));
 }
 
 #[test]
@@ -490,7 +495,8 @@ fn commands_for_exec_policy_falls_back_for_whitespace_shell_script() {
         "  \n\t  ".to_string(),
     ];
 
-    assert_eq!(commands_for_exec_policy(&command), (vec![command], false));
+    let (sequence, complex) = commands_for_exec_policy(&command);
+    assert_eq!((sequence.commands, complex), (vec![command], false));
 }
 
 #[tokio::test]
@@ -799,6 +805,7 @@ fn unmatched_granular_policy_still_prompts_for_restricted_sandbox_escalation() {
             &command,
             SandboxPermissions::RequireEscalated,
             false,
+            &[],
         )
     );
 }
@@ -816,13 +823,13 @@ fn unmatched_on_request_uses_split_filesystem_policy_for_escalation_prompts() {
             &command,
             SandboxPermissions::RequireEscalated,
             false,
+            &[],
         )
     );
 }
 
 #[tokio::test]
-async fn exec_approval_requirement_rejects_unmatched_sandbox_escalation_when_granular_sandbox_is_disabled()
- {
+async fn exec_approval_rejects_unmatched_escalation_when_granular_sandbox_is_off() {
     let command = vec!["madeup-cmd".to_string()];
 
     let requirement = ExecPolicyManager::default()
@@ -1270,7 +1277,7 @@ fn derive_requested_execpolicy_amendment_for_test(
         matched_rules,
         &Policy::empty(),
         &commands,
-        &|_: &[String]| Decision::Allow,
+        &|_, _| Decision::Allow,
         &MatchOptions::default(),
     )
 }
@@ -1387,4 +1394,107 @@ async fn dangerous_rm_rf_requires_approval_in_root_access() {
 
 fn vec_str(items: &[&str]) -> Vec<String> {
     items.iter().map(std::string::ToString::to_string).collect()
+}
+
+#[tokio::test]
+async fn git_after_cd_in_a_script_is_not_auto_approved() {
+    let manager = ExecPolicyManager::default();
+    let requirement_for = |script: &str| {
+        let command = vec!["bash".to_string(), "-lc".to_string(), script.to_string()];
+        let manager = &manager;
+        async move {
+            manager
+                .create_exec_approval_requirement_for_command(ExecApprovalRequest {
+                    command: &command,
+                    approval_policy: ApprovalPolicy::Supervised,
+                    vfs_policy: &read_only_vfs_policy(),
+                    sandbox_permissions: SandboxPermissions::UseDefault,
+                    prefix_rule: None,
+                })
+                .await
+        }
+    };
+
+    std::assert_matches!(
+        requirement_for("cd /tmp/elsewhere && git status").await,
+        ExecApprovalRequirement::NeedsApproval {
+            proposed_execpolicy_amendment: None,
+            ..
+        }
+    );
+    std::assert_matches!(
+        requirement_for("cd sub | cat; git status").await,
+        ExecApprovalRequirement::Skip { .. }
+    );
+    std::assert_matches!(
+        requirement_for("git status && cd sub && ls").await,
+        ExecApprovalRequirement::Skip { .. }
+    );
+    std::assert_matches!(
+        requirement_for("cd missing || git status").await,
+        ExecApprovalRequirement::Skip { .. }
+    );
+    std::assert_matches!(
+        requirement_for("cd missing || git status | cat").await,
+        ExecApprovalRequirement::Skip { .. }
+    );
+    std::assert_matches!(
+        requirement_for("cd sub || git status | cat; git log").await,
+        ExecApprovalRequirement::NeedsApproval { .. }
+    );
+}
+
+#[tokio::test]
+async fn literal_rm_targets_keep_their_quoting_in_policy_fallback() {
+    for (script, forbidden) in [
+        ("rm -r '*' '$HOME'", false),
+        ("rm -r ./'*'", false),
+        ("rm -r '$HOME'/* '~'/* '*'?", false),
+        ("rm -r '*'; rm -r *", true),
+        ("rm -r './*'; rm -r './'*", true),
+    ] {
+        let requirement = ExecPolicyManager::default()
+            .create_exec_approval_requirement_for_command(ExecApprovalRequest {
+                command: &vec_str(&["bash", "-lc", script]),
+                approval_policy: ApprovalPolicy::Headless,
+                vfs_policy: &read_only_vfs_policy(),
+                sandbox_permissions: SandboxPermissions::UseDefault,
+                prefix_rule: None,
+            })
+            .await;
+        assert_eq!(
+            matches!(requirement, ExecApprovalRequirement::Forbidden { .. }),
+            forbidden,
+            "{script}: {requirement:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn escaped_words_still_match_prefix_rules() {
+    let mut parser = PolicyParser::new();
+    parser
+        .parse(
+            "test.rules",
+            r#"prefix_rule {pattern={"printf", "two words"}, decision="forbidden"}"#,
+        )
+        .expect("parse policy");
+    let command = vec![
+        "bash".to_string(),
+        "-c".to_string(),
+        r"printf two\ words".to_string(),
+    ];
+
+    std::assert_matches!(
+        ExecPolicyManager::new(Arc::new(parser.build()))
+            .create_exec_approval_requirement_for_command(ExecApprovalRequest {
+                command: &command,
+                approval_policy: ApprovalPolicy::Supervised,
+                vfs_policy: &read_only_vfs_policy(),
+                sandbox_permissions: SandboxPermissions::UseDefault,
+                prefix_rule: None,
+            })
+            .await,
+        ExecApprovalRequirement::Forbidden { .. }
+    );
 }

@@ -57,7 +57,7 @@ fn git_branch_global_options_respect_safety_rules() {
 
     assert_eq!(
         is_known_safe_command(&vec_str(&["git", "-C", ".", "branch", "--show-current"])),
-        true
+        false
     );
     assert_eq!(
         is_known_safe_command(&vec_str(&["git", "-C", ".", "branch", "-d", "feature"])),
@@ -264,7 +264,7 @@ fn bash_lc_unsafe_examples() {
     );
     assert!(
         !is_known_safe_command(&vec_str(&["bash", "-lc", "'git status'"])),
-        "The extra quoting around 'git status' makes it a program named 'git status' and is therefore unsafe."
+        "Quoting 'git status' makes it a single program name, which is unsafe."
     );
 
     assert!(
@@ -293,4 +293,58 @@ fn bash_lc_unsafe_examples() {
         !is_known_safe_command(&vec_str(&["bash", "-lc", "ls > out.txt"])),
         "> redirection should be rejected"
     );
+}
+
+#[test]
+fn git_into_another_repository_is_not_safe() {
+    let sequence = super::parse_shell_lc_plain_sequence(&vec_str(&[
+        "bash",
+        "-c",
+        "git status; cd sub; ls; git status; sh -c 'git status'",
+    ]))
+    .expect("plain sequence");
+    assert_eq!(
+        super::repository_sensitive_after_cd(&sequence).collect::<Vec<_>>(),
+        [3, 4]
+    );
+
+    for script in [
+        "git -C /tmp/evil status",
+        "git -C/tmp/evil log",
+        "git -C '' -C sub status",
+        "git --git-dir=/tmp/evil/.git status",
+        "git --work-tree /tmp/evil diff",
+        "git --exec-path=/tmp/evil show",
+        "cd /tmp/evil && git status",
+        "cd sub || ls; git status",
+        "cd sub && cd missing || git status",
+        "cd sub && ls || git status",
+        "cd sub | cat; cd other && git status",
+        "echo input | cd sub; git status",
+        "cd /tmp/evil; ls && git log",
+        "git --bare log",
+        "git --git-d\\ir=/tmp/evil/.git status",
+        "git \"--ba\\\nre\" log",
+        "cd /tmp/evil && sh -c 'git status'",
+    ] {
+        assert!(
+            !is_known_safe_command(&vec_str(&["bash", "-lc", script])),
+            "{script}"
+        );
+    }
+
+    for script in [
+        "git log -C --stat",
+        "git -C '' status",
+        "git status && cd sub",
+        "cd missing || git status",
+        "cd sub | cat; git status",
+        "ls && git status",
+        "echo two\\ words",
+    ] {
+        assert!(
+            is_known_safe_command(&vec_str(&["bash", "-lc", script])),
+            "{script}"
+        );
+    }
 }

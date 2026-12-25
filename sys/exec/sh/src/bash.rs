@@ -26,6 +26,45 @@ pub fn try_parse_shell(shell_lc_arg: &str) -> Option<Tree> {
 /// (parentheses, redirections, substitutions, control flow, etc.). Otherwise
 /// returns `None`.
 pub fn try_parse_word_only_commands_sequence(tree: &Tree, src: &str) -> Option<Vec<Vec<String>>> {
+    plain_nodes(tree)?
+        .into_iter()
+        .map(|node| parse_plain_command_from_node(node, src, None))
+        .collect()
+}
+
+/// Byte offsets of quoted or escaped shell metacharacters in the decoded word.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Quoting(Vec<usize>);
+
+impl Quoting {
+    pub(crate) fn protects(&self, offset: usize) -> bool {
+        self.0.binary_search(&offset).is_ok()
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct PlainSequence {
+    pub commands: Vec<Vec<String>>,
+    pub quoting: Vec<Vec<Quoting>>,
+    /// First command that might run in a changed working directory.
+    pub first_after_cd: Option<usize>,
+}
+
+/// Preorder traversal keeps commands in source order, including nested ones.
+fn shell_nodes(tree: &Tree) -> impl Iterator<Item = Node<'_>> {
+    let root = tree.root_node();
+    let mut cursor = root.walk();
+    let mut stack = vec![root];
+    std::iter::from_fn(move || {
+        let node = stack.pop()?;
+        let start = stack.len();
+        stack.extend(node.children(&mut cursor));
+        stack[start..].reverse();
+        Some(node)
+    })
+}
+
+fn plain_nodes(tree: &Tree) -> Option<Vec<Node<'_>>> {
     if tree.root_node().has_error() {
         return None;
     }
@@ -50,11 +89,8 @@ pub fn try_parse_word_only_commands_sequence(tree: &Tree, src: &str) -> Option<V
     // Allow only safe punctuation / operator tokens; anything else causes reject.
     const ALLOWED_PUNCT_TOKENS: &[&str] = &["&&", "||", ";", "|", "\"", "'"];
 
-    let root = tree.root_node();
-    let mut cursor = root.walk();
-    let mut stack = vec![root];
     let mut command_nodes = Vec::new();
-    while let Some(node) = stack.pop() {
+    for node in shell_nodes(tree) {
         let kind = node.kind();
         if node.is_named() {
             if !ALLOWED_KINDS.contains(&kind) {
@@ -63,30 +99,48 @@ pub fn try_parse_word_only_commands_sequence(tree: &Tree, src: &str) -> Option<V
             if kind == "command" {
                 command_nodes.push(node);
             }
-        } else {
-            // Reject any punctuation / operator tokens that are not explicitly allowed.
-            if kind.chars().any(|c| "&;|".contains(c)) && !ALLOWED_PUNCT_TOKENS.contains(&kind) {
-                return None;
-            }
-            if !(ALLOWED_PUNCT_TOKENS.contains(&kind) || kind.trim().is_empty()) {
-                // If it's a quote token or operator it's allowed above; we also allow whitespace tokens.
-                // Any other punctuation like parentheses, braces, redirects, backticks, etc are rejected.
-                return None;
-            }
-        }
-        for child in node.children(&mut cursor) {
-            stack.push(child);
+        } else if !kind.trim().is_empty() && !ALLOWED_PUNCT_TOKENS.contains(&kind) {
+            return None;
         }
     }
 
-    // Walk uses a stack (LIFO), so re-sort by position to restore source order.
-    command_nodes.sort_by_key(Node::start_byte);
+    Some(command_nodes)
+}
 
-    let mut commands = Vec::new();
-    for node in command_nodes {
-        commands.push(parse_plain_command_from_node(node, src)?);
+fn parse_plain_sequence(tree: &Tree, src: &str) -> Option<PlainSequence> {
+    let command_nodes = plain_nodes(tree)?;
+    let mut commands = Vec::with_capacity(command_nodes.len());
+    let mut quoting = Vec::with_capacity(command_nodes.len());
+    for &node in &command_nodes {
+        let mut args = Vec::new();
+        commands.push(parse_plain_command_from_node(node, src, Some(&mut args))?);
+        quoting.push(args);
     }
-    Some(commands)
+    // Non-final pipeline stages run in subshells. Keep the final stage:
+    // zsh and bash with lastpipe can run it in the current shell.
+    let first_after_cd = commands
+        .iter()
+        .zip(&command_nodes)
+        .position(|(cmd, node)| {
+            cmd.first().is_some_and(|name| name == "cd")
+                && !node.next_sibling().is_some_and(|op| op.kind() == "|")
+        })
+        .map(|i| {
+            // A direct fallback runs only if the directory change failed.
+            let fallback = command_nodes[i]
+                .next_sibling()
+                .filter(|op| op.kind() == "||")
+                .and_then(|op| op.next_sibling())
+                .filter(|rhs| matches!(rhs.kind(), "command" | "pipeline"));
+            fallback.map_or(i + 1, |rhs| {
+                command_nodes.partition_point(|node| node.start_byte() < rhs.end_byte())
+            })
+        });
+    Some(PlainSequence {
+        commands,
+        quoting,
+        first_after_cd,
+    })
 }
 
 /// The literal words of every command in a script, in source order, wherever
@@ -95,40 +149,56 @@ pub fn try_parse_word_only_commands_sequence(tree: &Tree, src: &str) -> Option<V
 /// redirects) are left out, so this describes what a script runs but cannot
 /// prove a script safe; use [`try_parse_word_only_commands_sequence`] for that.
 pub fn every_command_words(script: &str) -> Vec<Vec<String>> {
+    collect_command_words(script, |child| match child.kind() {
+        "command_name" => child
+            .named_child(0)
+            .filter(|name| name.kind() == "word")
+            .and_then(|name| unescaped_word_text(name, script)),
+        "word" | "number" | "string" | "raw_string" => unescaped_word_text(child, script),
+        _ => None,
+    })
+}
+
+/// Like [`every_command_words`], but keeps every argument it can approximate:
+/// quoted program names, escaped words and expansions written as-is. Meant
+/// for spotting danger, where dropping a word hides it.
+#[cfg(test)]
+fn every_command_words_loose(script: &str) -> Vec<Vec<String>> {
+    loose_commands(script)
+        .into_iter()
+        .map(|words| words.into_iter().map(|(word, _)| word).collect())
+        .collect()
+}
+
+pub(crate) fn loose_commands(script: &str) -> Vec<Vec<(String, Quoting)>> {
+    collect_command_words(script, |child| {
+        let node = if child.kind() == "command_name" {
+            child.named_child(0).filter(|name| {
+                matches!(
+                    name.kind(),
+                    "word" | "string" | "raw_string" | "ansi_c_string" | "concatenation"
+                )
+            })?
+        } else {
+            child
+        };
+        let mut quoting = Quoting::default();
+        let word = decode_word(node, script, WordMode::Loose, Some(&mut quoting))?;
+        Some((word, quoting))
+    })
+}
+
+fn collect_command_words<T>(script: &str, word_of: impl Fn(Node<'_>) -> Option<T>) -> Vec<Vec<T>> {
     let Some(tree) = try_parse_shell(script) else {
         return Vec::new();
     };
-    let root = tree.root_node();
-    let mut cursor = root.walk();
-    let mut stack = vec![root];
-    let mut command_nodes = Vec::new();
-    while let Some(node) = stack.pop() {
-        if node.kind() == "command" {
-            command_nodes.push(node);
-        }
-        for child in node.children(&mut cursor) {
-            stack.push(child);
-        }
-    }
-    command_nodes.sort_by_key(Node::start_byte);
-    command_nodes
-        .into_iter()
+    shell_nodes(&tree)
+        .filter(|node| node.kind() == "command")
         .filter_map(|node| {
             let mut words = Vec::new();
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
-                let word = match child.kind() {
-                    "command_name" => child
-                        .named_child(0)
-                        .filter(|name| name.kind() == "word")
-                        .and_then(|name| name.utf8_text(script.as_bytes()).ok())
-                        .map(str::to_owned),
-                    "word" | "number" => child.utf8_text(script.as_bytes()).ok().map(str::to_owned),
-                    "string" => parse_double_quoted_string(child, script),
-                    "raw_string" => parse_raw_string(child, script),
-                    _ => None,
-                };
-                if let Some(word) = word {
+                if let Some(word) = word_of(child) {
                     words.push(word);
                 } else if child.kind() == "command_name" {
                     return None;
@@ -137,6 +207,99 @@ pub fn every_command_words(script: &str) -> Vec<Vec<String>> {
             (!words.is_empty()).then_some(words)
         })
         .collect()
+}
+
+/// Approximates the word the shell would produce: quotes dropped, escapes
+/// resolved, expansions kept as written so `"$HOME"` still reads as `$HOME`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WordMode {
+    Plain,
+    Loose,
+}
+
+fn decode_word(
+    node: Node<'_>,
+    script: &str,
+    mode: WordMode,
+    mut quoting: Option<&mut Quoting>,
+) -> Option<String> {
+    let mut word = String::with_capacity(node.byte_range().len());
+    let mut append = |part: Node<'_>| {
+        let raw = part.utf8_text(script.as_bytes()).ok()?;
+        let mut push = |ch, protected| {
+            if protected
+                && matches!(ch, '*' | '?' | '$' | '~')
+                && let Some(q) = &mut quoting
+            {
+                q.0.push(word.len());
+            }
+            word.push(ch);
+        };
+        match part.kind() {
+            "word" | "number" => append_unescaped(raw, false, push),
+            "string" => {
+                if mode == WordMode::Plain && !literal_string(part) {
+                    return None;
+                }
+                append_unescaped(raw.strip_circumfix('"', '"')?, true, push);
+            }
+            "raw_string" => raw
+                .strip_circumfix('\'', '\'')?
+                .chars()
+                .for_each(|ch| push(ch, true)),
+            "ansi_c_string" if mode == WordMode::Loose => raw
+                .strip_prefix("$'")?
+                .strip_suffix('\'')?
+                .chars()
+                .for_each(|ch| push(ch, true)),
+            "simple_expansion" | "expansion" if mode == WordMode::Loose => word.push_str(raw),
+            _ => return None,
+        }
+        Some(())
+    };
+    if node.kind() == "concatenation" {
+        let mut cursor = node.walk();
+        for part in node.named_children(&mut cursor) {
+            append(part)?;
+        }
+        if mode == WordMode::Plain && word.is_empty() {
+            return None;
+        }
+    } else {
+        append(node)?;
+    }
+    Some(word)
+}
+
+/// Finds the script of a shell invoked with `-c` in any option cluster
+/// (`-c`, `-lc`, `-ec`, `-xec`): the first operand once option parsing ends,
+/// so options on either side of `-c` and positional parameters after the
+/// script are tolerated.
+pub fn extract_shell_script_loose(command: &[String]) -> Option<&str> {
+    let (shell, args) = command.split_first()?;
+    detect_shell_type(Path::new(shell))?;
+    let mut args = args.iter().map(String::as_str);
+    let mut saw_c = false;
+    while let Some(arg) = args.next() {
+        if matches!(arg, "--rcfile" | "--init-file") {
+            args.next();
+            continue;
+        }
+        if arg == "--" {
+            return if saw_c { args.next() } else { None };
+        }
+        if arg.starts_with("--") {
+            continue;
+        }
+        let Some(cluster) = arg.strip_prefix('-').or_else(|| arg.strip_prefix('+')) else {
+            return saw_c.then_some(arg);
+        };
+        saw_c |= arg.starts_with('-') && cluster.contains('c');
+        if cluster.ends_with('o') || cluster.ends_with('O') {
+            args.next();
+        }
+    }
+    None
 }
 
 pub fn extract_bash_command(command: &[String]) -> Option<(&str, &str)> {
@@ -154,9 +317,14 @@ pub fn extract_bash_command(command: &[String]) -> Option<(&str, &str)> {
 /// joined by safe operators.
 pub fn parse_shell_lc_plain_commands(command: &[String]) -> Option<Vec<Vec<String>>> {
     let (_, script) = extract_bash_command(command)?;
+    try_parse_word_only_commands_sequence(&try_parse_shell(script)?, script)
+}
+
+pub fn parse_shell_lc_plain_sequence(command: &[String]) -> Option<PlainSequence> {
+    let (_, script) = extract_bash_command(command)?;
 
     let tree = try_parse_shell(script)?;
-    try_parse_word_only_commands_sequence(&tree, script)
+    parse_plain_sequence(&tree, script)
 }
 
 /// Returns the parsed argv for a single shell command in a here-doc style
@@ -168,70 +336,62 @@ pub fn parse_shell_lc_single_command_prefix(command: &[String]) -> Option<Vec<St
     if root.has_error() {
         return None;
     }
-    if !has_named_descendant_kind(root, "heredoc_redirect") {
+    let mut command_node = None;
+    let mut has_heredoc = false;
+    for node in shell_nodes(&tree) {
+        match node.kind() {
+            "heredoc_redirect" => has_heredoc = true,
+            "command" if command_node.is_some() => return None,
+            "command" => command_node = Some(node),
+            _ => {}
+        }
+    }
+    if !has_heredoc {
         return None;
     }
-
-    let command_node = find_single_command_node(root)?;
-    parse_heredoc_command_words(command_node, script)
+    parse_heredoc_command_words(command_node?, script)
 }
 
-fn parse_plain_command_from_node(cmd: tree_sitter::Node, src: &str) -> Option<Vec<String>> {
-    if cmd.kind() != "command" {
-        return None;
-    }
+fn parse_plain_command_from_node(
+    cmd: Node<'_>,
+    src: &str,
+    mut metadata: Option<&mut Vec<Quoting>>,
+) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut cursor = cmd.walk();
     for child in cmd.named_children(&mut cursor) {
-        match child.kind() {
-            "command_name" => {
-                let word_node = child.named_child(0)?;
-                if word_node.kind() != "word" {
-                    return None;
-                }
-                words.push(word_node.utf8_text(src.as_bytes()).ok()?.to_owned());
-            }
-            "word" | "number" => {
-                words.push(child.utf8_text(src.as_bytes()).ok()?.to_owned());
-            }
-            "string" => {
-                let parsed = parse_double_quoted_string(child, src)?;
-                words.push(parsed);
-            }
-            "raw_string" => {
-                let parsed = parse_raw_string(child, src)?;
-                words.push(parsed);
-            }
-            "concatenation" => {
-                // Handle concatenated arguments like -g"*.rs"
-                let mut concatenated = String::new();
-                let mut concat_cursor = child.walk();
-                for part in child.named_children(&mut concat_cursor) {
-                    match part.kind() {
-                        "word" | "number" => {
-                            concatenated
-                                .push_str(part.utf8_text(src.as_bytes()).ok()?.to_owned().as_str());
-                        }
-                        "string" => {
-                            let parsed = parse_double_quoted_string(part, src)?;
-                            concatenated.push_str(&parsed);
-                        }
-                        "raw_string" => {
-                            let parsed = parse_raw_string(part, src)?;
-                            concatenated.push_str(&parsed);
-                        }
-                        _ => return None,
-                    }
-                }
-                if concatenated.is_empty() {
-                    return None;
-                }
-                words.push(concatenated);
-            }
-            _ => return None,
-        }
+        let node = if child.kind() == "command_name" {
+            child.named_child(0).filter(|name| name.kind() == "word")?
+        } else {
+            child
+        };
+        let quoting = metadata
+            .as_mut()
+            .map(|args| args.push_mut(Quoting::default()));
+        words.push(decode_word(node, src, WordMode::Plain, quoting)?);
     }
     Some(words)
+}
+
+/// The word as the shell reads it outside quotes: a backslash makes the next
+/// character literal and a backslash-newline disappears.
+fn unescaped_word_text(node: Node<'_>, src: &str) -> Option<String> {
+    decode_word(node, src, WordMode::Plain, None)
+}
+
+fn append_unescaped(text: &str, quoted: bool, mut push: impl FnMut(char, bool)) {
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' && (!quoted || matches!(chars.peek(), Some('\n' | '$' | '`' | '"' | '\\'))) {
+            if let Some(escaped) = chars.next()
+                && escaped != '\n'
+            {
+                push(escaped, true);
+            }
+        } else {
+            push(ch, quoted && ch != '$');
+        }
+    }
 }
 
 fn parse_heredoc_command_words(cmd: Node<'_>, src: &str) -> Option<Vec<String>> {
@@ -250,13 +410,13 @@ fn parse_heredoc_command_words(cmd: Node<'_>, src: &str) -> Option<Vec<String>> 
                 {
                     return None;
                 }
-                words.push(word_node.utf8_text(src.as_bytes()).ok()?.to_owned());
+                words.push(unescaped_word_text(word_node, src)?);
             }
             "word" | "number" => {
                 if !is_literal_word_or_number(child) {
                     return None;
                 }
-                words.push(child.utf8_text(src.as_bytes()).ok()?.to_owned());
+                words.push(unescaped_word_text(child, src)?);
             }
             // Allow shell constructs that attach IO to a single command without
             // changing argv matching semantics for the executable prefix.
@@ -289,63 +449,10 @@ fn is_allowed_heredoc_attachment_kind(kind: &str) -> bool {
     )
 }
 
-fn find_single_command_node(root: Node<'_>) -> Option<Node<'_>> {
-    let mut stack = vec![root];
-    let mut single_command = None;
-    while let Some(node) = stack.pop() {
-        if node.kind() == "command" {
-            if single_command.is_some() {
-                return None;
-            }
-            single_command = Some(node);
-        }
-
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            stack.push(child);
-        }
-    }
-    single_command
-}
-
-fn has_named_descendant_kind(node: Node<'_>, kind: &str) -> bool {
-    let mut stack = vec![node];
-    while let Some(current) = stack.pop() {
-        if current.kind() == kind {
-            return true;
-        }
-        let mut cursor = current.walk();
-        for child in current.named_children(&mut cursor) {
-            stack.push(child);
-        }
-    }
-    false
-}
-
-fn parse_double_quoted_string(node: Node, src: &str) -> Option<String> {
-    if node.kind() != "string" {
-        return None;
-    }
-
+fn literal_string(node: Node) -> bool {
     let mut cursor = node.walk();
-    for part in node.named_children(&mut cursor) {
-        if part.kind() != "string_content" {
-            return None;
-        }
-    }
-    let raw = node.utf8_text(src.as_bytes()).ok()?;
-    let stripped = raw.strip_circumfix('"', '"')?;
-    Some(stripped.to_string())
-}
-
-fn parse_raw_string(node: Node, src: &str) -> Option<String> {
-    if node.kind() != "raw_string" {
-        return None;
-    }
-
-    let raw_string = node.utf8_text(src.as_bytes()).ok()?;
-    let stripped = raw_string.strip_circumfix('\'', '\'');
-    stripped.map(str::to_owned)
+    node.named_children(&mut cursor)
+        .all(|part| part.kind() == "string_content")
 }
 
 #[cfg(test)]

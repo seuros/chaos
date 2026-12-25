@@ -7,6 +7,29 @@ fn parse_seq(src: &str) -> Option<Vec<Vec<String>>> {
 }
 
 #[test]
+fn loose_words_respect_quote_boundaries() {
+    assert_eq!(
+        every_command_words_loose(r#"echo 'a\b"c' "x\y'z" pre'foo\bar'"$HOME" two\ words"#),
+        vec![vec![
+            "echo",
+            r#"a\b"c"#,
+            r"x\y'z",
+            r"prefoo\bar$HOME",
+            "two words"
+        ]]
+    );
+}
+
+#[test]
+fn escaped_words_agree_across_command_parsers() {
+    let script = r"e\cho two\ words";
+    let expected = vec![vec!["echo", "two words"]];
+    assert_eq!(parse_seq(script).expect("plain command"), expected);
+    assert_eq!(every_command_words(script), expected);
+    assert_eq!(every_command_words_loose(script), expected);
+}
+
+#[test]
 fn accepts_single_simple_command() {
     let cmds = parse_seq("ls -1").unwrap();
     assert_eq!(cmds, vec![vec!["ls".to_string(), "-1".to_string()]]);

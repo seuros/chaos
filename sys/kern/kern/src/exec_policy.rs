@@ -6,8 +6,9 @@ use std::sync::Arc;
 use arc_swap::ArcSwap;
 
 use crate::config_loader::ConfigLayerStack;
-use crate::is_dangerous_command::command_might_be_dangerous;
+use crate::is_dangerous_command::command_with_literals_might_be_dangerous;
 use crate::is_safe_command::is_known_safe_command;
+use crate::is_safe_command::repository_sensitive_after_cd;
 use chaos_ipc::approvals::ExecPolicyAmendment;
 use chaos_ipc::permissions::VfsPolicy;
 use chaos_ipc::permissions::VfsPolicyKind;
@@ -24,7 +25,8 @@ use thiserror::Error;
 use tokio::fs;
 use tracing::instrument;
 
-use crate::bash::parse_shell_lc_plain_commands;
+use crate::bash::PlainSequence;
+use crate::bash::parse_shell_lc_plain_sequence;
 use crate::bash::parse_shell_lc_single_command_prefix;
 use crate::sandboxing::SandboxPermissions;
 use crate::tools::sandboxing::ExecApprovalRequirement;
@@ -224,47 +226,50 @@ impl ExecPolicyManager {
                 }
             }
         }
-        let (commands, used_complex_parsing) = commands_for_exec_policy(command);
+        let (sequence, used_complex_parsing) = commands_for_exec_policy(command);
+        let commands = &sequence.commands;
         // Keep heredoc prefix parsing for rule evaluation so existing
         // allow/prompt/forbidden rules still apply, but avoid auto-derived
         // amendments when only the heredoc fallback parser matched.
-        let auto_amendment_allowed = !used_complex_parsing;
-        let exec_policy_fallback = |cmd: &[String]| {
+        let sensitive_commands: Vec<_> = repository_sensitive_after_cd(&sequence).collect();
+        // A command prefix cannot express the preceding directory change.
+        let auto_amendment_allowed = !used_complex_parsing && sensitive_commands.is_empty();
+        let exec_policy_fallback = |index: usize, cmd: &[String]| {
             render_decision_for_unmatched_command(
                 approval_policy,
                 vfs_policy,
                 cmd,
                 sandbox_permissions,
-                used_complex_parsing,
+                used_complex_parsing || sensitive_commands.binary_search(&index).is_ok(),
+                &sequence.quoting[index],
             )
         };
         let match_options = MatchOptions {
             resolve_host_executables: true,
         };
-        let evaluation = exec_policy.check_multiple_with_options(
-            commands.iter(),
-            &exec_policy_fallback,
-            &match_options,
-        );
+        let evaluation =
+            exec_policy.check_multiple_indexed(commands, &exec_policy_fallback, &match_options);
 
         let requested_amendment = derive_requested_execpolicy_amendment_from_prefix_rule(
-            prefix_rule.as_ref(),
+            prefix_rule
+                .as_ref()
+                .filter(|_| sensitive_commands.is_empty()),
             &evaluation.matched_rules,
             exec_policy.as_ref(),
-            &commands,
+            commands,
             &exec_policy_fallback,
             &match_options,
         );
 
+        let matched_by_policy = evaluation.matched_rules.iter().any(|rule_match| {
+            is_policy_match(rule_match) && rule_match.decision() == evaluation.decision
+        });
         match evaluation.decision {
             Decision::Forbidden => ExecApprovalRequirement::Forbidden {
                 reason: derive_forbidden_reason(command, &evaluation),
             },
             Decision::Prompt => {
-                let prompt_is_rule = evaluation.matched_rules.iter().any(|rule_match| {
-                    is_policy_match(rule_match) && rule_match.decision() == Decision::Prompt
-                });
-                match prompt_is_rejected_by_policy(approval_policy, prompt_is_rule) {
+                match prompt_is_rejected_by_policy(approval_policy, matched_by_policy) {
                     Some(reason) => ExecApprovalRequirement::Forbidden {
                         reason: reason.to_string(),
                     },
@@ -284,9 +289,7 @@ impl ExecPolicyManager {
             }
             Decision::Allow => ExecApprovalRequirement::Skip {
                 // Bypass sandbox if execpolicy allows the command
-                bypass_sandbox: evaluation.matched_rules.iter().any(|rule_match| {
-                    is_policy_match(rule_match) && rule_match.decision() == Decision::Allow
-                }),
+                bypass_sandbox: matched_by_policy,
                 proposed_execpolicy_amendment: if auto_amendment_allowed {
                     try_derive_execpolicy_amendment_for_allow_rules(&evaluation.matched_rules)
                 } else {
@@ -518,14 +521,15 @@ pub async fn load_exec_policy(
 }
 
 /// If a command is not matched by any execpolicy rule, derive a [`Decision`].
-pub fn render_decision_for_unmatched_command(
+fn render_decision_for_unmatched_command(
     approval_policy: ApprovalPolicy,
     vfs_policy: &VfsPolicy,
     command: &[String],
     sandbox_permissions: SandboxPermissions,
-    used_complex_parsing: bool,
+    distrust_known_safe: bool,
+    quoting: &[crate::bash::Quoting],
 ) -> Decision {
-    if is_known_safe_command(command) && !used_complex_parsing {
+    if !distrust_known_safe && is_known_safe_command(command) {
         return Decision::Allow;
     }
 
@@ -537,7 +541,8 @@ pub fn render_decision_for_unmatched_command(
     // We prefer to prompt the user rather than outright forbid the command,
     // but if the user has explicitly disabled prompts, we must
     // forbid the command.
-    if command_might_be_dangerous(command) || runtime_sandbox_provides_safety {
+    if command_with_literals_might_be_dangerous(command, quoting) || runtime_sandbox_provides_safety
+    {
         return match approval_policy {
             ApprovalPolicy::Headless => Decision::Forbidden,
             ApprovalPolicy::Interactive
@@ -552,44 +557,15 @@ pub fn render_decision_for_unmatched_command(
             // protection.
             Decision::Allow
         }
-        ApprovalPolicy::Supervised => {
-            // We already checked `is_known_safe_command(command)` and it
-            // returned false, so we must prompt.
-            Decision::Prompt
-        }
-        ApprovalPolicy::Interactive => {
-            match vfs_policy.kind {
-                VfsPolicyKind::Unrestricted | VfsPolicyKind::ExternalSandbox => {
-                    // The user has indicated we should "just run" commands
-                    // in their unrestricted environment, so we do so since the
-                    // command has not been flagged as dangerous.
-                    Decision::Allow
-                }
-                VfsPolicyKind::Restricted => {
-                    // In restricted sandboxes, do not prompt for non-escalated,
-                    // non-dangerous commands; let the sandbox enforce
-                    // restrictions without a user prompt.
-                    if sandbox_permissions.requests_sandbox_override() {
-                        Decision::Prompt
-                    } else {
-                        Decision::Allow
-                    }
-                }
+        ApprovalPolicy::Supervised => Decision::Prompt,
+        // Granular prompt rejection is handled by `prompt_is_rejected_by_policy`.
+        ApprovalPolicy::Interactive | ApprovalPolicy::Granular(_) => match vfs_policy.kind {
+            VfsPolicyKind::Restricted if sandbox_permissions.requests_sandbox_override() => {
+                Decision::Prompt
             }
-        }
-        ApprovalPolicy::Granular(_) => match vfs_policy.kind {
-            VfsPolicyKind::Unrestricted | VfsPolicyKind::ExternalSandbox => {
-                // Mirror on-request behavior for unmatched commands; prompt-vs-reject is handled
-                // by `prompt_is_rejected_by_policy`.
-                Decision::Allow
-            }
-            VfsPolicyKind::Restricted => {
-                if sandbox_permissions.requests_sandbox_override() {
-                    Decision::Prompt
-                } else {
-                    Decision::Allow
-                }
-            }
+            VfsPolicyKind::Restricted
+            | VfsPolicyKind::Unrestricted
+            | VfsPolicyKind::ExternalSandbox => Decision::Allow,
         },
     }
 }
@@ -601,18 +577,21 @@ fn default_policy_path(chaos_home: &Path) -> PathBuf {
         .join(DEFAULT_POLICY_FILE)
 }
 
-fn commands_for_exec_policy(command: &[String]) -> (Vec<Vec<String>>, bool) {
-    if let Some(commands) = parse_shell_lc_plain_commands(command)
-        && !commands.is_empty()
+fn commands_for_exec_policy(command: &[String]) -> (PlainSequence, bool) {
+    if let Some(sequence) = parse_shell_lc_plain_sequence(command)
+        && !sequence.commands.is_empty()
     {
-        return (commands, false);
+        return (sequence, false);
     }
 
-    if let Some(single_command) = parse_shell_lc_single_command_prefix(command) {
-        return (vec![single_command], true);
-    }
-
-    (vec![command.to_vec()], false)
+    let prefix = parse_shell_lc_single_command_prefix(command);
+    let used_complex_parsing = prefix.is_some();
+    let sequence = PlainSequence {
+        commands: vec![prefix.unwrap_or_else(|| command.to_vec())],
+        quoting: vec![vec![]],
+        first_after_cd: None,
+    };
+    (sequence, used_complex_parsing)
 }
 
 /// Derive a proposed execpolicy amendment when a command requires user approval
@@ -672,11 +651,11 @@ fn derive_requested_execpolicy_amendment_from_prefix_rule(
     matched_rules: &[RuleMatch],
     exec_policy: &Policy,
     commands: &[Vec<String>],
-    exec_policy_fallback: &impl Fn(&[String]) -> Decision,
+    exec_policy_fallback: &impl Fn(usize, &[String]) -> Decision,
     match_options: &MatchOptions,
 ) -> Option<ExecPolicyAmendment> {
     let prefix_rule = prefix_rule?;
-    if prefix_rule.is_empty() {
+    if prefix_rule.is_empty() || commands.is_empty() {
         return None;
     }
     if BANNED_PREFIX_SUGGESTIONS.iter().any(|banned| {
@@ -712,7 +691,7 @@ fn prefix_rule_would_approve_all_commands(
     exec_policy: &Policy,
     prefix_rule: &[String],
     commands: &[Vec<String>],
-    exec_policy_fallback: &impl Fn(&[String]) -> Decision,
+    exec_policy_fallback: &impl Fn(usize, &[String]) -> Decision,
     match_options: &MatchOptions,
 ) -> bool {
     let mut policy_with_prefix_rule = exec_policy.clone();
@@ -723,12 +702,10 @@ fn prefix_rule_would_approve_all_commands(
         return false;
     }
 
-    commands.iter().all(|command| {
-        policy_with_prefix_rule
-            .check_with_options(command, exec_policy_fallback, match_options)
-            .decision
-            == Decision::Allow
-    })
+    policy_with_prefix_rule
+        .check_multiple_indexed(commands, exec_policy_fallback, match_options)
+        .decision
+        == Decision::Allow
 }
 
 /// Only return a reason when a policy rule drove the prompt decision.

@@ -1,22 +1,14 @@
-use crate::bash::parse_shell_lc_plain_commands;
+use crate::bash::PlainSequence;
+use crate::bash::parse_shell_lc_plain_sequence;
 use crate::command_safety::is_dangerous_command::executable_name_lookup_key;
+use crate::shell_detect::detect_shell_type;
+use std::path::Path;
 // Find the first matching git subcommand, skipping known global options that
 // may appear before it (e.g., `-C`, `-c`, `--git-dir`).
 // Implemented in `is_dangerous_command` and shared here.
 use crate::command_safety::is_dangerous_command::find_git_subcommand;
 pub fn is_known_safe_command(command: &[String]) -> bool {
-    let command: Vec<String> = command
-        .iter()
-        .map(|s| {
-            if s == "zsh" {
-                "bash".to_string()
-            } else {
-                s.clone()
-            }
-        })
-        .collect();
-
-    if is_safe_to_call_with_exec(&command) {
+    if is_safe_to_call_with_exec(command) {
         return true;
     }
 
@@ -26,9 +18,11 @@ pub fn is_known_safe_command(command: &[String]) -> bool {
     // introduce side effects ( "&&", "||", ";", and "|" ). If every
     // individual command in the script is itself a known‑safe command, then
     // the composite expression is considered safe.
-    if let Some(all_commands) = parse_shell_lc_plain_commands(&command)
-        && !all_commands.is_empty()
-        && all_commands
+    if let Some(sequence) = parse_shell_lc_plain_sequence(command)
+        && !sequence.commands.is_empty()
+        && repository_sensitive_after_cd(&sequence).next().is_none()
+        && sequence
+            .commands
             .iter()
             .all(|cmd| is_safe_to_call_with_exec(cmd))
     {
@@ -42,7 +36,7 @@ fn is_safe_to_call_with_exec(command: &[String]) -> bool {
         return false;
     };
 
-    match executable_name_lookup_key(cmd0).as_deref() {
+    match executable_name_lookup_key(cmd0) {
         Some(cmd) if cfg!(target_os = "linux") && matches!(cmd, "numfmt" | "tac") => true,
 
         #[rustfmt::skip]
@@ -141,6 +135,12 @@ fn is_safe_to_call_with_exec(command: &[String]) -> bool {
                 return false;
             };
 
+            // Pointing git at another repository loads that repository's
+            // config, whose hooks such as `core.fsmonitor` run programs.
+            if git_redirects_repository(&command[1..subcommand_idx]) {
+                return false;
+            }
+
             let subcommand_args = &command[subcommand_idx + 1..];
 
             match subcommand {
@@ -208,6 +208,42 @@ fn git_has_config_override_global_option(command: &[String]) -> bool {
             || (arg.starts_with("-c") && arg.len() > 2)
             || arg.starts_with("--config-env=")
     })
+}
+
+fn git_redirects_repository(global_args: &[String]) -> bool {
+    global_args
+        .iter()
+        .map(String::as_str)
+        .enumerate()
+        .any(|(i, arg)| {
+            if arg == "-C" {
+                // Git explicitly treats an empty directory operand as a no-op.
+                return !global_args.get(i + 1).is_some_and(String::is_empty);
+            }
+            matches!(arg, "--git-dir" | "--work-tree" | "--exec-path" | "--bare")
+                || (arg.starts_with("-C") && arg.len() > 2)
+                || arg.starts_with("--git-dir=")
+                || arg.starts_with("--work-tree=")
+                || arg.starts_with("--exec-path=")
+        })
+}
+
+/// A `cd` earlier in the script moves git, or a nested shell that may run
+/// git, into a repository we never looked at, with the same
+/// config-execution exposure as `git -C`.
+pub fn repository_sensitive_after_cd(sequence: &PlainSequence) -> impl Iterator<Item = usize> + '_ {
+    sequence
+        .commands
+        .iter()
+        .enumerate()
+        .skip(sequence.first_after_cd.unwrap_or(sequence.commands.len()))
+        .filter(|(_, cmd)| {
+            cmd.first().is_some_and(|name| {
+                executable_name_lookup_key(name) == Some("git")
+                    || detect_shell_type(Path::new(name)).is_some()
+            })
+        })
+        .map(|(index, _)| index)
 }
 
 fn git_subcommand_args_are_read_only(args: &[String]) -> bool {

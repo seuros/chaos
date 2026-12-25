@@ -194,17 +194,13 @@ impl Policy {
         let mut denied = Vec::new();
 
         for rule in &self.network_rules {
-            match rule.decision {
-                Decision::Allow => {
-                    denied.retain(|entry| entry != &rule.host);
-                    upsert_domain(&mut allowed, &rule.host);
-                }
-                Decision::Forbidden => {
-                    allowed.retain(|entry| entry != &rule.host);
-                    upsert_domain(&mut denied, &rule.host);
-                }
-                Decision::Prompt => {}
-            }
+            let (target, opposite) = match rule.decision {
+                Decision::Allow => (&mut allowed, &mut denied),
+                Decision::Forbidden => (&mut denied, &mut allowed),
+                Decision::Prompt => continue,
+            };
+            opposite.retain(|entry| entry != &rule.host);
+            upsert_domain(target, &rule.host);
         }
 
         (allowed, denied)
@@ -261,12 +257,28 @@ impl Policy {
         Commands::Item: AsRef<[String]>,
         F: Fn(&[String]) -> Decision,
     {
+        self.check_multiple_indexed(commands, &|_, cmd| heuristics_fallback(cmd), options)
+    }
+
+    /// Preserve source position even when earlier commands match explicit rules.
+    pub fn check_multiple_indexed<Commands, F>(
+        &self,
+        commands: Commands,
+        heuristics_fallback: &F,
+        options: &MatchOptions,
+    ) -> Evaluation
+    where
+        Commands: IntoIterator,
+        Commands::Item: AsRef<[String]>,
+        F: Fn(usize, &[String]) -> Decision,
+    {
         let matched_rules: Vec<RuleMatch> = commands
             .into_iter()
-            .flat_map(|command| {
+            .enumerate()
+            .flat_map(|(index, command)| {
                 self.matches_for_command_with_options(
                     command.as_ref(),
-                    Some(heuristics_fallback),
+                    Some(&|cmd| heuristics_fallback(index, cmd)),
                     options,
                 )
             })

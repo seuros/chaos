@@ -11,7 +11,6 @@ use crate::exec_policy::ExecApprovalRequest;
 use crate::function_tool::FunctionCallError;
 use crate::is_safe_command::is_known_safe_command;
 use crate::protocol::ExecCommandSource;
-use crate::shell::Shell;
 use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
@@ -69,23 +68,6 @@ impl ShellCommandHandler {
         Self
     }
 
-    fn resolve_use_login_shell(
-        login: Option<bool>,
-        allow_login_shell: bool,
-    ) -> Result<bool, FunctionCallError> {
-        if !allow_login_shell && login == Some(true) {
-            return Err(FunctionCallError::RespondToModel(
-                "login shell is disabled by config; omit `login` or set it to false.".to_string(),
-            ));
-        }
-
-        Ok(login.unwrap_or(allow_login_shell))
-    }
-
-    fn base_command(shell: &Shell, command: &str, use_login_shell: bool) -> Vec<String> {
-        shell.derive_exec_args(command, use_login_shell)
-    }
-
     fn to_exec_params(
         params: &ShellCommandToolCallParams,
         session: &crate::chaos::Session,
@@ -93,9 +75,10 @@ impl ShellCommandHandler {
         process_id: ProcessId,
         allow_login_shell: bool,
     ) -> Result<ExecParams, FunctionCallError> {
-        let shell = session.user_shell();
-        let use_login_shell = Self::resolve_use_login_shell(params.login, allow_login_shell)?;
-        let command = Self::base_command(shell.as_ref(), &params.command, use_login_shell);
+        let command = session
+            .user_shell()
+            .tool_args(&params.command, params.login, allow_login_shell)
+            .map_err(FunctionCallError::RespondToModel)?;
 
         Ok(ExecParams {
             command,
@@ -211,16 +194,13 @@ impl ToolHandler for ShellCommandHandler {
         let result =
             crate::tools::handlers::parse_arguments::<ShellCommandToolCallParams>(arguments)
                 .map(|params| {
-                    let use_login_shell = match Self::resolve_use_login_shell(
+                    let Ok(command) = invocation.session.user_shell().tool_args(
+                        &params.command,
                         params.login,
                         invocation.turn.tools_config.allow_login_shell,
-                    ) {
-                        Ok(use_login_shell) => use_login_shell,
-                        Err(_) => return true,
+                    ) else {
+                        return true;
                     };
-                    let shell = invocation.session.user_shell();
-                    let command =
-                        Self::base_command(shell.as_ref(), &params.command, use_login_shell);
                     !is_known_safe_command(&command)
                 })
                 .unwrap_or(true);

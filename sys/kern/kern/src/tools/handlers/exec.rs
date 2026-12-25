@@ -9,7 +9,6 @@ use crate::protocol::EventMsg;
 use crate::protocol::TerminalInteractionEvent;
 use crate::sandboxing::SandboxPermissions;
 use crate::shell::Shell;
-use crate::shell::get_shell_by_model_provided_path;
 use crate::tools::context::ExecCommandToolOutput;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
@@ -23,18 +22,16 @@ use crate::tools::registry::ToolKind;
 use chaos_ipc::models::PermissionProfile;
 use serde::Deserialize;
 use std::future::Future;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 pub struct ExecHandler;
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ExecCommandArgs {
     cmd: String,
     #[serde(default)]
     pub(crate) workdir: Option<String>,
-    #[serde(default)]
-    shell: Option<String>,
     #[serde(default)]
     login: Option<bool>,
     #[serde(default = "default_tty")]
@@ -316,23 +313,7 @@ pub(crate) fn get_command(
     session_shell: Arc<Shell>,
     allow_login_shell: bool,
 ) -> Result<Vec<String>, String> {
-    let use_login_shell = match args.login {
-        Some(true) if !allow_login_shell => {
-            return Err(
-                "login shell is disabled by config; omit `login` or set it to false.".to_string(),
-            );
-        }
-        Some(use_login_shell) => use_login_shell,
-        None => allow_login_shell,
-    };
-
-    let model_shell = args.shell.as_ref().map(|shell_str| {
-        let mut shell = get_shell_by_model_provided_path(&PathBuf::from(shell_str));
-        shell.shell_environment = crate::shell::empty_shell_environment_receiver();
-        shell
-    });
-    let shell = model_shell.as_ref().unwrap_or(session_shell.as_ref());
-    Ok(shell.derive_exec_args(&args.cmd, use_login_shell))
+    session_shell.tool_args(&args.cmd, args.login, allow_login_shell)
 }
 
 #[cfg(test)]

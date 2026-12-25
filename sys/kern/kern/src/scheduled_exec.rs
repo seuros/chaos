@@ -92,7 +92,7 @@ impl ScheduledShellPolicy {
 }
 
 fn shell_command(command: &str) -> Vec<String> {
-    vec!["/bin/sh".into(), "-c".into(), command.into()]
+    crate::shell::default_user_shell().derive_exec_args(command, false)
 }
 
 async fn require_authorized(

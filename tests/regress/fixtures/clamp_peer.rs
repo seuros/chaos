@@ -146,7 +146,7 @@ fn main() -> Result<()> {
                     let mut bridge = Bridge::spawn(&config)?;
                     bridge.tool("exec_command", json!({
                         "cmd":"printf 'failed-once\n' >> audit.txt", "workdir":root.join("work"),
-                        "yield_time_ms":1000,"shell":"/bin/sh","login":false
+                        "yield_time_ms":1000,"login":false
                     }))?;
                     emit(json!({"event":"result", "result":{
                         "conversation_id":SESSION,"status":"ERROR","response":"failure after actual tool write"
@@ -180,7 +180,7 @@ fn main() -> Result<()> {
                     json!({
                         "cmd":format!("printf 'turn{turn}\\n' >> audit.txt"),
                         "workdir":root.join("work"),"yield_time_ms":1000,
-                        "shell":"/bin/sh","login":false
+                        "login":false
                     }),
                 )?;
                 let audit = bridge.tool(

@@ -8,7 +8,6 @@ use crate::exec_env::create_env;
 use crate::is_safe_command::is_known_safe_command;
 use crate::sandboxing::SandboxPermissions;
 use crate::shell::Shell;
-use crate::shell::ShellType;
 use crate::tools::handlers::ShellCommandHandler;
 
 /// The logic for is_known_safe_command() has heuristics for known shells,
@@ -17,20 +16,11 @@ use crate::tools::handlers::ShellCommandHandler;
 #[test]
 fn commands_generated_by_shell_command_handler_can_be_matched_by_is_known_safe_command() {
     let bash_shell = Shell {
-        shell_type: ShellType::Bash,
         shell_path: PathBuf::from("/bin/bash"),
         version: None,
         shell_environment: crate::shell::empty_shell_environment_receiver(),
     };
     assert_safe(&bash_shell, "ls -la");
-
-    let zsh_shell = Shell {
-        shell_type: ShellType::Zsh,
-        shell_path: PathBuf::from("/bin/zsh"),
-        version: None,
-        shell_environment: crate::shell::empty_shell_environment_receiver(),
-    };
-    assert_safe(&zsh_shell, "ls -la");
 }
 
 fn assert_safe(shell: &Shell, command: &str) {
@@ -91,29 +81,6 @@ async fn shell_command_handler_to_exec_params_uses_session_shell_and_turn_contex
     assert_eq!(exec_params.arg0, None);
 }
 
-#[test]
-fn shell_command_handler_respects_explicit_login_flag() {
-    let shell = Shell {
-        shell_type: ShellType::Bash,
-        shell_path: PathBuf::from("/bin/bash"),
-        version: None,
-        shell_environment: crate::shell::empty_shell_environment_receiver(),
-    };
-
-    let login_command = ShellCommandHandler::base_command(&shell, "echo login shell", true);
-    assert_eq!(
-        login_command,
-        shell.derive_exec_args("echo login shell", true)
-    );
-
-    let non_login_command =
-        ShellCommandHandler::base_command(&shell, "echo non login shell", false);
-    assert_eq!(
-        non_login_command,
-        shell.derive_exec_args("echo non login shell", false)
-    );
-}
-
 #[tokio::test]
 async fn shell_command_handler_defaults_to_non_login_when_disallowed() {
     let (session, turn_context) = make_session_and_context().await;
@@ -140,17 +107,5 @@ async fn shell_command_handler_defaults_to_non_login_when_disallowed() {
     assert_eq!(
         exec_params.command,
         session.user_shell().derive_exec_args("echo hello", false)
-    );
-}
-
-#[test]
-fn shell_command_handler_rejects_login_when_disallowed() {
-    let err = ShellCommandHandler::resolve_use_login_shell(Some(true), false)
-        .expect_err("explicit login should be rejected");
-
-    assert!(
-        err.to_string()
-            .contains("login shell is disabled by config"),
-        "unexpected error: {err}"
     );
 }

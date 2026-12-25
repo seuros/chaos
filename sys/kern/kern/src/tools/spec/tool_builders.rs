@@ -496,6 +496,12 @@ pub(crate) fn create_set_parent_effort_tool() -> ToolSpec {
     })
 }
 
+fn login_parameter() -> JsonSchema {
+    JsonSchema::Boolean {
+        description: Some("Run Bash as a login shell (-l). Defaults to true.".into()),
+    }
+}
+
 pub(crate) fn create_exec_command_tool(
     allow_login_shell: bool,
     exec_permission_approvals_enabled: bool,
@@ -503,21 +509,13 @@ pub(crate) fn create_exec_command_tool(
     let mut properties = BTreeMap::from([
         (
             "cmd".to_string(),
-            JsonSchema::string(Some("Shell command to execute.".to_string())),
+            JsonSchema::string(Some("Bash command to execute.".to_string())),
         ),
         (
             "workdir".to_string(),
             JsonSchema::string(Some(
                 "Optional working directory to run the command in; \
                      defaults to the turn cwd."
-                    .to_string(),
-            )),
-        ),
-        (
-            "shell".to_string(),
-            JsonSchema::string(Some(
-                "Shell binary to launch. Defaults to the user's \
-                 default shell."
                     .to_string(),
             )),
         ),
@@ -551,14 +549,7 @@ pub(crate) fn create_exec_command_tool(
         ),
     ]);
     if allow_login_shell {
-        properties.insert(
-            "login".to_string(),
-            JsonSchema::Boolean {
-                description: Some(
-                    "Whether to run the shell with -l/-i semantics. Defaults to true.".to_string(),
-                ),
-            },
-        );
+        properties.insert("login".to_string(), login_parameter());
     }
     properties.extend(create_approval_parameters(
         exec_permission_approvals_enabled,
@@ -681,11 +672,7 @@ pub(crate) fn create_shell_command_tool(
     let mut properties = BTreeMap::from([
         (
             "command".to_string(),
-            JsonSchema::string(Some(
-                "The shell script to execute in the user's \
-                 default shell"
-                    .to_string(),
-            )),
+            JsonSchema::string(Some("The Bash script to execute".to_string())),
         ),
         (
             "workdir".to_string(),
@@ -701,15 +688,7 @@ pub(crate) fn create_shell_command_tool(
         ),
     ]);
     if allow_login_shell {
-        properties.insert(
-            "login".to_string(),
-            JsonSchema::Boolean {
-                description: Some(
-                    "Whether to run the shell with login shell semantics. Defaults to true."
-                        .to_string(),
-                ),
-            },
-        );
+        properties.insert("login".to_string(), login_parameter());
     }
     properties.extend(create_approval_parameters(
         exec_permission_approvals_enabled,

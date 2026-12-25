@@ -193,7 +193,7 @@ Add FreeChaOS to another MCP client's config:
 
 ### Scheduled shell commands
 
-Shell jobs run with `/bin/sh -c` (non-login), sandboxing, and a 60-second deadline.
+Shell jobs run with `bash -c` (non-login), sandboxing, and a 60-second deadline.
 
 Creation requires unattended command authorization under both current session
 rules and config-file rules. A command needing approval must have an

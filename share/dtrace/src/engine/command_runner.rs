@@ -139,7 +139,7 @@ fn build_command(
     cwd: &Path,
 ) -> anyhow::Result<Command> {
     let mut argv = if shell.program.is_empty() {
-        vec!["/bin/sh".into(), "-c".into()]
+        vec!["/bin/bash".into(), "-c".into()]
     } else {
         let mut argv = vec![shell.program.clone()];
         argv.extend(shell.args.clone());

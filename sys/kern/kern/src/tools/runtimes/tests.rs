@@ -1,6 +1,5 @@
 use super::*;
 use crate::config::types::ShellEnvironmentPolicy;
-use crate::shell::ShellType;
 use crate::shell_environment::ShellEnvironment;
 use pretty_assertions::assert_eq;
 use std::path::PathBuf;
@@ -14,8 +13,7 @@ fn shell_with_environment(vars: HashMap<String, String>, environment_cwd: PathBu
         cwd: environment_cwd,
     })));
     Shell {
-        shell_type: ShellType::Zsh,
-        shell_path: PathBuf::from("/bin/zsh"),
+        shell_path: PathBuf::from("/bin/bash"),
         version: None,
         shell_environment,
     }
@@ -23,7 +21,7 @@ fn shell_with_environment(vars: HashMap<String, String>, environment_cwd: PathBu
 
 fn login_command() -> Vec<String> {
     vec![
-        "/bin/zsh".to_string(),
+        "/bin/bash".to_string(),
         "-lc".to_string(),
         "printf '%s' \"$PATH\"".to_string(),
         "arg0".to_string(),
@@ -50,7 +48,7 @@ fn captured_environment_replaces_login_profile_loading() {
         &HashMap::new(),
     );
 
-    assert_eq!(command[0], "/bin/zsh");
+    assert_eq!(command[0], "/bin/bash");
     assert_eq!(command[1], "-c");
     assert_eq!(command[2], "printf '%s' \"$PATH\"");
     assert_eq!(command[3], "arg0");
@@ -215,7 +213,7 @@ fn non_login_commands_are_not_changed() {
     );
     let fallback = HashMap::from([("PATH".to_string(), "/fallback/bin".to_string())]);
     let original = vec![
-        "/bin/zsh".to_string(),
+        "/bin/bash".to_string(),
         "-c".to_string(),
         "echo hello".to_string(),
     ];

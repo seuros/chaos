@@ -1,12 +1,9 @@
-use crate::shell::ShellType;
-
 use super::*;
 use chaos_test_support::test_path_buf;
 use pretty_assertions::assert_eq;
 
 fn fake_shell() -> Shell {
     Shell {
-        shell_type: ShellType::Bash,
         shell_path: PathBuf::from("/bin/bash"),
         version: None,
         shell_environment: crate::shell::empty_shell_environment_receiver(),
@@ -199,7 +196,6 @@ fn equals_except_shell_ignores_shell() {
     let context1 = EnvironmentContext::new(
         Some(PathBuf::from("/repo")),
         Shell {
-            shell_type: ShellType::Bash,
             shell_path: "/bin/bash".into(),
             version: None,
             shell_environment: crate::shell::empty_shell_environment_receiver(),
@@ -212,8 +208,7 @@ fn equals_except_shell_ignores_shell() {
     let context2 = EnvironmentContext::new(
         Some(PathBuf::from("/repo")),
         Shell {
-            shell_type: ShellType::Zsh,
-            shell_path: "/bin/zsh".into(),
+            shell_path: "/usr/local/bin/bash".into(),
             version: None,
             shell_environment: crate::shell::empty_shell_environment_receiver(),
         },

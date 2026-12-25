@@ -357,7 +357,7 @@ pub enum Op {
 
     /// Execute a user-initiated one-off shell command (triggered by "!cmd").
     ///
-    /// The command string is executed using the user's default shell and may
+    /// The command string is executed using Bash and may
     /// include shell syntax (pipes, redirects, etc.). Output is streamed via
     /// `ExecCommand*` events and the UI regains control upon `TurnComplete`.
     RunUserShellCommand {

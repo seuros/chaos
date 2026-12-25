@@ -4,7 +4,7 @@ use tempfile::tempdir;
 use tokio::fs;
 
 fn test_shell() -> Shell {
-    crate::shell::get_shell(ShellType::Bash, None).expect("bash must be installed for shell tests")
+    crate::shell::default_user_shell()
 }
 
 #[test]

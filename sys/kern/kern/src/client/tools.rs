@@ -224,11 +224,7 @@ pub(crate) fn clamp_tool_permission_decision(
                 .filter(|value| !value.is_empty());
             match command {
                 Some(command) => ClampToolPermissionDecision::AskCommandApproval {
-                    command: vec![
-                        "/bin/sh".to_string(),
-                        "-lc".to_string(),
-                        command.to_string(),
-                    ],
+                    command: crate::shell::default_user_shell().derive_exec_args(command, true),
                     reason: format!(
                         "Claude Code {tool_name} routes through local tool '{local_tool_name}' \
                          and requests permission to run a shell command."

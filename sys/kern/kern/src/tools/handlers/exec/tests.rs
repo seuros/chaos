@@ -16,35 +16,21 @@ fn test_get_command_uses_default_shell_when_unspecified() -> anyhow::Result<()> 
 
     let args: ExecCommandArgs = parse_arguments(json)?;
 
-    assert!(args.shell.is_none());
-
     let command =
         get_command(&args, Arc::new(default_user_shell()), true).map_err(anyhow::Error::msg)?;
 
-    assert_eq!(command.len(), 3);
-    assert_eq!(command[2], "echo hello");
+    assert_eq!(
+        command,
+        default_user_shell().derive_exec_args("echo hello", true)
+    );
     Ok(())
 }
 
 #[test]
-fn test_get_command_respects_explicit_bash_shell() -> anyhow::Result<()> {
-    let json = r#"{"cmd": "echo hello", "shell": "/bin/bash"}"#;
-
-    let args: ExecCommandArgs = parse_arguments(json)?;
-
-    assert_eq!(args.shell.as_deref(), Some("/bin/bash"));
-
-    let command =
-        get_command(&args, Arc::new(default_user_shell()), true).map_err(anyhow::Error::msg)?;
-
-    assert_eq!(command.last(), Some(&"echo hello".to_string()));
-    if command
-        .iter()
-        .any(|arg| arg.eq_ignore_ascii_case("-Command"))
-    {
-        assert!(command.contains(&"-NoProfile".to_string()));
-    }
-    Ok(())
+fn rejects_shell_override() {
+    let json = r#"{"cmd": "echo hello", "shell": "/bin/sh"}"#;
+    let err = parse_arguments::<ExecCommandArgs>(json).expect_err("unsupported interpreter");
+    assert!(err.to_string().contains("unknown field `shell`"));
 }
 
 #[test]

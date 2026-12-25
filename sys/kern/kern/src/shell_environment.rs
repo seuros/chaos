@@ -23,7 +23,6 @@ use tracing::Instrument;
 use tracing::info_span;
 
 use crate::shell::Shell;
-use crate::shell::ShellType;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellEnvironment {
@@ -202,35 +201,16 @@ impl ShellEnvironment {
 async fn capture_shell_environment(shell: &Shell, cwd: &Path) -> Result<HashMap<String, String>> {
     let marker_id = ProcessId::new().to_string();
     let marker = format!("\0chaos-shell-environment:{marker_id}\0");
-    let script = environment_capture_script(shell.shell_type.clone(), &marker_id);
+    let script = environment_capture_script(&marker_id);
     let output = run_script_with_timeout(shell, &script, CAPTURE_TIMEOUT, true, cwd).await?;
     parse_environment_output(&output, marker.as_bytes())
 }
 
-fn environment_capture_script(shell_type: ShellType, marker_id: &str) -> String {
-    let startup = match shell_type {
-        ShellType::Zsh => {
-            r#"if [[ -n "$ZDOTDIR" ]]; then
-  rc="$ZDOTDIR/.zshrc"
-else
-  rc="$HOME/.zshrc"
-fi
-[[ -r "$rc" ]] && . "$rc"
-"#
-        }
-        ShellType::Bash => {
-            r#"if [ -z "$BASH_ENV" ] && [ -r "$HOME/.bashrc" ]; then
+fn environment_capture_script(marker_id: &str) -> String {
+    let startup = r#"if [ -z "$BASH_ENV" ] && [ -r "$HOME/.bashrc" ]; then
   . "$HOME/.bashrc"
 fi
-"#
-        }
-        ShellType::Sh => {
-            r#"if [ -n "$ENV" ] && [ -r "$ENV" ]; then
-  . "$ENV"
-fi
-"#
-        }
-    };
+"#;
 
     format!("{startup}printf '\\0chaos-shell-environment:%s\\0' '{marker_id}'\n/usr/bin/env -0\n")
 }

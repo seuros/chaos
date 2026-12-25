@@ -278,7 +278,6 @@ async fn exec_emits_exec_command_begin_event() -> Result<()> {
 
     let call_id = "exec-begin-event";
     let args = json!({
-        "shell": "bash".to_string(),
         "cmd": "/bin/echo hello exec".to_string(),
         "yield_time_ms": 250,
     });
@@ -1092,7 +1091,6 @@ async fn exec_emits_one_begin_and_one_end_event() -> Result<()> {
 
     let open_call_id = "exec-open-session";
     let open_args = json!({
-        "shell": "bash".to_string(),
         "cmd": "sleep 0.1".to_string(),
         "yield_time_ms": 10,
     });

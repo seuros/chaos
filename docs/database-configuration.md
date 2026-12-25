@@ -65,9 +65,8 @@ empty database in its place. Point `storage_url` at the new location, or remove
 
 - Preferences, profiles, providers, notices, trust decisions, MCP registrations,
   and remembered approvals are database-backed.
-- Commands run through bash when it is installed. Set `shell` to a name
-  (`chaos config set shell '"zsh"'`) or an absolute path to use another shell;
-  an unavailable value falls back to bash.
+- Shell commands require Bash. ChaOS looks for `bash` on `PATH`, then
+  `/bin/bash`. The former `shell` setting no longer selects an interpreter.
 - Global and project lifecycle hooks are database-backed, managed with
   `chaos hooks` or policy-authorized `hooks_*` tools (human-approved by default).
   `hooks.json` files are never loaded at runtime. Project hooks also require

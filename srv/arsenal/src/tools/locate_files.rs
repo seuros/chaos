@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 use std::time::Instant;
 
+use chaos_locate::FuzzyQuery;
+use chaos_locate::TopMatches;
 use ignore::WalkBuilder;
 use mcp_host::prelude::*;
 use schemars::JsonSchema;
@@ -73,10 +75,6 @@ async fn execute_params_structured(params: LocateFilesParams) -> Result<serde_js
         return Err("pattern must not be empty".to_string());
     }
 
-    if params.limit == 0 {
-        return Err("limit must be greater than zero".to_string());
-    }
-
     let limit = params.limit.min(MAX_LIMIT);
     let limit = NonZero::new(limit).ok_or_else(|| "limit must be greater than zero".to_string())?;
     let search_path = PathBuf::from(params.path.as_deref().unwrap_or("."));
@@ -139,9 +137,9 @@ fn run_locate_search_within(
     let started = Instant::now();
     let mut timed_out = false;
     let visited = chaos_locate::VisitedDirs::default();
-    let mut scored_matches = Vec::<(u32, String)>::new();
-    let mut total_match_count = 0usize;
-    let pattern_is_glob = is_glob_pattern(pattern);
+    let mut matches = TopMatches::new(limit);
+    let fuzzy = (!pattern.contains(['*', '?'])).then(|| FuzzyQuery::new(pattern));
+    let match_path = pattern.contains(['/', '\\']);
     let mut walk_builder = WalkBuilder::new(&search_path);
     walk_builder
         // Always include hidden paths in the underlying walk. The tool's
@@ -175,8 +173,10 @@ fn run_locate_search_within(
         let Some(relative_path_text) = relative_path.to_str() else {
             continue;
         };
-        let score = if pattern_is_glob {
-            let match_text = if pattern.contains('/') || pattern.contains('\\') {
+        let score = if let Some(query) = &fuzzy {
+            query.score(relative_path_text)
+        } else {
+            let match_text = if match_path {
                 relative_path_text
             } else {
                 relative_path
@@ -185,46 +185,17 @@ fn run_locate_search_within(
                     .unwrap_or(relative_path_text)
             };
             wildcard_match(pattern, match_text).then_some(0)
-        } else {
-            chaos_locate::fuzzy_subsequence_score(pattern, relative_path_text)
         };
-        let Some(score) = score else {
-            continue;
-        };
-        let full_path_text = full_path.to_string_lossy().into_owned();
-        total_match_count = total_match_count.saturating_add(1);
-        if scored_matches.len() < limit.get() {
-            scored_matches.push((score, full_path_text));
-            scored_matches.sort_by(|(left_score, left_path), (right_score, right_path)| {
-                right_score
-                    .cmp(left_score)
-                    .then_with(|| left_path.cmp(right_path))
-            });
-        } else if let Some((last_score, last_path)) = scored_matches.last()
-            && (score > *last_score || (score == *last_score && full_path_text < *last_path))
-        {
-            scored_matches.pop();
-            scored_matches.push((score, full_path_text));
-            scored_matches.sort_by(|(left_score, left_path), (right_score, right_path)| {
-                right_score
-                    .cmp(left_score)
-                    .then_with(|| left_path.cmp(right_path))
-            });
+        if let Some(score) = score {
+            matches.push(score, full_path.to_string_lossy().as_ref());
         }
     }
 
     Ok(LocateSearchOutput {
-        matches: scored_matches
-            .into_iter()
-            .map(|(_score, path)| path)
-            .collect(),
-        total_match_count,
+        total_match_count: matches.total(),
+        matches: matches.into_sorted().map(|(_, path)| path).collect(),
         timed_out,
     })
-}
-
-fn is_glob_pattern(pattern: &str) -> bool {
-    pattern.contains('*') || pattern.contains('?')
 }
 
 fn wildcard_match(pattern: &str, text: &str) -> bool {

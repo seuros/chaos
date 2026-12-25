@@ -236,6 +236,7 @@ async fn execute_params_reports_truncated_matches() {
     assert_eq!(output["truncated"], true, "output: {output}");
     assert_eq!(output["shown_match_count"], 1);
     assert_eq!(output["total_match_count"], 2);
+    assert_eq!(output["matches"], serde_json::json!([dir.join("one.md")]));
 }
 
 #[tokio::test]

@@ -415,8 +415,11 @@ pub(super) async fn try_run_sampling_request(
                             item_id,
                             delta,
                         };
-                        sess.send_event(&turn_context, EventMsg::AgentMessageContentDelta(event))
-                            .await;
+                        sess.send_transient_event(
+                            &turn_context,
+                            EventMsg::AgentMessageContentDelta(event),
+                        )
+                        .await;
                     }
                 }
             }
@@ -434,8 +437,11 @@ pub(super) async fn try_run_sampling_request(
                         delta,
                         summary_index,
                     };
-                    sess.send_event(&turn_context, EventMsg::ReasoningContentDelta(event))
-                        .await;
+                    sess.send_transient_event(
+                        &turn_context,
+                        EventMsg::ReasoningContentDelta(event),
+                    )
+                    .await;
                 } else {
                     crate::util::error_or_panic(
                         "ReasoningSummaryDelta without active item".to_string(),
@@ -450,7 +456,7 @@ pub(super) async fn try_run_sampling_request(
                             summary_index,
                         },
                     );
-                    sess.send_event(&turn_context, event).await;
+                    sess.send_transient_event(&turn_context, event).await;
                 } else {
                     crate::util::error_or_panic(
                         "ReasoningSummaryPartAdded without active item".to_string(),
@@ -471,8 +477,11 @@ pub(super) async fn try_run_sampling_request(
                         delta,
                         content_index,
                     };
-                    sess.send_event(&turn_context, EventMsg::ReasoningRawContentDelta(event))
-                        .await;
+                    sess.send_transient_event(
+                        &turn_context,
+                        EventMsg::ReasoningRawContentDelta(event),
+                    )
+                    .await;
                 } else {
                     crate::util::error_or_panic(
                         "ReasoningRawContentDelta without active item".to_string(),

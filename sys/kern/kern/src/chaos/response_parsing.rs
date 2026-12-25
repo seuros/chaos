@@ -101,7 +101,7 @@ impl ProposedPlanItemState {
             item_id: self.item_id.clone(),
             delta: delta.to_string(),
         };
-        sess.send_event(turn_context, EventMsg::PlanDelta(event))
+        sess.send_transient_event(turn_context, EventMsg::PlanDelta(event))
             .await;
     }
 
@@ -272,7 +272,7 @@ pub(super) async fn handle_plan_segments(
                     item_id: item_id.to_string(),
                     delta,
                 };
-                sess.send_event(turn_context, EventMsg::AgentMessageContentDelta(event))
+                sess.send_transient_event(turn_context, EventMsg::AgentMessageContentDelta(event))
                     .await;
             }
             ProposedPlanSegment::ProposedPlanStart => {
@@ -326,7 +326,7 @@ pub(super) async fn emit_streamed_assistant_text_delta(
         item_id: item_id.to_string(),
         delta: parsed.visible_text,
     };
-    sess.send_event(turn_context, EventMsg::AgentMessageContentDelta(event))
+    sess.send_transient_event(turn_context, EventMsg::AgentMessageContentDelta(event))
         .await;
 }
 

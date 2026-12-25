@@ -63,7 +63,6 @@ pub enum NetworkApprovalProtocol {
     // TODO(viyatb): Add websocket protocol variants when managed proxy policy
     // decisions expose websocket traffic as a distinct approval context.
     Http,
-    #[serde(alias = "https_connect", alias = "http-connect")]
     Https,
     Socks5Tcp,
     Socks5Udp,
@@ -99,8 +98,6 @@ pub struct ExecApprovalRequestEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_id: Option<String>,
     /// Turn ID that this command belongs to.
-    /// Uses `#[serde(default)]` for backwards compatibility.
-    #[serde(default)]
     pub turn_id: String,
     /// The command to be executed.
     pub command: Vec<String>,
@@ -122,11 +119,7 @@ pub struct ExecApprovalRequestEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub additional_permissions: Option<PermissionProfile>,
     /// Ordered list of decisions the client may present for this prompt.
-    ///
-    /// When absent, clients should derive the legacy default set from the
-    /// other fields on this request.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub available_decisions: Option<Vec<ReviewDecision>>,
+    pub available_decisions: Vec<ReviewDecision>,
     pub parsed_cmd: Vec<ParsedCommand>,
 }
 
@@ -135,20 +128,6 @@ impl ExecApprovalRequestEvent {
         self.approval_id
             .clone()
             .unwrap_or_else(|| self.call_id.clone())
-    }
-
-    pub fn effective_available_decisions(&self) -> Vec<ReviewDecision> {
-        // available_decisions is a new field that may not be populated by older
-        // senders, so we fall back to the legacy logic if it's not present.
-        match &self.available_decisions {
-            Some(decisions) => decisions.clone(),
-            None => Self::default_available_decisions(
-                self.network_approval_context.as_ref(),
-                self.proposed_execpolicy_amendment.as_ref(),
-                self.proposed_network_policy_amendments.as_deref(),
-                self.additional_permissions.as_ref(),
-            ),
-        }
     }
 
     pub fn default_available_decisions(
@@ -243,8 +222,6 @@ pub struct ApplyPatchApprovalRequestEvent {
     /// Responses API call id for the associated patch apply call, if available.
     pub call_id: String,
     /// Turn ID that this patch belongs to.
-    /// Uses `#[serde(default)]` for backwards compatibility with older senders.
-    #[serde(default)]
     pub turn_id: String,
     pub changes: HashMap<PathBuf, FileChange>,
     /// Optional explanatory reason (e.g. request for extra write access).

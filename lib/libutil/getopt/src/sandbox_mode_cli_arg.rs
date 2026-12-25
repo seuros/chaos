@@ -8,7 +8,7 @@
 
 use chaos_ipc::config_types::SandboxMode;
 
-#[derive(Clone, Copy, Debug, usage::ValueEnum)]
+#[derive(Clone, Copy, Debug, usage_rs::ValueEnum)]
 #[usage(rename_all = "kebab-case")]
 pub enum SandboxModeCliArg {
     ReadOnly,

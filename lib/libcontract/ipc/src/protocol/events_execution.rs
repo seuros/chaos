@@ -17,9 +17,7 @@ pub enum ExecCommandSource {
     #[default]
     Agent,
     UserShell,
-    #[serde(alias = "unified_exec_startup")]
     ExecStartup,
-    #[serde(alias = "unified_exec_interaction")]
     ExecInteraction,
 }
 
@@ -45,8 +43,7 @@ pub struct ExecCommandBeginEvent {
     /// The command's working directory if not the default cwd for the agent.
     pub cwd: PathBuf,
     pub parsed_cmd: Vec<ParsedCommand>,
-    /// Where the command originated. Defaults to Agent for backward compatibility.
-    #[serde(default)]
+    /// Where the command originated.
     pub source: ExecCommandSource,
     /// Raw input sent to an exec session (if this is an interaction event).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,8 +64,7 @@ pub struct ExecCommandEndEvent {
     /// The command's working directory if not the default cwd for the agent.
     pub cwd: PathBuf,
     pub parsed_cmd: Vec<ParsedCommand>,
-    /// Where the command originated. Defaults to Agent for backward compatibility.
-    #[serde(default)]
+    /// Where the command originated.
     pub source: ExecCommandSource,
     /// Raw input sent to an exec session (if this is an interaction event).
     #[serde(default, skip_serializing_if = "Option::is_none")]

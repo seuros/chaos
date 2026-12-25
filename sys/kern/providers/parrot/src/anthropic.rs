@@ -225,7 +225,6 @@ pub(crate) fn build_request_body(request: &TurnRequest, model: &str) -> Result<V
         .filter(|_| legacy_budget.is_none());
     let max_tokens = crate::common::max_output_tokens(request)?
         .map(u64::from)
-        .or_else(|| request.extensions.get("max_tokens").and_then(Value::as_u64))
         .unwrap_or(if adaptive.is_some() {
             THINKING_DEFAULT_MAX_TOKENS
         } else {

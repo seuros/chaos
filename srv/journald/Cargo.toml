@@ -26,7 +26,7 @@ sqlx = { workspace = true }
 supervisor-machines.workspace = true
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["fs", "macros", "rt-multi-thread"] }
-usage = { workspace = true }
+usage-rs = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]

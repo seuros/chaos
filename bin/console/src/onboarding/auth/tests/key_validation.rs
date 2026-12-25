@@ -94,10 +94,9 @@ fn accounts_rejected_update_preserves_existing_credentials() {
 fn accounts_custom_provider_accepts_its_own_key_format() {
     let mut custom =
         chaos_kern::create_oss_provider_with_base_url("https://custom.example/v1", WireApi::Auto);
-    custom.env_key = Some("CUSTOM_KEY".into());
+    custom.auth.methods = vec![ProviderAuthMethod::ApiKey];
     let (mut widget, home) =
         widget_with_model_providers(HashMap::from([("custom".into(), custom)]));
-    widget.providers[0].env_key = None;
     widget.select_provider_by_index(0);
     widget.handle_paste("opaque-custom-key".into());
     widget.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));

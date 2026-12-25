@@ -584,7 +584,6 @@ async fn unregistered_descendant_never_dispatches_and_dropped_activation_discard
             config: context.config.as_ref().clone(),
             auth_manager: parent.services.auth_manager.clone(),
             models_manager: parent.services.models_manager.clone(),
-            mcp_manager: parent.services.mcp_manager.clone(),
             file_watcher: parent.services.file_watcher.clone(),
             conversation_history: chaos_ipc::protocol::InitialHistory::New,
             session_source: chaos_ipc::protocol::SessionSource::SubAgent(

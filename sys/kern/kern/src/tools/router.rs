@@ -180,14 +180,9 @@ impl ToolRouter {
                 payload: ToolPayload::Custom { input },
             })),
             ResponseItem::LocalShellCall {
-                id,
-                call_id,
-                action,
-                ..
+                call_id, action, ..
             } => {
-                let call_id = call_id
-                    .or(id)
-                    .ok_or(FunctionCallError::MissingLocalShellCallId)?;
+                let call_id = call_id.ok_or(FunctionCallError::MissingLocalShellCallId)?;
 
                 match action {
                     LocalShellAction::Exec(exec) => {

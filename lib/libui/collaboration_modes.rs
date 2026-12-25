@@ -6,7 +6,7 @@ fn filtered_presets(models_manager: &ModelsManager) -> Vec<CollaborationModeMask
     models_manager
         .list_collaboration_modes()
         .into_iter()
-        .filter(|mask| mask.mode.is_some_and(ModeKind::is_tui_visible))
+        .filter(|mask| mask.mode.is_some())
         .collect()
 }
 
@@ -27,9 +27,6 @@ pub fn mask_for_kind(
     models_manager: &ModelsManager,
     kind: ModeKind,
 ) -> Option<CollaborationModeMask> {
-    if !kind.is_tui_visible() {
-        return None;
-    }
     filtered_presets(models_manager)
         .into_iter()
         .find(|mask| mask.mode == Some(kind))

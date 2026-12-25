@@ -935,8 +935,8 @@ async fn record_initial_history_resumed_turn_context_after_compaction_reestablis
 }
 
 #[tokio::test]
-async fn record_initial_history_resumed_aborted_turn_without_id_clears_active_turn_for_compaction_accounting()
- {
+async fn record_initial_history_resumed_aborted_turn_clears_active_turn_for_compaction_accounting()
+{
     let (session, turn_context) = make_session_and_context().await;
     let previous_model = "previous-rollout-model";
     let previous_context_item = TurnContextItem {
@@ -965,7 +965,7 @@ async fn record_initial_history_resumed_aborted_turn_without_id_clears_active_tu
         .turn_id
         .clone()
         .expect("turn context should have turn_id");
-    let aborted_turn_id = "aborted-turn-without-id".to_string();
+    let aborted_turn_id = "aborted-turn".to_string();
 
     let rollout_items = vec![
         RolloutItem::EventMsg(EventMsg::TurnStarted(
@@ -992,7 +992,7 @@ async fn record_initial_history_resumed_aborted_turn_without_id_clears_active_tu
         )),
         RolloutItem::EventMsg(EventMsg::TurnStarted(
             chaos_ipc::protocol::TurnStartedEvent {
-                turn_id: aborted_turn_id,
+                turn_id: aborted_turn_id.clone(),
                 model_context_window: Some(128_000),
                 collaboration_mode_kind: ModeKind::Default,
             },
@@ -1007,7 +1007,7 @@ async fn record_initial_history_resumed_aborted_turn_without_id_clears_active_tu
         )),
         RolloutItem::EventMsg(EventMsg::TurnAborted(
             chaos_ipc::protocol::TurnAbortedEvent {
-                turn_id: None,
+                turn_id: aborted_turn_id,
                 reason: TurnAbortReason::Interrupted,
             },
         )),
@@ -1108,7 +1108,7 @@ async fn record_initial_history_resumed_unmatched_abort_preserves_active_turn_fo
         )),
         RolloutItem::EventMsg(EventMsg::TurnAborted(
             chaos_ipc::protocol::TurnAbortedEvent {
-                turn_id: Some(unmatched_abort_turn_id),
+                turn_id: unmatched_abort_turn_id,
                 reason: TurnAbortReason::Interrupted,
             },
         )),

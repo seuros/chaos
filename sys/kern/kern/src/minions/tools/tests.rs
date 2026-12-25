@@ -40,8 +40,8 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
-const EMPTY_MESSAGE_ERROR: &str = "Empty message can't be sent to an agent";
-const MESSAGE_AND_ITEMS_CONFLICT_ERROR: &str = "Provide either message or items, but not both";
+const EMPTY_ITEMS_ERROR: &str = "Items can't be empty";
+const UNKNOWN_MESSAGE_ERROR: &str = "failed to parse function arguments: unknown field `message`";
 const DEPTH_LIMIT_ERROR: &str = "Agent depth limit reached. Solve the task yourself.";
 
 // Tests that boot real sessions must retain their database directory until the
@@ -241,17 +241,17 @@ async fn collab_input_handlers_reject_empty_messages() {
         ValidationCase {
             name: "spawn_agent rejects blank message",
             tool_name: "spawn_agent",
-            args: json!({"message": "   "}),
+            args: json!({"items": [{"type":"text","text":"   "}]}),
         },
         ValidationCase {
             name: "send_input rejects empty message",
             tool_name: "send_input",
-            args: json!({"id": ProcessId::new().to_string(), "message": ""}),
+            args: json!({"id": ProcessId::new().to_string(), "items": []}),
         },
         ValidationCase {
             name: "send_to_supervisor rejects empty message",
             tool_name: "send_to_supervisor",
-            args: json!({"message": ""}),
+            args: json!({"items": []}),
         },
     ] {
         let supervisor_tool = case.tool_name == "send_to_supervisor";
@@ -259,7 +259,7 @@ async fn collab_input_handlers_reject_empty_messages() {
             case.name,
             case.tool_name,
             case.args,
-            EMPTY_MESSAGE_ERROR,
+            EMPTY_ITEMS_ERROR,
             move |session, turn| {
                 if supervisor_tool {
                     set_depth_limited_sub_agent_source(session, turn);
@@ -300,11 +300,11 @@ async fn collab_input_handlers_reject_message_and_items_together() {
         },
     ] {
         let supervisor_tool = case.tool_name == "send_to_supervisor";
-        assert_respond_to_model_error(
+        assert_respond_to_model_error_starts_with(
             case.name,
             case.tool_name,
             case.args,
-            MESSAGE_AND_ITEMS_CONFLICT_ERROR,
+            UNKNOWN_MESSAGE_ERROR,
             move |session, turn| {
                 if supervisor_tool {
                     set_depth_limited_sub_agent_source(session, turn);
@@ -346,7 +346,7 @@ async fn spawn_agent_uses_scout_role_and_preserves_approval_policy() {
         Arc::new(turn),
         "spawn_agent",
         function_payload(json!({
-            "message": "inspect this repo",
+            "items": [{"type":"text","text":"inspect this repo"}],
             "agent_type": "scout"
         })),
     );
@@ -381,7 +381,7 @@ async fn spawn_agent_errors_when_manager_dropped() {
         Arc::new(session),
         Arc::new(turn),
         "spawn_agent",
-        function_payload(json!({"message": "hello"})),
+        function_payload(json!({"items": [{"type":"text","text":"hello"}]})),
     );
     let Err(err) = SpawnAgentHandler.handle(invocation).await else {
         panic!("spawn should fail without a manager");
@@ -429,7 +429,8 @@ async fn spawn_agent_reapplies_runtime_sandbox_after_role_config() {
 
     // Exercise the handler's actual configuration pipeline, not a child session
     // (and its shell, journal, model requests, and runtime teardown).
-    let args = serde_json::from_value(json!({})).expect("spawn arguments");
+    let args = serde_json::from_value(json!({"items":[{"type":"text","text":"work"}]}))
+        .expect("spawn arguments");
     let config = spawn::prepare_config(&session, &turn, Some("scout"), 1, &args)
         .await
         .expect("prepare child config");
@@ -449,7 +450,7 @@ async fn collab_spawn_and_resume_reject_when_depth_limit_is_exceeded() {
         ("resume_agent depth limit", "resume_agent"),
     ] {
         let args = match tool_name {
-            "spawn_agent" => json!({"message": "hello"}),
+            "spawn_agent" => json!({"items": [{"type":"text","text":"hello"}]}),
             "resume_agent" => json!({"id": ProcessId::new().to_string()}),
             other => panic!("unexpected tool in depth-limit test: {other}"),
         };
@@ -494,7 +495,7 @@ async fn spawn_agent_allows_depth_up_to_configured_max_depth() {
         Arc::new(session),
         Arc::new(turn),
         "spawn_agent",
-        function_payload(json!({"message": "hello"})),
+        function_payload(json!({"items": [{"type":"text","text":"hello"}]})),
     );
     let output = SpawnAgentHandler
         .handle(invocation)
@@ -519,7 +520,7 @@ async fn collab_handlers_reject_invalid_ids() {
         ValidationCase {
             name: "send_input invalid id",
             tool_name: "send_input",
-            args: json!({"id": "not-a-uuid", "message": "hi"}),
+            args: json!({"id": "not-a-uuid", "items": [{"type":"text","text":"hi"}]}),
         },
         ValidationCase {
             name: "resume_agent invalid id",
@@ -552,7 +553,9 @@ async fn collab_agent_lookup_handlers_report_missing_agents() {
     for tool_name in ["send_input", "resume_agent"] {
         let agent_id = ProcessId::new();
         let args = match tool_name {
-            "send_input" => json!({"id": agent_id.to_string(), "message": "hi"}),
+            "send_input" => {
+                json!({"id": agent_id.to_string(), "items": [{"type":"text","text":"hi"}]})
+            }
             "resume_agent" => json!({"id": agent_id.to_string()}),
             other => panic!("unexpected tool in missing-agent test: {other}"),
         };
@@ -581,7 +584,7 @@ async fn send_input_interrupts_before_prompt() {
         "send_input",
         function_payload(json!({
             "id": agent_id.to_string(),
-            "message": "hi",
+            "items": [{"type":"text","text":"hi"}],
             "interrupt": true
         })),
     );
@@ -608,18 +611,15 @@ async fn send_input_interrupts_before_prompt() {
 
 #[test]
 fn parse_collab_input_rejects_local_audio() {
-    let err = parse_collab_input(
-        None,
-        Some(vec![
-            UserInput::Text {
-                text: "listen to this".to_string(),
-                text_elements: Vec::new(),
-            },
-            UserInput::LocalAudio {
-                path: PathBuf::from("/tmp/secret.wav"),
-            },
-        ]),
-    )
+    let err = parse_collab_input(vec![
+        UserInput::Text {
+            text: "listen to this".to_string(),
+            text_elements: Vec::new(),
+        },
+        UserInput::LocalAudio {
+            path: PathBuf::from("/tmp/secret.wav"),
+        },
+    ])
     .expect_err("agent tools must not authorize local audio attachments");
     assert!(
         matches!(err, FunctionCallError::RespondToModel(ref msg) if msg.contains("Local audio attachments")),
@@ -773,7 +773,7 @@ async fn spawned_subagent_alone_can_message_its_supervisor() {
             Arc::clone(&session),
             Arc::clone(&child_turn),
             "send_to_supervisor",
-            function_payload(json!({"message": "status update"})),
+            function_payload(json!({"items": [{"type":"text","text":"status update"}]})),
         ))
         .await
         .expect("child should message supervisor");
@@ -916,7 +916,9 @@ async fn resume_agent_restores_closed_agent_and_accepts_send_input() {
         session,
         turn,
         "send_input",
-        function_payload(json!({"id": agent_id.to_string(), "message": "hello"})),
+        function_payload(
+            json!({"id": agent_id.to_string(), "items": [{"type":"text","text":"hello"}]}),
+        ),
     );
     let output = SendInputHandler
         .handle(send_invocation)
@@ -1372,7 +1374,7 @@ async fn assert_spawn_validates_models_against_clamp_init_list() {
     session
         .services
         .model_client
-        .set_clamped(true, Some(ClampBackend::ClaudeCode))
+        .set_clamped(true, ClampBackend::ClaudeCode)
         .await;
 
     for model in ["haiku", "HAIKU", " \tHaIkU\r\n"] {
@@ -1436,7 +1438,7 @@ async fn assert_spawn_transport_follows_live_parent_and_explicit_provider() {
 
     // Parent toggled direct at runtime, persisted config still says clamp:
     // the child must go direct, with or without a model.
-    client.set_clamped(false, None).await;
+    client.set_clamped(false, client.clamp_backend()).await;
     for model in [None, Some("haiku")] {
         let mut config = base(model, true);
         resolve_spawn_agent_transport(&session, &turn, &mut config).expect("direct");
@@ -1448,9 +1450,7 @@ async fn assert_spawn_transport_follows_live_parent_and_explicit_provider() {
 
     // Parent toggled clamped at runtime, persisted config says direct: the
     // child inherits the live transport, with or without a model.
-    client
-        .set_clamped(true, Some(ClampBackend::ClaudeCode))
-        .await;
+    client.set_clamped(true, ClampBackend::ClaudeCode).await;
     for model in [None, Some("haiku"), Some("claude-opus-5-5")] {
         let mut config = base(model, false);
         resolve_spawn_agent_transport(&session, &turn, &mut config).expect("clamped");
@@ -1485,7 +1485,7 @@ async fn clamped_antigravity_spawn_passes_gemini_models_through() {
     session
         .services
         .model_client
-        .set_clamped(true, Some(ClampBackend::Antigravity))
+        .set_clamped(true, ClampBackend::Antigravity)
         .await;
 
     for (requested, expected) in [

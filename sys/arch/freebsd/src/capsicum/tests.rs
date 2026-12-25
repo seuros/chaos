@@ -1,58 +1,6 @@
 use super::*;
 use chaos_ipc::protocol::SandboxPolicy;
 use chaos_ipc::protocol::SocketPolicy;
-use std::path::PathBuf;
-
-#[test]
-fn prepare_command_serializes_policies_and_command() {
-    let sandbox_policy = SandboxPolicy::new_workspace_write_policy();
-    let vfs_policy = VfsPolicy::from(&sandbox_policy);
-    let socket_policy = SocketPolicy::from(&sandbox_policy);
-
-    let prepared = prepare_command_from_policies(
-        PathBuf::from("/usr/local/bin/alcatraz"),
-        vec!["/bin/echo".to_string(), "hello".to_string()],
-        &sandbox_policy,
-        &vfs_policy,
-        socket_policy,
-        Path::new("/tmp"),
-        true,
-    )
-    .expect("command preparation should succeed");
-
-    assert_eq!(prepared.program, PathBuf::from("/usr/local/bin/alcatraz"));
-    assert_eq!(prepared.arg0.as_deref(), Some("alcatraz"));
-    assert_eq!(prepared.args[0], "--sandbox-policy-cwd");
-    assert_eq!(prepared.args[1], "/tmp");
-    assert_eq!(prepared.args[8], "--allow-network-for-proxy");
-    assert_eq!(prepared.args[9], "--");
-    assert_eq!(prepared.args[10], "/bin/echo");
-    assert_eq!(prepared.args[11], "hello");
-}
-
-#[test]
-fn prepare_command_omits_proxy_flag_when_disabled() {
-    let sandbox_policy = SandboxPolicy::new_read_only_policy();
-    let vfs_policy = VfsPolicy::from(&sandbox_policy);
-    let socket_policy = SocketPolicy::from(&sandbox_policy);
-
-    let prepared = prepare_command_from_policies(
-        PathBuf::from("/usr/local/bin/alcatraz"),
-        vec!["/bin/echo".to_string()],
-        &sandbox_policy,
-        &vfs_policy,
-        socket_policy,
-        Path::new("/tmp"),
-        false,
-    )
-    .expect("command preparation should succeed");
-
-    assert!(
-        !prepared
-            .args
-            .contains(&"--allow-network-for-proxy".to_string())
-    );
-}
 
 #[test]
 fn network_restrictions_include_managed_proxies() {

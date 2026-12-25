@@ -194,45 +194,24 @@ fn process_spawn_source(
     })
 }
 
-fn parse_collab_input(
-    message: Option<String>,
-    items: Option<Vec<UserInput>>,
-) -> Result<Vec<UserInput>, FunctionCallError> {
-    match (message, items) {
-        (Some(_), Some(_)) => Err(FunctionCallError::RespondToModel(
-            "Provide either message or items, but not both".to_string(),
-        )),
-        (None, None) => Err(FunctionCallError::RespondToModel(
-            "Provide one of: message or items".to_string(),
-        )),
-        (Some(message), None) => {
-            if message.trim().is_empty() {
-                return Err(FunctionCallError::RespondToModel(
-                    "Empty message can't be sent to an agent".to_string(),
-                ));
-            }
-            Ok(vec![UserInput::Text {
-                text: message,
-                text_elements: Vec::new(),
-            }])
-        }
-        (None, Some(items)) => {
-            if items.is_empty() {
-                return Err(FunctionCallError::RespondToModel(
-                    "Items can't be empty".to_string(),
-                ));
-            }
-            if items
-                .iter()
-                .any(|item| matches!(item, UserInput::LocalAudio { .. }))
-            {
-                return Err(FunctionCallError::RespondToModel(
-                    "Local audio attachments cannot be sent by agent tools".to_string(),
-                ));
-            }
-            Ok(items)
-        }
+fn parse_collab_input(items: Vec<UserInput>) -> Result<Vec<UserInput>, FunctionCallError> {
+    if items
+        .iter()
+        .all(|item| matches!(item, UserInput::Text { text, .. } if text.trim().is_empty()))
+    {
+        return Err(FunctionCallError::RespondToModel(
+            "Items can't be empty".to_string(),
+        ));
     }
+    if items
+        .iter()
+        .any(|item| matches!(item, UserInput::LocalAudio { .. }))
+    {
+        return Err(FunctionCallError::RespondToModel(
+            "Local audio attachments cannot be sent by agent tools".to_string(),
+        ));
+    }
+    Ok(items)
 }
 
 fn input_preview(items: &[UserInput]) -> String {

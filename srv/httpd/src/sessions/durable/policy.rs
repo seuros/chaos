@@ -81,7 +81,7 @@ fn fingerprint(config: &Config, auth: &AuthManager) -> Result<String, ApiError> 
         .api_key()
         .map_err(|_| ApiError::conflict("configured provider credential source is unavailable"))?;
     let credential = auth.auth_cached();
-    if config.model_provider.requires_openai_auth
+    if config.model_provider.supports_chatgpt_account_auth()
         && credential.is_none()
         && config.model_provider.env_key.is_none()
         && config.model_provider.experimental_bearer_token.is_none()

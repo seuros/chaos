@@ -218,29 +218,6 @@ pub(super) fn parse_field(
                 .collect();
             select_field(id, label, prompt, required, options, default_idx)
         }
-        McpElicitationPrimitiveSchema::Enum(McpElicitationEnumSchema::Legacy(schema)) => {
-            let label = schema.title.unwrap_or_else(|| id.to_string());
-            let prompt = schema.description.unwrap_or_else(|| label.clone());
-            let default_idx = schema
-                .default
-                .as_ref()
-                .and_then(|value| schema.enum_.iter().position(|entry| entry == value));
-            let enum_names = schema.enum_names.unwrap_or_default();
-            let options = schema
-                .enum_
-                .into_iter()
-                .enumerate()
-                .map(|(idx, value)| McpServerElicitationOption {
-                    label: enum_names
-                        .get(idx)
-                        .cloned()
-                        .unwrap_or_else(|| value.clone()),
-                    description: None,
-                    value: Value::String(value),
-                })
-                .collect();
-            select_field(id, label, prompt, required, options, default_idx)
-        }
         McpElicitationPrimitiveSchema::Enum(McpElicitationEnumSchema::SingleSelect(schema)) => {
             parse_single_select_field(id, schema, required)
         }

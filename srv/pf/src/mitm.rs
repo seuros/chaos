@@ -1,5 +1,6 @@
 use crate::certs::ManagedMitmCa;
 use crate::config::NetworkMode;
+use crate::network_policy::NetworkProtocol;
 use crate::policy::normalize_host;
 use crate::reasons::REASON_METHOD_NOT_ALLOWED;
 use crate::responses::blocked_text_response;
@@ -285,7 +286,7 @@ async fn mitm_blocking_response(
                 client: client.clone(),
                 method: Some(method.clone()),
                 mode: Some(policy.mode),
-                protocol: "https".to_string(),
+                protocol: NetworkProtocol::Https.as_policy_protocol().to_string(),
                 decision: None,
                 source: None,
                 port: Some(policy.target_port),
@@ -307,7 +308,7 @@ async fn mitm_blocking_response(
                 client: client.clone(),
                 method: Some(method.clone()),
                 mode: Some(policy.mode),
-                protocol: "https".to_string(),
+                protocol: NetworkProtocol::Https.as_policy_protocol().to_string(),
                 decision: None,
                 source: None,
                 port: Some(policy.target_port),

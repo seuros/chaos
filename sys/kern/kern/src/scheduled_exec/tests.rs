@@ -8,9 +8,17 @@ async fn scheduled_authorization_survives_storage_but_not_policy_revocation() {
     let (session, mut turn) = crate::chaos::make_session_and_context().await;
     let home = tempfile::tempdir().unwrap();
     let cwd = home.path().canonicalize().unwrap();
-    crate::test_support::seed_user_settings_toml(&cwd, "sandbox_mode = 'workspace-write'\n")
-        .await
-        .unwrap();
+    crate::test_support::seed_user_settings_toml(
+        &cwd,
+        r#"
+default_permissions = "workspace"
+[permissions.workspace.filesystem]
+":root" = "read"
+":project_roots" = "write"
+"#,
+    )
+    .await
+    .unwrap();
     crate::user_settings::put_scoped_approval(
         &cwd,
         &cwd,
@@ -138,7 +146,7 @@ async fn scheduled_authorization_survives_storage_but_not_policy_revocation() {
     runtime
         .commit_settings(
             snapshot.revision,
-            &serde_json::json!({"sandbox_mode":"read-only"}),
+            &serde_json::json!({"default_permissions":"restricted","permissions":{"restricted":{"filesystem":{":root":"read"}}}}),
             None,
         )
         .await

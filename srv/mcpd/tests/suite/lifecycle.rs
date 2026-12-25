@@ -422,6 +422,7 @@ async fn refresh_models_fetches_provider_catalog_through_mcp() -> Result<()> {
                     "base_url": server.uri(),
                     "wire_api": "responses",
                     "env_key": "FIXTURE_API_KEY",
+                    "auth": { "methods": ["api_key"] },
                 }
             }
         }))?,

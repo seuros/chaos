@@ -12,4 +12,4 @@ workspace = true
 chaos-ipc = { workspace = true }
 serde = { workspace = true }
 toml = { workspace = true }
-usage = { workspace = true }
+usage-rs = { workspace = true }

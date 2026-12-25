@@ -53,6 +53,7 @@ fn remote_model_with_visibility(
             "default_reasoning_level": "medium",
             "supported_reasoning_levels": [{"effort": "low", "description": "low"}, {"effort": "medium", "description": "medium"}],
             "shell_type": "shell_command",
+            "input_modalities": ["text", "image"],
             "visibility": visibility,
             "minimal_client_version": [0, 1, 0],
             "supported_in_api": true,
@@ -98,8 +99,7 @@ fn provider_for(base_url: String) -> ModelProviderInfo {
         request_max_retries: Some(0),
         stream_max_retries: Some(0),
         stream_idle_timeout_ms: Some(5_000),
-        requires_openai_auth: false,
-        auth: None,
+        auth: ProviderAuthCapabilities::default(),
         supports_websockets: false,
         native_server_side_tools: vec![],
         egress: None,
@@ -111,7 +111,12 @@ fn account_provider(name: &str, base_url: &str) -> ModelProviderInfo {
         name: name.to_string(),
         model_family: ModelFamily::new("shared-family"),
         base_url: Some(base_url.to_string()),
-        requires_openai_auth: true,
+        auth: ProviderAuthCapabilities {
+            methods: vec![
+                ProviderAuthMethod::ChatgptAccount,
+                ProviderAuthMethod::ApiKey,
+            ],
+        },
         ..provider_for(base_url.to_string())
     }
 }
@@ -368,7 +373,10 @@ async fn refresh_models_rebinds_credentials_without_switching_provider() {
         let manager = manager.with_automatic_catalog_refresh(automatic);
         let original_id = manager.provider_id().to_string();
         let mut chosen = provider_for(server.uri());
-        chosen.requires_openai_auth = true;
+        chosen.auth.methods = vec![
+            ProviderAuthMethod::ChatgptAccount,
+            ProviderAuthMethod::ApiKey,
+        ];
         Mock::given(method("GET"))
             .and(path("/models"))
             .and(wiremock::matchers::header(
@@ -1219,10 +1227,9 @@ async fn two_provider_account_bindings_use_their_own_cached_catalog_and_subject(
     );
     let provider_a = account_provider("Provider A", "https://a.example.test/v1");
     let provider_b = ModelProviderInfo {
-        requires_openai_auth: false,
-        auth: Some(ProviderAuthCapabilities {
+        auth: ProviderAuthCapabilities {
             methods: vec![ProviderAuthMethod::ApiKey],
-        }),
+        },
         ..account_provider("Provider B", "https://b.example.test/v1")
     };
     let manager = manager_over_own_cache(
@@ -1328,9 +1335,9 @@ async fn provider_usability_requires_a_supported_stored_auth_mode() {
         );
         for method in [ApiKey, ChatgptAccount, XaiAccount] {
             let provider = ModelProviderInfo {
-                auth: Some(ProviderAuthCapabilities {
+                auth: ProviderAuthCapabilities {
                     methods: vec![method],
-                }),
+                },
                 ..provider_for("https://auth.example.test/v1".to_string())
             };
             assert_eq!(

@@ -35,12 +35,6 @@ hook is global. IDs are unique in the database. Add defaults to disabled;
 definition and preserves enabled state. CLI mutations require interactive confirmation unless the operator explicitly
 supplies `--yes` (see HEADLESS PROVISIONING); inspection never executes commands.
 
-`chaos hooks import /path/to/hooks.json --prefix legacy [--project]` is an
-explicit one-time import. It validates the entire document, rejects unsupported
-handlers, and imports atomically as disabled hooks. Existing IDs cause rollback,
-so retries cannot duplicate hooks. Original files are not deleted. Enable each
-imported hook separately.
-
 ## MODEL ACCESS
 
 - `chaos://hooks`: visible global/current-project definitions, revisions,
@@ -65,14 +59,10 @@ An operator can authorize one exact CLI mutation without a TTY:
 ```sh
 chaos hooks --yes add house-context --event before-turn \
   --command 'python3 /home/agent/identity/automation/memory_before_turn.py' --enabled
-chaos hooks --yes import /path/to/hooks.json --prefix legacy
-chaos hooks --yes enable legacy-1
 ```
 
-`--yes` works for add, update, enable, disable, remove, and import. It does not
-execute a hook or change the policy for subsequent commands. Import still creates
-**disabled** hooks: inspect `chaos hooks list` and explicitly enable each desired
-ID. No runtime file discovery is restored. The command refuses agent shells
+`--yes` works for add, update, enable, disable, and remove. It does not
+execute a hook or change the policy for subsequent commands. The command refuses agent shells
 (`CHAOS_THREAD_ID` is present), even with `--yes`; agents must use the native hook
 tools. Do not unset that marker to bypass the policy.
 
@@ -112,8 +102,7 @@ home. Provision before accepting turns, under the resident's OS identity and
 against its actual `CHAOS_HOME`/storage destination. Reopening the same home keeps
 grants; a different installation needs its own explicit authorization.
 
-Use stable IDs and inspect before reconciling. Blindly repeating an import fails
-atomically on existing IDs; it never silently duplicates or overwrites them.
+Use stable IDs and inspect before reconciling.
 Do not unconditionally rewrite definitions at every boot: an update creates a
 new revision and invalidates the old grant on other installations. Preserve
 resident modifications and disabled/revoked state unless the operator deliberately

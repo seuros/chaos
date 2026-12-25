@@ -22,7 +22,7 @@ const DEFAULT_CLIENT_ADDRESS: &str = "unknown";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NetworkProtocol {
     Http,
-    HttpsConnect,
+    Https,
     Socks5Tcp,
     Socks5Udp,
 }
@@ -31,7 +31,7 @@ impl NetworkProtocol {
     pub const fn as_policy_protocol(self) -> &'static str {
         match self {
             Self::Http => "http",
-            Self::HttpsConnect => "https_connect",
+            Self::Https => "https",
             Self::Socks5Tcp => "socks5_tcp",
             Self::Socks5Udp => "socks5_udp",
         }

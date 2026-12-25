@@ -113,7 +113,8 @@ pub async fn prepare_antigravity_sandbox(
         sandbox_policy_cwd: cwd,
         enforce_managed_network: true,
         network: Some(&network),
-        platform_permissions: None,
+        #[cfg(target_os = "macos")]
+        macos_seatbelt_profile_extensions: Default::default(),
     })
     .map_err(|_| "failed to prepare Antigravity platform confinement")?;
     Ok(AntigravitySandbox {

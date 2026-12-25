@@ -12,7 +12,6 @@ use crate::error::ChaosErr;
 use crate::error::Result as ChaosResult;
 use crate::file_watcher::FileWatcher;
 use crate::file_watcher::FileWatcherEvent;
-use crate::mcp::McpManager;
 use crate::minions::AgentControl;
 use crate::minions::router::ProcessTableRouter;
 use crate::models_manager::manager::ModelsManager;
@@ -154,7 +153,6 @@ pub(crate) struct ProcessTableState {
     process_created_tx: broadcast::Sender<ProcessId>,
     auth_manager: Arc<AuthManager>,
     pub(crate) models_manager: Arc<ModelsManager>,
-    mcp_manager: Arc<McpManager>,
     file_watcher: Arc<FileWatcher>,
     session_source: SessionSource,
     // Captures submitted ops for testing purpose when test mode is enabled.
@@ -187,7 +185,6 @@ impl ProcessTable {
         chaos_home: PathBuf,
     ) -> Self {
         let (process_created_tx, _) = broadcast::channel(PROCESS_CREATED_CHANNEL_CAPACITY);
-        let mcp_manager = Arc::new(McpManager::new());
         let file_watcher = build_file_watcher(chaos_home);
         let state = Arc::new(ProcessTableState {
             processes: Arc::new(RwLock::new(HashMap::new())),
@@ -197,7 +194,6 @@ impl ProcessTable {
             closed_process_histories: Arc::new(RwLock::new(HashMap::new())),
             process_created_tx,
             models_manager,
-            mcp_manager,
             file_watcher,
             auth_manager,
             session_source,
@@ -261,10 +257,6 @@ impl ProcessTable {
 
     pub fn session_source(&self) -> SessionSource {
         self.state.session_source.clone()
-    }
-
-    pub fn mcp_manager(&self) -> Arc<McpManager> {
-        self.state.mcp_manager.clone()
     }
 
     pub fn subscribe_file_watcher(&self) -> broadcast::Receiver<FileWatcherEvent> {
@@ -859,7 +851,6 @@ impl ProcessTableState {
             config,
             auth_manager,
             models_manager,
-            mcp_manager: Arc::clone(&self.mcp_manager),
             file_watcher: Arc::clone(&self.file_watcher),
             conversation_history: initial_history,
             session_source,

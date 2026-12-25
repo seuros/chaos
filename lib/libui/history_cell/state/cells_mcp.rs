@@ -20,7 +20,6 @@ use chaos_ipc::request_user_input::RequestUserInputAnswer;
 use chaos_ipc::request_user_input::RequestUserInputQuestion;
 use chaos_kern::config::Config;
 use chaos_kern::config::types::McpServerTransportConfig;
-use chaos_kern::mcp::McpManager;
 use chaos_kern::web_search::web_search_detail;
 use ratatui::prelude::*;
 use ratatui::style::Modifier;
@@ -400,9 +399,7 @@ pub fn new_mcp_tools_output(
         lines.push("".into());
     }
 
-    let mcp_manager = McpManager::new();
-    let effective_servers = mcp_manager.effective_servers(config);
-    let mut servers: Vec<_> = effective_servers.iter().collect();
+    let mut servers: Vec<_> = config.mcp_servers.get().iter().collect();
     servers.sort_by_key(|(a, _)| *a);
 
     for (server, cfg) in servers {

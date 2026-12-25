@@ -2,7 +2,7 @@
 
 use chaos_ipc::protocol::ApprovalPolicy;
 
-#[derive(Clone, Copy, Debug, usage::ValueEnum)]
+#[derive(Clone, Copy, Debug, usage_rs::ValueEnum)]
 #[usage(rename_all = "kebab-case")]
 pub enum ApprovalModeCliArg {
     /// Only run "trusted" commands (e.g. ls, cat, sed) without asking for user

@@ -22,8 +22,7 @@ pub(super) fn description(operation: Operation) -> &'static str {
         }
         Operation::Synopsis => {
             "Only after explicit user authorization for delegation. \
-             Provide jobs and exactly one of mode or tree. \
-             Modes sequence/parallel_all/fallback/race. \
+             Provide jobs and a tree. \
              Tree composites as run_workflow, but only job {id,job_id,result_key?} \
              and condition leaves. Each job appears exactly once; \
              retries require allow_replay and create fresh children. \
@@ -67,10 +66,9 @@ pub(super) fn input(operation: Operation) -> Value {
                 "timeout_ms":{"type":"integer","minimum":1,"maximum":3600000}}
         }),
         Operation::Synopsis => json!({
-            "type":"object","required":["jobs"],"additionalProperties":false,
+            "type":"object","required":["jobs","tree"],"additionalProperties":false,
             "properties":{
                 "tree":{"type":"object"},
-                "mode":{"type":"string","enum":["sequence","parallel_all","fallback","race"]},
                 "jobs":{"type":"array","minItems":1,"maxItems":16,"items":{
                     "type":"object","required":["id","message"],"additionalProperties":false,
                     "properties":{"id":{"type":"string"},"message":{"type":"string"},

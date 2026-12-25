@@ -64,7 +64,7 @@ pub(crate) async fn load(config: &Config, session_id: &SessionId) -> protocol::R
                 active_turn = None
             }
             RolloutItem::EventMsg(EventMsg::TurnAborted(event))
-                if event.turn_id.is_none() || event.turn_id.as_deref() == active_turn =>
+                if Some(event.turn_id.as_str()) == active_turn =>
             {
                 active_turn = None
             }

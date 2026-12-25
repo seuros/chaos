@@ -1,13 +1,6 @@
 use super::*;
 use rama::http::body::util::BodyExt;
 
-#[derive(usage::Cli)]
-#[usage(bin = "relay-test")]
-struct TestCli {
-    #[usage(flatten)]
-    serve: ServeCli,
-}
-
 fn request(method: Method, path: &str, token: &str) -> Request {
     Request::builder()
         .method(method)
@@ -33,19 +26,13 @@ async fn exchanging_retrying_expiring_and_revoking_are_scoped_to_a_device() {
     std::fs::write(&private, key.signing_key.serialize_pem()).unwrap();
     let operator = random();
     std::fs::write(&admin_file, &operator).unwrap();
-    let args = [
-        "--mobile-listen",
-        "127.0.0.1:4443",
-        "--mobile-cert",
-        cert.to_str().unwrap(),
-        "--mobile-key",
-        private.to_str().unwrap(),
-        "--mobile-admin-file",
-        admin_file.to_str().unwrap(),
-    ];
-    let cli = TestCli::parse_from(&args.map(std::ffi::OsStr::new))
-        .unwrap()
-        .serve;
+    let cli = ServeCli {
+        mobile_listen: Some(([127, 0, 0, 1], 4443).into()),
+        mobile_cert: Some(cert),
+        mobile_key: Some(private),
+        mobile_admin_file: Some(admin_file),
+        ..crate::test_support::serve_cli()
+    };
     let (relay, _, _) = prepare(&cli, &std::env::var("TEST_DATABASE_URL").unwrap())
         .await
         .unwrap()

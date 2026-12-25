@@ -1871,12 +1871,7 @@ allow_local_binding = true
         "network",
         json!({
             "host": deny_network_amendment.host,
-            "protocol": match network_context.protocol {
-                NetworkApprovalProtocol::Http => "http",
-                NetworkApprovalProtocol::Https => "https_connect",
-                NetworkApprovalProtocol::Socks5Tcp => "socks5_tcp",
-                NetworkApprovalProtocol::Socks5Udp => "socks5_udp",
-            },
+            "protocol": network_context.protocol,
             "decision": chaos_selinux::Decision::Forbidden,
         }),
     )

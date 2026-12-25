@@ -4,7 +4,7 @@ use chaos_kern::user_settings;
 use chaos_sysctl::persistence::SettingsScope;
 use std::path::PathBuf;
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 pub struct ConfigCommand {
     /// Target the settings shared by every installation instead of this one.
     #[usage(short = 'g', long = "global", global)]
@@ -13,7 +13,7 @@ pub struct ConfigCommand {
     pub action: ConfigAction,
 }
 
-#[derive(Debug, usage::Subcommands)]
+#[derive(Debug, usage_rs::Subcommands)]
 pub enum ConfigAction {
     /// Inspect effective settings (optional dotted key); -g shows the shared document only.
     Get { key: Option<String> },
@@ -34,25 +34,25 @@ pub enum ConfigAction {
     Bootstrap(BootstrapCommand),
 }
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 pub struct BootstrapCommand {
     #[usage(subcommand)]
     pub action: BootstrapAction,
 }
 
-#[derive(Debug, usage::Subcommands)]
+#[derive(Debug, usage_rs::Subcommands)]
 pub enum BootstrapAction {
     Show,
     Set { key: String, value: String },
 }
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 pub struct ApprovalsCommand {
     #[usage(subcommand)]
     pub action: ApprovalsAction,
 }
 
-#[derive(Debug, usage::Subcommands)]
+#[derive(Debug, usage_rs::Subcommands)]
 pub enum ApprovalsAction {
     List,
     /// Revoke a grant ID or all installation-local grants.

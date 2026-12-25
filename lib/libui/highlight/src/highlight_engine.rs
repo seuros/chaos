@@ -106,11 +106,6 @@ pub fn highlight_code_to_lines(code: &str, lang: &str) -> Vec<Line<'static>> {
     }
 }
 
-/// Backward-compatible wrapper for bash highlighting used by exec cells.
-pub fn highlight_bash_to_lines(script: &str) -> Vec<Line<'static>> {
-    highlight_code_to_lines(script, "bash")
-}
-
 /// Highlight code and return per-line styled spans for diff integration.
 ///
 /// Returns `None` when the language is unrecognized or the input exceeds

@@ -77,27 +77,23 @@ fn test_implicit_patch_invocations_are_errors() {
 }
 
 #[test]
-fn test_literal_patch_command_aliases() {
-    for command in ["apply_patch", "applypatch"] {
-        let args = strs_to_strings(&[
-            command,
-            r#"*** Begin Patch
+fn test_literal_patch_command() {
+    let args = strs_to_strings(&[
+        "apply_patch",
+        r#"*** Begin Patch
 *** Add File: foo
 +hi
 *** End Patch
 "#,
-        ]);
-        assert_match_args(args, None);
-    }
+    ]);
+    assert_match_args(args, None);
 }
 
 #[test]
 fn test_heredoc_commands_work_in_login_and_non_login_shells() {
-    for command in ["apply_patch", "applypatch"] {
-        let script = heredoc_script("").replacen("apply_patch", command, 1);
-        for flag in ["-lc", "-c"] {
-            assert_match_args(strs_to_strings(&["bash", flag, &script]), None);
-        }
+    let script = heredoc_script("");
+    for flag in ["-lc", "-c"] {
+        assert_match_args(strs_to_strings(&["bash", flag, &script]), None);
     }
 }
 

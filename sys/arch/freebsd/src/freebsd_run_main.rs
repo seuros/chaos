@@ -9,12 +9,10 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use crate::capsicum::apply_sandbox_policy_to_current_thread;
-use alcatraz_base::sandbox_policy::{EffectiveSandboxPolicies, resolve_sandbox_policies};
-use chaos_ipc::protocol::SandboxPolicy;
 use chaos_ipc::protocol::SocketPolicy;
 use chaos_ipc::protocol::VfsPolicy;
 
-#[derive(Debug, usage::Cli)]
+#[derive(Debug, usage_rs::Cli)]
 #[usage(bin = "alcatraz", unknown_flags = "error", args_override_self = false)]
 /// CLI surface for the FreeBSD sandbox helper.
 ///
@@ -27,21 +25,12 @@ pub struct CapsicumCommand {
     #[usage(long = "sandbox-policy-cwd")]
     pub sandbox_policy_cwd: PathBuf,
 
-    /// Legacy compatibility policy.
-    ///
-    /// Newer callers pass split filesystem/network policies as well so the
-    /// helper can migrate incrementally without breaking older invocations.
-    #[usage(long = "sandbox-policy", hide)]
-    pub sandbox_policy: Option<SandboxPolicy>,
-
     #[usage(long = "file-system-sandbox-policy", hide)]
-    pub vfs_policy: Option<VfsPolicy>,
+    pub vfs_policy: VfsPolicy,
 
     #[usage(long = "network-sandbox-policy", hide)]
-    pub socket_policy: Option<SocketPolicy>,
+    pub socket_policy: SocketPolicy,
 
-    /// Internal compatibility flag.
-    ///
     /// Managed-network sessions request proxy-only connectivity through this
     /// flag. The current FreeBSD helper rejects that mode explicitly because
     /// proxy-routed networking is not implemented yet.
@@ -61,7 +50,6 @@ pub struct CapsicumCommand {
 pub fn run_main() -> ! {
     let CapsicumCommand {
         sandbox_policy_cwd,
-        sandbox_policy,
         vfs_policy,
         socket_policy,
         allow_network_for_proxy,
@@ -73,20 +61,10 @@ pub fn run_main() -> ! {
         std::process::exit(1);
     }
 
-    let EffectiveSandboxPolicies {
-        sandbox_policy: _sandbox_policy,
-        vfs_policy,
-        socket_policy,
-    } = resolve_sandbox_policies(
-        sandbox_policy_cwd.as_path(),
-        sandbox_policy,
-        vfs_policy,
-        socket_policy,
-    )
-    .unwrap_or_else(|err| {
+    if let Err(err) = vfs_policy.to_sandbox_policy(socket_policy, &sandbox_policy_cwd) {
         eprintln!("alcatraz: {err}");
         std::process::exit(1);
-    });
+    }
 
     let prepared_exec = prepare_exec(command);
 

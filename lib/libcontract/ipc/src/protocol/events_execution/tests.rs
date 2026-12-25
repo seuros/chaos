@@ -1,11 +1,8 @@
 use super::*;
 
 #[test]
-fn legacy_exec_journal_sources_decode_and_reserialize_canonically() {
-    for (source, canonical) in [
-        ("unified_exec_startup", "exec_startup"),
-        ("unified_exec_interaction", "exec_interaction"),
-    ] {
+fn rejects_obsolete_exec_journal_sources() {
+    for source in ["unified_exec_startup", "unified_exec_interaction"] {
         let value = serde_json::json!({
             "type": "event_msg",
             "payload": {
@@ -17,10 +14,7 @@ fn legacy_exec_journal_sources_decode_and_reserialize_canonically() {
                 "formatted_output": "", "status": "completed"
             }
         });
-        let item = serde_json::from_value::<crate::protocol::RolloutItem>(value)
-            .expect("legacy exec journal entry should deserialize");
-        let serialized = serde_json::to_value(item).unwrap();
-        assert_eq!(serialized["payload"]["source"], canonical);
+        assert!(serde_json::from_value::<crate::protocol::RolloutItem>(value).is_err());
     }
 }
 

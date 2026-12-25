@@ -39,8 +39,6 @@ model_instructions_file = "./some_file.md"
 # This is a field recognized by config.toml.
 model = "{}"
 
-# This is a field not recognized by config.toml.
-foo = "xyzzy"
 "#,
         chaos_test_fixtures::TEST_MODEL
     );
@@ -61,7 +59,6 @@ foo = "xyzzy"
         "model".to_string(),
         TomlValue::String(chaos_test_fixtures::TEST_MODEL.to_string()),
     );
-    expected_toml_value.insert("foo".to_string(), TomlValue::String("xyzzy".to_string()));
     assert_eq!(normalized_toml_value, TomlValue::Table(expected_toml_value));
     Ok(())
 }

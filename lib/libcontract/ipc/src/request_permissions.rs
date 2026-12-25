@@ -64,8 +64,6 @@ pub struct RequestPermissionsEvent {
     /// Responses API call id for the associated tool call, if available.
     pub call_id: String,
     /// Turn ID that this request belongs to.
-    /// Uses `#[serde(default)]` for backwards compatibility.
-    #[serde(default)]
     pub turn_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,

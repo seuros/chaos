@@ -79,7 +79,7 @@ local function sandbox_label(sandbox)
         return "RO"
     elseif sandbox == "workspace-write" then
         return "RW"
-    elseif sandbox == "danger-full-access" then
+    elseif sandbox == "root-access" then
         return "GOD"
     else
         return string.upper(sandbox)
@@ -91,7 +91,7 @@ local function sandbox_color(sandbox)
         return "cyan"
     elseif sandbox == "workspace-write" then
         return "yellow"
-    elseif sandbox == "danger-full-access" then
+    elseif sandbox == "root-access" then
         return "red"
     else
         return "white"

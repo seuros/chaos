@@ -63,14 +63,9 @@ fn qualified_mcp_tools_keep_their_server_without_catching_mcp_helpers() {
 
 #[tokio::test]
 async fn listing_uses_model_visible_registry_for_native_and_grouped_tools() {
-    let (session, turn_context, receiver) = crate::chaos::make_session_and_context_with_rx().await;
+    let (session, _, receiver) = crate::chaos::make_session_and_context_with_rx().await;
 
-    list_all_tools(
-        &session,
-        &turn_context.config,
-        "list-default-tools".to_string(),
-    )
-    .await;
+    list_all_tools(&session, "list-default-tools".to_string()).await;
     let tools = receive_tool_summaries(&receiver).await;
     let names = tools
         .iter()
@@ -96,12 +91,7 @@ async fn listing_uses_model_visible_registry_for_native_and_grouped_tools() {
         .tool_group_catalog
         .set_groups_enabled(&session.services.tool_group_state, [groups::CRON], true)
         .expect("enable cron tools");
-    list_all_tools(
-        &session,
-        &turn_context.config,
-        "list-enabled-tools".to_string(),
-    )
-    .await;
+    list_all_tools(&session, "list-enabled-tools".to_string()).await;
     let tools = receive_tool_summaries(&receiver).await;
     let names = tools
         .iter()

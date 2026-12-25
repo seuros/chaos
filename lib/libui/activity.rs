@@ -220,19 +220,11 @@ impl Tracker {
     pub fn note_op(&mut self, process_id: ProcessId, op: &Op, now: Instant) {
         if let Op::UserInputAnswer { id, call_id, .. } = op {
             if let Some(state) = self.processes.get_mut(&process_id) {
-                let prefix = format!("input:{id}:");
-                let key = state
-                    .data()
+                if state
+                    .data_mut()
                     .inputs
-                    .iter()
-                    .find(|key| {
-                        key.strip_prefix(&prefix).is_some_and(|suffix| {
-                            call_id.as_deref().is_none_or(|call| suffix == call)
-                        })
-                    })
-                    .cloned();
-                if let Some(key) = key {
-                    state.data_mut().inputs.remove(&key);
+                    .remove(&format!("input:{id}:{call_id}"))
+                {
                     if state.data().turn.is_some() {
                         state.refresh_phase();
                         state.data_mut().expecting_since = Some(now);

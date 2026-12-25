@@ -156,7 +156,7 @@ async fn controls_do_not_need_execution_capacity_and_stale_targets_are_rejected(
     session.observe(&Event {
         id: "first".into(),
         msg: EventMsg::TurnAborted(TurnAbortedEvent {
-            turn_id: Some("first".into()),
+            turn_id: "first".into(),
             reason: TurnAbortReason::Interrupted,
         }),
     });

@@ -97,12 +97,6 @@ impl SlashCommand {
         }
     }
 
-    /// Command string without the leading '/'. Provided for compatibility with
-    /// existing code that expects a method named `command()`.
-    pub fn command(self) -> &'static str {
-        self.into()
-    }
-
     /// Whether this command supports inline args (for example `/review ...`).
     pub fn supports_inline_args(self) -> bool {
         matches!(
@@ -174,7 +168,7 @@ impl SlashCommand {
 
 /// Return all built-in commands in a Vec paired with their command string.
 pub fn built_in_slash_commands() -> Vec<(&'static str, SlashCommand)> {
-    SlashCommand::iter().map(|c| (c.command(), c)).collect()
+    SlashCommand::iter().map(|c| (c.into(), c)).collect()
 }
 
 #[cfg(test)]

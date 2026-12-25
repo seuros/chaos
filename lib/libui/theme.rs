@@ -111,7 +111,7 @@ const fn collaboration_mode_to_u8(mode: ModeKind) -> u8 {
     match mode {
         ModeKind::Plan => 1,
         ModeKind::Harness => 2,
-        ModeKind::Default | ModeKind::PairProgramming | ModeKind::Execute => 0,
+        ModeKind::Default => 0,
     }
 }
 
@@ -236,9 +236,7 @@ fn plan_badge_bg() -> Color {
 pub(crate) fn palette_for_mode(mode: ModeKind, clamped: bool) -> Palette {
     match mode {
         ModeKind::Plan => plan_palette(),
-        ModeKind::Default | ModeKind::Harness | ModeKind::PairProgramming | ModeKind::Execute => {
-            execution_palette(clamped)
-        }
+        ModeKind::Default | ModeKind::Harness => execution_palette(clamped),
     }
 }
 
@@ -381,12 +379,10 @@ pub fn collaboration_mode_badge(mode: ModeKind) -> Style {
             .fg(Color::White)
             .bg(plan_badge_bg())
             .add_modifier(Modifier::BOLD),
-        ModeKind::Default | ModeKind::Harness | ModeKind::PairProgramming | ModeKind::Execute => {
-            Style::default()
-                .fg(Color::Black)
-                .bg(default_badge_bg())
-                .add_modifier(Modifier::BOLD)
-        }
+        ModeKind::Default | ModeKind::Harness => Style::default()
+            .fg(Color::Black)
+            .bg(default_badge_bg())
+            .add_modifier(Modifier::BOLD),
     }
 }
 

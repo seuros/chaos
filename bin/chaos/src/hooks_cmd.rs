@@ -1,7 +1,7 @@
 use chaos_ipc::hooks::HookDefinition;
 use chaos_kern::hooks::{self, HookAction, HookChangeRequest};
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 pub struct HooksCommand {
     /// Authorize this exact operator mutation without a terminal prompt.
     /// Not available from agent shells; agents use hooks_* tools.
@@ -11,16 +11,8 @@ pub struct HooksCommand {
     pub action: Action,
 }
 
-#[derive(Debug, usage::Subcommands)]
+#[derive(Debug, usage_rs::Subcommands)]
 pub enum Action {
-    /// Explicit one-time import; all hooks start disabled. No runtime file fallback.
-    Import {
-        file: std::path::PathBuf,
-        #[usage(long)]
-        prefix: String,
-        #[usage(long)]
-        project: bool,
-    },
     List,
     Show {
         id: String,
@@ -59,15 +51,6 @@ pub async fn run(command: HooksCommand) -> anyhow::Result<()> {
     let mut definition = None;
     let mut enabled = None;
     let (id, action) = match command.action {
-        Action::Import {
-            file,
-            prefix,
-            project,
-        } => {
-            hooks::import_terminal(&home, &cwd, &file, &prefix, project, command.yes).await?;
-            println!("Imported disabled hooks. Enable each hook to authorize execution.");
-            return Ok(());
-        }
         Action::List => {
             println!(
                 "{}",

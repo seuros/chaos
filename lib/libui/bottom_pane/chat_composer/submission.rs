@@ -340,7 +340,7 @@ impl ChatComposer {
         }
         let message = format!(
             "'/{}' is disabled while a task is in progress.",
-            cmd.command()
+            cmd.as_ref()
         );
         self.app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
             history_cell::new_error_event(message),

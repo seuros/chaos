@@ -25,7 +25,7 @@ impl McpWatch {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "mcpd"))]
     pub(crate) fn logins(&self) -> Arc<Logins> {
         Arc::clone(&self.logins)
     }

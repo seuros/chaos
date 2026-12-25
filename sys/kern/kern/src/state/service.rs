@@ -9,7 +9,6 @@ use crate::exec::ExecProcessManager;
 use crate::exec_policy::ExecPolicyManager;
 use crate::file_watcher::FileWatcher;
 use crate::internal_tasks::InternalTaskStore;
-use crate::mcp::McpManager;
 use crate::mcp_registry::McpRefreshActor;
 use crate::mcp_registry::McpRegistryActor;
 use crate::minions::AgentControl;
@@ -52,7 +51,6 @@ pub(crate) struct SessionServices {
     pub(crate) models_manager: Arc<ModelsManager>,
     pub(crate) session_telemetry: SessionTelemetry,
     pub(crate) tool_approvals: Mutex<ApprovalStore>,
-    pub(crate) mcp_manager: Arc<McpManager>,
     pub(crate) file_watcher: Arc<FileWatcher>,
     pub(crate) agent_control: AgentControl,
     pub(crate) network_proxy: Option<StartedNetworkProxy>,

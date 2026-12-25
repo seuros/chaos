@@ -1,12 +1,9 @@
-#![cfg(target_os = "macos")]
-
+use chaos_ipc::models::MacOsAutomationPermission;
+use chaos_ipc::models::MacOsContactsPermission;
+use chaos_ipc::models::MacOsPreferencesPermission;
+use chaos_ipc::models::MacOsSeatbeltProfileExtensions;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-
-pub use chaos_ipc::models::MacOsAutomationPermission;
-pub use chaos_ipc::models::MacOsContactsPermission;
-pub use chaos_ipc::models::MacOsPreferencesPermission;
-pub use chaos_ipc::models::MacOsSeatbeltProfileExtensions;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct SeatbeltExtensionPolicy {

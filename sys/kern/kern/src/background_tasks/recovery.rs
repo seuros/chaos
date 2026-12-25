@@ -60,8 +60,7 @@ impl Session {
                                     Some(Some(event.last_agent_message))
                                 }
                                 RolloutItem::EventMsg(EventMsg::TurnAborted(event))
-                                    if task.execution_id.is_some()
-                                        && task.execution_id == event.turn_id =>
+                                    if task.execution_id.as_ref() == Some(&event.turn_id) =>
                                 {
                                     Some(None)
                                 }

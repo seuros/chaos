@@ -2,6 +2,7 @@ use super::super::ProcessEventStore;
 use chaos_ipc::protocol::Event;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::Op;
+use chaos_ipc::protocol::ReviewDecision;
 use chaos_ipc::protocol::TurnAbortReason;
 use pretty_assertions::assert_eq;
 use std::collections::HashMap;
@@ -37,7 +38,7 @@ fn exec_approval_event(
             proposed_execpolicy_amendment: None,
             proposed_network_policy_amendments: None,
             additional_permissions: None,
-            available_decisions: None,
+            available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
             parsed_cmd: Vec::new(),
         }),
     }
@@ -81,10 +82,10 @@ fn elicitation_event(
     }
 }
 
-fn user_input_answer(turn_id: &str) -> Op {
+fn user_input_answer(turn_id: &str, call_id: &str) -> Op {
     Op::UserInputAnswer {
         id: turn_id.to_string(),
-        call_id: None,
+        call_id: call_id.into(),
         response: chaos_ipc::request_user_input::RequestUserInputResponse {
             answers: HashMap::new(),
         },
@@ -113,12 +114,12 @@ fn snapshot_ids(store: &ProcessEventStore) -> Vec<String> {
 }
 
 #[test]
-fn request_user_input_snapshot_replay_tracks_pending_prompts_fifo_by_turn() {
+fn request_user_input_snapshot_replay_tracks_pending_prompts_by_call() {
     let mut store = ProcessEventStore::new(8);
     store.push_event(request_user_input_event("ev-1", "call-1", "turn-1"));
     assert_eq!(snapshot_request_user_input_call_ids(&store), vec!["call-1"]);
 
-    store.note_outbound_op(&user_input_answer("turn-1"));
+    store.note_outbound_op(&user_input_answer("turn-1", "call-1"));
     assert!(
         store.snapshot().events.is_empty(),
         "resolved request_user_input prompt should not replay on thread switch"
@@ -131,10 +132,10 @@ fn request_user_input_snapshot_replay_tracks_pending_prompts_fifo_by_turn() {
         ["other-call", "call-2"]
     );
     store.push_event(request_user_input_event("ev-3", "call-3", "turn-1"));
-    store.note_outbound_op(&user_input_answer("turn-1"));
+    store.note_outbound_op(&user_input_answer("turn-1", "call-3"));
     assert_eq!(
         snapshot_request_user_input_call_ids(&store),
-        ["other-call", "call-3"]
+        ["other-call", "call-2"]
     );
     assert!(!store.has_pending_process_approvals());
 }
@@ -194,7 +195,7 @@ fn turn_abort_filters_pending_turn_scoped_approval_prompts() {
     store.push_event(Event {
         id: "ev-3".to_string(),
         msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: Some("turn-1".to_string()),
+            turn_id: "turn-1".to_string(),
             reason: TurnAbortReason::Replaced,
         }),
     });

@@ -58,16 +58,7 @@ impl ToolHandler for Handler {
         let args: RunSynopsisArgs = parse_arguments(&arguments)?;
         let jobs = normalize_jobs(args.jobs)?;
         let timeout_ms = normalize_timeout(args.timeout_ms)?;
-        let root = match (args.mode, args.tree) {
-            (None, Some(root)) => root,
-            (Some(mode), None) => build_legacy_tree(mode, &jobs),
-            _ => {
-                return Err(FunctionCallError::RespondToModel(
-                    "provide exactly one of mode or tree".into(),
-                ));
-            }
-        };
-        tree::run(session, turn, root, jobs, timeout_ms).await
+        tree::run(session, turn, args.tree, jobs, timeout_ms).await
     }
 }
 
@@ -125,42 +116,12 @@ fn normalize_jobs(jobs: Vec<SynopsisJobArgs>) -> Result<Vec<NormalizedJob>, Func
         .collect()
 }
 
-fn build_legacy_tree(mode: SynopsisMode, jobs: &[NormalizedJob]) -> TreeNode {
-    // Generated node IDs keep legacy job IDs unrestricted and result order intact.
-    let children = jobs
-        .iter()
-        .enumerate()
-        .map(|(index, job)| TreeNode::Job {
-            id: format!("job_{index}"),
-            job_id: job.id.clone(),
-            result_key: None,
-        })
-        .collect();
-    let id = "root".to_string();
-    match mode {
-        SynopsisMode::Sequence => TreeNode::Sequence { id, children },
-        SynopsisMode::ParallelAll => TreeNode::ParallelAll { id, children },
-        SynopsisMode::Fallback => TreeNode::Fallback { id, children },
-        SynopsisMode::Race => TreeNode::Race { id, children },
-    }
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RunSynopsisArgs {
-    mode: Option<SynopsisMode>,
-    tree: Option<TreeNode>,
+    tree: TreeNode,
     jobs: Vec<SynopsisJobArgs>,
     timeout_ms: Option<i64>,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum SynopsisMode {
-    Sequence,
-    ParallelAll,
-    Fallback,
-    Race,
 }
 
 #[derive(Debug, Deserialize)]

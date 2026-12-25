@@ -107,8 +107,6 @@ pub struct AgentReasoningRawContentEvent {
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 pub struct AgentReasoningSectionBreakEvent {
-    // load with default value so it's backward compatible with the old format.
-    #[serde(default)]
     pub item_id: String,
     #[serde(default)]
     pub summary_index: i64,
@@ -155,8 +153,6 @@ pub struct ReasoningContentDeltaEvent {
     pub turn_id: String,
     pub item_id: String,
     pub delta: String,
-    // load with default value so it's backward compatible with the old format.
-    #[serde(default)]
     pub summary_index: i64,
 }
 
@@ -166,8 +162,6 @@ pub struct ReasoningRawContentDeltaEvent {
     pub turn_id: String,
     pub item_id: String,
     pub delta: String,
-    // load with default value so it's backward compatible with the old format.
-    #[serde(default)]
     pub content_index: i64,
 }
 
@@ -203,7 +197,7 @@ pub struct TurnDiffEvent {
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 pub struct TurnAbortedEvent {
-    pub turn_id: Option<String>,
+    pub turn_id: String,
     pub reason: TurnAbortReason,
 }
 

@@ -23,8 +23,6 @@ use crate::unified_diff_from_chunks;
 use std::str::Utf8Error;
 use tree_sitter::LanguageError;
 
-const APPLY_PATCH_COMMANDS: [&str; 2] = ["apply_patch", "applypatch"];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ApplyPatchShell {
     Unix,
@@ -94,7 +92,7 @@ fn extract_apply_patch_from_shell(
 pub fn maybe_parse_apply_patch(argv: &[String]) -> MaybeApplyPatch {
     match argv {
         // Direct invocation: apply_patch <patch>
-        [cmd, body] if APPLY_PATCH_COMMANDS.contains(&cmd.as_str()) => match parse_patch(body) {
+        [cmd, body] if cmd == "apply_patch" => match parse_patch(body) {
             Ok(source) => MaybeApplyPatch::Body(source),
             Err(e) => MaybeApplyPatch::PatchParseError(e),
         },
@@ -224,8 +222,7 @@ pub fn maybe_parse_apply_patch_verified(argv: &[String], cwd: &Path) -> MaybeApp
 /// - The connector between `cd` and `apply_patch` must be `&&` (not `|` or `||`).
 /// - Exactly one positional `word` argument is allowed for `cd` (no flags, no quoted
 ///   strings, no second argument).
-/// - The apply command is validated in‑query via `#any-of?` to allow `apply_patch`
-///   or `applypatch`.
+/// - The command name must be `apply_patch`.
 /// - Preceding or trailing commands (e.g., `echo ...;` or `... && echo done`) do not match.
 ///
 /// Returns `(heredoc_body, Some(path))` when the `cd` variant matches, or
@@ -266,7 +263,7 @@ fn extract_apply_patch_from_bash(
                 . (redirected_statement
                     body: (command
                             name: (command_name (word) @apply_name) .)
-                    (#any-of? @apply_name "apply_patch" "applypatch")
+                    (#eq? @apply_name "apply_patch")
                     redirect: (heredoc_redirect
                                 . (heredoc_start)
                                 . (heredoc_body) @heredoc
@@ -290,7 +287,7 @@ fn extract_apply_patch_from_bash(
                                 name: (command_name (word) @apply_name))
                             .)
                     (#eq? @cd_name "cd")
-                    (#any-of? @apply_name "apply_patch" "applypatch")
+                    (#eq? @apply_name "apply_patch")
                     redirect: (heredoc_redirect
                                 . (heredoc_start)
                                 . (heredoc_body) @heredoc

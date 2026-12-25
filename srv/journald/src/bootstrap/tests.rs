@@ -41,16 +41,13 @@ fn compatibility_requires_exact_server_identity_and_protocol() {
 }
 
 #[test]
-fn legacy_hello_without_server_version_is_incompatible() {
-    let hello: HelloResponse = serde_json::from_value(serde_json::json!({
+fn hello_requires_server_version() {
+    let hello = serde_json::from_value::<HelloResponse>(serde_json::json!({
         "server_name": SERVER_NAME,
         "protocol_version": PROTOCOL_VERSION,
         "backend": "sqlite"
-    }))
-    .unwrap_or_else(|err| panic!("deserialize legacy hello: {err}"));
-
-    assert!(hello.server_version.is_empty());
-    assert!(!hello_is_compatible(&hello));
+    }));
+    assert!(hello.is_err());
 }
 
 #[test]

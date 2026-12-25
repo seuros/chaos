@@ -20,7 +20,7 @@ use crate::diff_render::DiffSummary;
 use crate::exec_command::strip_bash_lc_and_escape;
 use crate::key_hint;
 use crate::key_hint::KeyBinding;
-use crate::render::highlight::highlight_bash_to_lines;
+use crate::render::highlight::highlight_code_to_lines;
 use crate::render::renderable::ColumnRenderable;
 use crate::render::renderable::Renderable;
 
@@ -169,7 +169,7 @@ pub(super) fn build_header(request: &ApprovalRequest) -> Box<dyn Renderable> {
                 header.push(Line::from(""));
             }
             let full_cmd = strip_bash_lc_and_escape(command);
-            let mut full_cmd_lines = highlight_bash_to_lines(&full_cmd);
+            let mut full_cmd_lines = highlight_code_to_lines(&full_cmd, "bash");
             if let Some(first) = full_cmd_lines.first_mut() {
                 first.spans.insert(0, Span::from("$ "));
             }

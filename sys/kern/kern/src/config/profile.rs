@@ -8,7 +8,6 @@ use chaos_sysctl::Constrained;
 
 use crate::config::ConfigToml;
 use crate::config::ProjectTrust;
-use crate::protocol::ReadOnlyAccess;
 use crate::protocol::SandboxPolicy;
 
 impl ConfigToml {
@@ -16,18 +15,10 @@ impl ConfigToml {
     pub(crate) fn derive_sandbox_policy(
         &self,
         sandbox_mode_override: Option<SandboxMode>,
-        profile_sandbox_mode: Option<SandboxMode>,
         active_project_trust: Option<&ProjectTrust>,
         sandbox_policy_constraint: Option<&Constrained<SandboxPolicy>>,
     ) -> SandboxPolicy {
-        use crate::config::types::SandboxWorkspaceWrite;
-
-        let sandbox_mode_was_explicit = sandbox_mode_override.is_some()
-            || profile_sandbox_mode.is_some()
-            || self.sandbox_mode.is_some();
         let resolved_sandbox_mode = sandbox_mode_override
-            .or(profile_sandbox_mode)
-            .or(self.sandbox_mode)
             .or_else(|| {
                 // Only a grant widens the default. An explicit denial must never
                 // resolve wider than having no decision at all.
@@ -42,24 +33,10 @@ impl ConfigToml {
             .unwrap_or_default();
         let mut sandbox_policy = match resolved_sandbox_mode {
             SandboxMode::ReadOnly => SandboxPolicy::new_read_only_policy(),
-            SandboxMode::WorkspaceWrite => match self.sandbox_workspace_write.as_ref() {
-                Some(SandboxWorkspaceWrite {
-                    writable_roots,
-                    network_access,
-                    exclude_tmpdir_env_var,
-                    exclude_slash_tmp,
-                }) => SandboxPolicy::WorkspaceWrite {
-                    writable_roots: writable_roots.clone(),
-                    read_only_access: ReadOnlyAccess::FullAccess,
-                    network_access: *network_access,
-                    exclude_tmpdir_env_var: *exclude_tmpdir_env_var,
-                    exclude_slash_tmp: *exclude_slash_tmp,
-                },
-                None => SandboxPolicy::new_workspace_write_policy(),
-            },
+            SandboxMode::WorkspaceWrite => SandboxPolicy::new_workspace_write_policy(),
             SandboxMode::RootAccess => SandboxPolicy::RootAccess,
         };
-        if !sandbox_mode_was_explicit
+        if sandbox_mode_override.is_none()
             && let Some(constraint) = sandbox_policy_constraint
             && let Err(err) = constraint.can_set(&sandbox_policy)
         {

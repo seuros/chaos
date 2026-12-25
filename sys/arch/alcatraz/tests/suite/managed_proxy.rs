@@ -58,25 +58,18 @@ async fn run_linux_sandbox_direct(
         Ok(cwd) => cwd,
         Err(err) => panic!("cwd should exist: {err}"),
     };
-    let policy_json = match serde_json::to_string(sandbox_policy) {
-        Ok(policy_json) => policy_json,
-        Err(err) => panic!("policy should serialize: {err}"),
-    };
-
-    let mut args = vec![
-        "--sandbox-policy-cwd".to_string(),
-        cwd.to_string_lossy().to_string(),
-        "--sandbox-policy".to_string(),
-        policy_json,
-    ];
-    if allow_network_for_proxy {
-        args.push("--allow-network-for-proxy".to_string());
-    }
-    args.push("--".to_string());
-    args.extend(command.iter().map(|entry| (*entry).to_string()));
-
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_alcatraz"));
-    cmd.args(args)
+    let prepared = alcatraz::prepare_command(alcatraz::SandboxRequest {
+        executable: std::path::Path::new(env!("CARGO_BIN_EXE_alcatraz")),
+        file_system_policy: &chaos_ipc::protocol::VfsPolicy::from(sandbox_policy),
+        network_policy: sandbox_policy.into(),
+        sandbox_policy_cwd: &cwd,
+        command: command.iter().map(|entry| (*entry).to_string()).collect(),
+        enforce_managed_network: allow_network_for_proxy,
+        network: None,
+    })
+    .unwrap();
+    let mut cmd = Command::new(prepared.program);
+    cmd.args(prepared.args)
         .current_dir(cwd)
         .env_clear()
         .envs(env)

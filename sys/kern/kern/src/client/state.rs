@@ -326,9 +326,8 @@ impl ModelClient {
     }
 
     /// Toggle clamped mode, releasing the old transport when changing backends.
-    pub async fn set_clamped(&self, clamped: bool, backend: Option<ClampBackend>) {
+    pub async fn set_clamped(&self, clamped: bool, backend: ClampBackend) {
         let previous_backend = self.clamp_backend();
-        let backend = backend.unwrap_or(previous_backend);
         let was_clamped = self.state.clamped.swap(clamped, Ordering::Relaxed);
         if was_clamped && (!clamped || backend != previous_backend) {
             let transport = {

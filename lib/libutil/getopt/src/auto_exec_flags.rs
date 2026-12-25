@@ -3,7 +3,7 @@ use chaos_ipc::protocol::GranularApprovalConfig;
 
 /// Shared `--full-auto` and `--headless` flags scoped to the command that
 /// flattens them.
-#[derive(Debug, Clone, Default, usage::Args)]
+#[derive(Debug, Clone, Default, usage_rs::Args)]
 pub struct AutoExecFlags {
     /// Convenience alias for low-friction sandboxed automatic execution.
     /// Runs commands under a workspace-write sandbox without prompting the
@@ -16,14 +16,14 @@ pub struct AutoExecFlags {
     /// "trash this stuff", "reinstall everything" become irreversible
     /// actions when nothing is left to ask. Name your files, scope, and
     /// limits. Precision over paranoia.
-    #[usage(long = "headless", alias = "yolo", conflicts = "--full-auto")]
+    #[usage(long = "headless", conflicts = "--full-auto")]
     pub headless: bool,
 }
 
 /// Shared `--full-auto` and `--headless` flags that usage propagates to
 /// subcommands. Use only on command trees where execution-mode flags are
 /// valid everywhere below the root.
-#[derive(Debug, Clone, Default, usage::Args)]
+#[derive(Debug, Clone, Default, usage_rs::Args)]
 pub struct GlobalAutoExecFlags {
     /// Convenience alias for low-friction sandboxed automatic execution.
     /// Runs commands under a workspace-write sandbox without prompting the
@@ -36,7 +36,7 @@ pub struct GlobalAutoExecFlags {
     /// "trash this stuff", "reinstall everything" become irreversible
     /// actions when nothing is left to ask. Name your files, scope, and
     /// limits. Precision over paranoia.
-    #[usage(long = "headless", alias = "yolo", global, conflicts = "--full-auto")]
+    #[usage(long = "headless", global, conflicts = "--full-auto")]
     pub headless: bool,
 }
 

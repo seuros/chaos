@@ -173,18 +173,10 @@ impl Session {
                     }
                 }
                 RolloutItem::EventMsg(EventMsg::TurnAborted(event)) => {
-                    if let Some(active_segment) = active_segment.as_mut() {
-                        if active_segment.turn_id.is_none()
-                            && let Some(turn_id) = &event.turn_id
-                        {
-                            active_segment.turn_id = Some(turn_id.clone());
-                        }
-                    } else if let Some(turn_id) = &event.turn_id {
-                        active_segment = Some(ActiveReplaySegment {
-                            turn_id: Some(turn_id.clone()),
-                            ..Default::default()
-                        });
-                    }
+                    active_segment
+                        .get_or_insert_with(ActiveReplaySegment::default)
+                        .turn_id
+                        .get_or_insert_with(|| event.turn_id.clone());
                 }
                 RolloutItem::ResponseItem(ResponseItem::Message { role, .. }) if role == "user" => {
                     let active_segment =

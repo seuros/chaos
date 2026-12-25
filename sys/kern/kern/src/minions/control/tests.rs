@@ -230,7 +230,7 @@ fn event_status_covers_turn_completion_errors_interrupts_and_shutdown() {
     assert_eq!(status, Some(expected));
 
     let status = agent_status_from_event(&EventMsg::TurnAborted(TurnAbortedEvent {
-        turn_id: Some("turn-1".to_string()),
+        turn_id: "turn-1".to_string(),
         reason: TurnAbortReason::Interrupted,
     }));
 

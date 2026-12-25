@@ -300,8 +300,9 @@ fn auth_provider_from_auth_preflight_matrix() {
         request_max_retries: None,
         stream_max_retries: None,
         stream_idle_timeout_ms: None,
-        requires_openai_auth: false,
-        auth: None,
+        auth: crate::ProviderAuthCapabilities {
+            methods: vec![crate::ProviderAuthMethod::ApiKey],
+        },
         supports_websockets: false,
         native_server_side_tools: vec![],
         egress: None,
@@ -318,12 +319,12 @@ fn auth_provider_from_auth_preflight_matrix() {
     assert!(info.to_string().contains(xai_var));
 
     let xai_oauth = ModelProviderInfo {
-        auth: Some(crate::model_provider_info::ProviderAuthCapabilities {
+        auth: crate::model_provider_info::ProviderAuthCapabilities {
             methods: vec![
                 crate::model_provider_info::ProviderAuthMethod::ApiKey,
                 crate::model_provider_info::ProviderAuthMethod::XaiAccount,
             ],
-        }),
+        },
         ..xai_missing.clone()
     };
     let Err(err) = auth_provider_from_auth(None, &xai_oauth) else {
@@ -375,8 +376,9 @@ fn auth_provider_from_auth_preflight_matrix() {
         request_max_retries: None,
         stream_max_retries: None,
         stream_idle_timeout_ms: None,
-        requires_openai_auth: false,
-        auth: None,
+        auth: crate::ProviderAuthCapabilities {
+            methods: vec![crate::ProviderAuthMethod::ApiKey],
+        },
         supports_websockets: false,
         native_server_side_tools: vec![],
         egress: None,
@@ -429,8 +431,7 @@ fn auth_provider_from_auth_preflight_matrix() {
         request_max_retries: None,
         stream_max_retries: None,
         stream_idle_timeout_ms: None,
-        requires_openai_auth: false,
-        auth: None,
+        auth: Default::default(),
         supports_websockets: false,
         native_server_side_tools: vec![],
         egress: None,

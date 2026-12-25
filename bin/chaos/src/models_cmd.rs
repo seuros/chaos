@@ -8,7 +8,7 @@ use chaos_kern::models_manager::manager::ModelsManager;
 use chaos_kern::models_manager::manager::RefreshStrategy;
 use chaos_pwd::find_chaos_home;
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 pub struct ModelsCli {
     /// Force a fresh fetch from the provider, ignoring the local cache.
     #[usage(long)]

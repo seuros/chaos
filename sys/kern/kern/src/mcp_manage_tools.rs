@@ -43,27 +43,13 @@ pub fn tool_infos() -> Vec<ToolInfo> {
 }
 
 fn catalog_tools() -> Vec<CatalogTool> {
-    tool_infos_to_catalog_tools_with_parallel(tool_infos(), false)
-        .into_iter()
-        .map(force_write_annotations)
-        .collect()
-}
-
-fn force_write_annotations(mut tool: CatalogTool) -> CatalogTool {
-    tool.read_only_hint = Some(false);
-
-    let mut annotations = tool
-        .annotations
-        .take()
-        .unwrap_or_else(|| serde_json::json!({}));
-    if let serde_json::Value::Object(map) = &mut annotations {
-        map.entry("read_only_hint".to_string())
-            .or_insert(serde_json::Value::Bool(false));
-        map.entry("readOnlyHint".to_string())
-            .or_insert(serde_json::Value::Bool(false));
+    // MCP omits false readOnlyHint by default; the catalog distinguishes
+    // explicit writes from tools whose effect is unknown.
+    let mut infos = tool_infos();
+    for info in &mut infos {
+        info.annotations.get_or_insert_default().read_only_hint = Some(false);
     }
-    tool.annotations = Some(annotations);
-    tool
+    tool_infos_to_catalog_tools_with_parallel(infos, false)
 }
 
 struct McpManageToolDriver;

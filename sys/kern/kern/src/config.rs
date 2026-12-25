@@ -9,7 +9,6 @@ use crate::config::types::ModelAvailabilityNuxConfig;
 use crate::config::types::Notice;
 use crate::config::types::NotificationMethod;
 use crate::config::types::Notifications;
-use crate::config::types::SandboxWorkspaceWrite;
 use crate::config::types::ShellEnvironmentPolicy;
 use crate::config::types::ShellEnvironmentPolicyToml;
 use crate::config::types::Tui;
@@ -745,7 +744,7 @@ pub struct Config {
 
 /// Base config deserialized from the merged settings layers.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, JsonSchema)]
-#[schemars(deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct ConfigToml {
     /// Host resource warnings before model requests, enabled by default.
     #[serde(default)]
@@ -834,12 +833,6 @@ pub struct ConfigToml {
     /// requests are rejected, and omitting `login` defaults to a non-login
     /// shell.
     pub allow_login_shell: Option<bool>,
-
-    /// Sandbox mode to use.
-    pub sandbox_mode: Option<SandboxMode>,
-
-    /// Sandbox configuration to apply if `sandbox` is `WorkspaceWrite`.
-    pub sandbox_workspace_write: Option<SandboxWorkspaceWrite>,
 
     /// Default named permissions profile to apply from the `[permissions]`
     /// table.
@@ -1078,8 +1071,7 @@ impl From<ConfigToml> for UserSavedConfig {
 
         Self {
             approval_policy: config_toml.approval_policy,
-            sandbox_mode: config_toml.sandbox_mode,
-            sandbox_settings: config_toml.sandbox_workspace_write.map(From::from),
+            default_permissions: config_toml.default_permissions,
             forced_chatgpt_workspace_id: config_toml.forced_chatgpt_workspace_id,
             forced_login_method: config_toml.forced_login_method,
             model: config_toml.model,

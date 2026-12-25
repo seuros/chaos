@@ -105,12 +105,7 @@ pub(crate) fn execpolicy_network_rule_amendment(
         NetworkPolicyRuleAction::Allow => (ExecPolicyDecision::Allow, "Allow"),
         NetworkPolicyRuleAction::Deny => (ExecPolicyDecision::Forbidden, "Deny"),
     };
-    let protocol_label = match network_approval_context.protocol {
-        NetworkApprovalProtocol::Http => "http",
-        NetworkApprovalProtocol::Https => "https_connect",
-        NetworkApprovalProtocol::Socks5Tcp => "socks5_tcp",
-        NetworkApprovalProtocol::Socks5Udp => "socks5_udp",
-    };
+    let protocol_label = protocol.as_policy_string();
     let justification = format!("{action_verb} {protocol_label} access to {host}");
 
     ExecPolicyNetworkRuleAmendment {

@@ -77,6 +77,7 @@ use chaos_ipc::protocol::FileChange;
 use chaos_ipc::protocol::RateLimitSnapshot;
 use chaos_ipc::protocol::ReasoningContentDeltaEvent;
 use chaos_ipc::protocol::ReasoningRawContentDeltaEvent;
+use chaos_ipc::protocol::ReviewDecision;
 use std::assert_matches;
 
 use crate::test_render::render_to_trimmed_string;
@@ -1631,7 +1632,7 @@ async fn interrupted_turn_restores_queued_messages_with_images_and_elements() {
     chat.handle_codex_event(Event {
         id: "interrupt".into(),
         msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: Some("turn-1".to_string()),
+            turn_id: "turn-1".to_string(),
             reason: TurnAbortReason::Interrupted,
         }),
     });
@@ -1695,7 +1696,7 @@ async fn interrupted_turn_restore_keeps_active_mode_for_resubmission() {
     chat.handle_codex_event(Event {
         id: "interrupt".into(),
         msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: Some("turn-1".to_string()),
+            turn_id: "turn-1".to_string(),
             reason: TurnAbortReason::Interrupted,
         }),
     });
@@ -3596,7 +3597,7 @@ async fn exec_approval_emits_proposed_command_and_decision_history() {
         proposed_execpolicy_amendment: None,
         proposed_network_policy_amendments: None,
         additional_permissions: None,
-        available_decisions: None,
+        available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
         parsed_cmd: vec![],
     };
     chat.handle_codex_event(Event {
@@ -3646,7 +3647,7 @@ async fn exec_approval_uses_approval_id_when_present() {
             proposed_execpolicy_amendment: None,
             proposed_network_policy_amendments: None,
             additional_permissions: None,
-            available_decisions: None,
+            available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
             parsed_cmd: vec![],
         }),
     });
@@ -3687,7 +3688,7 @@ async fn exec_approval_decision_truncates_multiline_and_long_commands() {
         proposed_execpolicy_amendment: None,
         proposed_network_policy_amendments: None,
         additional_permissions: None,
-        available_decisions: None,
+        available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
         parsed_cmd: vec![],
     };
     chat.handle_codex_event(Event {
@@ -3742,7 +3743,7 @@ async fn exec_approval_decision_truncates_multiline_and_long_commands() {
         proposed_execpolicy_amendment: None,
         proposed_network_policy_amendments: None,
         additional_permissions: None,
-        available_decisions: None,
+        available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
         parsed_cmd: vec![],
     };
     chat.handle_codex_event(Event {
@@ -4968,7 +4969,7 @@ async fn replaced_turn_clears_pending_steers_but_keeps_queued_drafts() {
     chat.handle_codex_event(Event {
         id: "replaced".into(),
         msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: Some("turn-1".to_string()),
+            turn_id: "turn-1".to_string(),
             reason: TurnAbortReason::Replaced,
         }),
     });
@@ -6412,7 +6413,7 @@ async fn interrupt_exec_marks_failed_snapshot() {
     chat.handle_codex_event(Event {
         id: "call-int".into(),
         msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: Some("turn-1".to_string()),
+            turn_id: "turn-1".to_string(),
             reason: TurnAbortReason::Interrupted,
         }),
     });
@@ -6448,7 +6449,7 @@ async fn interrupted_turn_error_message_snapshot() {
     chat.handle_codex_event(Event {
         id: "task-1".into(),
         msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: Some("turn-1".to_string()),
+            turn_id: "turn-1".to_string(),
             reason: TurnAbortReason::Interrupted,
         }),
     });
@@ -6484,7 +6485,7 @@ async fn interrupted_turn_pending_steers_message_snapshot() {
     chat.handle_codex_event(Event {
         id: "task-1".into(),
         msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: Some("turn-1".to_string()),
+            turn_id: "turn-1".to_string(),
             reason: TurnAbortReason::Interrupted,
         }),
     });
@@ -7243,14 +7244,19 @@ async fn approval_modal_exec_snapshot() -> ConstraintResult<()> {
             "this is a test reason such as one that would be produced by the model".into(),
         ),
         network_approval_context: None,
-        proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(vec![
-            "echo".into(),
-            "hello".into(),
-            "world".into(),
-        ])),
+        proposed_execpolicy_amendment: None,
+        available_decisions: ExecApprovalRequestEvent::default_available_decisions(
+            None,
+            Some(&ExecPolicyAmendment::new(vec![
+                "echo".into(),
+                "hello".into(),
+                "world".into(),
+            ])),
+            None,
+            None,
+        ),
         proposed_network_policy_amendments: None,
         additional_permissions: None,
-        available_decisions: None,
         parsed_cmd: vec![],
     };
     chat.handle_codex_event(Event {
@@ -7303,14 +7309,19 @@ async fn approval_modal_exec_without_reason_snapshot() -> ConstraintResult<()> {
         cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
         reason: None,
         network_approval_context: None,
-        proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(vec![
-            "echo".into(),
-            "hello".into(),
-            "world".into(),
-        ])),
+        proposed_execpolicy_amendment: None,
+        available_decisions: ExecApprovalRequestEvent::default_available_decisions(
+            None,
+            Some(&ExecPolicyAmendment::new(vec![
+                "echo".into(),
+                "hello".into(),
+                "world".into(),
+            ])),
+            None,
+            None,
+        ),
         proposed_network_policy_amendments: None,
         additional_permissions: None,
-        available_decisions: None,
         parsed_cmd: vec![],
     };
     chat.handle_codex_event(Event {
@@ -7354,10 +7365,15 @@ async fn approval_modal_exec_multiline_prefix_hides_execpolicy_option_snapshot()
         cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
         reason: None,
         network_approval_context: None,
-        proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(command)),
+        proposed_execpolicy_amendment: None,
         proposed_network_policy_amendments: None,
         additional_permissions: None,
-        available_decisions: None,
+        available_decisions: ExecApprovalRequestEvent::default_available_decisions(
+            None,
+            Some(&ExecPolicyAmendment::new(command)),
+            None,
+            None,
+        ),
         parsed_cmd: vec![],
     };
     chat.handle_codex_event(Event {
@@ -7444,7 +7460,7 @@ async fn interrupt_restores_queued_messages_into_composer() {
     chat.handle_codex_event(Event {
         id: "turn-1".into(),
         msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: Some("turn-1".to_string()),
+            turn_id: "turn-1".to_string(),
             reason: TurnAbortReason::Interrupted,
         }),
     });
@@ -7483,7 +7499,7 @@ async fn interrupt_prepends_queued_messages_before_existing_composer_text() {
     chat.handle_codex_event(Event {
         id: "turn-1".into(),
         msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: Some("turn-1".to_string()),
+            turn_id: "turn-1".to_string(),
             reason: TurnAbortReason::Interrupted,
         }),
     });
@@ -7512,7 +7528,7 @@ async fn interrupt_keeps_exec_processes() {
     chat.handle_codex_event(Event {
         id: "turn-1".into(),
         msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: Some("turn-1".to_string()),
+            turn_id: "turn-1".to_string(),
             reason: TurnAbortReason::Interrupted,
         }),
     });
@@ -7533,7 +7549,7 @@ async fn review_ended_keeps_exec_processes() {
     chat.handle_codex_event(Event {
         id: "turn-1".into(),
         msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: Some("turn-1".to_string()),
+            turn_id: "turn-1".to_string(),
             reason: TurnAbortReason::ReviewEnded,
         }),
     });
@@ -7578,7 +7594,7 @@ async fn interrupt_preserves_exec_wait_streak_snapshot() {
     chat.handle_codex_event(Event {
         id: "turn-1".into(),
         msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: Some("turn-1".to_string()),
+            turn_id: "turn-1".to_string(),
             reason: TurnAbortReason::Interrupted,
         }),
     });
@@ -7724,13 +7740,18 @@ async fn status_widget_and_approval_modal_snapshot() {
             "this is a test reason such as one that would be produced by the model".into(),
         ),
         network_approval_context: None,
-        proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(vec![
-            "echo".into(),
-            "hello world".into(),
-        ])),
+        proposed_execpolicy_amendment: None,
+        available_decisions: ExecApprovalRequestEvent::default_available_decisions(
+            None,
+            Some(&ExecPolicyAmendment::new(vec![
+                "echo".into(),
+                "hello world".into(),
+            ])),
+            None,
+            None,
+        ),
         proposed_network_policy_amendments: None,
         additional_permissions: None,
-        available_decisions: None,
         parsed_cmd: vec![],
     };
     chat.handle_codex_event(Event {
@@ -8708,7 +8729,7 @@ async fn status_line_branch_refreshes_after_interrupt() {
     chat.handle_codex_event(Event {
         id: "turn-1".into(),
         msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: Some("turn-1".to_string()),
+            turn_id: "turn-1".to_string(),
             reason: TurnAbortReason::Interrupted,
         }),
     });

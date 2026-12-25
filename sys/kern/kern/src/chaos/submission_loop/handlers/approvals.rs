@@ -71,13 +71,10 @@ pub async fn patch_approval(sess: &Arc<Session>, id: String, decision: ReviewDec
 pub async fn request_user_input_response(
     sess: &Arc<Session>,
     id: String,
-    call_id: Option<String>,
+    call_id: String,
     response: RequestUserInputResponse,
 ) {
-    if !sess
-        .deliver_user_input(&id, call_id.as_deref(), response)
-        .await
-    {
+    if !sess.deliver_user_input(&id, &call_id, response).await {
         warn!("Ignoring answer to a question that is no longer pending");
     }
 }
@@ -105,8 +102,7 @@ pub async fn resolve_elicitation(
         chaos_ipc::approvals::ElicitationAction::Cancel => ElicitationAction::Cancel,
     };
     let content = match action {
-        // Preserve the legacy fallback for clients that only send an action.
-        ElicitationAction::Accept => Some(content.unwrap_or_else(|| serde_json::json!({}))),
+        ElicitationAction::Accept => content,
         ElicitationAction::Decline | ElicitationAction::Cancel => None,
     };
     let response = ElicitationResponse {

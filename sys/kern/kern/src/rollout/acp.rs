@@ -78,7 +78,7 @@ fn validate(id: ProcessId, history: &[RolloutItem]) -> io::Result<()> {
                 active = None;
             }
             RolloutItem::EventMsg(EventMsg::TurnAborted(event))
-                if event.turn_id.is_none() || event.turn_id.as_deref() == active =>
+                if Some(event.turn_id.as_str()) == active =>
             {
                 active = None;
             }

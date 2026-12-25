@@ -480,7 +480,6 @@ async fn seed_two_providers(chaos_home: &Path, server_uri: &str) -> anyhow::Resu
         json!({
             "model": "dead-model",
             "approval_policy": "headless",
-            "sandbox_mode": "read-only",
             "model_provider": "dead_provider",
             "model_providers": {
                 "dead_provider": {
@@ -558,7 +557,6 @@ pub(super) async fn seed_mock_provider(chaos_home: &Path, server_uri: &str) -> a
             "model": "mock-model",
             "model_catalog_json": catalog,
             "approval_policy": "supervised",
-            "sandbox_mode": "workspace-write",
             "model_provider": "mock_provider",
             "model_providers": {
                 "mock_provider": {
@@ -947,7 +945,6 @@ async fn cwd_only_resume_applies_new_trust_defaults() -> anyhow::Result<()> {
     let scope = SettingsScope::Installation;
     let mut snapshot = user_settings::scoped_snapshot(home.path(), scope).await?;
     let table = snapshot.settings.as_table_mut().context("settings")?;
-    table.remove("sandbox_mode");
     table.remove("approval_policy");
     user_settings::commit(home.path(), scope, snapshot.revision, snapshot.settings).await?;
     let trusted = TempDir::new()?;
@@ -979,7 +976,6 @@ async fn test_chaos_tool_resume_sandbox_keeps_process_config() -> anyhow::Result
         json!({
             "prompt": "one",
             "sandbox": "read-only",
-            "config": { "sandbox_workspace_write": { "exclude_slash_tmp": true } },
         }),
     )
     .await?;
@@ -990,10 +986,8 @@ async fn test_chaos_tool_resume_sandbox_keeps_process_config() -> anyhow::Result
     )
     .await?;
     let cwd = home.path().canonicalize()?;
-    let tmp = Path::new("/tmp").canonicalize()?;
     assert!(text.contains("`sandbox_mode` is `workspace-write`"));
     assert!(text.contains(&format!("`{}`", cwd.display())), "{text}");
-    assert!(!text.contains(&format!("`{}`", tmp.display())), "{text}");
     Ok(())
 }
 
@@ -1042,7 +1036,6 @@ async fn chaos_tool_resume_model_on_another_provider() -> anyhow::Result<()> {
         json!({
             "model": "mock-model",
             "approval_policy": "headless",
-            "sandbox_mode": "read-only",
             "model_provider": "mock_provider",
             "model_providers": { "mock_provider": provider, "other_provider": provider },
         }),

@@ -4,23 +4,6 @@ use chaos_ipc::hooks::{HookDefinition, HookRegistration};
 macro_rules! hooks_backend {
     ($runtime:ty) => {
         impl $runtime {
-            async fn import_hooks(&self, hooks: &[(String, HookDefinition)]) -> anyhow::Result<()> {
-                let mut tx = self.pool().begin().await?;
-                for (id, definition) in hooks {
-                    let revision: i64 = sqlx::query(
-                        "UPDATE hook_revision SET revision = revision + 1 WHERE id = 1 RETURNING revision",
-                    ).fetch_one(&mut *tx).await?.try_get("revision")?;
-                    sqlx::query("INSERT INTO hooks (id, revision, definition_json, enabled) VALUES ($1,$2,$3,0)")
-                        .bind(id).bind(revision).bind(serde_json::to_string(definition)?)
-                        .execute(&mut *tx).await?;
-                }
-                sqlx::query("INSERT INTO configuration_events (id, event, subject, created_at) VALUES ($1,'hooks_imported',$2,$3)")
-                    .bind(Uuid::now_v7().to_string()).bind(hooks.len().to_string()).bind(settings::now()?)
-                    .execute(&mut *tx).await?;
-                tx.commit().await?;
-                Ok(())
-            }
-
             async fn list_hooks(&self, installation: &str) -> anyhow::Result<Vec<HookRegistration>> {
                 let rows = sqlx::query(
                     "SELECT h.id, h.revision, h.definition_json, h.enabled, \
@@ -101,7 +84,6 @@ hooks_backend!(PostgresRuntime);
 
 impl RuntimeDbHandle {
     chaos_dispatch::backend_dispatch! {
-        pub async fn import_hooks(&self, hooks: &[(String, HookDefinition)]) -> anyhow::Result<()>;
         pub async fn list_hooks(&self, installation: &str) -> anyhow::Result<Vec<HookRegistration>>;
         pub async fn commit_hook(&self, id: &str, expected_revision: i64, definition: Option<&HookDefinition>, enabled: bool, installation: &str) -> anyhow::Result<i64>;
     }

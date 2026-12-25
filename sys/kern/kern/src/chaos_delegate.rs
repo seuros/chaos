@@ -88,7 +88,6 @@ pub(crate) async fn run_chaos_process_interactive(
         config,
         auth_manager,
         models_manager,
-        mcp_manager: Arc::clone(&parent_session.services.mcp_manager),
         file_watcher: Arc::clone(&parent_session.services.file_watcher),
         conversation_history: initial_history.unwrap_or(InitialHistory::New),
         session_source: SessionSource::SubAgent(subagent_source),
@@ -460,7 +459,7 @@ async fn handle_exec_approval(
             network_approval_context,
             proposed_execpolicy_amendment,
             additional_permissions,
-            available_decisions,
+            Some(available_decisions),
         ),
         parent_session,
         crate::state::turn::ApprovalKind::Exec,
@@ -533,13 +532,14 @@ async fn handle_request_user_input(
         response_fut,
         parent_session,
         &parent_ctx.sub_id,
+        &event.call_id,
         cancel_token,
     )
     .await;
     let _ = chaos
         .submit(Op::UserInputAnswer {
             id,
-            call_id: Some(event.call_id),
+            call_id: event.call_id,
             response,
         })
         .await;
@@ -573,6 +573,7 @@ async fn await_user_input_with_cancel<F>(
     fut: F,
     parent_session: &Session,
     sub_id: &str,
+    call_id: &str,
     cancel_token: &CancellationToken,
 ) -> RequestUserInputResponse
 where
@@ -584,9 +585,8 @@ where
             let empty = RequestUserInputResponse {
                 answers: HashMap::new(),
             };
-            parent_session
-                .notify_user_input_response(sub_id, empty.clone())
-                .await;
+            // The original question may already have been answered.
+            let _ = parent_session.deliver_user_input(sub_id, call_id, empty.clone()).await;
             empty
         }
         response = fut => response.unwrap_or_else(|| RequestUserInputResponse {

@@ -93,7 +93,7 @@ async fn clamp_switches_backends_and_clears_stale_provider_conversations() {
         },
     );
     let shared = client.clone();
-    client.set_clamped(true, None).await;
+    client.set_clamped(true, ClampBackend::Antigravity).await;
     assert!(shared.is_clamped());
     assert_eq!(shared.clamp_backend(), ClampBackend::Antigravity);
     client.set_clamp_model("gemini-3.1-pro-low").await.unwrap();
@@ -102,29 +102,23 @@ async fn clamp_switches_backends_and_clears_stale_provider_conversations() {
     store
         .save(antigravity_checkpoint("conversation-1"))
         .unwrap();
-    client
-        .set_clamped(true, Some(ClampBackend::Antigravity))
-        .await;
+    client.set_clamped(true, ClampBackend::Antigravity).await;
     let retained = store.take().unwrap().expect("same backend retains history");
     store.save(retained).unwrap();
 
-    client
-        .set_clamped(true, Some(ClampBackend::ClaudeCode))
-        .await;
+    client.set_clamped(true, ClampBackend::ClaudeCode).await;
     assert!(shared.is_clamped());
     assert_eq!(shared.clamp_backend(), ClampBackend::ClaudeCode);
     assert!(store.take().unwrap().is_none());
 
-    client
-        .set_clamped(true, Some(ClampBackend::Antigravity))
-        .await;
+    client.set_clamped(true, ClampBackend::Antigravity).await;
     store
         .save(antigravity_checkpoint("conversation-2"))
         .unwrap();
-    client.set_clamped(false, None).await;
+    client.set_clamped(false, ClampBackend::Antigravity).await;
     assert!(!shared.is_clamped());
     assert!(store.take().unwrap().is_none());
-    client.set_clamped(true, None).await;
+    client.set_clamped(true, ClampBackend::Antigravity).await;
     assert_eq!(shared.clamp_backend(), ClampBackend::Antigravity);
 }
 
@@ -206,8 +200,7 @@ fn test_anthropic_provider() -> crate::model_provider_info::ModelProviderInfo {
         request_max_retries: None,
         stream_max_retries: None,
         stream_idle_timeout_ms: None,
-        requires_openai_auth: false,
-        auth: None,
+        auth: Default::default(),
         supports_websockets: false,
         native_server_side_tools: vec![],
         egress: None,
@@ -348,6 +341,7 @@ async fn chat_completions_uses_resolved_provider_credentials() {
             crate::model_provider_info::WireApi::ChatCompletions,
         );
         provider.env_key = Some(format!("CHAOS_TEST_MISSING_KEY_{}", ProcessId::new()));
+        provider.auth.methods = vec![crate::ProviderAuthMethod::ApiKey];
         let client = ModelClient::new(
             Some(manager),
             ProcessId::new(),

@@ -126,7 +126,7 @@ impl NetworkRuleProtocol {
     pub fn parse(raw: &str) -> Result<Self> {
         match raw {
             "http" => Ok(Self::Http),
-            "https" | "https_connect" | "http-connect" => Ok(Self::Https),
+            "https" => Ok(Self::Https),
             "socks5_tcp" => Ok(Self::Socks5Tcp),
             "socks5_udp" => Ok(Self::Socks5Udp),
             other => Err(Error::InvalidRule(format!(

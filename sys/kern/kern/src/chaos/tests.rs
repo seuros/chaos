@@ -534,7 +534,6 @@ fn make_test_session_services(
     agent_control: AgentControl,
     exec_policy: ExecPolicyManager,
 ) -> SessionServices {
-    let mcp_manager = Arc::new(McpManager::new());
     let network_approval = Arc::new(NetworkApprovalService::default());
     let file_watcher = Arc::new(FileWatcher::noop());
     let user_shell = default_user_shell();
@@ -571,7 +570,6 @@ fn make_test_session_services(
         session_telemetry,
         models_manager,
         tool_approvals: Mutex::new(ApprovalStore::default()),
-        mcp_manager,
         file_watcher,
         agent_control,
         network_proxy: None,

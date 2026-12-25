@@ -160,8 +160,7 @@ after restart.
 
 ## Agent trees
 
-`run_synopsis` accepts `jobs` and exactly one of legacy `mode` or nested `tree`.
-Both use the same bounded SDK execution path. Job results keep declaration
+`run_synopsis` requires `jobs` and a nested `tree`. Job results keep declaration
 order; `run_id` identifies per-attempt records in the session-owned status API.
 Each activation builds a fresh child configuration from current parent policy.
 

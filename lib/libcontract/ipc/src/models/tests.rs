@@ -268,15 +268,18 @@ fn macos_seatbelt_profile_extensions_deserializes_missing_fields_to_defaults() {
 }
 
 #[test]
-fn macos_seatbelt_profile_extensions_deserializes_tool_schema_aliases() {
+fn macos_seatbelt_profile_extensions_require_canonical_names() {
+    assert!(
+        serde_json::from_str::<MacOsSeatbeltProfileExtensions>(r#"{"calendar":true}"#).is_err()
+    );
     let permissions = serde_json::from_value::<MacOsSeatbeltProfileExtensions>(serde_json::json!({
-        "preferences": "read_write",
-        "automations": ["com.apple.Notes"],
-        "launch_services": true,
-        "accessibility": true,
-        "calendar": true,
-        "reminders": true,
-        "contacts": "read_only"
+        "macos_preferences": "read_write",
+        "macos_automation": ["com.apple.Notes"],
+        "macos_launch_services": true,
+        "macos_accessibility": true,
+        "macos_calendar": true,
+        "macos_reminders": true,
+        "macos_contacts": "read_only"
     }))
     .expect("deserialize macos permissions");
 
@@ -326,6 +329,7 @@ fn convert_mcp_content_to_items_builds_data_urls_when_missing_prefix() {
         "type": "image",
         "data": "Zm9v",
         "mimeType": "image/png",
+        "mime_type": "image/jpeg",
     })];
 
     let items = convert_mcp_content_to_items(&contents).expect("expected image items");
@@ -609,18 +613,13 @@ fn deserializes_array_payload_into_items() -> Result<()> {
 }
 
 #[test]
-fn deserializes_compaction_alias() -> Result<()> {
+fn rejects_compaction_alias() {
     let json = r#"{"type":"compaction_summary","encrypted_content":"abc"}"#;
 
-    let item: ResponseItem = serde_json::from_str(json)?;
-
-    assert_eq!(
-        item,
-        ResponseItem::Compaction {
-            encrypted_content: "abc".into(),
-        }
-    );
-    Ok(())
+    assert!(!matches!(
+        serde_json::from_str::<ResponseItem>(json),
+        Ok(ResponseItem::Compaction { .. })
+    ));
 }
 
 #[test]
@@ -716,9 +715,13 @@ fn deserialize_shell_tool_call_params() -> Result<()> {
     let json = r#"{
             "command": ["ls", "-l"],
             "workdir": "/tmp",
-            "timeout": 1000
+            "timeout_ms": 1000
         }"#;
 
+    assert!(
+        serde_json::from_str::<ShellToolCallParams>(&json.replace("timeout_ms", "timeout"))
+            .is_err()
+    );
     let params: ShellToolCallParams = serde_json::from_str(json)?;
     assert_eq!(
         ShellToolCallParams {

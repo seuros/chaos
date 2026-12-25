@@ -8,7 +8,7 @@ fn blocked_message_with_policy_returns_human_message() {
         decision: NetworkPolicyDecision::Ask,
         reason: REASON_NOT_ALLOWED,
         source: NetworkDecisionSource::Decider,
-        protocol: NetworkProtocol::HttpsConnect,
+        protocol: NetworkProtocol::Https,
         host: "api.example.com",
         port: 443,
     };

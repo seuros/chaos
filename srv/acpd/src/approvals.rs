@@ -58,7 +58,7 @@ pub(crate) async fn exec(
         Some(serde_json::json!({"command":event.command,"cwd":event.cwd,"reason":event.reason})),
     )?;
     let may_allow = event
-        .effective_available_decisions()
+        .available_decisions
         .contains(&ReviewDecision::Approved);
     let decision = decision(context, update, may_allow).await;
     resolve(

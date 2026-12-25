@@ -104,7 +104,7 @@ pub enum ResponseItem {
         encrypted_content: Option<String>,
     },
     LocalShellCall {
-        /// Legacy id field retained for compatibility with older payloads.
+        /// Provider item identity for stored Responses requests, distinct from `call_id`.
         #[serde(default, skip_serializing)]
         id: Option<String>,
         /// Set when using the Responses API.
@@ -209,8 +209,9 @@ pub enum ResponseItem {
         revised_prompt: Option<String>,
         result: String,
     },
-    #[serde(alias = "compaction_summary")]
-    Compaction { encrypted_content: String },
+    Compaction {
+        encrypted_content: String,
+    },
     /// Request control that asks the Responses API to emit an encrypted
     /// compaction item. It is not durable response history by itself, and a
     /// `compaction_trigger` received as response data is treated as an unknown

@@ -1,7 +1,7 @@
 //! Shared model metadata types exchanged between Chaos services and clients.
 //!
-//! These types are serialized across core, TUI, app-server, and SDK boundaries, so field defaults
-//! are used to preserve compatibility when older payloads omit newly introduced attributes.
+//! `ModelInfo` describes provider catalog data. `ModelPreset` carries the
+//! resolved values clients need for model selection.
 
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -60,16 +60,13 @@ pub enum InputModality {
     Audio,
 }
 
-/// Backward-compatible default when `input_modalities` is omitted on the wire.
-///
-/// Legacy payloads predate modality metadata, so we conservatively assume both text and images are
-/// accepted unless a preset explicitly narrows support.
+/// Modalities for models known to accept both text and images.
 pub fn default_input_modalities() -> Vec<InputModality> {
     vec![InputModality::Text, InputModality::Image]
 }
 
 /// Provider catalogs can advertise more modalities than Chaos can send. Keep only the
-/// supported tags; an explicitly supplied list must not acquire the legacy default.
+/// supported tags.
 fn deserialize_catalog_input_modalities<'de, D>(
     deserializer: D,
 ) -> Result<Vec<InputModality>, D::Error>
@@ -159,7 +156,6 @@ pub struct ModelPreset {
     /// Model slug (e.g., "gpt-5").
     pub model: String,
     /// Explicit canonical family used for reviewer-diversity decisions.
-    #[serde(default)]
     pub model_family: ModelFamily,
     /// Display name shown in UIs.
     pub display_name: String,
@@ -170,7 +166,6 @@ pub struct ModelPreset {
     /// Supported reasoning effort options.
     pub supported_reasoning_efforts: Vec<ReasoningEffortPreset>,
     /// Whether this model supports personality-specific instructions.
-    #[serde(default)]
     pub supports_personality: bool,
     /// Whether this is the default model for new users.
     pub is_default: bool,
@@ -181,7 +176,6 @@ pub struct ModelPreset {
     /// whether this model is supported in the api
     pub supported_in_api: bool,
     /// Input modalities accepted when composing user turns for this preset.
-    #[serde(default = "default_input_modalities")]
     pub input_modalities: Vec<InputModality>,
 }
 
@@ -206,7 +200,6 @@ pub enum ModelVisibility {
 pub enum ConfigShellToolType {
     Default,
     Local,
-    #[serde(alias = "unified_exec")]
     Exec,
     Disabled,
     ShellCommand,
@@ -310,10 +303,7 @@ pub struct ModelInfo {
     pub effective_context_window_percent: i64,
     pub experimental_supported_tools: Vec<String>,
     /// Input modalities advertised by the backend that Chaos knows how to send.
-    #[serde(
-        default = "default_input_modalities",
-        deserialize_with = "deserialize_catalog_input_modalities"
-    )]
+    #[serde(deserialize_with = "deserialize_catalog_input_modalities")]
     pub input_modalities: Vec<InputModality>,
     /// Server-side tools the provider handles natively (e.g. `web_search`, `x_search`).
     /// These are injected into the request tools array as bare `{ "type": "<name>" }` entries

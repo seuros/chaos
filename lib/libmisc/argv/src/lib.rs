@@ -4,12 +4,10 @@ use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::path::PathBuf;
 
-use chaos_diff::CHAOS_CORE_APPLY_PATCH_ARG1;
 use chaos_pwd::find_chaos_home;
 use tempfile::TempDir;
 
 const APPLY_PATCH_ARG0: &str = "apply_patch";
-const MISSPELLED_APPLY_PATCH_ARG0: &str = "applypatch";
 const EXECVE_WRAPPER_ARG0: &str = "chaos-execve-wrapper";
 const LOCK_FILENAME: &str = ".lock";
 const TOKIO_WORKER_STACK_SIZE_BYTES: usize = 16 * 1024 * 1024;
@@ -45,8 +43,7 @@ impl Arg0PathEntryGuard {
 
 pub fn arg0_dispatch() -> Option<Arg0PathEntryGuard> {
     // Determine if we were invoked via the special alias.
-    let mut args = std::env::args_os();
-    let argv0 = args.next().unwrap_or_default();
+    let argv0 = std::env::args_os().next().unwrap_or_default();
     let exe_name = Path::new(&argv0)
         .file_name()
         .and_then(|s| s.to_str())
@@ -79,28 +76,8 @@ pub fn arg0_dispatch() -> Option<Arg0PathEntryGuard> {
     if exe_name == alcatraz::HELPER_ARG0 {
         // Safety: [`run_main`] never returns.
         alcatraz::run_main();
-    } else if exe_name == APPLY_PATCH_ARG0 || exe_name == MISSPELLED_APPLY_PATCH_ARG0 {
+    } else if exe_name == APPLY_PATCH_ARG0 {
         chaos_diff::main();
-    }
-
-    let argv1 = args.next().unwrap_or_default();
-    if argv1 == CHAOS_CORE_APPLY_PATCH_ARG1 {
-        let patch_arg = args.next().and_then(|s| s.to_str().map(str::to_owned));
-        let exit_code = match patch_arg {
-            Some(patch_arg) => {
-                let mut stdout = std::io::stdout();
-                let mut stderr = std::io::stderr();
-                match chaos_diff::apply_patch(&patch_arg, &mut stdout, &mut stderr) {
-                    Ok(()) => 0,
-                    Err(_) => 1,
-                }
-            }
-            None => {
-                eprintln!("Error: {CHAOS_CORE_APPLY_PATCH_ARG1} requires a UTF-8 PATCH argument.");
-                1
-            }
-        };
-        std::process::exit(exit_code);
     }
 
     // This modifies the environment, which is not thread-safe, so do this
@@ -122,7 +99,7 @@ pub fn arg0_dispatch() -> Option<Arg0PathEntryGuard> {
 /// we also want to expose some of its functionality as distinct CLIs, so we use
 /// the "arg0 trick" to determine which CLI to dispatch. This effectively allows
 /// us to simulate deploying multiple executables as a single binary on macOS,
-/// Linux, and FreeBSD (but not Windows).
+/// Linux, and FreeBSD.
 ///
 /// When the current executable is invoked through the platform's Alcatraz
 /// hard-link or alias, we directly execute the compiled-in helper `run_main()`
@@ -206,11 +183,7 @@ where
     }
 }
 
-/// Creates a temporary directory with either:
-///
-/// - UNIX: `apply_patch` symlink to the current executable
-/// - WINDOWS: `apply_patch.bat` batch script to invoke the current executable
-///   with the "secret" --chaos-run-as-apply-patch flag.
+/// Creates a temporary directory with helper symlinks to the current executable.
 ///
 /// This temporary directory is prepended to the PATH environment variable so
 /// that `apply_patch` can be on the PATH without requiring the user to
@@ -266,12 +239,7 @@ pub fn prepend_path_entry_for_chaos_aliases() -> std::io::Result<Arg0PathEntryGu
         .open(&lock_path)?;
     lock_file.try_lock()?;
 
-    for filename in &[
-        APPLY_PATCH_ARG0,
-        MISSPELLED_APPLY_PATCH_ARG0,
-        alcatraz::HELPER_ARG0,
-        EXECVE_WRAPPER_ARG0,
-    ] {
+    for filename in &[APPLY_PATCH_ARG0, alcatraz::HELPER_ARG0, EXECVE_WRAPPER_ARG0] {
         let exe = std::env::current_exe()?;
         let link = path.join(filename);
         symlink(&exe, &link)?;

@@ -12,7 +12,6 @@ use serde_json::Value as JsonValue;
 ///
 /// Tool visibility uses `deferLoading` (default false). The retired
 /// `exposeToContext` field is rejected, along with all other unknown fields.
-/// Saved session metadata handles its historical wire format separately.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DynamicToolSpec {

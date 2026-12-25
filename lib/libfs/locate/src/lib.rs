@@ -1,5 +1,3 @@
-extern crate usage as usage_rs;
-
 use serde::Serialize;
 use std::collections::HashSet;
 use std::num::NonZero;

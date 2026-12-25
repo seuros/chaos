@@ -14,6 +14,7 @@ use chaos_client::ChaosHttpClient;
 use chaos_client::ChaosResponse;
 use chaos_ipc::api::AuthMode;
 use chaos_kern::auth::AuthCredentialsStoreMode;
+use chaos_kern::auth::CLIENT_ID;
 use chaos_kern::auth::load_auth_dot_json;
 use chaos_kern::auth::save_auth;
 use chaos_pam::ServerOptions;
@@ -146,7 +147,7 @@ impl LoginServerOptionsBuilder {
     fn build(self) -> ServerOptions {
         let mut opts = ServerOptions::new(
             self.chaos_home,
-            chaos_pam::CLIENT_ID.to_string(),
+            CLIENT_ID.to_string(),
             self.forced_workspace_id,
             AuthCredentialsStoreMode::File,
         );

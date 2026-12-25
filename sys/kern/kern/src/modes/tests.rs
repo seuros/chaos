@@ -107,11 +107,11 @@ fn harness_catalog_and_execution_follow_the_debug_gate() {
                     .contains("## Harness feedback")
             );
             assert_eq!(
-                registry.mode_for_legacy_update(DEFAULT_MODE_ID, &execution),
+                registry.mode_for_collaboration_update(DEFAULT_MODE_ID, &execution),
                 HARNESS_MODE_ID
             );
             assert_eq!(
-                registry.mode_for_legacy_update(HARNESS_MODE_ID, &base),
+                registry.mode_for_collaboration_update(HARNESS_MODE_ID, &base),
                 DEFAULT_MODE_ID
             );
         }

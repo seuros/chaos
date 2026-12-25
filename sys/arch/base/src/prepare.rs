@@ -1,14 +1,15 @@
 use std::io;
 
-use alcatraz_base::prepared_command::PreparedCommand;
-use alcatraz_base::prepared_command::SandboxRequest;
+use crate::prepared_command::PreparedCommand;
+use crate::prepared_command::SandboxRequest;
 
+/// Linux and FreeBSD helpers take exactly one filesystem and one socket policy.
 pub fn prepare_command(request: SandboxRequest<'_>) -> io::Result<PreparedCommand> {
-    let sandbox_policy = request
+    // Reject policies the backend cannot represent before spawning the helper.
+    request
         .file_system_policy
         .to_sandbox_policy(request.network_policy, request.sandbox_policy_cwd)
         .map_err(|source| io::Error::new(io::ErrorKind::InvalidInput, source))?;
-    let sandbox_policy_json = serde_json::to_string(&sandbox_policy).map_err(io::Error::other)?;
     let file_system_policy_json =
         serde_json::to_string(request.file_system_policy).map_err(io::Error::other)?;
     let network_policy_json =
@@ -22,8 +23,6 @@ pub fn prepare_command(request: SandboxRequest<'_>) -> io::Result<PreparedComman
     let mut args = vec![
         "--sandbox-policy-cwd".to_string(),
         sandbox_policy_cwd,
-        "--sandbox-policy".to_string(),
-        sandbox_policy_json,
         "--file-system-sandbox-policy".to_string(),
         file_system_policy_json,
         "--network-sandbox-policy".to_string(),

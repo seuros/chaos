@@ -2,5 +2,5 @@
 //! Alcatraz implementations.
 
 pub mod error;
+pub mod prepare;
 pub mod prepared_command;
-pub mod sandbox_policy;

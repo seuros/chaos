@@ -35,18 +35,5 @@ async fn hooks_cas_approval_and_delete_recreate() -> anyhow::Result<()> {
         .await?;
     assert!(third > second);
     assert!(!db.list_hooks("two").await?[0].approved);
-    assert!(
-        db.import_hooks(&[
-            ("fresh".into(), definition.clone()),
-            ("hello".into(), definition)
-        ])
-        .await
-        .is_err()
-    );
-    assert_eq!(
-        db.list_hooks("one").await?.len(),
-        1,
-        "import must roll back as a unit"
-    );
     Ok(())
 }

@@ -20,10 +20,8 @@ chaos-realpath = { workspace = true }
 landlock = { workspace = true }
 libc = { workspace = true }
 seccompiler = { workspace = true }
-serde_json = { workspace = true }
 url = { workspace = true }
-usage = { workspace = true }
+usage-rs = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 pretty_assertions = { workspace = true }
-tempfile = { workspace = true }

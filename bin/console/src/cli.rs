@@ -2,10 +2,10 @@ use chaos_getopt::ApprovalModeCliArg;
 use chaos_getopt::CliConfigOverrides;
 use std::path::PathBuf;
 
-#[derive(usage::Args, Debug, Default)]
+#[derive(usage_rs::Args, Debug, Default)]
 pub struct Cli {
     /// Optional user prompt to start the session.
-    #[usage(value_name = "PROMPT", value_hint = usage::ValueHint::Other)]
+    #[usage(value_name = "PROMPT", value_hint = usage_rs::ValueHint::Other)]
     pub prompt: Option<String>,
 
     // Internal controls set by the top-level `chaos resume` subcommand.
@@ -67,15 +67,11 @@ pub struct Cli {
     #[usage(long = "cd", short = 'C', value_name = "DIR")]
     pub cwd: Option<PathBuf>,
 
-    /// Enable live web search. When enabled, the native Responses `web_search` tool is available to the model (no per‑call approval).
-    #[usage(long = "search")]
-    pub web_search: bool,
-
     /// Additional directories that should be writable alongside the primary workspace.
     #[usage(
         long = "add-dir",
         value_name = "DIR",
-        value_hint = usage::ValueHint::DirPath
+        value_hint = usage_rs::ValueHint::DirPath
     )]
     pub add_dir: Vec<PathBuf>,
 

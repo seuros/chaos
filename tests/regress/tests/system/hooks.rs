@@ -192,38 +192,36 @@ async fn noninteractive_provisioning_is_explicit_and_agent_shells_cannot_approve
 }
 
 #[tokio::test]
-async fn imported_and_resident_hooks_execute_after_restart_without_human_endpoint() -> Result<()> {
+async fn registered_and_resident_hooks_execute_after_restart_without_human_endpoint() -> Result<()>
+{
     let f = Fixture::new()?;
-    let mut hooks = serde_json::Map::new();
-    for event in ["SessionStart", "BeforeTurn", "Stop"] {
-        hooks.insert(
-            event.into(),
-            json!([{"hooks":[{"type":"command", "command":
-            format!("cat >/dev/null; printf '{event}\\n' >> events"), "timeout":5}]}]),
-        );
+    let events = [
+        ("session_start", "SessionStart"),
+        ("before_turn", "BeforeTurn"),
+        ("stop", "Stop"),
+    ];
+    for (id, event) in events {
+        f.run(&[
+            "hooks",
+            "--yes",
+            "add",
+            id,
+            "--event",
+            id,
+            "--command",
+            &format!("cat >/dev/null; printf '{event}\\n' >> events"),
+        ])
+        .await?;
     }
-    let legacy = f.path().join("hooks.json");
-    std::fs::write(&legacy, serde_json::to_vec(&json!({"hooks":hooks}))?)?;
-    f.run(&[
-        "hooks",
-        "--yes",
-        "import",
-        legacy.to_str().context("UTF-8 path")?,
-        "--prefix",
-        "legacy",
-    ])
-    .await?;
     ensure!(
         f.hooks()
             .await?
             .iter()
             .all(|h| h["enabled"] == false && h["approved"] == false)
     );
-    for id in ["legacy-1", "legacy-2", "legacy-3"] {
+    for (id, _) in events {
         f.run(&["hooks", "--yes", "enable", id]).await?;
     }
-    // A second process reads the same durable grants; legacy source is left intact.
-    ensure!(legacy.exists());
     ensure!(f.hooks().await?.iter().all(|h| h["approved"] == true));
     f.run(&["config", "set", "hook_approval_policy", "\"automatic\""])
         .await?;

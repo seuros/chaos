@@ -141,21 +141,14 @@ impl TryFrom<MacOsAutomationPermissionDe> for MacOsAutomationPermission {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct MacOsSeatbeltProfileExtensions {
-    #[serde(alias = "preferences")]
     pub macos_preferences: MacOsPreferencesPermission,
-    #[serde(alias = "automations")]
     pub macos_automation: MacOsAutomationPermission,
-    #[serde(alias = "launch_services")]
     pub macos_launch_services: bool,
-    #[serde(alias = "accessibility")]
     pub macos_accessibility: bool,
-    #[serde(alias = "calendar")]
     pub macos_calendar: bool,
-    #[serde(alias = "reminders")]
     pub macos_reminders: bool,
-    #[serde(alias = "contacts")]
     pub macos_contacts: MacOsContactsPermission,
 }
 

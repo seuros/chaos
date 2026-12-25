@@ -155,7 +155,7 @@ impl RequestUserInputOverlay {
         self.app_event_tx
             .send(AppEvent::ChaosOp(Op::UserInputAnswer {
                 id: self.request.turn_id.clone(),
-                call_id: Some(self.request.call_id.clone()),
+                call_id: self.request.call_id.clone(),
                 response: RequestUserInputResponse {
                     answers: answers.clone(),
                 },

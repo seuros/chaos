@@ -60,64 +60,34 @@ fn exec_cli_preparation_covers_config_features_without_starting_a_session() -> a
     });
     std::fs::write(&schema_path, serde_json::to_vec(&expected_schema)?)?;
 
-    let cli = crate::cli::parse_owned_for_test(&[
-        "chaos-exec".to_string(),
-        "--sandbox".to_string(),
-        "workspace-write".to_string(),
-        "--profile".to_string(),
-        "ci".to_string(),
-        "--add-dir".to_string(),
-        extra_a.display().to_string(),
-        "--add-dir".to_string(),
-        extra_b.display().to_string(),
-        "--ephemeral".to_string(),
-        "--output-schema".to_string(),
-        schema_path.display().to_string(),
-        "--json".to_string(),
-        "-C".to_string(),
-        cwd.display().to_string(),
-        "-m".to_string(),
-        "test-model".to_string(),
-        "return structured output".to_string(),
-    ]);
-    let Cli {
-        config_profile,
-        model,
-        auto_exec,
-        cwd,
-        add_dir,
-        ephemeral,
-        json,
-        sandbox_mode,
-        prompt,
-        output_schema,
-        ..
-    } = cli;
-    let expected_cwd = cwd.clone();
-
     let overrides = exec_config_overrides(ExecConfigOverrideInputs {
-        model,
-        config_profile,
-        sandbox_mode: exec_sandbox_mode(auto_exec.full_auto, auto_exec.headless, sandbox_mode),
-        cwd,
-        ephemeral,
-        additional_writable_roots: add_dir,
+        model: Some("test-model".into()),
+        config_profile: Some("ci".into()),
+        sandbox_mode: exec_sandbox_mode(
+            false,
+            false,
+            Some(chaos_getopt::SandboxModeCliArg::WorkspaceWrite),
+        ),
+        cwd: Some(cwd.clone()),
+        ephemeral: true,
+        additional_writable_roots: vec![extra_a.clone(), extra_b.clone()],
         model_provider: Some("test-provider".to_string()),
         alcatraz_exe: PathBuf::from("/alcatraz"),
     });
 
-    assert!(json);
-    assert_eq!(prompt.as_deref(), Some("return structured output"));
     assert_eq!(overrides.model.as_deref(), Some("test-model"));
     assert_eq!(overrides.config_profile.as_deref(), Some("ci"));
-    assert_eq!(overrides.cwd.as_deref(), expected_cwd.as_deref());
+    assert_eq!(overrides.cwd, Some(cwd));
     assert_eq!(overrides.sandbox_mode, Some(SandboxMode::WorkspaceWrite));
     assert_eq!(overrides.approval_policy, Some(ApprovalPolicy::Headless));
     assert_eq!(overrides.ephemeral, Some(true));
     assert_eq!(overrides.additional_writable_roots, vec![extra_a, extra_b]);
     assert_eq!(overrides.model_provider.as_deref(), Some("test-provider"));
     assert!(overrides.provider_user_override);
-    assert_eq!(load_output_schema(output_schema)?, Some(expected_schema));
+    assert_eq!(
+        load_output_schema(Some(schema_path))?,
+        Some(expected_schema)
+    );
 
     Ok(())
 }

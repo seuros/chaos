@@ -1,7 +1,7 @@
 //! Support for `-c key=value` overrides shared across Chaos CLI tools.
 //!
 //! This module provides a [`CliConfigOverrides`] struct that can be embedded
-//! into a `usage`-derived CLI struct using `#[usage(flatten)]`. Each occurrence
+//! into a `usage-rs` CLI struct using `#[usage(flatten)]`. Each occurrence
 //! of `-c key=value` (or `--config key=value`) will be collected as a raw
 //! string. Helper methods are provided to convert the raw strings into
 //! key/value pairs as well as to apply them onto a mutable
@@ -13,7 +13,7 @@ use toml::Value;
 /// CLI option that captures arbitrary configuration overrides specified as
 /// `-c key=value`. It intentionally keeps both halves **unparsed** so that the
 /// calling code can decide how to interpret the right-hand side.
-#[derive(usage::Args, Debug, Default, Clone)]
+#[derive(usage_rs::Args, Debug, Default, Clone)]
 pub struct CliConfigOverrides {
     /// Override a configuration value that would otherwise be loaded from
     /// user settings. Use a dotted path (`foo.bar.baz`) to override

@@ -1,5 +1,3 @@
-extern crate usage as usage_rs;
-
 use std::path::PathBuf;
 
 use chaos_snitch::tracing::subscriber as tracing_subscriber;
@@ -12,7 +10,7 @@ use chaos_journald::default_socket_path;
 use chaos_journald::run_sqlite_journal_server;
 use chaos_journald::sqlite_db_path;
 
-#[derive(Debug, usage::Cli)]
+#[derive(Debug, usage_rs::Cli)]
 #[usage(
     bin = "chaos_journald",
     about = "FreeChaOS local session journal daemon",

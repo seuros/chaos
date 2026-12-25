@@ -1,163 +1,112 @@
-#[cfg(target_os = "macos")]
-use super::EffectiveSandboxPermissions;
-use super::SandboxManager;
-use super::effective_vfs_policy;
-#[cfg(target_os = "macos")]
-use super::intersect_permission_profiles;
-use super::merge_vfs_policy_with_additional_permissions;
-use super::normalize_additional_permissions;
-use super::sandbox_policy_with_additional_permissions;
-use crate::exec::SandboxType;
-use crate::protocol::NetworkAccess;
-use crate::protocol::ReadOnlyAccess;
-use crate::protocol::SandboxPolicy;
-use crate::tools::sandboxing::SandboxablePreference;
-use chaos_ipc::models::FileSystemPermissions;
-#[cfg(target_os = "macos")]
+use super::*;
 use chaos_ipc::models::MacOsAutomationPermission;
-#[cfg(target_os = "macos")]
-use chaos_ipc::models::MacOsContactsPermission;
-#[cfg(target_os = "macos")]
 use chaos_ipc::models::MacOsPreferencesPermission;
-#[cfg(target_os = "macos")]
 use chaos_ipc::models::MacOsSeatbeltProfileExtensions;
-use chaos_ipc::models::NetworkPermissions;
-use chaos_ipc::models::PermissionProfile;
-use chaos_ipc::permissions::SocketPolicy;
-use chaos_ipc::permissions::VfsAccessMode;
-use chaos_ipc::permissions::VfsEntry;
-use chaos_ipc::permissions::VfsPath;
-use chaos_ipc::permissions::VfsPolicy;
 use chaos_ipc::permissions::VfsSpecialPath;
-use chaos_realpath::AbsolutePathBuf;
 use pretty_assertions::assert_eq;
-use std::collections::HashMap;
-use std::fs::canonicalize;
 use tempfile::TempDir;
 
+fn absolute(path: &str) -> AbsolutePathBuf {
+    path.try_into().expect("absolute path")
+}
+
+fn path_entry(path: &str, access: VfsAccessMode) -> VfsEntry {
+    VfsEntry {
+        path: VfsPath::Path {
+            path: absolute(path),
+        },
+        access,
+    }
+}
+
 #[test]
-fn initial_sandbox_respects_filesystem_network_and_managed_network_requirements() {
-    let manager = SandboxManager::new();
+fn platform_sandbox_requirement_accounts_for_vfs_sockets_and_managed_network() {
     let root_write = VfsPolicy::restricted(vec![VfsEntry {
         path: VfsPath::Special {
             value: VfsSpecialPath::Root,
         },
         access: VfsAccessMode::Write,
     }]);
-    let blocked = AbsolutePathBuf::resolve_path_against_base(
-        "blocked",
-        std::env::current_dir().expect("current dir"),
-    );
-    let carveout = VfsPolicy::restricted(vec![
-        VfsEntry {
-            path: VfsPath::Special {
-                value: VfsSpecialPath::Root,
-            },
-            access: VfsAccessMode::Write,
-        },
-        VfsEntry {
-            path: VfsPath::Path { path: blocked },
-            access: VfsAccessMode::None,
-        },
-    ]);
+    let mut carveout = root_write.clone();
+    carveout
+        .entries
+        .push(path_entry("/blocked", VfsAccessMode::None));
 
-    let read_only = VfsPolicy::restricted(vec![VfsEntry {
-        path: VfsPath::Special {
-            value: VfsSpecialPath::Root,
-        },
-        access: VfsAccessMode::Read,
-    }]);
-    let platform = crate::safety::get_platform_sandbox();
-    for (policy, network, managed, expected) in [
-        (
-            VfsPolicy::unrestricted(),
-            SocketPolicy::Enabled,
-            false,
-            SandboxType::None,
-        ),
-        (
-            VfsPolicy::unrestricted(),
-            SocketPolicy::Enabled,
-            true,
-            platform,
-        ),
-        (read_only, SocketPolicy::Enabled, false, platform),
-        (
-            root_write.clone(),
-            SocketPolicy::Enabled,
-            false,
-            SandboxType::None,
-        ),
-        (root_write, SocketPolicy::Restricted, false, platform),
-        (carveout, SocketPolicy::Enabled, false, platform),
+    let unrestricted = VfsPolicy::unrestricted();
+    let external = VfsPolicy::external_sandbox();
+    for (policy, sockets, managed, required) in [
+        (&unrestricted, SocketPolicy::Enabled, false, false),
+        (&unrestricted, SocketPolicy::Enabled, true, true),
+        (&unrestricted, SocketPolicy::Restricted, false, true),
+        (&external, SocketPolicy::Restricted, false, false),
+        (&external, SocketPolicy::Restricted, true, true),
+        (&VfsPolicy::default(), SocketPolicy::Enabled, false, true),
+        (&root_write, SocketPolicy::Enabled, false, false),
+        (&root_write, SocketPolicy::Restricted, false, true),
+        (&carveout, SocketPolicy::Enabled, false, true),
     ] {
         assert_eq!(
-            manager.select_initial(&policy, network, SandboxablePreference::Auto, managed),
-            expected,
-            "policy: {policy:?}, network: {network:?}, managed: {managed}"
+            should_require_platform_sandbox(policy, sockets, managed),
+            required,
+            "policy: {policy:?}, sockets: {sockets:?}, managed: {managed}"
         );
     }
 }
 
 #[test]
-fn transform_preserves_unrestricted_file_system_policy_for_restricted_network() {
-    let manager = SandboxManager::new();
-    let cwd = std::env::current_dir().expect("current dir");
-    let exec_request = manager
-        .transform(super::SandboxTransformRequest {
-            spec: super::CommandSpec {
-                program: "true".to_string(),
-                args: Vec::new(),
-                cwd: cwd.clone(),
-                env: HashMap::new(),
-                expiration: crate::exec::ExecExpiration::DefaultTimeout,
-                sandbox_permissions: super::SandboxPermissions::UseDefault,
-                additional_permissions: None,
-                justification: None,
-            },
-            policy: &SandboxPolicy::ExternalSandbox {
-                network_access: crate::protocol::NetworkAccess::Restricted,
-            },
-            file_system_policy: &VfsPolicy::unrestricted(),
-            network_policy: SocketPolicy::Restricted,
-            sandbox: SandboxType::None,
-            enforce_managed_network: false,
-            network: None,
-            sandbox_policy_cwd: cwd.as_path(),
-            #[cfg(target_os = "macos")]
-            macos_seatbelt_profile_extensions: None,
-            alcatraz_exe: Path::new("/alcatraz"),
-        })
-        .expect("transform");
+fn effective_policies_allow_network_without_widening_read_only_access() {
+    let mut base = VfsPolicy::default();
+    base.entries
+        .push(path_entry("/denied", VfsAccessMode::None));
+    let extra = PermissionProfile {
+        network: Some(NetworkPermissions {
+            enabled: Some(true),
+        }),
+        ..Default::default()
+    };
 
-    assert_eq!(exec_request.vfs_policy, VfsPolicy::unrestricted());
-    assert_eq!(exec_request.socket_policy, SocketPolicy::Restricted);
+    assert_eq!(effective_vfs_policy(&base, None), base);
+    assert_eq!(effective_vfs_policy(&base, Some(&extra)), base);
+    assert_eq!(
+        effective_socket_policy(SocketPolicy::Restricted, Some(&extra)),
+        SocketPolicy::Enabled
+    );
 }
 
 #[test]
-fn normalize_additional_permissions_preserves_network() {
+fn additional_permissions_cannot_revoke_socket_access() {
+    let extra = PermissionProfile {
+        network: Some(NetworkPermissions {
+            enabled: Some(false),
+        }),
+        ..Default::default()
+    };
+    for sockets in [SocketPolicy::Restricted, SocketPolicy::Enabled] {
+        assert_eq!(effective_socket_policy(sockets, Some(&extra)), sockets);
+    }
+}
+
+#[test]
+fn normalize_additional_permissions_deduplicates_paths_and_preserves_network() {
     let temp_dir = TempDir::new().expect("create temp dir");
+    let original = AbsolutePathBuf::from_absolute_path(temp_dir.path()).expect("absolute temp dir");
     let path = AbsolutePathBuf::from_absolute_path(
         canonicalize(temp_dir.path()).expect("canonicalize temp dir"),
     )
     .expect("absolute temp dir");
+    let network = NetworkPermissions {
+        enabled: Some(true),
+    };
     let permissions = normalize_additional_permissions(PermissionProfile {
-        network: Some(NetworkPermissions {
-            enabled: Some(true),
-        }),
+        network: Some(network.clone()),
         file_system: Some(FileSystemPermissions {
-            read: Some(vec![path.clone()]),
-            write: Some(vec![path.clone()]),
+            read: Some(vec![original.clone(), path.clone()]),
+            write: Some(vec![original]),
         }),
         ..Default::default()
     });
 
-    assert_eq!(
-        permissions.network,
-        Some(NetworkPermissions {
-            enabled: Some(true),
-        })
-    );
+    assert_eq!(permissions.network, Some(network));
     assert_eq!(
         permissions.file_system,
         Some(FileSystemPermissions {
@@ -170,491 +119,207 @@ fn normalize_additional_permissions_preserves_network() {
 #[test]
 fn normalize_additional_permissions_drops_empty_nested_profiles() {
     let permissions = normalize_additional_permissions(PermissionProfile {
-        network: Some(NetworkPermissions { enabled: None }),
-        file_system: Some(FileSystemPermissions {
-            read: None,
-            write: None,
-        }),
+        network: Some(NetworkPermissions::default()),
+        file_system: Some(FileSystemPermissions::default()),
         macos: None,
     });
 
     assert_eq!(permissions, PermissionProfile::default());
 }
 
-#[cfg(target_os = "macos")]
 #[test]
-fn normalize_additional_permissions_preserves_default_macos_preferences_permission() {
-    let permissions = normalize_additional_permissions(PermissionProfile {
-        macos: Some(MacOsSeatbeltProfileExtensions::default()),
-        ..Default::default()
-    });
-
-    assert_eq!(
-        permissions,
-        PermissionProfile {
-            macos: Some(MacOsSeatbeltProfileExtensions::default()),
-            ..Default::default()
-        }
-    );
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn intersect_permission_profiles_preserves_default_macos_grants() {
+fn normalization_and_intersection_distinguish_missing_and_explicit_macos_profiles() {
     let requested = PermissionProfile {
-        file_system: Some(FileSystemPermissions {
-            read: Some(Vec::from(["/tmp/requested"
-                .try_into()
-                .expect("absolute path")])),
-            write: None,
+        network: Some(NetworkPermissions {
+            enabled: Some(true),
         }),
         macos: Some(MacOsSeatbeltProfileExtensions {
             macos_preferences: MacOsPreferencesPermission::ReadWrite,
-            macos_automation: MacOsAutomationPermission::BundleIds(vec![
-                "com.apple.Notes".to_string(),
-            ]),
-            macos_launch_services: false,
-            macos_accessibility: true,
-            macos_calendar: true,
-            macos_reminders: false,
-            macos_contacts: MacOsContactsPermission::None,
-        }),
-        ..Default::default()
-    };
-    let granted = PermissionProfile {
-        file_system: Some(FileSystemPermissions {
-            read: Some(Vec::new()),
-            write: None,
-        }),
-        macos: Some(MacOsSeatbeltProfileExtensions::default()),
-        ..Default::default()
-    };
-
-    assert_eq!(
-        intersect_permission_profiles(requested, granted),
-        PermissionProfile {
-            macos: Some(MacOsSeatbeltProfileExtensions::default()),
+            macos_automation: MacOsAutomationPermission::All,
             ..Default::default()
-        }
+        }),
+        ..Default::default()
+    };
+    let disabled = MacOsSeatbeltProfileExtensions {
+        macos_preferences: MacOsPreferencesPermission::None,
+        ..Default::default()
+    };
+    assert_eq!(
+        normalize_additional_permissions(requested.clone()),
+        requested
     );
+    for macos in [
+        None,
+        Some(MacOsSeatbeltProfileExtensions::default()),
+        Some(disabled),
+    ] {
+        let granted = PermissionProfile {
+            macos,
+            ..Default::default()
+        };
+        assert_eq!(normalize_additional_permissions(granted.clone()), granted);
+        assert_eq!(
+            intersect_permission_profiles(requested.clone(), granted.clone()),
+            granted
+        );
+    }
 }
 
-#[cfg(target_os = "macos")]
 #[test]
-fn normalize_additional_permissions_preserves_macos_permissions() {
-    let permissions = normalize_additional_permissions(PermissionProfile {
+fn merge_permission_profiles_combines_macos_automation_without_enabling_preferences() {
+    let profile = |bundle: &str| PermissionProfile {
         macos: Some(MacOsSeatbeltProfileExtensions {
-            macos_preferences: MacOsPreferencesPermission::ReadWrite,
-            macos_automation: MacOsAutomationPermission::BundleIds(vec![
-                "com.apple.Notes".to_string(),
-            ]),
-            macos_launch_services: true,
-            macos_accessibility: true,
-            macos_calendar: true,
-            macos_reminders: false,
-            macos_contacts: MacOsContactsPermission::None,
+            macos_preferences: MacOsPreferencesPermission::None,
+            macos_automation: MacOsAutomationPermission::BundleIds(vec![bundle.to_string()]),
+            ..Default::default()
         }),
         ..Default::default()
-    });
-
-    assert_eq!(
-        permissions.macos,
-        Some(MacOsSeatbeltProfileExtensions {
-            macos_preferences: MacOsPreferencesPermission::ReadWrite,
-            macos_automation: MacOsAutomationPermission::BundleIds(vec![
-                "com.apple.Notes".to_string(),
-            ]),
-            macos_launch_services: true,
-            macos_accessibility: true,
-            macos_calendar: true,
-            macos_reminders: false,
-            macos_contacts: MacOsContactsPermission::None,
-        })
-    );
-}
-
-#[test]
-fn read_only_additional_permissions_can_enable_network_without_writes() {
-    let temp_dir = TempDir::new().expect("create temp dir");
-    let path = AbsolutePathBuf::from_absolute_path(
-        canonicalize(temp_dir.path()).expect("canonicalize temp dir"),
+    };
+    let merged = merge_permission_profiles(
+        Some(&profile("com.apple.Calendar")),
+        Some(&profile("com.apple.Notes")),
     )
-    .expect("absolute temp dir");
-    let policy = sandbox_policy_with_additional_permissions(
-        &SandboxPolicy::ReadOnly {
-            access: ReadOnlyAccess::Restricted {
-                include_platform_defaults: true,
-                readable_roots: vec![path.clone()],
-            },
-            network_access: false,
-        },
-        &PermissionProfile {
-            network: Some(NetworkPermissions {
-                enabled: Some(true),
-            }),
-            file_system: Some(FileSystemPermissions {
-                read: Some(vec![path.clone()]),
-                write: Some(Vec::new()),
-            }),
-            ..Default::default()
-        },
-    );
+    .expect("merged profile");
 
     assert_eq!(
-        policy,
-        SandboxPolicy::ReadOnly {
-            access: ReadOnlyAccess::Restricted {
-                include_platform_defaults: true,
-                readable_roots: vec![path],
-            },
-            network_access: true,
-        }
-    );
-}
-#[cfg(target_os = "macos")]
-#[test]
-fn effective_permissions_merge_macos_extensions_with_additional_permissions() {
-    let temp_dir = TempDir::new().expect("create temp dir");
-    let path = AbsolutePathBuf::from_absolute_path(
-        canonicalize(temp_dir.path()).expect("canonicalize temp dir"),
-    )
-    .expect("absolute temp dir");
-    let effective_permissions = EffectiveSandboxPermissions::new(
-        &SandboxPolicy::ReadOnly {
-            access: ReadOnlyAccess::Restricted {
-                include_platform_defaults: true,
-                readable_roots: vec![path.clone()],
-            },
-            network_access: false,
-        },
-        Some(&MacOsSeatbeltProfileExtensions {
-            macos_preferences: MacOsPreferencesPermission::ReadOnly,
-            macos_automation: MacOsAutomationPermission::BundleIds(vec![
-                "com.apple.Calendar".to_string(),
-            ]),
-            macos_launch_services: false,
-            macos_accessibility: false,
-            macos_calendar: false,
-            macos_reminders: false,
-            macos_contacts: MacOsContactsPermission::None,
-        }),
-        Some(&PermissionProfile {
-            file_system: Some(FileSystemPermissions {
-                read: Some(vec![path]),
-                write: Some(Vec::new()),
-            }),
-            macos: Some(MacOsSeatbeltProfileExtensions {
-                macos_preferences: MacOsPreferencesPermission::ReadWrite,
-                macos_automation: MacOsAutomationPermission::BundleIds(vec![
-                    "com.apple.Notes".to_string(),
-                ]),
-                macos_launch_services: true,
-                macos_accessibility: true,
-                macos_calendar: true,
-                macos_reminders: false,
-                macos_contacts: MacOsContactsPermission::None,
-            }),
-            ..Default::default()
-        }),
-    );
-
-    assert_eq!(
-        effective_permissions.macos_seatbelt_profile_extensions,
+        merged.macos,
         Some(MacOsSeatbeltProfileExtensions {
-            macos_preferences: MacOsPreferencesPermission::ReadWrite,
+            macos_preferences: MacOsPreferencesPermission::None,
             macos_automation: MacOsAutomationPermission::BundleIds(vec![
                 "com.apple.Calendar".to_string(),
                 "com.apple.Notes".to_string(),
             ]),
-            macos_launch_services: true,
-            macos_accessibility: true,
-            macos_calendar: true,
-            macos_reminders: false,
-            macos_contacts: MacOsContactsPermission::None,
+            ..Default::default()
         })
     );
 }
 
-#[test]
-fn external_sandbox_additional_permissions_can_enable_network() {
-    let temp_dir = TempDir::new().expect("create temp dir");
-    let path = AbsolutePathBuf::from_absolute_path(
-        canonicalize(temp_dir.path()).expect("canonicalize temp dir"),
-    )
-    .expect("absolute temp dir");
-    let policy = sandbox_policy_with_additional_permissions(
-        &SandboxPolicy::ExternalSandbox {
-            network_access: NetworkAccess::Restricted,
+fn transform_request(
+    file_system_policy: &VfsPolicy,
+    additional_permissions: Option<PermissionProfile>,
+) -> SandboxTransformRequest<'_> {
+    SandboxTransformRequest {
+        spec: CommandSpec {
+            program: "true".to_string(),
+            args: Vec::new(),
+            cwd: PathBuf::from("/"),
+            env: HashMap::new(),
+            expiration: ExecExpiration::DefaultTimeout,
+            sandbox_permissions: if additional_permissions.is_some() {
+                SandboxPermissions::WithAdditionalPermissions
+            } else {
+                SandboxPermissions::UseDefault
+            },
+            additional_permissions,
+            justification: None,
         },
-        &PermissionProfile {
+        file_system_policy,
+        network_policy: SocketPolicy::Restricted,
+        sandbox: SandboxType::None,
+        enforce_managed_network: false,
+        network: None,
+        sandbox_policy_cwd: Path::new("/"),
+        #[cfg(target_os = "macos")]
+        macos_seatbelt_profile_extensions: None,
+        alcatraz_exe: Path::new("/alcatraz"),
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn transform_merges_explicit_seatbelt_profiles_before_defaulting_preferences() {
+    let vfs = VfsPolicy::default();
+    let disabled = MacOsSeatbeltProfileExtensions {
+        macos_preferences: MacOsPreferencesPermission::None,
+        ..Default::default()
+    };
+    let writable = MacOsSeatbeltProfileExtensions {
+        macos_preferences: MacOsPreferencesPermission::ReadWrite,
+        ..Default::default()
+    };
+    for (base, extra, read, write) in [
+        (None, None, true, false),
+        (Some(&disabled), None, false, false),
+        (None, Some(&disabled), false, false),
+        (Some(&writable), Some(&disabled), true, true),
+        (Some(&disabled), Some(&writable), true, true),
+    ] {
+        let additional = extra.map(|profile| PermissionProfile {
+            macos: Some(profile.clone()),
+            ..Default::default()
+        });
+        let mut request = transform_request(&vfs, additional);
+        request.sandbox = SandboxType::MacosSeatbelt;
+        request.macos_seatbelt_profile_extensions = base;
+        let exec = SandboxManager::new().transform(request).expect("seatbelt");
+        let policy = &exec
+            .command
+            .windows(2)
+            .find(|args| args[0] == "-p")
+            .expect("seatbelt policy")[1];
+        assert_eq!(policy.contains("(allow user-preference-read)"), read);
+        assert_eq!(policy.contains("(allow user-preference-write)"), write);
+    }
+}
+
+#[test]
+fn transform_keeps_unrestricted_and_external_vfs_independent_of_socket_grants() {
+    let manager = SandboxManager::new();
+    for policy in [VfsPolicy::unrestricted(), VfsPolicy::external_sandbox()] {
+        let restricted = manager
+            .transform(transform_request(&policy, None))
+            .expect("transform without grants");
+        assert_eq!(restricted.vfs_policy, policy);
+        assert_eq!(restricted.socket_policy, SocketPolicy::Restricted);
+        assert_eq!(restricted.env[CHAOS_SANDBOX_NETWORK_DISABLED_ENV_VAR], "1");
+
+        let extra = PermissionProfile {
             network: Some(NetworkPermissions {
                 enabled: Some(true),
             }),
             file_system: Some(FileSystemPermissions {
-                read: Some(vec![path]),
-                write: Some(Vec::new()),
+                read: None,
+                write: Some(vec![absolute("/allowed")]),
             }),
-            ..Default::default()
-        },
-    );
-
-    assert_eq!(
-        policy,
-        SandboxPolicy::ExternalSandbox {
-            network_access: NetworkAccess::Enabled,
-        }
-    );
+            macos: None,
+        };
+        let enabled = manager
+            .transform(transform_request(&policy, Some(extra)))
+            .expect("transform with grants");
+        assert_eq!(enabled.vfs_policy, policy);
+        assert_eq!(enabled.socket_policy, SocketPolicy::Enabled);
+        assert!(
+            !enabled
+                .env
+                .contains_key(CHAOS_SANDBOX_NETWORK_DISABLED_ENV_VAR)
+        );
+    }
 }
 
 #[test]
-fn transform_additional_permissions_enable_network_for_external_sandbox() {
-    let manager = SandboxManager::new();
-    let cwd = std::env::current_dir().expect("current dir");
-    let temp_dir = TempDir::new().expect("create temp dir");
-    let path = AbsolutePathBuf::from_absolute_path(
-        canonicalize(temp_dir.path()).expect("canonicalize temp dir"),
-    )
-    .expect("absolute temp dir");
-    let exec_request = manager
-        .transform(super::SandboxTransformRequest {
-            spec: super::CommandSpec {
-                program: "true".to_string(),
-                args: Vec::new(),
-                cwd: cwd.clone(),
-                env: HashMap::new(),
-                expiration: crate::exec::ExecExpiration::DefaultTimeout,
-                sandbox_permissions: super::SandboxPermissions::WithAdditionalPermissions,
-                additional_permissions: Some(PermissionProfile {
-                    network: Some(NetworkPermissions {
-                        enabled: Some(true),
-                    }),
-                    file_system: Some(FileSystemPermissions {
-                        read: Some(vec![path]),
-                        write: Some(Vec::new()),
-                    }),
-                    ..Default::default()
-                }),
-                justification: None,
-            },
-            policy: &SandboxPolicy::ExternalSandbox {
-                network_access: NetworkAccess::Restricted,
-            },
-            file_system_policy: &VfsPolicy::unrestricted(),
-            network_policy: SocketPolicy::Restricted,
-            sandbox: SandboxType::None,
-            enforce_managed_network: false,
-            network: None,
-            sandbox_policy_cwd: cwd.as_path(),
-            #[cfg(target_os = "macos")]
-            macos_seatbelt_profile_extensions: None,
-            alcatraz_exe: Path::new("/alcatraz"),
-        })
-        .expect("transform");
+fn transform_adds_unique_read_and_write_roots_without_losing_denials() {
+    let denied = path_entry("/denied", VfsAccessMode::None);
+    let existing = path_entry("/existing", VfsAccessMode::Read);
+    let base = VfsPolicy::restricted(vec![denied.clone(), existing.clone()]);
+    let extra = PermissionProfile {
+        file_system: Some(FileSystemPermissions {
+            read: Some(vec![absolute("/existing"), absolute("/input")]),
+            write: Some(vec![absolute("/output"), absolute("/output")]),
+        }),
+        ..Default::default()
+    };
+    let exec = SandboxManager::new()
+        .transform(transform_request(&base, Some(extra)))
+        .expect("transform with file grants");
 
     assert_eq!(
-        exec_request.sandbox_policy,
-        SandboxPolicy::ExternalSandbox {
-            network_access: NetworkAccess::Enabled,
-        }
-    );
-    assert_eq!(exec_request.socket_policy, SocketPolicy::Enabled);
-}
-
-#[test]
-fn transform_additional_permissions_preserves_denied_entries() {
-    let manager = SandboxManager::new();
-    let cwd = std::env::current_dir().expect("current dir");
-    let temp_dir = TempDir::new().expect("create temp dir");
-    let workspace_root = AbsolutePathBuf::from_absolute_path(
-        canonicalize(temp_dir.path()).expect("canonicalize temp dir"),
-    )
-    .expect("absolute temp dir");
-    let allowed_path = workspace_root.join("allowed");
-    let denied_path = workspace_root.join("denied");
-    let exec_request = manager
-        .transform(super::SandboxTransformRequest {
-            spec: super::CommandSpec {
-                program: "true".to_string(),
-                args: Vec::new(),
-                cwd: cwd.clone(),
-                env: HashMap::new(),
-                expiration: crate::exec::ExecExpiration::DefaultTimeout,
-                sandbox_permissions: super::SandboxPermissions::WithAdditionalPermissions,
-                additional_permissions: Some(PermissionProfile {
-                    file_system: Some(FileSystemPermissions {
-                        read: None,
-                        write: Some(vec![allowed_path.clone()]),
-                    }),
-                    ..Default::default()
-                }),
-                justification: None,
-            },
-            policy: &SandboxPolicy::ReadOnly {
-                access: ReadOnlyAccess::FullAccess,
-                network_access: false,
-            },
-            file_system_policy: &VfsPolicy::restricted(vec![
-                VfsEntry {
-                    path: VfsPath::Special {
-                        value: VfsSpecialPath::Root,
-                    },
-                    access: VfsAccessMode::Read,
-                },
-                VfsEntry {
-                    path: VfsPath::Path {
-                        path: denied_path.clone(),
-                    },
-                    access: VfsAccessMode::None,
-                },
-            ]),
-            network_policy: SocketPolicy::Restricted,
-            sandbox: SandboxType::None,
-            enforce_managed_network: false,
-            network: None,
-            sandbox_policy_cwd: cwd.as_path(),
-            #[cfg(target_os = "macos")]
-            macos_seatbelt_profile_extensions: None,
-            alcatraz_exe: Path::new("/alcatraz"),
-        })
-        .expect("transform");
-
-    assert_eq!(
-        exec_request.vfs_policy,
+        exec.vfs_policy,
         VfsPolicy::restricted(vec![
-            VfsEntry {
-                path: VfsPath::Special {
-                    value: VfsSpecialPath::Root,
-                },
-                access: VfsAccessMode::Read,
-            },
-            VfsEntry {
-                path: VfsPath::Path { path: denied_path },
-                access: VfsAccessMode::None,
-            },
-            VfsEntry {
-                path: VfsPath::Path { path: allowed_path },
-                access: VfsAccessMode::Write,
-            },
+            denied,
+            existing,
+            path_entry("/input", VfsAccessMode::Read),
+            path_entry("/output", VfsAccessMode::Write),
         ])
     );
-    assert_eq!(exec_request.socket_policy, SocketPolicy::Restricted);
-}
-
-#[test]
-fn merge_vfs_policy_with_additional_permissions_preserves_unreadable_roots() {
-    let temp_dir = TempDir::new().expect("create temp dir");
-    let cwd = AbsolutePathBuf::from_absolute_path(
-        canonicalize(temp_dir.path()).expect("canonicalize temp dir"),
-    )
-    .expect("absolute temp dir");
-    let allowed_path = cwd.join("allowed");
-    let denied_path = cwd.join("denied");
-    let merged_policy = merge_vfs_policy_with_additional_permissions(
-        &VfsPolicy::restricted(vec![
-            VfsEntry {
-                path: VfsPath::Special {
-                    value: VfsSpecialPath::Root,
-                },
-                access: VfsAccessMode::Read,
-            },
-            VfsEntry {
-                path: VfsPath::Path {
-                    path: denied_path.clone(),
-                },
-                access: VfsAccessMode::None,
-            },
-        ]),
-        vec![allowed_path.clone()],
-        Vec::new(),
-    );
-
-    assert_eq!(
-        merged_policy.entries.contains(&VfsEntry {
-            path: VfsPath::Path { path: denied_path },
-            access: VfsAccessMode::None,
-        }),
-        true
-    );
-    assert_eq!(
-        merged_policy.entries.contains(&VfsEntry {
-            path: VfsPath::Path { path: allowed_path },
-            access: VfsAccessMode::Read,
-        }),
-        true
-    );
-}
-
-#[test]
-fn effective_vfs_policy_returns_base_policy_without_additional_permissions() {
-    let temp_dir = TempDir::new().expect("create temp dir");
-    let cwd = AbsolutePathBuf::from_absolute_path(
-        canonicalize(temp_dir.path()).expect("canonicalize temp dir"),
-    )
-    .expect("absolute temp dir");
-    let denied_path = cwd.join("denied");
-    let base_policy = VfsPolicy::restricted(vec![
-        VfsEntry {
-            path: VfsPath::Special {
-                value: VfsSpecialPath::Root,
-            },
-            access: VfsAccessMode::Read,
-        },
-        VfsEntry {
-            path: VfsPath::Path { path: denied_path },
-            access: VfsAccessMode::None,
-        },
-    ]);
-
-    let effective_policy = effective_vfs_policy(&base_policy, None);
-
-    assert_eq!(effective_policy, base_policy);
-}
-
-#[test]
-fn effective_vfs_policy_merges_additional_write_roots() {
-    let temp_dir = TempDir::new().expect("create temp dir");
-    let cwd = AbsolutePathBuf::from_absolute_path(
-        canonicalize(temp_dir.path()).expect("canonicalize temp dir"),
-    )
-    .expect("absolute temp dir");
-    let allowed_path = cwd.join("allowed");
-    let denied_path = cwd.join("denied");
-    let base_policy = VfsPolicy::restricted(vec![
-        VfsEntry {
-            path: VfsPath::Special {
-                value: VfsSpecialPath::Root,
-            },
-            access: VfsAccessMode::Read,
-        },
-        VfsEntry {
-            path: VfsPath::Path {
-                path: denied_path.clone(),
-            },
-            access: VfsAccessMode::None,
-        },
-    ]);
-    let additional_permissions = PermissionProfile {
-        file_system: Some(FileSystemPermissions {
-            read: Some(vec![]),
-            write: Some(vec![allowed_path.clone()]),
-        }),
-        ..Default::default()
-    };
-
-    let effective_policy = effective_vfs_policy(&base_policy, Some(&additional_permissions));
-
-    assert_eq!(
-        effective_policy.entries.contains(&VfsEntry {
-            path: VfsPath::Path { path: denied_path },
-            access: VfsAccessMode::None,
-        }),
-        true
-    );
-    assert_eq!(
-        effective_policy.entries.contains(&VfsEntry {
-            path: VfsPath::Path { path: allowed_path },
-            access: VfsAccessMode::Write,
-        }),
-        true
-    );
+    assert_eq!(exec.socket_policy, SocketPolicy::Restricted);
 }

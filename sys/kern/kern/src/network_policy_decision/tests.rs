@@ -2,11 +2,12 @@ use super::*;
 use chaos_ipc::approvals::NetworkPolicyAmendment;
 use chaos_ipc::approvals::NetworkPolicyRuleAction;
 use chaos_pf::BlockedRequest;
+use chaos_pf::NetworkProtocol;
 use pretty_assertions::assert_eq;
 
 #[test]
 fn network_approval_context_requires_ask_from_decider() {
-    let payload = NetworkPolicyDecisionPayload {
+    let mut payload = NetworkPolicyDecisionPayload {
         decision: NetworkPolicyDecision::Deny,
         source: NetworkDecisionSource::Decider,
         protocol: Some(NetworkApprovalProtocol::Https),
@@ -16,24 +17,37 @@ fn network_approval_context_requires_ask_from_decider() {
     };
 
     assert_eq!(network_approval_context_from_payload(&payload), None);
+
+    payload.decision = NetworkPolicyDecision::Ask;
+    payload.source = NetworkDecisionSource::ModeGuard;
+    assert_eq!(network_approval_context_from_payload(&payload), None);
 }
 
 #[test]
-fn network_approval_context_maps_http_https_and_socks_protocols() {
-    for (protocol, port) in [
-        (NetworkApprovalProtocol::Http, 80),
-        (NetworkApprovalProtocol::Https, 443),
-        (NetworkApprovalProtocol::Socks5Tcp, 443),
-        (NetworkApprovalProtocol::Socks5Udp, 443),
+fn network_approval_context_preserves_proxy_protocols() {
+    for (proxy, protocol, port) in [
+        (NetworkProtocol::Http, NetworkApprovalProtocol::Http, 80),
+        (NetworkProtocol::Https, NetworkApprovalProtocol::Https, 443),
+        (
+            NetworkProtocol::Socks5Tcp,
+            NetworkApprovalProtocol::Socks5Tcp,
+            443,
+        ),
+        (
+            NetworkProtocol::Socks5Udp,
+            NetworkApprovalProtocol::Socks5Udp,
+            443,
+        ),
     ] {
-        let payload = NetworkPolicyDecisionPayload {
-            decision: NetworkPolicyDecision::Ask,
-            source: NetworkDecisionSource::Decider,
-            protocol: Some(protocol),
-            host: Some("example.com".to_string()),
-            reason: Some("not_allowed".to_string()),
-            port: Some(port),
-        };
+        let payload = serde_json::from_value(serde_json::json!({
+            "decision": "ask",
+            "source": "decider",
+            "protocol": proxy.as_policy_protocol(),
+            "host": "example.com",
+            "reason": "not_allowed",
+            "port": port
+        }))
+        .expect("proxy decision should deserialize");
         assert_eq!(
             network_approval_context_from_payload(&payload),
             Some(NetworkApprovalContext {
@@ -45,44 +59,40 @@ fn network_approval_context_maps_http_https_and_socks_protocols() {
 }
 
 #[test]
-fn network_policy_decision_payload_deserializes_proxy_protocol_aliases() {
-    for alias in ["https_connect", "http-connect"] {
-        let payload: NetworkPolicyDecisionPayload = serde_json::from_value(serde_json::json!({
-            "decision": "ask",
-            "source": "decider",
-            "protocol": alias,
-            "host": "example.com",
-            "reason": "not_allowed",
-            "port": 443
-        }))
-        .expect("payload should deserialize");
+fn execpolicy_network_rule_amendment_maps_protocol_action_and_justification() {
+    for (protocol, action, rule_protocol, decision, justification) in [
+        (
+            NetworkApprovalProtocol::Https,
+            NetworkPolicyRuleAction::Allow,
+            ExecPolicyNetworkRuleProtocol::Https,
+            ExecPolicyDecision::Allow,
+            "Allow https access to example.com",
+        ),
+        (
+            NetworkApprovalProtocol::Socks5Udp,
+            NetworkPolicyRuleAction::Deny,
+            ExecPolicyNetworkRuleProtocol::Socks5Udp,
+            ExecPolicyDecision::Forbidden,
+            "Deny socks5_udp access to example.com",
+        ),
+    ] {
+        let amendment = NetworkPolicyAmendment {
+            action,
+            host: "example.com".to_string(),
+        };
+        let context = NetworkApprovalContext {
+            host: amendment.host.clone(),
+            protocol,
+        };
         assert_eq!(
-            payload.protocol,
-            Some(NetworkApprovalProtocol::Https),
-            "{alias}"
+            execpolicy_network_rule_amendment(&amendment, &context, &context.host),
+            ExecPolicyNetworkRuleAmendment {
+                protocol: rule_protocol,
+                decision,
+                justification: justification.to_string(),
+            }
         );
     }
-}
-
-#[test]
-fn execpolicy_network_rule_amendment_maps_protocol_action_and_justification() {
-    let amendment = NetworkPolicyAmendment {
-        action: NetworkPolicyRuleAction::Deny,
-        host: "example.com".to_string(),
-    };
-    let context = NetworkApprovalContext {
-        host: "example.com".to_string(),
-        protocol: NetworkApprovalProtocol::Socks5Udp,
-    };
-
-    assert_eq!(
-        execpolicy_network_rule_amendment(&amendment, &context, "example.com"),
-        ExecPolicyNetworkRuleAmendment {
-            protocol: ExecPolicyNetworkRuleProtocol::Socks5Udp,
-            decision: ExecPolicyDecision::Forbidden,
-            justification: "Deny socks5_udp access to example.com".to_string(),
-        }
-    );
 }
 
 #[test]

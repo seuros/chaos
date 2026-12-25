@@ -600,9 +600,10 @@ pub(crate) fn resolve_relative_paths_in_config_toml(
     // Use the serialize/deserialize round-trip to convert the
     // `toml::Value` into a `ConfigToml` with `AbsolutePath
     let _guard = AbsolutePathBufGuard::new(base_dir);
-    let Ok(resolved) = value_from_config_toml.clone().try_into::<ConfigToml>() else {
-        return Ok(value_from_config_toml);
-    };
+    let resolved = value_from_config_toml
+        .clone()
+        .try_into::<ConfigToml>()
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     drop(_guard);
 
     let resolved_value = TomlValue::try_from(resolved).map_err(|e| {

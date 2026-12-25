@@ -98,9 +98,8 @@ impl InitialHistory {
         )
     }
 
-    pub fn get_base_instructions(&self) -> Option<BaseInstructions> {
-        // TODO: SessionMeta should (in theory) always be first in the history, so we can probably only check the first item?
-        self.find_session_meta()?.base_instructions.clone()
+    pub fn base_instructions(&self) -> Option<&BaseInstructions> {
+        self.find_session_meta()?.base_instructions.as_ref()
     }
 
     pub fn get_dynamic_tools(&self) -> Option<Vec<DynamicToolSpec>> {
@@ -208,12 +207,8 @@ impl fmt::Display for SubAgentSource {
     }
 }
 
-/// SessionMeta contains session-level data that doesn't correspond to a specific turn.
-///
-/// NOTE: There used to be an `instructions` field here, which stored user_instructions, but we
-/// now save that on TurnContext. base_instructions stores the base instructions for the session,
-/// and should be used when there is no config override.
-#[derive(Serialize, Deserialize, Clone, Debug, JsonSchema)]
+/// Session-level data. Per-turn user instructions belong to [`TurnContextItem`].
+#[derive(Serialize, Deserialize, Clone, Debug, Default, JsonSchema)]
 pub struct SessionMeta {
     pub id: ProcessId,
     #[serde(
@@ -225,7 +220,6 @@ pub struct SessionMeta {
     pub cwd: PathBuf,
     pub originator: String,
     pub cli_version: String,
-    #[serde(default)]
     pub source: SessionSource,
     /// Optional random unique nickname assigned to an AgentControl-spawned sub-agent.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -234,15 +228,12 @@ pub struct SessionMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_role: Option<String>,
     pub model_provider: Option<String>,
-    /// base_instructions for the session. This *should* always be present when creating a new session,
-    /// but may be missing for older sessions. If not present, fall back to rendering the base_instructions
-    /// from ModelsManager.
+    /// Native sessions store a snapshot. Transcript imports explicitly store
+    /// `null` to use the selected model's instructions; an absent key is invalid.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schemars(schema_with = "Option::<BaseInstructions>::json_schema")]
     pub base_instructions: Option<BaseInstructions>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_persisted_dynamic_tools"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub dynamic_tools: Option<Vec<DynamicToolSpec>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory_mode: Option<String>,
@@ -277,64 +268,6 @@ impl ProtectedContext {
     }
 }
 
-/// Keep old tool visibility fields readable only at the journal boundary.
-/// New registrations deserialize DynamicToolSpec directly and reject aliases.
-fn deserialize_persisted_dynamic_tools<'de, D>(
-    deserializer: D,
-) -> Result<Option<Vec<DynamicToolSpec>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    struct PersistedTool {
-        name: String,
-        description: String,
-        input_schema: serde_json::Value,
-        defer_loading: Option<bool>,
-        expose_to_context: Option<bool>,
-    }
-
-    Ok(
-        Option::<Vec<PersistedTool>>::deserialize(deserializer)?.map(|tools| {
-            tools
-                .into_iter()
-                .map(|tool| DynamicToolSpec {
-                    name: tool.name,
-                    description: tool.description,
-                    input_schema: tool.input_schema,
-                    defer_loading: tool.defer_loading.unwrap_or_else(|| {
-                        tool.expose_to_context
-                            .map(|visible| !visible)
-                            .unwrap_or(false)
-                    }),
-                })
-                .collect()
-        }),
-    )
-}
-
-impl Default for SessionMeta {
-    fn default() -> Self {
-        SessionMeta {
-            id: ProcessId::default(),
-            forked_from_id: None,
-            timestamp: String::new(),
-            cwd: PathBuf::new(),
-            originator: String::new(),
-            cli_version: String::new(),
-            source: SessionSource::default(),
-            agent_nickname: None,
-            agent_role: None,
-            model_provider: None,
-            base_instructions: None,
-            dynamic_tools: None,
-            memory_mode: None,
-            protected_context: None,
-        }
-    }
-}
-
 #[derive(Serialize, Deserialize, Debug, Clone, JsonSchema)]
 pub struct SessionMetaLine {
     #[serde(flatten)]
@@ -343,7 +276,7 @@ pub struct SessionMetaLine {
     pub git: Option<GitInfo>,
 }
 
-#[derive(Serialize, Debug, Clone, JsonSchema)]
+#[derive(Serialize, Deserialize, Debug, Clone, JsonSchema)]
 #[serde(tag = "type", content = "payload", rename_all = "snake_case")]
 pub enum RolloutItem {
     SessionMeta(SessionMetaLine),
@@ -357,52 +290,6 @@ pub enum RolloutItem {
     /// A context window the transport reported for a model the catalog does
     /// not describe, recorded when it was received.
     ObservedModelContextWindow(ObservedModelContextWindowItem),
-}
-
-impl<'de> Deserialize<'de> for RolloutItem {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        #[serde(tag = "type", content = "payload", rename_all = "snake_case")]
-        enum RolloutItemWire {
-            SessionMeta(SessionMetaLine),
-            ResponseItem(ResponseItem),
-            Compacted(CompactedItem),
-            CompactionControl(CompactionControlItem),
-            TurnContext(TurnContextItem),
-            EventMsg(Value),
-            BackgroundTask(crate::background_tasks::TaskJournalEvent),
-            GoalCheckpoint(GoalCheckpointItem),
-            ObservedModelContextWindow(ObservedModelContextWindowItem),
-        }
-
-        let item = RolloutItemWire::deserialize(deserializer)?;
-        match item {
-            RolloutItemWire::SessionMeta(item) => Ok(Self::SessionMeta(item)),
-            RolloutItemWire::ResponseItem(item) => Ok(Self::ResponseItem(item)),
-            RolloutItemWire::Compacted(item) => Ok(Self::Compacted(item)),
-            RolloutItemWire::CompactionControl(item) => Ok(Self::CompactionControl(item)),
-            RolloutItemWire::TurnContext(item) => Ok(Self::TurnContext(item)),
-            RolloutItemWire::BackgroundTask(item) => Ok(Self::BackgroundTask(item)),
-            RolloutItemWire::GoalCheckpoint(item) => Ok(Self::GoalCheckpoint(item)),
-            RolloutItemWire::ObservedModelContextWindow(item) => {
-                Ok(Self::ObservedModelContextWindow(item))
-            }
-            RolloutItemWire::EventMsg(value) => {
-                let is_retired_undo_event = value
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .is_some_and(|kind| matches!(kind, "undo_started" | "undo_completed"));
-                match serde_json::from_value(value) {
-                    Ok(event) => Ok(Self::EventMsg(event)),
-                    Err(_) if is_retired_undo_event => Ok(Self::ResponseItem(ResponseItem::Other)),
-                    Err(error) => Err(<D::Error as serde::de::Error>::custom(error)),
-                }
-            }
-        }
-    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, JsonSchema)]

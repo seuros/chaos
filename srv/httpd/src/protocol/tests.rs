@@ -2,7 +2,13 @@ use super::*;
 use chaos_test_fixtures::TEST_MODEL;
 
 #[test]
-fn trigger_request_accepts_canonical_fields_and_aliases() {
+fn trigger_request_requires_canonical_fields() {
+    for json in [
+        r#"{"prompt":"hello"}"#,
+        r#"{"request":"x","session_id":"abc"}"#,
+    ] {
+        assert!(serde_json::from_str::<TriggerRequest>(json).is_err());
+    }
     for (label, json, request, session_id) in [
         (
             "request field",
@@ -11,14 +17,8 @@ fn trigger_request_accepts_canonical_fields_and_aliases() {
             None,
         ),
         (
-            "prompt alias",
-            r#"{"prompt": "hello world"}"#,
-            "hello world",
-            None,
-        ),
-        (
-            "session_id alias",
-            r#"{"request": "x", "session_id": "abc-123"}"#,
+            "caller session",
+            r#"{"request": "x", "caller_session_id": "abc-123"}"#,
             "x",
             Some("abc-123"),
         ),

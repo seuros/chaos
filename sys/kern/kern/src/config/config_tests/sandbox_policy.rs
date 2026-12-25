@@ -4,7 +4,7 @@ use super::*;
 fn untrusted_project_never_resolves_wider_than_no_decision() -> anyhow::Result<()> {
     let cfg = ConfigToml::default();
     let resolve = |trust_level: Option<TrustLevel>| {
-        cfg.derive_sandbox_policy(None, None, Some(&ProjectTrust { trust_level }), None)
+        cfg.derive_sandbox_policy(None, Some(&ProjectTrust { trust_level }), None)
     };
 
     let undecided = resolve(None);
@@ -39,7 +39,6 @@ fn derive_sandbox_policy_falls_back_to_constraint_value_for_implicit_defaults() 
 
     let resolution = cfg.derive_sandbox_policy(
         None,
-        None,
         Some(&ProjectTrust {
             trust_level: Some(TrustLevel::Trusted),
         }),
@@ -68,7 +67,6 @@ fn derive_sandbox_policy_preserves_windows_downgrade_for_unsupported_fallback() 
     })?;
 
     let resolution = cfg.derive_sandbox_policy(
-        None,
         None,
         Some(&ProjectTrust {
             trust_level: Some(TrustLevel::Trusted),

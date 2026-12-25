@@ -310,7 +310,7 @@ impl Session {
             proposed_execpolicy_amendment,
             proposed_network_policy_amendments,
             additional_permissions,
-            available_decisions: Some(available_decisions),
+            available_decisions,
             parsed_cmd,
         });
         self.send_event(turn_context, event).await;
@@ -415,22 +415,11 @@ impl Session {
         response
     }
 
-    pub async fn notify_user_input_response(
-        &self,
-        sub_id: &str,
-        response: RequestUserInputResponse,
-    ) {
-        if !self.deliver_user_input(sub_id, None, response).await {
-            warn!("No live pending user input found for sub_id: {sub_id}");
-        }
-    }
-
     /// Returns true only if the matching live waiter accepted the answer.
-    /// Network callers must supply the call id; None is for legacy local clients.
     pub(crate) async fn deliver_user_input(
         &self,
         sub_id: &str,
-        call_id: Option<&str>,
+        call_id: &str,
         response: RequestUserInputResponse,
     ) -> bool {
         let entry = {
@@ -438,10 +427,7 @@ impl Session {
             match active.as_mut() {
                 Some(at) => {
                     let mut ts = at.turn_state.lock().await;
-                    match call_id {
-                        Some(call) => ts.take_user_input_call(sub_id, call),
-                        None => ts.remove_pending_user_input(sub_id),
-                    }
+                    ts.take_user_input_call(sub_id, call_id)
                 }
                 None => None,
             }
@@ -624,7 +610,7 @@ impl Session {
                 biased;
                 response = &mut pending.receiver => (response.ok(), false),
                 proposal = box_.proposal(&session, &prompt) => {
-                    let won = self.deliver_user_input(&prompt.turn_id, Some(&prompt.call_id), proposal).await;
+                    let won = self.deliver_user_input(&prompt.turn_id, &prompt.call_id, proposal).await;
                     ((&mut pending.receiver).await.ok(), won)
                 }
             };

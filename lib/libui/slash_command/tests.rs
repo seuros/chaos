@@ -36,7 +36,7 @@ fn reflex_setup_and_test_are_available_without_a_model_account() {
 }
 #[cfg(test)]
 fn stop_command_is_canonical_name() {
-    assert_eq!(SlashCommand::Stop.command(), "stop");
+    assert_eq!(SlashCommand::Stop.as_ref(), "stop");
 }
 
 #[cfg(test)]

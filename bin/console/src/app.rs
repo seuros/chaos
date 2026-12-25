@@ -23,7 +23,7 @@ use crate::multi_agents::next_agent_shortcut_matches;
 use crate::multi_agents::previous_agent_shortcut_matches;
 use crate::pager_overlay::Overlay;
 use crate::panes::tool_list::ToolListPane;
-use crate::render::highlight::highlight_bash_to_lines;
+use crate::render::highlight::highlight_code_to_lines;
 use crate::render::renderable::Renderable;
 use crate::resume_picker::SessionSelection;
 use crate::side_panel::LOG_PANEL_BACKFILL_LIMIT;
@@ -34,7 +34,6 @@ use crate::tui;
 use crate::tui::TuiEvent;
 use chaos_ipc::ProcessId;
 use chaos_ipc::config_types::Personality;
-use chaos_ipc::items::TurnItem;
 use chaos_ipc::openai_models::ReasoningEffort as ReasoningEffortConfig;
 use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::Event;
@@ -75,7 +74,6 @@ use ratatui_hypertile_extras::keychord_from_crossterm;
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::path::Path;
 use std::path::PathBuf;
@@ -247,7 +245,6 @@ struct ProcessEventSnapshot {
 struct ProcessEventStore {
     session_configured: Option<Event>,
     buffer: VecDeque<Event>,
-    user_message_ids: HashSet<String>,
     pending_interactive_replay: PendingInteractiveReplayState,
     input_state: Option<ProcessInputState>,
     capacity: usize,
@@ -259,7 +256,6 @@ impl ProcessEventStore {
         Self {
             session_configured: None,
             buffer: VecDeque::new(),
-            user_message_ids: HashSet::new(),
             pending_interactive_replay: PendingInteractiveReplayState::default(),
             input_state: None,
             capacity,
@@ -275,45 +271,16 @@ impl ProcessEventStore {
 
     fn push_event(&mut self, event: Event) {
         self.pending_interactive_replay.note_event(&event);
-        match &event.msg {
-            EventMsg::SessionConfigured(_) => {
-                self.session_configured = Some(event);
-                return;
-            }
-            EventMsg::ItemCompleted(completed) => {
-                if let TurnItem::UserMessage(item) = &completed.item {
-                    if !event.id.is_empty() && self.user_message_ids.contains(&event.id) {
-                        return;
-                    }
-                    let user_msg_event = Event {
-                        id: event.id,
-                        msg: EventMsg::UserMessage(item.to_user_message_event()),
-                    };
-                    self.push_legacy_event(user_msg_event);
-                    return;
-                }
-            }
-            _ => {}
-        }
-
-        self.push_legacy_event(event);
-    }
-
-    fn push_legacy_event(&mut self, event: Event) {
-        if let EventMsg::UserMessage(_) = &event.msg
-            && !event.id.is_empty()
-            && !self.user_message_ids.insert(event.id.clone())
-        {
+        if matches!(event.msg, EventMsg::SessionConfigured(_)) {
+            self.session_configured = Some(event);
             return;
         }
+        // A single submission may contain multiple distinct user steers.
         self.buffer.push_back(event);
         if self.buffer.len() > self.capacity
             && let Some(removed) = self.buffer.pop_front()
         {
             self.pending_interactive_replay.note_evicted_event(&removed);
-            if matches!(removed.msg, EventMsg::UserMessage(_)) && !removed.id.is_empty() {
-                self.user_message_ids.remove(&removed.id);
-            }
         }
     }
 

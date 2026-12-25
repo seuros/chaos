@@ -1947,12 +1947,11 @@ fn run_synopsis_tool_exposes_agent_jobs_and_control_flow_modes() {
     else {
         panic!("run_synopsis should use an object schema");
     };
-    assert_eq!(required, Some(vec!["jobs".to_string()]));
+    assert_eq!(required, Some(vec!["jobs".to_string(), "tree".to_string()]));
     assert_eq!(additional_properties, Some(false.into()));
     assert!(properties.contains_key("timeout_ms"));
-    assert!(properties.contains_key("mode"));
+    assert!(!properties.contains_key("mode"));
     assert!(properties.contains_key("tree"));
-    assert!(description.contains("exactly one of mode or tree"));
     assert!(description.contains("allow_replay=true"));
     let Some(JsonSchema::Array { items, .. }) = properties.get("jobs") else {
         panic!("jobs should be an array schema");

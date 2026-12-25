@@ -17,8 +17,7 @@ fn provider_fixture(name: &str, base_url: &str) -> ModelProviderInfo {
         request_max_retries: None,
         stream_max_retries: None,
         stream_idle_timeout_ms: None,
-        requires_openai_auth: false,
-        auth: None,
+        auth: ProviderAuthCapabilities::default(),
         supports_websockets: false,
         native_server_side_tools: vec![],
         egress: None,
@@ -57,6 +56,19 @@ fn built_in_family_registry_is_exact_and_preserves_catalog_authority() {
     assert_eq!(
         provider.family_for_model("charm", "deepseek-v4-pro", &ModelFamily::default()),
         ModelFamily::new("deepseek"),
+    );
+}
+
+#[test]
+fn auth_methods_are_explicit() {
+    let provider: ModelProviderInfo = toml::from_str("name = 'local'\nenv_key = 'TOKEN'").unwrap();
+    assert!(!provider.supports_api_key_auth());
+    assert!(provider.is_self_authenticated());
+    assert!(
+        toml::from_str::<ModelProviderInfo>("name = 'local'\nrequires_openai_auth = true").is_err()
+    );
+    assert!(
+        toml::from_str::<ModelProviderInfo>("name = 'local'\nauth.method = 'api_key'").is_err()
     );
 }
 
@@ -229,12 +241,8 @@ fn built_in_moonshotai_providers_keep_api_and_subscription_routes_separate() {
         );
         assert_eq!(provider.model_family, ModelFamily::new("kimi"));
         assert_eq!(provider.wire_api, WireApi::Responses);
-        assert_eq!(
-            provider.auth_capabilities().methods,
-            vec![ProviderAuthMethod::ApiKey]
-        );
+        assert_eq!(provider.auth.methods, vec![ProviderAuthMethod::ApiKey]);
         assert!(!provider.is_openai());
-        assert!(!provider.requires_openai_auth);
         assert!(!provider.supports_account_auth());
         assert!(!provider.supports_websockets);
         assert!(!is_anthropic_wire(provider.base_url.as_deref()));

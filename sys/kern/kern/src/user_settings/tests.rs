@@ -162,7 +162,7 @@ async fn database_user_restrictions_reads_policy_sources() -> anyhow::Result<()>
             &current.settings,
             None,
             &[],
-            Some(&serde_json::json!([source])),
+            Some(&serde_json::json!([{"name": "restrictions", "source": source}])),
         )
         .await?;
     let policy = database_user_restrictions(home.path()).await?;
@@ -183,7 +183,7 @@ async fn database_user_restrictions_reads_policy_sources() -> anyhow::Result<()>
             &current.settings,
             None,
             &[],
-            Some(&serde_json::json!([host])),
+            Some(&serde_json::json!([{"name": "host", "source": host}])),
         )
         .await?;
     assert!(database_user_restrictions(home.path()).await.is_err());
@@ -344,14 +344,8 @@ async fn stored_rules_round_trip_by_name() -> anyhow::Result<()> {
     let parsed = rules::parse_policy_sources(&serde_json::json!([
         "prefix_rule {pattern = {'a'}, decision = 'forbidden'}",
         {"name": "named", "source": "prefix_rule {pattern = {'b'}, decision = 'forbidden'}"}
-    ]))?;
-    assert_eq!(
-        parsed
-            .iter()
-            .map(|rule| rule.name.as_str())
-            .collect::<Vec<_>>(),
-        vec!["legacy-1", "named"]
-    );
+    ]));
+    assert!(parsed.is_err());
     Ok(())
 }
 

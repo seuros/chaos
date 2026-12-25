@@ -1,5 +1,4 @@
 pub(crate) mod command_runner;
-pub(crate) mod config;
 pub(crate) mod discovery;
 pub(crate) mod dispatcher;
 pub(crate) mod output_parser;

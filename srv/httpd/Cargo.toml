@@ -42,7 +42,7 @@ url = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 toml = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
-usage = { workspace = true }
+usage-rs = { workspace = true }
 
 [dev-dependencies]
 atlas-monkey = { workspace = true, features = ["bundle"] }

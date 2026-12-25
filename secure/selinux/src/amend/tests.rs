@@ -41,7 +41,7 @@ fn appending_network_rules_normalizes_hosts_and_preserves_existing_prefix_rules(
             "Api.GitHub.com",
             NetworkRuleProtocol::Https,
             Decision::Allow,
-            Some("Allow https_connect access to api.github.com"),
+            Some("Allow https access to api.github.com"),
         )
         .expect("append network rule");
         let prefix = if has_prefix {
@@ -52,7 +52,7 @@ fn appending_network_rules_normalizes_hosts_and_preserves_existing_prefix_rules(
         assert_eq!(
             std::fs::read_to_string(&policy_path).unwrap(),
             format!(
-                "{prefix}network_rule {{host=\"api.github.com\", protocol=\"https\", decision=\"allow\", justification=\"Allow https_connect access to api.github.com\"}}\n"
+                "{prefix}network_rule {{host=\"api.github.com\", protocol=\"https\", decision=\"allow\", justification=\"Allow https access to api.github.com\"}}\n"
             )
         );
     }

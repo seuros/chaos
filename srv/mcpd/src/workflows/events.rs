@@ -378,6 +378,7 @@ mod tests {
             "turn_id": "native-turn",
             "command": ["echo", "hello"],
             "cwd": "/tmp",
+            "available_decisions": ["approved", "abort"],
             "parsed_cmd": []
         }))?;
         let interaction = Interaction::Exec("event".into(), Box::new(request));

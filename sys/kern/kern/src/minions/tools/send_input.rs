@@ -29,7 +29,7 @@ impl ToolHandler for Handler {
         let arguments = function_arguments(payload)?;
         let args: SendInputArgs = parse_arguments(&arguments)?;
         let receiver_process_id = agent_id(&args.id)?;
-        let input_items = parse_collab_input(args.message, args.items)?;
+        let input_items = parse_collab_input(args.items)?;
         let submission_id = send_input_to_agent(
             &session,
             &turn,
@@ -69,7 +69,7 @@ impl ToolHandler for SupervisorHandler {
         };
         let arguments = function_arguments(payload)?;
         let args: SendToSupervisorArgs = parse_arguments(&arguments)?;
-        let input_items = parse_collab_input(args.message, args.items)?;
+        let input_items = parse_collab_input(args.items)?;
         let submission_id = send_input_to_agent(
             &session,
             &turn,
@@ -172,18 +172,18 @@ async fn send_input_to_agent(
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SendInputArgs {
     id: String,
-    message: Option<String>,
-    items: Option<Vec<UserInput>>,
+    items: Vec<UserInput>,
     #[serde(default)]
     interrupt: bool,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SendToSupervisorArgs {
-    message: Option<String>,
-    items: Option<Vec<UserInput>>,
+    items: Vec<UserInput>,
 }
 
 #[derive(Debug, Serialize)]

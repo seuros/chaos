@@ -416,11 +416,8 @@ zstd = "0.14"
 wiremock = "0.6"
 zeroize = "1"
 
-[workspace.dependencies.usage]
-package = "usage-rs"
+[workspace.dependencies.usage-rs]
 version = "7"
-# Usage 7 derives target ::usage_rs; CLI crate roots expose that alias while
-# retaining the workspace's existing `usage` dependency name.
 # No CLI uses flatten_help or HelpAll. Keep diagnostics/help without the
 # advanced-help renderer; bin/chaos enables completions separately.
 default-features = false

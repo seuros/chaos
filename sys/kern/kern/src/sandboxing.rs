@@ -83,12 +83,6 @@ pub(crate) struct SandboxTransformRequest<'a> {
     pub alcatraz_exe: &'a Path,
 }
 
-pub enum SandboxPreference {
-    Auto,
-    Require,
-    Forbid,
-}
-
 #[derive(Debug, thiserror::Error)]
 #[allow(clippy::enum_variant_names)]
 pub(crate) enum SandboxTransformError {
@@ -356,24 +350,14 @@ pub(crate) fn effective_socket_policy(
     additional_permissions: Option<&PermissionProfile>,
 ) -> SocketPolicy {
     if additional_permissions
-        .is_some_and(|permissions| merge_network_access(network_policy.is_enabled(), permissions))
+        .and_then(|permissions| permissions.network.as_ref())
+        .and_then(|network| network.enabled)
+        == Some(true)
     {
         SocketPolicy::Enabled
     } else {
         network_policy
     }
-}
-
-fn merge_network_access(
-    base_network_access: bool,
-    additional_permissions: &PermissionProfile,
-) -> bool {
-    base_network_access
-        || additional_permissions
-            .network
-            .as_ref()
-            .and_then(|network| network.enabled)
-            .unwrap_or(false)
 }
 
 pub(crate) fn should_require_platform_sandbox(
@@ -447,30 +431,19 @@ impl SandboxManager {
             macos_seatbelt_profile_extensions,
             alcatraz_exe,
         } = request;
-        #[cfg(not(target_os = "macos"))]
-        let macos_seatbelt_profile_extensions = None;
-        let additional_permissions = spec.additional_permissions.take();
-        let effective_macos_seatbelt_profile_extensions = merge_seatbelt_profile_extensions(
+        let additional_permissions = spec.additional_permissions.as_ref();
+        // Choose the read-only preferences default only after merging. Including
+        // it in the union would override an explicit `macos_preferences: None`.
+        #[cfg(target_os = "macos")]
+        let macos_seatbelt_profile_extensions = merge_seatbelt_profile_extensions(
             macos_seatbelt_profile_extensions,
-            additional_permissions
-                .as_ref()
-                .and_then(|permissions| permissions.macos.as_ref()),
-        );
-        let effective_platform_permissions =
-            effective_macos_seatbelt_profile_extensions.map(|macos| PermissionProfile {
-                network: None,
-                file_system: None,
-                macos: Some(macos),
-            });
-        let (effective_file_system_policy, effective_network_policy) =
-            if let Some(additional_permissions) = additional_permissions {
-                (
-                    effective_vfs_policy(file_system_policy, Some(&additional_permissions)),
-                    effective_socket_policy(network_policy, Some(&additional_permissions)),
-                )
-            } else {
-                (file_system_policy.clone(), network_policy)
-            };
+            additional_permissions.and_then(|permissions| permissions.macos.as_ref()),
+        )
+        .unwrap_or_default();
+        let effective_file_system_policy =
+            effective_vfs_policy(file_system_policy, additional_permissions);
+        let effective_network_policy =
+            effective_socket_policy(network_policy, additional_permissions);
         let mut env = spec.env;
         if !effective_network_policy.is_enabled() {
             env.insert(
@@ -494,7 +467,8 @@ impl SandboxManager {
                 sandbox_policy_cwd,
                 enforce_managed_network,
                 network,
-                platform_permissions: effective_platform_permissions.as_ref(),
+                #[cfg(target_os = "macos")]
+                macos_seatbelt_profile_extensions,
             })
             .map_err(|source| SandboxTransformError::InvalidSandboxPolicyProjection { source })?;
             let mut command = Vec::with_capacity(1 + prepared.args.len());
@@ -539,3 +513,6 @@ pub async fn execute_exec_request_with_after_spawn(
 ) -> crate::error::Result<ExecToolCallOutput> {
     execute_exec_request(exec_request, stdout_stream, after_spawn).await
 }
+
+#[cfg(test)]
+mod tests;

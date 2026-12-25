@@ -18,7 +18,7 @@ impl Tracker {
 
         let turn = match msg {
             EventMsg::TurnComplete(ev) => Some(ev.turn_id.as_str()),
-            EventMsg::TurnAborted(ev) => ev.turn_id.as_deref(),
+            EventMsg::TurnAborted(ev) => Some(ev.turn_id.as_str()),
             EventMsg::TurnProgress(ev) => Some(ev.turn_id.as_str()),
             EventMsg::AgentMessageContentDelta(ev) => Some(ev.turn_id.as_str()),
             EventMsg::ReasoningContentDelta(ev) => Some(ev.turn_id.as_str()),

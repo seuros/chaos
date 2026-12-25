@@ -1556,7 +1556,7 @@ fn slash_popup_model_first_for_mo_logic() {
     match &composer.active_popup {
         ActivePopup::Command(popup) => match popup.selected_item() {
             Some(CommandItem::Builtin(cmd)) => {
-                assert_eq!(cmd.command(), "model")
+                assert_eq!(cmd.as_ref(), "model")
             }
             Some(CommandItem::UserPrompt(_)) => {
                 panic!("unexpected prompt selected for '/mo'")
@@ -1608,7 +1608,7 @@ fn slash_popup_resume_for_res_logic() {
     match &composer.active_popup {
         ActivePopup::Command(popup) => match popup.selected_item() {
             Some(CommandItem::Builtin(cmd)) => {
-                assert_eq!(cmd.command(), "resume")
+                assert_eq!(cmd.as_ref(), "resume")
             }
             Some(CommandItem::UserPrompt(_)) => {
                 panic!("unexpected prompt selected for '/res'")
@@ -1671,7 +1671,7 @@ fn slash_command_dispatches_and_does_not_submit_literal_text() {
     // Command result (not submit literal text) and clear its textarea.
     match result {
         InputResult::Command(cmd) => {
-            assert_eq!(cmd.command(), "model");
+            assert_eq!(cmd.as_ref(), "model");
         }
         InputResult::CommandWithArgs(_, _, _) => {
             panic!("expected command dispatch without args for '/model'")
@@ -1743,7 +1743,7 @@ fn kill_buffer_persists_after_slash_command_dispatch() {
         composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     match result {
         InputResult::Command(cmd) => {
-            assert_eq!(cmd.command(), "diff");
+            assert_eq!(cmd.as_ref(), "diff");
         }
         _ => panic!("expected Command result for '/diff'"),
     }
@@ -1872,7 +1872,7 @@ fn slash_tab_then_enter_dispatches_builtin_command() {
     let (result, _needs_redraw) =
         composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     match result {
-        InputResult::Command(cmd) => assert_eq!(cmd.command(), "diff"),
+        InputResult::Command(cmd) => assert_eq!(cmd.as_ref(), "diff"),
         InputResult::CommandWithArgs(_, _, _) => {
             panic!("expected command dispatch without args for '/diff'")
         }
@@ -2026,7 +2026,7 @@ fn slash_mention_dispatches_command_and_inserts_at() {
 
     match result {
         InputResult::Command(cmd) => {
-            assert_eq!(cmd.command(), "mention");
+            assert_eq!(cmd.as_ref(), "mention");
         }
         InputResult::CommandWithArgs(_, _, _) => {
             panic!("expected command dispatch without args for '/mention'")
@@ -2068,7 +2068,7 @@ fn slash_plan_args_preserve_text_elements() {
 
     match result {
         InputResult::CommandWithArgs(cmd, args, text_elements) => {
-            assert_eq!(cmd.command(), "plan");
+            assert_eq!(cmd.as_ref(), "plan");
             assert_eq!(args, placeholder);
             assert_eq!(text_elements.len(), 1);
             assert_eq!(

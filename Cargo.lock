@@ -213,10 +213,10 @@ name = "alcatraz-base"
 version = "47.19.3"
 dependencies = [
  "chaos-ipc",
- "chaos-parole",
  "chaos-pf",
  "landlock",
  "seccompiler",
+ "serde_json",
  "thiserror 2.0.23",
 ]
 
@@ -227,9 +227,7 @@ dependencies = [
  "alcatraz-base",
  "chaos-ipc",
  "chaos-parole",
- "chaos-pf",
  "libc",
- "serde_json",
  "tempfile",
  "tokio",
  "usage-rs",
@@ -247,8 +245,6 @@ dependencies = [
  "libc",
  "pretty_assertions",
  "seccompiler",
- "serde_json",
- "tempfile",
  "url",
  "usage-rs",
 ]
@@ -1461,7 +1457,6 @@ dependencies = [
  "anyhow",
  "assert_cmd",
  "chaos-argv",
- "chaos-diff",
  "chaos-getopt",
  "chaos-ipc",
  "chaos-jail-report",

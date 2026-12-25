@@ -57,7 +57,7 @@ interrupt work or prime backtracking. Pressing `Enter` to submit also returns to
 | `@` | Search for a file path to insert. |
 | `Ctrl+V` / `Alt+V` | Attach an image from the clipboard. Use the terminal's normal paste shortcut for text. |
 | `Ctrl+P` | Cycle to the next allowed permission preset (`Default` → `Full Access` → `Default`) with the chat pane focused and no popup or modal. Works while idle or running, preserving the draft. |
-| `Up` / `Down`, `Ctrl+N` (down) | Recall input history from an empty composer, or at the start/end of an unchanged recalled entry; otherwise move the cursor vertically. |
+| `Up` / `Down`, `Ctrl+N` (down) | Recall this project's input history from an empty composer, or at the start/end of an unchanged recalled entry; otherwise move the cursor vertically. History uses the working directory when no project root is found. |
 | `Ctrl+P` / `Ctrl+N` in popups | Move the selection up/down instead of cycling permissions. |
 | `Alt+Up` | Restore the latest queued message for editing. Apple Terminal, Warp, and VS Code use `Shift+Left` instead. |
 | `Shift+Tab` | Cycle available collaboration modes while idle, with no popup or modal. |

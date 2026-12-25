@@ -606,10 +606,10 @@ pub struct SessionConfiguredEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffortConfig>,
 
-    /// Identifier of the persistent message-history store (0 when unavailable).
+    /// Identifier of this project's prompt history (0 when unavailable).
     pub history_log_id: u64,
 
-    /// Current number of entries in the persistent message-history store.
+    /// Number of persisted prompts in this project at session start.
     pub history_entry_count: usize,
 
     /// Optional initial messages (as events) for resumed sessions.

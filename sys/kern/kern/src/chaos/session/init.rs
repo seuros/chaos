@@ -334,11 +334,20 @@ impl Session {
             }
             anyhow::bail!("background recovery requires current provider credentials");
         }
+        let message_history = if is_subagent {
+            None
+        } else {
+            crate::message_history::MessageHistory::for_session(
+                state_db_ctx.as_ref(),
+                &config,
+                &session_configuration.cwd,
+                conversation_id,
+            )
+        };
         let (history_log_id, history_entry_count) = async {
-            if is_subagent {
-                (0, 0)
-            } else {
-                crate::message_history::history_metadata(state_db_ctx.as_ref()).await
+            match &message_history {
+                Some(history) => history.metadata().await,
+                None => (0, 0),
             }
         }
         .instrument(info_span!(
@@ -616,6 +625,7 @@ impl Session {
             network_proxy,
             network_approval: Arc::clone(&network_approval),
             runtime_db: state_db_ctx.clone(),
+            message_history,
             recall,
             halluacinate,
             model_client: crate::client::ModelClient::new(

@@ -58,6 +58,7 @@ pub(crate) struct SessionServices {
     pub(crate) network_proxy: Option<StartedNetworkProxy>,
     pub(crate) network_approval: Arc<NetworkApprovalService>,
     pub(crate) runtime_db: Option<RuntimeDbHandle>,
+    pub(crate) message_history: Option<crate::message_history::MessageHistory>,
     /// PostgreSQL-gated shared handle; no preparation until first enable.
     pub(crate) recall: Option<Arc<crate::recall::RecallRuntime>>,
     /// Session-scoped model client shared across turns.

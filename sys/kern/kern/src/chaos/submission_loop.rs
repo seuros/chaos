@@ -476,18 +476,11 @@ pub(crate) async fn submission_loop(
                     false
                 }
                 Op::AddToHistory { text } => {
-                    handlers::add_to_history(&sess, &config, text).await;
+                    handlers::add_to_history(&sess, text);
                     false
                 }
                 Op::GetHistoryEntryRequest { offset, log_id } => {
-                    handlers::get_history_entry_request(
-                        &sess,
-                        &config,
-                        sub.id.clone(),
-                        offset,
-                        log_id,
-                    )
-                    .await;
+                    handlers::get_history_entry_request(&sess, sub.id.clone(), offset, log_id);
                     false
                 }
                 Op::ListMcpTools => {
@@ -822,7 +815,8 @@ pub(super) async fn spawn_review_thread(
                         .developer_instructions
                         .get_or_insert_default();
                     instructions.push_str(&format!(
-                        "\n\nLet this phrase inspire the spirit and tone of your review: \"{catchphrase}\""
+                        "\n\nLet this phrase inspire the spirit and tone of your review: \
+                         \"{catchphrase}\""
                     ));
                 }
             }

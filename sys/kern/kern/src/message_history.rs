@@ -1,76 +1,89 @@
-//! Persistence layer for the global, append-only message-history store.
-//!
-//! Entries are kept in the runtime DB so the TUI composer can recall prior
-//! user prompts across sessions without relying on a separate JSONL sidecar.
+//! Project-scoped prompt history for the TUI composer.
 
-use std::io::Result;
+use std::path::Path;
 
 use crate::config::Config;
+use crate::config::types::History;
 use crate::config::types::HistoryPersistence;
+use crate::config_loader::{find_project_root_sync, project_root_markers_from_stack};
 use crate::runtime_db::RuntimeDbHandle;
+use crate::runtime_db::normalize_cwd_for_runtime_db;
 
 use chaos_ipc::ProcessId;
-pub use chaos_ipc::message_history::HistoryEntry;
+use chaos_ipc::message_history::HistoryEntry;
 use tracing::warn;
 
-pub(crate) async fn append_entry(
-    text: &str,
-    conversation_id: &ProcessId,
-    runtime_db: Option<&RuntimeDbHandle>,
-    config: &Config,
-) -> Result<()> {
-    match config.history.persistence {
-        HistoryPersistence::SaveAll => {}
-        HistoryPersistence::None => return Ok(()),
-    }
-
-    let Some(runtime_db) = runtime_db else {
-        return Ok(());
-    };
-
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| std::io::Error::other(format!("system clock before Unix epoch: {e}")))?
-        .as_secs();
-
-    let entry = HistoryEntry {
-        conversation_id: conversation_id.to_string(),
-        ts,
-        text: text.to_string(),
-    };
-
-    runtime_db
-        .append_message_history_entry(&entry, config.history.max_bytes)
-        .await
-        .map_err(std::io::Error::other)
+/// Resolve the scope once: the startup count, every offset and every write
+/// must refer to the same project even if its markers change during a session.
+#[derive(Clone)]
+pub(crate) struct MessageHistory {
+    db: RuntimeDbHandle,
+    project_path: String,
+    conversation_id: ProcessId,
+    settings: History,
 }
 
-/// Fetch the current store identifier and number of persisted entries.
-pub(crate) async fn history_metadata(runtime_db: Option<&RuntimeDbHandle>) -> (u64, usize) {
-    let Some(runtime_db) = runtime_db else {
-        return (0, 0);
-    };
-    match runtime_db.message_history_metadata().await {
-        Ok(metadata) => metadata,
-        Err(err) => {
-            warn!("failed to read message history metadata: {err}");
-            (0, 0)
+impl MessageHistory {
+    pub(crate) fn for_session(
+        db: Option<&RuntimeDbHandle>,
+        config: &Config,
+        cwd: &Path,
+        conversation_id: ProcessId,
+    ) -> Option<Self> {
+        let db = db?;
+        let cwd = normalize_cwd_for_runtime_db(cwd);
+        let markers = project_root_markers_from_stack(&config.config_layer_stack);
+        let root = find_project_root_sync(&cwd, &markers);
+        // Never collapse distinct non-UTF-8 paths into the same lossy key.
+        let Ok(project_path) = root.into_os_string().into_string() else {
+            warn!("persistent prompt history unavailable for a non-UTF-8 project path");
+            return None;
+        };
+        Some(Self {
+            db: db.clone(),
+            project_path,
+            conversation_id,
+            settings: config.history.clone(),
+        })
+    }
+
+    pub(crate) async fn append_entry(&self, text: String) -> anyhow::Result<()> {
+        if self.settings.persistence == HistoryPersistence::None {
+            return Ok(());
+        }
+        let entry = HistoryEntry {
+            conversation_id: self.conversation_id.to_string(),
+            ts: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_secs(),
+            text,
+        };
+        self.db
+            .append_message_history_entry(&self.project_path, &entry, self.settings.max_bytes)
+            .await
+    }
+
+    pub(crate) async fn metadata(&self) -> (u64, usize) {
+        match self.db.message_history_metadata(&self.project_path).await {
+            Ok(metadata) => metadata,
+            Err(err) => {
+                warn!("failed to read message history metadata: {err}");
+                (0, 0)
+            }
         }
     }
-}
 
-/// Look up a single persistent history entry by offset.
-pub(crate) async fn lookup(
-    log_id: u64,
-    offset: usize,
-    runtime_db: Option<&RuntimeDbHandle>,
-) -> Option<HistoryEntry> {
-    let runtime_db = runtime_db?;
-    match runtime_db.get_message_history_entry(log_id, offset).await {
-        Ok(entry) => entry,
-        Err(err) => {
-            warn!("failed to read message history entry: {err}");
-            None
+    pub(crate) async fn lookup(&self, log_id: u64, offset: usize) -> Option<HistoryEntry> {
+        match self
+            .db
+            .get_message_history_entry(&self.project_path, log_id, offset)
+            .await
+        {
+            Ok(entry) => entry,
+            Err(err) => {
+                warn!("failed to read message history entry: {err}");
+                None
+            }
         }
     }
 }

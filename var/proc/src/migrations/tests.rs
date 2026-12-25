@@ -7,6 +7,51 @@ use sqlx::Row;
 use uuid::Uuid;
 
 #[tokio::test]
+async fn sqlite_message_history_upgrade_keeps_only_attributable_prompts_in_recall()
+-> anyhow::Result<()> {
+    use super::STATE_MIGRATOR;
+    use sqlx::migrate::Migrator;
+    use std::borrow::Cow;
+
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await?;
+    let previous = STATE_MIGRATOR
+        .migrations
+        .partition_point(|m| m.version < 43);
+    Migrator {
+        migrations: Cow::Borrowed(&STATE_MIGRATOR.migrations[..previous]),
+        ..Migrator::DEFAULT
+    }
+    .run(&pool)
+    .await?;
+    sqlx::raw_sql(
+        r#"
+        INSERT INTO processes (id, source, source_json, cwd, created_at, updated_at)
+        VALUES ('a', 'cli', '"cli"', '/work/app', 1, 2),
+               ('b', 'cli', '"cli"', '/work/app-two', 1, 2);
+        INSERT INTO message_history (conversation_id, ts, text, estimated_bytes)
+        VALUES ('a', 1, 'first', 5), ('b', 2, 'other', 5),
+               ('missing', 3, 'unknown', 7), ('a', 4, 'last', 4);
+        "#,
+    )
+    .execute(&pool)
+    .await?;
+    STATE_MIGRATOR.run(&pool).await?;
+
+    let db = crate::StateRuntime::from_sqlite_pool(Default::default(), "test".into(), pool);
+    let (log_id, count) = db.message_history_metadata("/work/app").await?;
+    assert_eq!(count, 2);
+    let last = db.get_message_history_entry("/work/app", log_id, 1).await?;
+    assert_eq!(last.map(|entry| entry.text).as_deref(), Some("last"));
+    assert_eq!(db.message_history_metadata("/work/app-two").await?.1, 1);
+    let unknown: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM message_history WHERE project_path IS NULL")
+            .fetch_one(db.pool())
+            .await?;
+    assert_eq!(unknown, 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn sqlite_preview_backfill_repairs_legacy_blank_metadata() {
     let chaos_home =
         std::env::temp_dir().join(format!("chaos-preview-backfill-{}", Uuid::now_v7()));

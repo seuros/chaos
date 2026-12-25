@@ -13,7 +13,6 @@ use chaos_ipc::user_input::UserInput;
 use tracing::warn;
 
 use crate::chaos::Session;
-use crate::config::Config;
 use crate::rollout::RolloutRecorder;
 use crate::rollout::process_names;
 use crate::tasks::DistillTask;
@@ -263,39 +262,32 @@ pub(crate) async fn persist_process_name(
     Ok(())
 }
 
-pub async fn add_to_history(sess: &Arc<Session>, config: &Arc<Config>, text: String) {
-    let id = sess.conversation_id;
-    let config = Arc::clone(config);
-    let runtime_db = sess.services.runtime_db.clone();
+pub fn add_to_history(sess: &Session, text: String) {
+    let Some(history) = sess.services.message_history.clone() else {
+        return;
+    };
     tokio::spawn(async move {
-        if let Err(e) =
-            crate::message_history::append_entry(&text, &id, runtime_db.as_ref(), &config).await
-        {
+        if let Err(e) = history.append_entry(text).await {
             warn!("failed to append to message history: {e}");
         }
     });
 }
 
-pub async fn get_history_entry_request(
-    sess: &Arc<Session>,
-    config: &Arc<Config>,
-    sub_id: String,
-    offset: usize,
-    log_id: u64,
-) {
+pub fn get_history_entry_request(sess: &Arc<Session>, sub_id: String, offset: usize, log_id: u64) {
     let sess_clone = Arc::clone(sess);
-    let runtime_db = sess.services.runtime_db.clone();
-    let _config = Arc::clone(config);
 
     tokio::spawn(async move {
-        let entry_opt = crate::message_history::lookup(log_id, offset, runtime_db.as_ref()).await;
+        let entry = match &sess_clone.services.message_history {
+            Some(history) => history.lookup(log_id, offset).await,
+            None => None,
+        };
 
         let event = Event {
             id: sub_id,
             msg: EventMsg::GetHistoryEntryResponse(crate::protocol::GetHistoryEntryResponseEvent {
                 offset,
                 log_id,
-                entry: entry_opt,
+                entry,
             }),
         };
 

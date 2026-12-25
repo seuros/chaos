@@ -9,6 +9,8 @@ should. The build identifies its source commit rather than a patch level.
 
 ## [Unreleased]
 
+## [47.19.3] - 2026-12-25
+
 ### Added
 - The model can write its own Lua tools during a session (`scripting` tool
   group). They run sandboxed and reach other tools only through the session's
@@ -26,8 +28,16 @@ should. The build identifies its source commit rather than a patch level.
   ready instead of blocking the session. A cached model still loads right away.
 - Unlocking the credential vault is faster at startup, once its next write has
   resealed it. Vaults under an operator-provided passphrase are unchanged.
+- File search no longer rescans earlier matches as it discovers new files.
+- `just install` and `just debug` now build `chaos` and `journald` together
+  instead of compiling shared dependencies twice.
 
 ### Fixed
+- `Up` and `Down` now recall prompts only from the current project across
+  sessions and subdirectories. Outside a project, each directory has its
+  own history.
+- Chaos asks you to sign in again when a provider rejects a stored account.
+- Long-lived MCP connections no longer keep every idle conversation in memory.
 - Lua scripts can no longer outrun their time limit with `pcall` or coroutines,
   and one script can no longer use up another's memory.
 - Automatic recall now covers the first message of a session.

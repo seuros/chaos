@@ -44,13 +44,7 @@ pub(super) fn build_request(
     request: &TurnRequest,
     target_name: &str,
 ) -> Result<InferenceRequest, AbiError> {
-    let max_tokens = crate::common::max_output_tokens(request)?.or_else(|| {
-        request
-            .extensions
-            .get("max_tokens")
-            .and_then(Value::as_u64)
-            .and_then(|value| u32::try_from(value).ok())
-    });
+    let max_tokens = crate::common::max_output_tokens(request)?;
     let temperature = request
         .extensions
         .get("temperature")

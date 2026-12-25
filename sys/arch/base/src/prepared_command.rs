@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
 
-use chaos_ipc::models::PermissionProfile;
+#[cfg(target_os = "macos")]
+use chaos_ipc::models::MacOsSeatbeltProfileExtensions;
 use chaos_ipc::permissions::SocketPolicy;
 use chaos_ipc::permissions::VfsPolicy;
 use chaos_pf::NetworkProxy;
@@ -16,7 +17,9 @@ pub struct SandboxRequest<'a> {
     pub sandbox_policy_cwd: &'a Path,
     pub enforce_managed_network: bool,
     pub network: Option<&'a NetworkProxy>,
-    pub platform_permissions: Option<&'a PermissionProfile>,
+    /// Resolved Seatbelt profile. Its default permits read-only preferences.
+    #[cfg(target_os = "macos")]
+    pub macos_seatbelt_profile_extensions: MacOsSeatbeltProfileExtensions,
 }
 
 /// Concrete command produced by the active platform sandbox implementation.

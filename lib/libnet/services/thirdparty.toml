@@ -18,7 +18,7 @@
 #   request_max_retries      = 4
 #   stream_max_retries       = 5
 #   stream_idle_timeout_ms   = 300000
-#   requires_openai_auth     = false
+#   auth.methods             = ["api_key"]
 #   supports_websockets      = false
 #   native_server_side_tools = []
 #
@@ -26,6 +26,7 @@
 # this file.
 
 [charm]
+auth.methods         = ["api_key"]
 name                 = "Charm Hyper"
 base_url             = "https://hyper.charm.land/v1"
 env_key              = "CHARM_API_KEY"
@@ -33,6 +34,7 @@ env_key_instructions = "Get an API key at https://charm.land and export it as CH
 wire_api             = "chat_completions"
 
 [moonshotai]
+auth.methods         = ["api_key"]
 name                 = "Moonshot AI"
 model_family         = "kimi"
 base_url             = "https://api.moonshot.ai/v1"
@@ -42,6 +44,7 @@ wire_api             = "responses"
 native_server_side_tools = ["web_search"]
 
 [moonshotai-coding]
+auth.methods         = ["api_key"]
 name                 = "Moonshot AI Coding"
 model_family         = "kimi"
 base_url             = "https://api.kimi.ai/coding/v1"
@@ -66,6 +69,7 @@ wire_api             = "responses"
 auth.methods         = ["api_key", "xai_account"]
 
 [zai]
+auth.methods         = ["api_key"]
 name                 = "Z.ai"
 base_url             = "https://api.z.ai/api/paas/v4"
 env_key              = "ZAI_API_KEY"
@@ -73,6 +77,7 @@ env_key_instructions = "Get an API key at https://z.ai and export it as ZAI_API_
 wire_api             = "chat_completions"
 
 [zai-coding]
+auth.methods         = ["api_key"]
 name                 = "Z.ai Coding Plan"
 base_url             = "https://api.z.ai/api/coding/paas/v4"
 env_key              = "ZAI_API_KEY"

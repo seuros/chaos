@@ -36,9 +36,6 @@ pub use chaos_highlight::diff_scope_background_rgbs;
 pub use chaos_highlight::exceeds_highlight_limits;
 #[cfg(feature = "syntax")]
 #[allow(unused_imports)]
-pub use chaos_highlight::highlight_bash_to_lines;
-#[cfg(feature = "syntax")]
-#[allow(unused_imports)]
 pub use chaos_highlight::highlight_code_to_lines;
 #[cfg(feature = "syntax")]
 #[allow(unused_imports)]
@@ -145,10 +142,6 @@ mod stubs {
             result.push(Line::from(String::new()));
         }
         result
-    }
-
-    pub fn highlight_bash_to_lines(script: &str) -> Vec<Line<'static>> {
-        highlight_code_to_lines(script, "bash")
     }
 
     pub fn highlight_code_to_styled_spans(

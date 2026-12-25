@@ -1,16 +1,17 @@
 use super::*;
 
 #[test]
-fn legacy_cached_exec_model_decodes_and_reserializes_canonically() {
+fn missing_modalities_do_not_imply_image_support() {
+    let mut value = serde_json::to_value(test_model(None)).unwrap();
+    value.as_object_mut().unwrap().remove("input_modalities");
+    assert!(serde_json::from_value::<ModelInfo>(value).is_err());
+}
+
+#[test]
+fn rejects_obsolete_cached_exec_model() {
     let mut value = serde_json::to_value(test_model(None)).unwrap();
     value["shell_type"] = "unified_exec".into();
-    let models = serde_json::from_value::<Vec<ModelInfo>>(serde_json::json!([value]))
-        .expect("legacy cached model catalog should deserialize");
-    assert_eq!(models[0].shell_type, ConfigShellToolType::Exec);
-    assert_eq!(
-        serde_json::to_value(models).unwrap()[0]["shell_type"],
-        "exec"
-    );
+    assert!(serde_json::from_value::<ModelInfo>(value).is_err());
 }
 
 #[test]

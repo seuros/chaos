@@ -1,7 +1,6 @@
+use crate::seatbelt::MACOS_PATH_TO_SEATBELT_EXECUTABLE;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
-
-const MACOS_PATH_TO_SEATBELT_EXECUTABLE: &str = "/usr/bin/sandbox-exec";
 
 /// Replaces the current process with `/usr/bin/sandbox-exec`, forwarding the
 /// caller-provided Seatbelt arguments verbatim.

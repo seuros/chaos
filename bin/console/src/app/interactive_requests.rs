@@ -20,7 +20,7 @@ impl App {
                     id: ev.effective_approval_id(),
                     command: ev.command.clone(),
                     reason: ev.reason.clone(),
-                    available_decisions: ev.effective_available_decisions(),
+                    available_decisions: ev.available_decisions.clone(),
                     network_approval_context: ev.network_approval_context.clone(),
                     additional_permissions: ev.additional_permissions.clone(),
                 }))

@@ -19,7 +19,6 @@ use chaos_ipc::permissions::VfsSpecialPath;
 use tempfile::tempdir;
 
 use super::*;
-use chaos_test_support::test_absolute_path;
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -88,41 +87,10 @@ persistence = "none"
 }
 
 #[test]
-fn tools_web_search_true_deserializes_to_none() {
-    let cfg: ConfigToml = toml::from_str(
-        r#"
-[tools]
-web_search = true
-"#,
-    )
-    .expect("TOML deserialization should succeed");
-
-    assert_eq!(
-        cfg.tools,
-        Some(ToolsToml {
-            web_search: None,
-            view_image: None,
-        })
-    );
-}
-
-#[test]
-fn tools_web_search_false_deserializes_to_none() {
-    let cfg: ConfigToml = toml::from_str(
-        r#"
-[tools]
-web_search = false
-"#,
-    )
-    .expect("TOML deserialization should succeed");
-
-    assert_eq!(
-        cfg.tools,
-        Some(ToolsToml {
-            web_search: None,
-            view_image: None,
-        })
-    );
+fn tools_web_search_rejects_boolean_values() {
+    for value in [true, false] {
+        assert!(toml::from_str::<ConfigToml>(&format!("[tools]\nweb_search = {value}")).is_err());
+    }
 }
 
 #[test]
@@ -316,10 +284,6 @@ async fn reload_for_turn_keeps_explicit_sandbox_when_only_cwd_changes() -> std::
     crate::test_support::bootstrap_sqlite(home.path()).expect("bootstrap");
     let config = ConfigBuilder::default()
         .chaos_home(home.path().to_path_buf())
-        .cli_overrides(vec![(
-            "permissions".into(),
-            toml::toml! { [workspace.filesystem] ":minimal" = "read" }.into(),
-        )])
         .harness_overrides(ConfigOverrides {
             cwd: Some(home.path().to_path_buf()),
             sandbox_mode: Some(SandboxMode::ReadOnly),
@@ -464,141 +428,30 @@ fn tui_config_missing_notifications_field_defaults_to_enabled() {
 }
 
 #[test]
-fn test_sandbox_config_parsing() {
-    let sandbox_full_access = r#"
-sandbox_mode = "root-access"
-
-[sandbox_workspace_write]
-network_access = false  # This should be ignored.
-"#;
-    let sandbox_full_access_cfg = toml::from_str::<ConfigToml>(sandbox_full_access)
-        .expect("TOML deserialization should succeed");
-    let sandbox_mode_override = None;
-    let resolution =
-        sandbox_full_access_cfg.derive_sandbox_policy(sandbox_mode_override, None, None, None);
-    assert_eq!(resolution, SandboxPolicy::RootAccess);
-
-    let sandbox_read_only = r#"
-sandbox_mode = "read-only"
-
-[sandbox_workspace_write]
-network_access = true  # This should be ignored.
-"#;
-
-    let sandbox_read_only_cfg = toml::from_str::<ConfigToml>(sandbox_read_only)
-        .expect("TOML deserialization should succeed");
-    let sandbox_mode_override = None;
-    let resolution =
-        sandbox_read_only_cfg.derive_sandbox_policy(sandbox_mode_override, None, None, None);
-    assert_eq!(resolution, SandboxPolicy::new_read_only_policy());
-
-    let writable_root = test_absolute_path("/my/workspace");
-    let sandbox_workspace_write = format!(
-        r#"
-sandbox_mode = "workspace-write"
-
-[sandbox_workspace_write]
-writable_roots = [
-    {},
-]
-exclude_tmpdir_env_var = true
-exclude_slash_tmp = true
-"#,
-        serde_json::json!(writable_root)
-    );
-
-    let sandbox_workspace_write_cfg = toml::from_str::<ConfigToml>(&sandbox_workspace_write)
-        .expect("TOML deserialization should succeed");
-    let sandbox_mode_override = None;
-    let resolution =
-        sandbox_workspace_write_cfg.derive_sandbox_policy(sandbox_mode_override, None, None, None);
-    assert_eq!(
-        resolution,
-        SandboxPolicy::WorkspaceWrite {
-            writable_roots: vec![writable_root.clone()],
-            read_only_access: ReadOnlyAccess::FullAccess,
-            network_access: false,
-            exclude_tmpdir_env_var: true,
-            exclude_slash_tmp: true,
-        }
-    );
-
-    let sandbox_workspace_write = format!(
-        r#"
-sandbox_mode = "workspace-write"
-
-[sandbox_workspace_write]
-writable_roots = [
-    {},
-]
-exclude_tmpdir_env_var = true
-exclude_slash_tmp = true
-"#,
-        serde_json::json!(writable_root)
-    );
-
-    let sandbox_workspace_write_cfg = toml::from_str::<ConfigToml>(&sandbox_workspace_write)
-        .expect("TOML deserialization should succeed");
-    let sandbox_mode_override = None;
-    let resolution = sandbox_workspace_write_cfg.derive_sandbox_policy(
-        sandbox_mode_override,
-        None,
-        Some(&ProjectTrust {
-            trust_level: Some(TrustLevel::Trusted),
-        }),
-        None,
-    );
-    assert_eq!(
-        resolution,
-        SandboxPolicy::WorkspaceWrite {
-            writable_roots: vec![writable_root],
-            read_only_access: ReadOnlyAccess::FullAccess,
-            network_access: false,
-            exclude_tmpdir_env_var: true,
-            exclude_slash_tmp: true,
-        }
-    );
+fn saved_permissions_reject_retired_sandbox_keys() {
+    for source in [
+        "sandbox_mode = 'read-only'",
+        "[sandbox_workspace_write]\nnetwork_access = true",
+        "[profiles.inactive]\nsandbox_mode = 'root-access'",
+    ] {
+        assert!(toml::from_str::<ConfigToml>(source).is_err(), "{source}");
+    }
 }
 
 #[test]
-fn legacy_sandbox_mode_config_builds_split_policies_without_drift() -> std::io::Result<()> {
+fn sandbox_override_builds_split_policies_without_drift() -> std::io::Result<()> {
     let chaos_home = TempDir::new()?;
     let cwd = TempDir::new()?;
-    let extra_root = test_absolute_path("/tmp/legacy-extra-root");
-    let cases = vec![
-        (
-            "root-access".to_string(),
-            r#"sandbox_mode = "root-access"
-"#
-            .to_string(),
-        ),
-        (
-            "read-only".to_string(),
-            r#"sandbox_mode = "read-only"
-"#
-            .to_string(),
-        ),
-        (
-            "workspace-write".to_string(),
-            format!(
-                r#"sandbox_mode = "workspace-write"
-
-[sandbox_workspace_write]
-writable_roots = [{}]
-exclude_tmpdir_env_var = true
-exclude_slash_tmp = true
-"#,
-                serde_json::json!(extra_root)
-            ),
-        ),
-    ];
-
-    for (name, config_toml) in cases {
-        let cfg = toml::from_str::<ConfigToml>(&config_toml)
-            .unwrap_or_else(|err| panic!("case `{name}` should parse: {err}"));
+    for mode in [
+        SandboxMode::RootAccess,
+        SandboxMode::ReadOnly,
+        SandboxMode::WorkspaceWrite,
+    ] {
+        let name = format!("{mode:?}");
         let config = Config::load_from_base_config_with_overrides(
-            cfg,
+            ConfigToml::default(),
             ConfigOverrides {
+                sandbox_mode: Some(mode),
                 cwd: Some(cwd.path().to_path_buf()),
                 ..Default::default()
             },
@@ -614,7 +467,7 @@ exclude_slash_tmp = true
         assert_eq!(
             config.permissions.socket_policy,
             SocketPolicy::from(sandbox_policy),
-            "case `{name}` should preserve network semantics from legacy config"
+            "case `{name}` should preserve network semantics"
         );
         assert_eq!(
             config
@@ -693,15 +546,10 @@ fn workspace_write_includes_explicit_writable_root_once() -> std::io::Result<()>
     let extra_root = chaos_home.path().join("extra");
     std::fs::create_dir_all(&extra_root)?;
     let config = Config::load_from_base_config_with_overrides(
-        ConfigToml {
-            sandbox_workspace_write: Some(SandboxWorkspaceWrite {
-                writable_roots: vec![AbsolutePathBuf::from_absolute_path(&extra_root)?],
-                ..Default::default()
-            }),
-            ..Default::default()
-        },
+        ConfigToml::default(),
         ConfigOverrides {
             sandbox_mode: Some(SandboxMode::WorkspaceWrite),
+            additional_writable_roots: vec![extra_root.clone(), extra_root.clone()],
             ..Default::default()
         },
         chaos_home.path().to_path_buf(),
@@ -918,74 +766,6 @@ model = "gordon"
     Ok(())
 }
 
-#[test]
-fn profile_sandbox_mode_overrides_base() -> std::io::Result<()> {
-    let chaos_home = TempDir::new()?;
-    let mut profiles = HashMap::new();
-    profiles.insert(
-        "work".to_string(),
-        ConfigProfile {
-            sandbox_mode: Some(SandboxMode::RootAccess),
-            ..Default::default()
-        },
-    );
-    let cfg = ConfigToml {
-        profiles,
-        profile: Some("work".to_string()),
-        sandbox_mode: Some(SandboxMode::ReadOnly),
-        ..Default::default()
-    };
-
-    let config = Config::load_from_base_config_with_overrides(
-        cfg,
-        ConfigOverrides::default(),
-        chaos_home.path().to_path_buf(),
-    )?;
-
-    std::assert_matches!(
-        config.permissions.sandbox_policy.get(),
-        &SandboxPolicy::RootAccess
-    );
-
-    Ok(())
-}
-
-#[test]
-fn cli_override_takes_precedence_over_profile_sandbox_mode() -> std::io::Result<()> {
-    let chaos_home = TempDir::new()?;
-    let mut profiles = HashMap::new();
-    profiles.insert(
-        "work".to_string(),
-        ConfigProfile {
-            sandbox_mode: Some(SandboxMode::RootAccess),
-            ..Default::default()
-        },
-    );
-    let cfg = ConfigToml {
-        profiles,
-        profile: Some("work".to_string()),
-        ..Default::default()
-    };
-
-    let overrides = ConfigOverrides {
-        sandbox_mode: Some(SandboxMode::WorkspaceWrite),
-        ..Default::default()
-    };
-
-    let config = Config::load_from_base_config_with_overrides(
-        cfg,
-        overrides,
-        chaos_home.path().to_path_buf(),
-    )?;
-
-    std::assert_matches!(
-        config.permissions.sandbox_policy.get(),
-        SandboxPolicy::WorkspaceWrite { .. }
-    );
-
-    Ok(())
-}
-
 struct PrecedenceTestFixture {
     cwd: TempDir,
     chaos_home: TempDir,
@@ -1166,6 +946,7 @@ profile = "serpent"
 enabled = true
 
 [model_providers.openai-custom]
+auth.methods = ["api_key"]
 name = "OpenAI custom"
 base_url = "https://api.openai.com/v1"
 env_key = "OPENAI_API_KEY"
@@ -1229,8 +1010,9 @@ model_verbosity = "high"
         request_max_retries: Some(4),
         stream_max_retries: Some(10),
         stream_idle_timeout_ms: Some(300_000),
-        requires_openai_auth: false,
-        auth: None,
+        auth: crate::ProviderAuthCapabilities {
+            methods: vec![crate::ProviderAuthMethod::ApiKey],
+        },
         supports_websockets: false,
         native_server_side_tools: vec![],
         egress: None,

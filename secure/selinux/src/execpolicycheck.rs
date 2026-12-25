@@ -12,7 +12,7 @@ use crate::PolicyParser;
 use crate::RuleMatch;
 
 /// Arguments for evaluating a command against one or more execpolicy files.
-#[derive(Debug, usage::Args, Clone)]
+#[derive(Debug, usage_rs::Args, Clone)]
 pub struct ExecPolicyCheckCommand {
     /// Paths to execpolicy rule files to evaluate (repeatable).
     #[usage(short = 'r', long = "rules", value_name = "PATH", required)]

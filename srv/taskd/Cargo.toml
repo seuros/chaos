@@ -18,4 +18,4 @@ chaos-kern = { workspace = true }
 chaos-session = { workspace = true }
 tokio = { workspace = true, features = ["signal", "time"] }
 chaos-snitch = { workspace = true }
-usage = { workspace = true }
+usage-rs = { workspace = true }

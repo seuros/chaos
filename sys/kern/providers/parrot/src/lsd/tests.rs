@@ -98,7 +98,7 @@ fn bare_targets_are_functions_and_qualified_targets_are_models() {
 }
 
 #[test]
-fn output_cap_wins_over_the_legacy_extension_and_invalid_caps_fail() {
+fn output_cap_uses_max_output_tokens_and_rejects_invalid_caps() {
     let mut request = turn("coding_large");
     request
         .extensions
@@ -108,7 +108,7 @@ fn output_cap_wins_over_the_legacy_extension_and_invalid_caps_fail() {
         .insert("temperature".into(), serde_json::json!(0.25));
     assert_eq!(
         body(&request)["params"],
-        serde_json::json!({"chat_completion": {"max_tokens": 1234, "temperature": 0.25}})
+        serde_json::json!({"chat_completion": {"temperature": 0.25}})
     );
     request
         .extensions

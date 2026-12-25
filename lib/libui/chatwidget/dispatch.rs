@@ -28,7 +28,7 @@ impl ChatWidget {
         if !cmd.available_during_task() && self.bottom_pane.is_task_running() {
             let message = format!(
                 "'/{}' is disabled while a task is in progress.",
-                cmd.command()
+                cmd.as_ref()
             );
             self.add_to_history(history_cell::new_error_event(message));
             self.bottom_pane.drain_pending_submission_state();
@@ -203,7 +203,7 @@ impl ChatWidget {
         if !cmd.available_during_task() && self.bottom_pane.is_task_running() {
             let message = format!(
                 "'/{}' is disabled while a task is in progress.",
-                cmd.command()
+                cmd.as_ref()
             );
             self.add_to_history(history_cell::new_error_event(message));
             self.request_redraw();

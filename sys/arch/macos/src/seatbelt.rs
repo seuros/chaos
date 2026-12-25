@@ -1,14 +1,11 @@
-#![cfg(target_os = "macos")]
-
+use chaos_ipc::models::MacOsSeatbeltProfileExtensions;
 use chaos_ipc::permissions::SocketPolicy;
 use chaos_ipc::permissions::VfsPolicy;
-use chaos_ipc::protocol::SandboxPolicy;
 use chaos_parole::sandbox::has_full_disk_read_access;
 use chaos_parole::sandbox::has_full_disk_write_access;
 use chaos_parole::sandbox::include_platform_defaults;
 use chaos_parole::sandbox::readable_roots;
 use chaos_parole::sandbox::unreadable_roots;
-use chaos_parole::sandbox::vfs_policy_from_sandbox_policy;
 use chaos_parole::sandbox::writable_roots;
 use chaos_pf::NetworkProxy;
 use chaos_pf::PROXY_URL_ENV_KEYS;
@@ -24,10 +21,9 @@ use std::path::PathBuf;
 use tracing::warn;
 use url::Url;
 
-use crate::seatbelt_permissions::MacOsSeatbeltProfileExtensions;
 use crate::seatbelt_permissions::build_seatbelt_extensions;
 
-pub const MACOS_PATH_TO_SEATBELT_EXECUTABLE: &str = "/usr/bin/sandbox-exec";
+pub(crate) const MACOS_PATH_TO_SEATBELT_EXECUTABLE: &str = "/usr/bin/sandbox-exec";
 
 const MACOS_SEATBELT_BASE_POLICY: &str = include_str!("seatbelt_base_policy.sbpl");
 const MACOS_SEATBELT_NETWORK_POLICY: &str = include_str!("seatbelt_network_policy.sbpl");
@@ -235,20 +231,7 @@ fn unix_socket_policy(proxy: &ProxyPolicyInputs) -> String {
     policy
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 fn dynamic_network_policy(
-    sandbox_policy: &SandboxPolicy,
-    enforce_managed_network: bool,
-    proxy: &ProxyPolicyInputs,
-) -> String {
-    dynamic_network_policy_for_network(
-        SocketPolicy::from(sandbox_policy),
-        enforce_managed_network,
-        proxy,
-    )
-}
-
-fn dynamic_network_policy_for_network(
     network_policy: SocketPolicy,
     enforce_managed_network: bool,
     proxy: &ProxyPolicyInputs,
@@ -276,18 +259,6 @@ fn dynamic_network_policy_for_network(
         return format!("{policy}{MACOS_SEATBELT_NETWORK_POLICY}");
     }
 
-    if proxy.has_proxy_config {
-        // Proxy configuration is present but we could not infer any valid loopback endpoints.
-        // Fail closed to avoid silently widening network access in proxy-enforced sessions.
-        return String::new();
-    }
-
-    if enforce_managed_network {
-        // Managed network requirements are active but no usable proxy endpoints
-        // are available. Fail closed for network access.
-        return String::new();
-    }
-
     if network_policy.is_enabled() {
         // No proxy env is configured: retain the existing full-network behavior.
         format!(
@@ -296,23 +267,6 @@ fn dynamic_network_policy_for_network(
     } else {
         String::new()
     }
-}
-
-pub fn create_seatbelt_command_args(
-    command: Vec<String>,
-    sandbox_policy: &SandboxPolicy,
-    sandbox_policy_cwd: &Path,
-    enforce_managed_network: bool,
-    network: Option<&NetworkProxy>,
-) -> Vec<String> {
-    create_seatbelt_command_args_with_extensions(
-        command,
-        sandbox_policy,
-        sandbox_policy_cwd,
-        enforce_managed_network,
-        network,
-        /*extensions*/ None,
-    )
 }
 
 fn root_absolute_path() -> AbsolutePathBuf {
@@ -372,34 +326,14 @@ fn build_seatbelt_access_policy(
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn create_seatbelt_command_args_with_extensions(
-    command: Vec<String>,
-    sandbox_policy: &SandboxPolicy,
-    sandbox_policy_cwd: &Path,
-    enforce_managed_network: bool,
-    network: Option<&NetworkProxy>,
-    extensions: Option<&MacOsSeatbeltProfileExtensions>,
-) -> Vec<String> {
-    create_seatbelt_command_args_for_policies_with_extensions(
-        command,
-        &vfs_policy_from_sandbox_policy(sandbox_policy, sandbox_policy_cwd),
-        SocketPolicy::from(sandbox_policy),
-        sandbox_policy_cwd,
-        enforce_managed_network,
-        network,
-        extensions,
-    )
-}
-
-pub fn create_seatbelt_command_args_for_policies_with_extensions(
+pub(crate) fn create_seatbelt_command_args(
     command: Vec<String>,
     vfs_policy: &VfsPolicy,
     socket_policy: SocketPolicy,
     sandbox_policy_cwd: &Path,
     enforce_managed_network: bool,
     network: Option<&NetworkProxy>,
-    extensions: Option<&MacOsSeatbeltProfileExtensions>,
+    extensions: &MacOsSeatbeltProfileExtensions,
 ) -> Vec<String> {
     let unreadable_roots = unreadable_roots(vfs_policy, sandbox_policy_cwd);
     let (file_write_policy, file_write_dir_params) = if has_full_disk_write_access(vfs_policy) {
@@ -480,15 +414,8 @@ pub fn create_seatbelt_command_args_for_policies_with_extensions(
     };
 
     let proxy = proxy_policy_inputs(network);
-    let network_policy =
-        dynamic_network_policy_for_network(socket_policy, enforce_managed_network, &proxy);
-    let seatbelt_extensions = extensions.map_or_else(
-        || {
-            // Backward-compatibility default when no extension profile is provided.
-            build_seatbelt_extensions(&MacOsSeatbeltProfileExtensions::default())
-        },
-        build_seatbelt_extensions,
-    );
+    let network_policy = dynamic_network_policy(socket_policy, enforce_managed_network, &proxy);
+    let seatbelt_extensions = build_seatbelt_extensions(extensions);
 
     let include_platform_defaults = include_platform_defaults(vfs_policy);
     let mut policy_sections = vec![
@@ -519,7 +446,7 @@ pub fn create_seatbelt_command_args_for_policies_with_extensions(
         policy_sections.push(MACOS_RESTRICTED_READ_ONLY_PLATFORM_DEFAULTS.to_string());
     }
     if !seatbelt_extensions.policy.is_empty() {
-        policy_sections.push(seatbelt_extensions.policy.clone());
+        policy_sections.push(seatbelt_extensions.policy);
     }
 
     let full_policy = policy_sections.join("\n");
@@ -550,11 +477,12 @@ mod tests;
 /// Wraps libc::confstr to return a String.
 fn confstr(name: libc::c_int) -> Option<String> {
     let mut buf = vec![0_i8; (libc::PATH_MAX as usize) + 1];
+    // SAFETY: `buf` is writable for exactly the supplied number of bytes.
     let len = unsafe { libc::confstr(name, buf.as_mut_ptr(), buf.len()) };
-    if len == 0 {
+    if len == 0 || len > buf.len() {
         return None;
     }
-    // confstr guarantees NUL-termination when len > 0.
+    // SAFETY: A successful, untruncated confstr writes a NUL inside `buf`.
     let cstr = unsafe { CStr::from_ptr(buf.as_ptr()) };
     cstr.to_str().ok().map(ToString::to_string)
 }

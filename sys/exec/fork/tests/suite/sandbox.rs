@@ -55,7 +55,8 @@ async fn spawn_command_under_sandbox(
         sandbox_policy_cwd: sandbox_cwd,
         enforce_managed_network: false,
         network: None,
-        platform_permissions: None,
+        #[cfg(target_os = "macos")]
+        macos_seatbelt_profile_extensions: Default::default(),
     })?;
     env.extend(prepared.env);
     if !socket_policy.is_enabled() {

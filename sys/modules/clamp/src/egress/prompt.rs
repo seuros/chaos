@@ -629,10 +629,9 @@ fn gunzip_limited(bytes: &[u8], limit: usize) -> Result<Vec<u8>, BoxError> {
         .read_to_end(&mut decoded)
         .map_err(|_| "clamp generation request has an invalid gzip body")?;
     if decoded.len() > limit {
-        return Err(format!(
-            "clamp generation request decompresses past the {limit}-byte limit"
-        )
-        .into());
+        return Err(
+            format!("clamp generation request decompresses past the {limit}-byte limit").into(),
+        );
     }
     Ok(decoded)
 }

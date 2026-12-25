@@ -364,7 +364,7 @@ enum McpContent<'a> {
     #[serde(rename = "image")]
     Image {
         data: &'a str,
-        #[serde(rename = "mimeType", alias = "mime_type")]
+        #[serde(rename = "mimeType")]
         mime_type: Option<&'a str>,
     },
     #[serde(other)]

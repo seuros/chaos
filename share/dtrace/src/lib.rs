@@ -1,7 +1,6 @@
 mod agent;
 mod engine;
 pub mod events;
-mod import;
 mod registry;
 mod schema;
 mod types;
@@ -14,7 +13,6 @@ pub use events::session_start::SessionStartRequest;
 pub use events::session_start::SessionStartSource;
 pub use events::stop::StopOutcome;
 pub use events::stop::StopRequest;
-pub use import::parse_legacy_hooks;
 pub use registry::HookCommandBuilder;
 pub use registry::Hooks;
 pub use registry::HooksConfig;

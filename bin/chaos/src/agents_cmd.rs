@@ -3,13 +3,13 @@ use anyhow::{Context, bail};
 use chaos_kern::user_settings;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 pub struct AgentsCommand {
     #[usage(subcommand)]
     pub action: AgentsAction,
 }
 
-#[derive(Debug, usage::Subcommands)]
+#[derive(Debug, usage_rs::Subcommands)]
 pub enum AgentsAction {
     /// List stored roles.
     List,

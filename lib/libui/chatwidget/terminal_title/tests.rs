@@ -19,6 +19,7 @@ use chaos_ipc::protocol::McpStartupCompleteEvent;
 use chaos_ipc::protocol::McpStartupStatus;
 use chaos_ipc::protocol::McpStartupUpdateEvent;
 use chaos_ipc::protocol::ProcessNameUpdatedEvent;
+use chaos_ipc::protocol::ReviewDecision;
 use chaos_ipc::request_permissions::RequestPermissionsEvent;
 use chaos_ipc::request_user_input::RequestUserInputEvent;
 use chaos_ipc::request_user_input::RequestUserInputQuestion;
@@ -62,7 +63,7 @@ fn exec_request(call_id: &str) -> ExecApprovalRequestEvent {
         proposed_execpolicy_amendment: None,
         proposed_network_policy_amendments: None,
         additional_permissions: None,
-        available_decisions: None,
+        available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
         parsed_cmd: vec![],
     }
 }

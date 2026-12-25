@@ -96,8 +96,8 @@ Content-Type: application/json
 }
 ```
 
-- `request` — required, non-empty. Alias: `prompt`.
-- `caller_session_id` — correlation field, echoed back. Alias: `session_id`.
+- `request` — required, non-empty.
+- `caller_session_id` — correlation field, echoed back.
 - `conversation_id` — auto-generated UUID if omitted. Always returned.
 - `requested_by` — recorded in tracing spans.
 - `metadata` — opaque JSON, recorded in spans.

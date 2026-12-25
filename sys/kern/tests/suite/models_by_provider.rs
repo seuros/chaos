@@ -66,10 +66,9 @@ async fn lists_cached_models_for_every_usable_provider() -> Result<()> {
     locked_out.name = "Fake Locked".to_string();
     locked_out.experimental_bearer_token = None;
     locked_out.env_key = None;
-    locked_out.requires_openai_auth = false;
-    locked_out.auth = Some(ProviderAuthCapabilities {
+    locked_out.auth = ProviderAuthCapabilities {
         methods: vec![ProviderAuthMethod::ApiKey],
-    });
+    };
 
     // Only the "cached" third party has ever been listed.
     let fetched_at = Timestamp::from_second(1_600_000_000).expect("valid timestamp");

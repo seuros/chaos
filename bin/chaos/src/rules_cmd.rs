@@ -3,13 +3,13 @@ use anyhow::{Context, bail};
 use chaos_kern::user_settings::rules;
 use std::path::PathBuf;
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 pub struct RulesCommand {
     #[usage(subcommand)]
     pub action: RulesAction,
 }
 
-#[derive(Debug, usage::Subcommands)]
+#[derive(Debug, usage_rs::Subcommands)]
 pub enum RulesAction {
     /// List stored rules.
     List,

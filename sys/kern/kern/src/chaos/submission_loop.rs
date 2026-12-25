@@ -484,11 +484,11 @@ pub(crate) async fn submission_loop(
                     false
                 }
                 Op::ListMcpTools => {
-                    handlers::list_mcp_tools(&sess, &config, sub.id.clone()).await;
+                    handlers::list_mcp_tools(&sess, sub.id.clone()).await;
                     false
                 }
                 Op::ListAllTools => {
-                    handlers::list_all_tools(&sess, &config, sub.id.clone()).await;
+                    handlers::list_all_tools(&sess, sub.id.clone()).await;
                     false
                 }
                 Op::ListModels => {
@@ -608,7 +608,7 @@ impl JournalContinuation {
             sess.deliver_client_event(Event {
                 id: self.id.clone(),
                 msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-                    turn_id: Some(self.id),
+                    turn_id: self.id,
                     reason,
                 }),
             })

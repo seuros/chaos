@@ -77,7 +77,7 @@ impl ToolHandler for Handler {
             (None, None, Vec::new())
         };
 
-        let input_items = parse_collab_input(args.message.take(), args.items.take())?;
+        let input_items = parse_collab_input(std::mem::take(&mut args.items))?;
         let prompt = input_preview(&input_items);
         let child_depth = check_depth_limit(&turn.session_source, turn.config.agent_max_depth)?;
         session
@@ -304,9 +304,9 @@ pub(super) async fn prepare_config(
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct SpawnAgentArgs {
-    message: Option<String>,
-    items: Option<Vec<UserInput>>,
+    items: Vec<UserInput>,
     agent_type: Option<String>,
     /// Topic tags for dynamic role routing (e.g. ["ruby", "rails"]).
     /// Ignored when `agent_type` is set. The kernel selects a matching role

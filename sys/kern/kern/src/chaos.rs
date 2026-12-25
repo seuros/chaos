@@ -106,8 +106,6 @@ pub(crate) use crate::exec_policy::ExecPolicyManager;
 #[cfg(test)]
 pub(crate) use crate::file_watcher::FileWatcher;
 #[cfg(test)]
-pub(crate) use crate::mcp::McpManager;
-#[cfg(test)]
 pub(crate) use crate::minions::AgentControl;
 #[cfg(test)]
 pub(crate) use crate::minions::AgentStatus;

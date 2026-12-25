@@ -98,12 +98,10 @@ impl ChatComposer {
                     let mut cursor_target: Option<usize> = None;
                     match sel {
                         CommandItem::Builtin(cmd) => {
-                            let starts_with_cmd = first_line
-                                .trim_start()
-                                .starts_with(&format!("/{}", cmd.command()));
-                            if !starts_with_cmd {
+                            let name = cmd.as_ref();
+                            if !first_line.trim_start().starts_with(&format!("/{name}")) {
                                 self.textarea
-                                    .set_text_clearing_elements(&format!("/{} ", cmd.command()));
+                                    .set_text_clearing_elements(&format!("/{name} "));
                             }
                             if !self.textarea.text().is_empty() {
                                 cursor_target = Some(self.textarea.text().len());

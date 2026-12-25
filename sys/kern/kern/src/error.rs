@@ -529,12 +529,12 @@ impl std::fmt::Display for ProviderAuthMissingError {
         match (&self.env_key, self.supports_oauth) {
             (Some(env_key), true) => write!(
                 f,
-                " Run `chaos login` or set `{env_key}` in your environment."
+                " Run `chaos accounts` or set `{env_key}` in your environment."
             )?,
             (Some(env_key), false) => {
                 write!(f, " Set `{env_key}` in your environment.")?;
             }
-            (None, true) => write!(f, " Run `chaos login` to sign in.")?,
+            (None, true) => write!(f, " Run `chaos accounts` to sign in.")?,
             (None, false) => {
                 write!(f, " Configure credentials for this provider.")?;
             }

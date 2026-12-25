@@ -69,6 +69,7 @@ pub(super) async fn http_connect_accept(
         return Err(text_response(StatusCode::BAD_REQUEST, "invalid host"));
     }
 
+    let protocol = NetworkProtocol::Https;
     let client = client_addr(&req);
     let enabled = app_state
         .enabled()
@@ -83,14 +84,14 @@ pub(super) async fn http_connect_accept(
             authority.port,
             client_addr(&req),
             Some("CONNECT".to_string()),
-            NetworkProtocol::HttpsConnect,
+            protocol,
             /*audit_endpoint_override*/ None,
         )
         .await);
     }
 
     let request = NetworkPolicyRequest::new(NetworkPolicyRequestArgs {
-        protocol: NetworkProtocol::HttpsConnect,
+        protocol,
         host: host.clone(),
         port: authority.port,
         client_addr: client.clone(),
@@ -109,7 +110,7 @@ pub(super) async fn http_connect_accept(
                 decision,
                 reason: &reason,
                 source,
-                protocol: NetworkProtocol::HttpsConnect,
+                protocol,
                 host: &host,
                 port: authority.port,
             };
@@ -120,7 +121,7 @@ pub(super) async fn http_connect_accept(
                     client: client.clone(),
                     method: Some("CONNECT".to_string()),
                     mode: None,
-                    protocol: "http-connect".to_string(),
+                    protocol: protocol.as_policy_protocol().to_string(),
                     decision: Some(details.decision.as_str().to_string()),
                     source: Some(details.source.as_str().to_string()),
                     port: Some(authority.port),
@@ -161,7 +162,7 @@ pub(super) async fn http_connect_accept(
             BlockDecisionAuditEventArgs {
                 source: NetworkDecisionSource::ModeGuard,
                 reason: REASON_MITM_REQUIRED,
-                protocol: NetworkProtocol::HttpsConnect,
+                protocol,
                 server_address: host.as_str(),
                 server_port: authority.port,
                 method: Some("CONNECT"),
@@ -172,7 +173,7 @@ pub(super) async fn http_connect_accept(
             decision: NetworkPolicyDecision::Deny,
             reason: REASON_MITM_REQUIRED,
             source: NetworkDecisionSource::ModeGuard,
-            protocol: NetworkProtocol::HttpsConnect,
+            protocol,
             host: &host,
             port: authority.port,
         };
@@ -183,7 +184,7 @@ pub(super) async fn http_connect_accept(
                 client: client.clone(),
                 method: Some("CONNECT".to_string()),
                 mode: Some(NetworkMode::Limited),
-                protocol: "http-connect".to_string(),
+                protocol: protocol.as_policy_protocol().to_string(),
                 decision: Some(details.decision.as_str().to_string()),
                 source: Some(details.source.as_str().to_string()),
                 port: Some(authority.port),

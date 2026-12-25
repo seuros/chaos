@@ -20,7 +20,7 @@ fn model_is_first_suggestion_for_mo() {
     popup.on_composer_text_change("/mo".to_string());
     let matches = popup.filtered_items();
     match matches.first() {
-        Some(CommandItem::Builtin(cmd)) => assert_eq!(cmd.command(), "model"),
+        Some(CommandItem::Builtin(cmd)) => assert_eq!(cmd.as_ref(), "model"),
         Some(CommandItem::UserPrompt(_)) => {
             panic!("unexpected prompt ranked before '/model' for '/mo'")
         }
@@ -36,7 +36,7 @@ fn filtered_commands_keep_presentation_order_for_prefix() {
         .filtered_items()
         .into_iter()
         .filter_map(|item| match item {
-            CommandItem::Builtin(cmd) => Some(cmd.command()),
+            CommandItem::Builtin(cmd) => Some(cmd.into()),
             CommandItem::UserPrompt(_) => None,
         })
         .collect();
@@ -139,7 +139,7 @@ fn prefix_filter_limits_matches_for_ac() {
         .filtered_items()
         .into_iter()
         .filter_map(|item| match item {
-            CommandItem::Builtin(cmd) => Some(cmd.command()),
+            CommandItem::Builtin(cmd) => Some(cmd.into()),
             CommandItem::UserPrompt(_) => None,
         })
         .collect();
@@ -168,7 +168,7 @@ fn collab_command_hidden_when_collaboration_modes_disabled() {
         .filtered_items()
         .into_iter()
         .filter_map(|item| match item {
-            CommandItem::Builtin(cmd) => Some(cmd.command()),
+            CommandItem::Builtin(cmd) => Some(cmd.into()),
             CommandItem::UserPrompt(_) => None,
         })
         .collect();
@@ -193,7 +193,7 @@ fn collab_command_visible_when_collaboration_modes_enabled() {
     popup.on_composer_text_change("/collab".to_string());
 
     match popup.selected_item() {
-        Some(CommandItem::Builtin(cmd)) => assert_eq!(cmd.command(), "collab"),
+        Some(CommandItem::Builtin(cmd)) => assert_eq!(cmd.as_ref(), "collab"),
         other => panic!("expected collab to be selected for exact match, got {other:?}"),
     }
 }
@@ -209,7 +209,7 @@ fn plan_command_visible_when_collaboration_modes_enabled() {
     popup.on_composer_text_change("/plan".to_string());
 
     match popup.selected_item() {
-        Some(CommandItem::Builtin(cmd)) => assert_eq!(cmd.command(), "plan"),
+        Some(CommandItem::Builtin(cmd)) => assert_eq!(cmd.as_ref(), "plan"),
         other => panic!("expected plan to be selected for exact match, got {other:?}"),
     }
 }

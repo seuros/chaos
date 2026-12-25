@@ -1,7 +1,7 @@
 //! User exec-policy rules stored in the runtime database.
 //!
-//! The document is a JSON array of `{ "name", "source" }` entries (older
-//! installations may hold bare strings). Stored rules can only restrict:
+//! The document is a JSON array of `{ "name", "source" }` entries.
+//! Stored rules can only restrict:
 //! grants come from administrator policy or remembered approvals.
 use anyhow::{Context, bail, ensure};
 use chaos_selinux::{Decision, Policy, PolicyParser};
@@ -16,22 +16,8 @@ pub struct UserRule {
     pub source: String,
 }
 
-/// Decode the stored document, accepting the legacy bare-string shape.
 pub fn parse_policy_sources(value: &serde_json::Value) -> anyhow::Result<Vec<UserRule>> {
-    let entries = value
-        .as_array()
-        .context("user policy sources must be an array")?;
-    entries
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| match entry {
-            serde_json::Value::String(source) => Ok(UserRule {
-                name: format!("legacy-{}", index + 1),
-                source: source.clone(),
-            }),
-            other => serde_json::from_value(other.clone()).context("invalid user rule entry"),
-        })
-        .collect()
+    Vec::<UserRule>::deserialize(value).context("invalid user policy sources")
 }
 
 fn validate_name(name: &str) -> anyhow::Result<()> {

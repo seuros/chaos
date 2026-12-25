@@ -31,9 +31,9 @@ async fn catalog_fixture() -> (Fixture, MockServer) {
     other_provider.experimental_bearer_token = Some("other-account-key".into());
     let mut locked = other_provider.clone();
     locked.experimental_bearer_token = None;
-    locked.auth = Some(chaos_kern::ProviderAuthCapabilities {
+    locked.auth = chaos_kern::ProviderAuthCapabilities {
         methods: vec![chaos_kern::ProviderAuthMethod::ApiKey],
-    });
+    };
     fixture.config.model_providers = std::collections::HashMap::from([
         ("acp-fixture".into(), fixture.config.model_provider.clone()),
         ("other".into(), other_provider),

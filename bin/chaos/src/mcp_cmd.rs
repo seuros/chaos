@@ -13,7 +13,6 @@ use chaos_kern::config::delete_global_mcp_server;
 use chaos_kern::config::types::McpServerConfig;
 use chaos_kern::config::types::McpServerTransportConfig;
 use chaos_kern::config::upsert_global_mcp_server;
-use chaos_kern::mcp::McpManager;
 use chaos_kern::mcp::auth::McpOAuthLoginSupport;
 use chaos_kern::mcp::auth::discover_auth_statuses;
 use chaos_kern::mcp::auth::oauth_login_support;
@@ -29,7 +28,7 @@ use chaos_pwd::find_chaos_home;
 /// - `remove` — delete a server entry
 /// - `login`  — authenticate with MCP server using OAuth
 /// - `logout` — remove OAuth credentials for MCP server
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 pub struct McpCli {
     #[usage(skip)]
     pub config_overrides: CliConfigOverrides,
@@ -38,7 +37,7 @@ pub struct McpCli {
     pub subcommand: McpSubcommand,
 }
 
-#[derive(Debug, usage::Subcommands)]
+#[derive(Debug, usage_rs::Subcommands)]
 pub enum McpSubcommand {
     /// Start Chaos as an MCP server (stdio).
     #[cfg(feature = "mcpd")]
@@ -51,14 +50,14 @@ pub enum McpSubcommand {
     Logout(LogoutArgs),
 }
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 pub struct ListArgs {
     /// Output the configured servers as JSON.
     #[usage(long)]
     pub json: bool,
 }
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 pub struct GetArgs {
     /// Name of the MCP server to display.
     pub name: String,
@@ -68,7 +67,7 @@ pub struct GetArgs {
     pub json: bool,
 }
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 #[usage(usage = "chaos mcp add [OPTIONS] <NAME> (--url <URL> | -- <COMMAND>...)")]
 pub struct AddArgs {
     /// Name for the MCP server configuration.
@@ -78,7 +77,7 @@ pub struct AddArgs {
     pub transport_args: AddMcpTransportArgs,
 }
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 #[usage(group("transport", required))]
 pub struct AddMcpTransportArgs {
     /// Command to launch the MCP server.
@@ -126,13 +125,13 @@ impl FromStr for EnvPair {
     }
 }
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 pub struct RemoveArgs {
     /// Name of the MCP server configuration to remove.
     pub name: String,
 }
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 pub struct LoginArgs {
     /// Name of the MCP server to authenticate with oauth.
     pub name: String,
@@ -142,7 +141,7 @@ pub struct LoginArgs {
     pub scopes: Vec<String>,
 }
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 pub struct LogoutArgs {
     /// Name of the MCP server to deauthenticate.
     pub name: String,
@@ -357,8 +356,7 @@ async fn run_login(config_overrides: &CliConfigOverrides, login_args: LoginArgs)
     chaos_kern::runtime_db::mount_vfs(&config)
         .await
         .context("failed to mount runtime storage")?;
-    let mcp_manager = McpManager::new();
-    let mcp_servers = mcp_manager.effective_servers(&config);
+    let mcp_servers = config.mcp_servers.get();
 
     let LoginArgs { name, scopes } = login_args;
 
@@ -383,8 +381,7 @@ async fn run_logout(config_overrides: &CliConfigOverrides, logout_args: LogoutAr
     chaos_kern::runtime_db::mount_vfs(&config)
         .await
         .context("failed to mount runtime storage")?;
-    let mcp_manager = McpManager::new();
-    let mcp_servers = mcp_manager.effective_servers(&config);
+    let mcp_servers = config.mcp_servers.get();
 
     let LogoutArgs { name } = logout_args;
 
@@ -418,8 +415,7 @@ async fn run_list(config_overrides: &CliConfigOverrides, list_args: ListArgs) ->
     chaos_kern::runtime_db::mount_vfs(&config)
         .await
         .context("failed to mount runtime storage")?;
-    let mcp_manager = McpManager::new();
-    let mcp_servers = mcp_manager.effective_servers(&config);
+    let mcp_servers = config.mcp_servers.get();
 
     let mut entries: Vec<_> = mcp_servers.iter().collect();
     entries.sort_by_key(|(a, _)| *a);
@@ -685,8 +681,7 @@ async fn run_get(config_overrides: &CliConfigOverrides, get_args: GetArgs) -> Re
     chaos_kern::runtime_db::mount_vfs(&config)
         .await
         .context("failed to mount runtime storage")?;
-    let mcp_manager = McpManager::new();
-    let mcp_servers = mcp_manager.effective_servers(&config);
+    let mcp_servers = config.mcp_servers.get();
 
     let Some(server) = mcp_servers.get(&get_args.name) else {
         bail!("No MCP server named '{name}' found.", name = get_args.name);

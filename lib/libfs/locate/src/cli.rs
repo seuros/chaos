@@ -2,7 +2,7 @@ use std::num::NonZero;
 use std::path::PathBuf;
 
 /// Fuzzy matches filenames under a directory.
-#[derive(usage::Cli)]
+#[derive(usage_rs::Cli)]
 #[usage(
     bin = "chaos-locate",
     version,
@@ -42,6 +42,3 @@ pub struct Cli {
     /// Search pattern.
     pub pattern: Option<String>,
 }
-
-#[cfg(test)]
-mod tests;

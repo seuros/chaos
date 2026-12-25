@@ -178,7 +178,7 @@ fn normalizes_jobs_and_rejects_duplicates() {
 #[test]
 fn replay_defaults_to_false_and_jobs_reject_forged_fields() {
     let mut value = serde_json::json!({
-        "mode":"sequence","jobs":[{"id":"work","message":"work"}]
+        "tree":{"type":"job","id":"leaf","job_id":"work"},"jobs":[{"id":"work","message":"work"}]
     });
     let args: RunSynopsisArgs = serde_json::from_value(value.clone()).unwrap();
     assert!(!args.jobs[0].allow_replay);
@@ -207,12 +207,13 @@ fn synopsis_log_preview_never_contains_result_payloads() {
 }
 
 #[tokio::test]
-async fn requires_exactly_one_of_mode_or_tree_before_spawning() {
+async fn requires_tree_and_rejects_mode_before_spawning() {
     let (session, turn) = crate::chaos::make_session_and_context().await;
     let session = Arc::new(session);
     let turn = Arc::new(turn);
     for selection in [
         serde_json::json!({}),
+        serde_json::json!({"mode":"sequence"}),
         serde_json::json!({
             "mode":"sequence",
             "tree":{"type":"job","id":"leaf","job_id":"work"}
@@ -235,10 +236,7 @@ async fn requires_exactly_one_of_mode_or_tree_before_spawning() {
                 },
             })
             .await;
-        assert!(
-            matches!(result, Err(FunctionCallError::RespondToModel(error))
-            if error == "provide exactly one of mode or tree")
-        );
+        assert!(matches!(result, Err(FunctionCallError::RespondToModel(_))));
     }
 }
 

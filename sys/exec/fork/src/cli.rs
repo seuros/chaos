@@ -1,7 +1,7 @@
 use chaos_getopt::CliConfigOverrides;
 use std::path::PathBuf;
 
-#[derive(usage::Args, Debug, Default)]
+#[derive(usage_rs::Args, Debug, Default)]
 pub struct Cli {
     /// Action to perform. If omitted, runs a new non-interactive session.
     #[usage(subcommand)]
@@ -35,7 +35,7 @@ pub struct Cli {
     #[usage(
         long = "add-dir",
         value_name = "DIR",
-        value_hint = usage::ValueHint::DirPath
+        value_hint = usage_rs::ValueHint::DirPath
     )]
     pub add_dir: Vec<PathBuf>,
 
@@ -43,7 +43,7 @@ pub struct Cli {
     #[usage(
         long = "audio",
         value_name = "FILE",
-        value_hint = usage::ValueHint::FilePath,
+        value_hint = usage_rs::ValueHint::FilePath,
         global
     )]
     pub audio: Vec<PathBuf>,
@@ -78,7 +78,7 @@ pub struct Cli {
     pub progress_cursor: bool,
 
     /// Print events to stdout as JSONL.
-    #[usage(long = "json", alias = "experimental-json", global)]
+    #[usage(long = "json", global)]
     pub json: bool,
 
     /// Specifies file where the last message from the agent should be written.
@@ -94,19 +94,11 @@ pub struct Cli {
 
     /// Initial instructions for the agent. If not provided as an argument (or
     /// if `-` is used), instructions are read from stdin.
-    #[usage(value_name = "PROMPT", value_hint = usage::ValueHint::Other)]
+    #[usage(value_name = "PROMPT", value_hint = usage_rs::ValueHint::Other)]
     pub prompt: Option<String>,
 }
 
-impl Cli {
-    pub fn normalize(&mut self) {
-        if let Some(Command::Resume(args)) = &mut self.command {
-            args.normalize();
-        }
-    }
-}
-
-#[derive(Debug, usage::Subcommands)]
+#[derive(Debug, usage_rs::Subcommands)]
 pub enum Command {
     /// Resume a previous session by id or pick the most recent with --last.
     Resume(ResumeArgs),
@@ -115,10 +107,8 @@ pub enum Command {
     Review(ReviewArgs),
 }
 
-#[derive(usage::Args, Debug)]
+#[derive(usage_rs::Args, Debug)]
 pub struct ResumeArgs {
-    // Note: This is the direct parser shape. We reinterpret the positional when --last is set
-    // so "chaos resume --last <prompt>" treats the positional as a prompt, not a session id.
     /// Conversation/session id (UUID) or process name. UUIDs take precedence if it parses.
     /// If omitted, use --last to pick the most recent recorded session.
     #[usage(value_name = "SESSION_ID")]
@@ -133,20 +123,22 @@ pub struct ResumeArgs {
     pub all: bool,
 
     /// Prompt to send after resuming the session. If `-` is used, read from stdin.
-    #[usage(value_name = "PROMPT", value_hint = usage::ValueHint::Other)]
+    #[usage(value_name = "PROMPT", value_hint = usage_rs::ValueHint::Other)]
     pub prompt: Option<String>,
 }
 
 impl ResumeArgs {
-    fn normalize(&mut self) {
-        // When --last is used without an explicit prompt, treat the positional as the prompt.
-        if self.last && self.prompt.is_none() {
-            self.prompt = self.session_id.take();
+    /// With `exec resume --last`, the first positional is a prompt, not an ID.
+    pub(super) fn into_prompt(self) -> Option<String> {
+        if self.last {
+            self.prompt.or(self.session_id)
+        } else {
+            self.prompt
         }
     }
 }
 
-#[derive(usage::Args, Debug)]
+#[derive(usage_rs::Args, Debug)]
 pub struct ReviewArgs {
     /// Review staged, unstaged, and untracked changes.
     #[usage(long = "uncommitted", conflicts("--base", "--commit"))]
@@ -175,53 +167,17 @@ pub struct ReviewArgs {
     /// Review instructions. Alone, they are the whole review; with
     /// --uncommitted, --base or --commit, they say what to focus on. If `-` is
     /// used, read from stdin.
-    #[usage(value_name = "PROMPT", value_hint = usage::ValueHint::Other)]
+    #[usage(value_name = "PROMPT", value_hint = usage_rs::ValueHint::Other)]
     pub prompt: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, usage::ValueEnum)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, usage_rs::ValueEnum)]
 #[usage(rename_all = "kebab-case")]
 pub enum Color {
     Always,
     Never,
     #[default]
     Auto,
-}
-
-#[cfg(test)]
-#[derive(usage::Cli)]
-#[usage(
-    bin = "chaos-fork-test",
-    multicall,
-    unknown_flags = "error",
-    args_override_self = false
-)]
-struct TestRoot {
-    #[usage(subcommand)]
-    command: TestApplet,
-}
-
-#[cfg(test)]
-#[derive(usage::Subcommands)]
-enum TestApplet {
-    #[usage(name = "chaos-exec")]
-    ChaosExec(Cli),
-}
-
-#[cfg(test)]
-pub(crate) fn try_parse_for_test<'v>(args: &[&'v str]) -> Result<Cli, usage::Error<'static, 'v>> {
-    use std::ffi::OsStr;
-
-    let argv = args.iter().map(|arg| OsStr::new(*arg)).collect::<Vec<_>>();
-    let TestApplet::ChaosExec(mut cli) = TestRoot::try_parse_from(&argv)?.command;
-    cli.normalize();
-    Ok(cli)
-}
-
-#[cfg(test)]
-pub(crate) fn parse_owned_for_test(args: &[String]) -> Cli {
-    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-    try_parse_for_test(&args).expect("valid exec arguments")
 }
 
 #[cfg(test)]

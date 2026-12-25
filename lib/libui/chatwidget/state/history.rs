@@ -464,8 +464,7 @@ impl ChatWidget {
     }
 
     pub fn add_mcp_output(&mut self) {
-        let mcp_manager = McpManager::new();
-        if mcp_manager.effective_servers(&self.config).is_empty() {
+        if self.config.mcp_servers.get().is_empty() {
             self.add_to_history(history_cell::empty_mcp_output());
         } else {
             self.request_mcp_picker();

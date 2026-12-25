@@ -1,13 +1,13 @@
 use chaos_kern::user_settings;
 use chaos_proc::planning::{PlanMutation, PlanningActor};
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 pub struct WorkspaceCommand {
     #[usage(subcommand)]
     action: WorkspaceAction,
 }
 
-#[derive(Debug, usage::Subcommands)]
+#[derive(Debug, usage_rs::Subcommands)]
 enum WorkspaceAction {
     List {
         #[usage(long, default = "0")]
@@ -73,13 +73,13 @@ pub async fn workspace(command: WorkspaceCommand) -> anyhow::Result<()> {
     }
 }
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 pub struct PlanCommand {
     #[usage(subcommand)]
     action: PlanAction,
 }
 
-#[derive(Debug, usage::Subcommands)]
+#[derive(Debug, usage_rs::Subcommands)]
 enum PlanAction {
     List {
         workspace: String,

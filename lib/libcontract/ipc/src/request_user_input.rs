@@ -45,8 +45,6 @@ pub struct RequestUserInputEvent {
     /// Responses API call id for the associated tool call, if available.
     pub call_id: String,
     /// Turn ID that this request belongs to.
-    /// Uses `#[serde(default)]` for backwards compatibility.
-    #[serde(default)]
     pub turn_id: String,
     pub questions: Vec<RequestUserInputQuestion>,
 }

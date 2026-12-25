@@ -3,7 +3,7 @@
 use rama::telemetry::tracing::subscriber as tracing_subscriber;
 use rama::telemetry::tracing::subscriber::EnvFilter;
 
-#[derive(usage::Cli)]
+#[derive(usage_rs::Cli)]
 #[usage(
     bin = "chaos-forkve-wrapper",
     unknown_flags = "error",

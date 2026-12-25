@@ -32,16 +32,3 @@ pub use xai_device_code_auth::XaiDeviceCode;
 pub use xai_device_code_auth::XaiDeviceCodeOptions;
 pub use xai_device_code_auth::complete_xai_device_code_login;
 pub use xai_device_code_auth::request_xai_device_code;
-
-// Re-export commonly used auth types and helpers from chaos-kern for compatibility
-pub use chaos_ipc::api::AuthMode;
-pub use chaos_kern::AuthManager;
-pub use chaos_kern::ChaosAuth;
-pub use chaos_kern::auth::AuthDotJson;
-pub use chaos_kern::auth::CHAOS_API_KEY_ENV_VAR;
-pub use chaos_kern::auth::CLIENT_ID;
-pub use chaos_kern::auth::OPENAI_API_KEY_ENV_VAR;
-pub use chaos_kern::auth::login_with_api_key;
-pub use chaos_kern::auth::logout;
-pub use chaos_kern::auth::save_auth;
-pub use chaos_kern::token_data::TokenData;

@@ -15,7 +15,7 @@ crossbeam-channel = { workspace = true }
 ignore = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, features = ["process"] }
-usage = { workspace = true }
+usage-rs = { workspace = true }
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }

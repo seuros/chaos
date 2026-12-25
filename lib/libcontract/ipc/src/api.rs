@@ -8,11 +8,9 @@
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 use crate::config_types::ForcedLoginMethod;
 use crate::config_types::ReasoningSummary;
-use crate::config_types::SandboxMode;
 use crate::config_types::ServiceTier;
 use crate::config_types::Verbosity;
 use crate::config_types::WebSearchMode;
@@ -66,8 +64,7 @@ pub enum AuthMode {
 #[serde(rename_all = "camelCase")]
 pub struct UserSavedConfig {
     pub approval_policy: Option<ApprovalPolicy>,
-    pub sandbox_mode: Option<SandboxMode>,
-    pub sandbox_settings: Option<SandboxSettings>,
+    pub default_permissions: Option<String>,
     pub forced_chatgpt_workspace_id: Option<String>,
     pub forced_login_method: Option<ForcedLoginMethod>,
     pub model: Option<String>,
@@ -97,16 +94,6 @@ pub struct Profile {
 pub struct Tools {
     pub web_search: Option<bool>,
     pub view_image: Option<bool>,
-}
-
-#[derive(Deserialize, Debug, Clone, PartialEq, Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SandboxSettings {
-    #[serde(default)]
-    pub writable_roots: Vec<AbsolutePathBuf>,
-    pub network_access: Option<bool>,
-    pub exclude_tmpdir_env_var: Option<bool>,
-    pub exclude_slash_tmp: Option<bool>,
 }
 
 // ===========================================================================
@@ -139,18 +126,6 @@ pub enum ApprovalPolicyV2 {
 /// ARC escalations. Currently only `user` is supported.
 pub enum ApprovalsReviewerV2 {
     User,
-}
-
-// ===========================================================================
-// V2 SandboxMode
-// ===========================================================================
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum SandboxModeV2 {
-    ReadOnly,
-    WorkspaceWrite,
-    RootAccess,
 }
 
 // ===========================================================================
@@ -220,19 +195,6 @@ impl PartialOrd for ConfigLayerSource {
 // ===========================================================================
 // Sandbox / Tools / Profile (V2)
 // ===========================================================================
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub struct SandboxWorkspaceWrite {
-    #[serde(default)]
-    pub writable_roots: Vec<PathBuf>,
-    #[serde(default)]
-    pub network_access: bool,
-    #[serde(default)]
-    pub exclude_tmpdir_env_var: bool,
-    #[serde(default)]
-    pub exclude_slash_tmp: bool,
-}
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -352,8 +314,7 @@ pub struct Config {
     /// [UNSTABLE] Optional default for where approval requests are routed for
     /// review.
     pub approvals_reviewer: Option<ApprovalsReviewerV2>,
-    pub sandbox_mode: Option<SandboxModeV2>,
-    pub sandbox_workspace_write: Option<SandboxWorkspaceWrite>,
+    pub default_permissions: Option<String>,
     pub forced_chatgpt_workspace_id: Option<String>,
     pub forced_login_method: Option<ForcedLoginMethod>,
     pub web_search: Option<WebSearchMode>,
@@ -511,12 +472,10 @@ pub struct AppReview {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AppScreenshot {
     pub url: Option<String>,
-    #[serde(alias = "file_id")]
     pub file_id: Option<String>,
-    #[serde(alias = "user_prompt")]
     pub user_prompt: String,
 }
 
@@ -704,24 +663,6 @@ pub enum McpElicitationBooleanType {
 pub enum McpElicitationEnumSchema {
     SingleSelect(McpElicitationSingleSelectEnumSchema),
     MultiSelect(McpElicitationMultiSelectEnumSchema),
-    Legacy(McpElicitationLegacyTitledEnumSchema),
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct McpElicitationLegacyTitledEnumSchema {
-    #[serde(rename = "type")]
-    pub type_: McpElicitationStringType,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(rename = "enum")]
-    pub enum_: Vec<String>,
-    #[serde(rename = "enumNames", skip_serializing_if = "Option::is_none")]
-    pub enum_names: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub default: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema)]
@@ -822,7 +763,7 @@ pub struct McpElicitationUntitledEnumItems {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct McpElicitationTitledEnumItems {
-    #[serde(rename = "anyOf", alias = "oneOf")]
+    #[serde(rename = "anyOf")]
     pub any_of: Vec<McpElicitationConstOption>,
 }
 

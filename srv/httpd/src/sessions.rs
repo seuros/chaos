@@ -815,7 +815,7 @@ impl SessionData {
                     active.completion_outcome = Some(status);
                     let _ = turn.status.fire(TurnLifecycleEvent::Settle);
                 }
-                EventMsg::TurnAborted(aborted) if aborted.turn_id.as_deref() == Some(&id) => {
+                EventMsg::TurnAborted(aborted) if aborted.turn_id == id => {
                     active.completion_outcome = Some(TurnLifecycleState::Interrupted);
                     let _ = turn.status.fire(TurnLifecycleEvent::Settle);
                 }

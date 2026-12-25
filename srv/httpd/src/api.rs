@@ -144,9 +144,9 @@ async fn handle(state: Arc<ServerState>, request: Request) -> Response {
         (Method::POST, TRIGGER_PATH) => handle_trigger(state, request).await,
         // Known routes, wrong method.
         (_, "/monitor") | (_, MONITOR_EVENTS_PATH) => method_not_allowed("GET"),
-        (_, "/assets/datastar.js") | (_, monitor::STYLESHEET_PATH) | (_, monitor::THEME_TOGGLE_PATH) => {
-            method_not_allowed("GET")
-        }
+        (_, "/assets/datastar.js")
+        | (_, monitor::STYLESHEET_PATH)
+        | (_, monitor::THEME_TOGGLE_PATH) => method_not_allowed("GET"),
         (_, "/api/health") => method_not_allowed("GET"),
         (_, TRIGGER_PATH) => method_not_allowed("POST"),
         // Unknown route.

@@ -32,8 +32,7 @@ mod syntax_lookup;
 mod theme_management;
 
 pub use highlight_engine::{
-    exceeds_highlight_limits, highlight_bash_to_lines, highlight_code_to_lines,
-    highlight_code_to_styled_spans,
+    exceeds_highlight_limits, highlight_code_to_lines, highlight_code_to_styled_spans,
 };
 pub use syntect::highlighting::Theme;
 pub use theme_management::{

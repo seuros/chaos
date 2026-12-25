@@ -48,12 +48,9 @@ fn tui_visible_collaboration_modes_match_mode_kind_visibility() {
     let expected = [ModeKind::Default, ModeKind::Plan, ModeKind::Harness];
     assert_eq!(expected, TUI_VISIBLE_COLLABORATION_MODES);
 
-    for mode in TUI_VISIBLE_COLLABORATION_MODES {
-        assert!(mode.is_tui_visible());
+    for removed in ["pair_programming", "execute"] {
+        assert!(serde_json::from_value::<ModeKind>(removed.into()).is_err());
     }
-
-    assert!(!ModeKind::PairProgramming.is_tui_visible());
-    assert!(!ModeKind::Execute.is_tui_visible());
 }
 
 #[test]

@@ -1,5 +1,4 @@
 use chaos_ipc::config_types::ReasoningSummary;
-use chaos_ipc::config_types::SandboxMode;
 use chaos_ipc::config_types::ServiceTier;
 use chaos_ipc::config_types::Verbosity;
 use chaos_ipc::config_types::WebSearchMode;
@@ -18,7 +17,7 @@ use crate::types::ToolsToml;
 /// Collection of common configuration options that a user can define as a unit
 /// in `config.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct ConfigProfile {
     pub model: Option<String>,
     pub service_tier: Option<ServiceTier>,
@@ -27,7 +26,6 @@ pub struct ConfigProfile {
     pub model_provider: Option<String>,
     pub approval_policy: Option<ApprovalPolicy>,
     pub approvals_reviewer: Option<ApprovalsReviewer>,
-    pub sandbox_mode: Option<SandboxMode>,
     pub model_reasoning_effort: Option<ReasoningEffort>,
     pub plan_mode_reasoning_effort: Option<ReasoningEffort>,
     pub model_reasoning_summary: Option<ReasoningSummary>,

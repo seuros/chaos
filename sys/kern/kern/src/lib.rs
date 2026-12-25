@@ -81,7 +81,6 @@ mod machine_warnings;
 pub mod background_recovery;
 mod background_tasks;
 mod internal_tasks;
-pub mod landlock;
 pub mod mcp;
 pub mod mcp_admin;
 mod mcp_manage_tools;

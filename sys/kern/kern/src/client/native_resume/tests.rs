@@ -164,7 +164,7 @@ fn ephemeral_checkpoint_stays_in_memory_and_invalid_ids_are_not_resumable() {
 }
 
 #[test]
-fn backend_ids_and_legacy_checkpoint_compatibility() {
+fn backend_ids_and_incomplete_checkpoints() {
     assert!(Backend::Antigravity.valid_id("native_id-7"));
     assert!(!Backend::Claude.valid_id("native_id-7"));
     for id in ["", "a/b", "a b", "a\n", &"a".repeat(257)] {
@@ -183,18 +183,7 @@ fn backend_ids_and_legacy_checkpoint_compatibility() {
     );
     let mut legacy = serde_json::to_value(&cp).unwrap();
     legacy.as_object_mut().unwrap().remove("backend");
-    let legacy: Checkpoint = serde_json::from_value(legacy).unwrap();
-    assert!(
-        legacy
-            .continuation(
-                Backend::Claude,
-                "claude",
-                "system",
-                std::path::Path::new("/work"),
-                &next_input(),
-            )
-            .is_some()
-    );
+    assert!(serde_json::from_value::<Checkpoint>(legacy).is_err());
     let old_agy = serde_json::json!({"version":1,"model":"gemini","conversation_id":"native_id"});
     assert!(serde_json::from_value::<Checkpoint>(old_agy).is_err());
 }

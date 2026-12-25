@@ -1,6 +1,8 @@
 use chaos_ipc::protocol::Event;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::Op;
+use chaos_ipc::protocol::TurnAbortedEvent;
+use chaos_ipc::protocol::TurnCompleteEvent;
 use std::collections::HashMap;
 use std::collections::HashSet;
 
@@ -113,10 +115,7 @@ impl PendingInteractiveReplayState {
             Op::UserInputAnswer { id, call_id, .. } => {
                 let mut remove_turn_entry = false;
                 if let Some(call_ids) = self.request_user_input_call_ids_by_turn_id.get_mut(id) {
-                    let index = match call_id {
-                        Some(call) => call_ids.iter().position(|pending| pending == call),
-                        None => (!call_ids.is_empty()).then_some(0),
-                    };
+                    let index = call_ids.iter().position(|pending| pending == call_id);
                     if let Some(index) = index {
                         let call_id = call_ids.remove(index);
                         self.request_user_input_call_ids.remove(&call_id);
@@ -200,19 +199,12 @@ impl PendingInteractiveReplayState {
             }
             // A turn ending (normally or aborted/replaced) invalidates any unresolved
             // turn-scoped approvals, permission prompts, and request_user_input prompts.
-            EventMsg::TurnComplete(ev) => {
-                self.clear_exec_approval_turn(&ev.turn_id);
-                self.clear_patch_approval_turn(&ev.turn_id);
-                self.clear_request_permissions_turn(&ev.turn_id);
-                self.clear_request_user_input_turn(&ev.turn_id);
-            }
-            EventMsg::TurnAborted(ev) => {
-                if let Some(turn_id) = &ev.turn_id {
-                    self.clear_exec_approval_turn(turn_id);
-                    self.clear_patch_approval_turn(turn_id);
-                    self.clear_request_permissions_turn(turn_id);
-                    self.clear_request_user_input_turn(turn_id);
-                }
+            EventMsg::TurnComplete(TurnCompleteEvent { turn_id, .. })
+            | EventMsg::TurnAborted(TurnAbortedEvent { turn_id, .. }) => {
+                self.clear_exec_approval_turn(turn_id);
+                self.clear_patch_approval_turn(turn_id);
+                self.clear_request_permissions_turn(turn_id);
+                self.clear_request_user_input_turn(turn_id);
             }
             EventMsg::ShutdownComplete => self.clear(),
             _ => {}

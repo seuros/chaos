@@ -21,7 +21,7 @@ const OVERALL_BUDGET: Duration = Duration::from_secs(30 * 60);
 
 fn build_request(prompt: &str) -> TurnRequest {
     let mut extensions = Map::new();
-    extensions.insert("max_tokens".into(), serde_json::json!(64));
+    extensions.insert("max_output_tokens".into(), serde_json::json!(64));
     TurnRequest {
         ephemeral: Vec::new(),
         continuation: None,

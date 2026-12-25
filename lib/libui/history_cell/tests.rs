@@ -490,7 +490,7 @@ async fn mcp_tools_output_uses_resource_capability() {
         "name": "guide", "uri": "docs://guide"
     }))
     .expect("resource");
-    let template = chaos_ipc::mcp::ResourceTemplate::from_mcp_value(json!({
+    let template: chaos_ipc::mcp::ResourceTemplate = serde_json::from_value(json!({
         "name": "page", "uriTemplate": "docs://{page}"
     }))
     .expect("template");

@@ -802,14 +802,6 @@ pub(crate) fn create_collab_input_items_schema() -> JsonSchema {
 pub(crate) fn create_spawn_agent_tool(config: &ToolsConfig) -> ToolSpec {
     let available_models_description = spawn_agent_models_description(&config.available_models);
     let mut properties = BTreeMap::from([
-        (
-            "message".to_string(),
-            JsonSchema::string(Some(
-                "Initial plain-text task for the new agent. \
-                     Use either message or items."
-                    .to_string(),
-            )),
-        ),
         ("items".to_string(), create_collab_input_items_schema()),
         (
             "agent_type".to_string(),
@@ -962,7 +954,7 @@ pub(crate) fn create_spawn_agent_tool(config: &ToolsConfig) -> ToolSpec {
         defer_loading: None,
         parameters: JsonSchema::Object {
             properties,
-            required: None,
+            required: Some(vec!["items".to_string()]),
             additional_properties: Some(false.into()),
         },
         output_schema: Some(spawn_agent_output_schema()),
@@ -999,15 +991,6 @@ pub(crate) fn create_run_synopsis_tool(config: &ToolsConfig) -> ToolSpec {
         ),
     ]);
     let properties = BTreeMap::from([
-        (
-            "mode".to_string(),
-            JsonSchema::string(Some(
-                "Legacy control-flow mode: sequence, parallel_all, \
-                     fallback, or race. Provide exactly one of mode or \
-                     tree."
-                    .to_string(),
-            )),
-        ),
         (
             "tree".to_string(),
             JsonSchema::Object {
@@ -1046,8 +1029,7 @@ pub(crate) fn create_run_synopsis_tool(config: &ToolsConfig) -> ToolSpec {
         name: "run_synopsis".to_string(),
         description: "Only use `run_synopsis` when the user explicitly \
             authorizes sub-agents, delegation, or parallel agent work. Provide \
-            jobs and exactly one of mode or tree. Legacy modes: sequence, \
-            parallel_all, fallback, race. Tree nodes: \
+            jobs and a tree. Tree nodes: \
             sequence/fallback/parallel_all/race {id,children}; timeout \
             {id,timeout_ms,child}; retry {id,attempts,child}, at most 3 total \
             tries, every descendant job must allow_replay=true; condition \
@@ -1065,7 +1047,7 @@ pub(crate) fn create_run_synopsis_tool(config: &ToolsConfig) -> ToolSpec {
         defer_loading: None,
         parameters: JsonSchema::Object {
             properties,
-            required: Some(vec!["jobs".to_string()]),
+            required: Some(vec!["jobs".to_string(), "tree".to_string()]),
             additional_properties: Some(false.into()),
         },
         output_schema: None,
@@ -1238,14 +1220,6 @@ pub(crate) fn create_send_input_tool() -> ToolSpec {
             "id".to_string(),
             JsonSchema::string(Some("Agent id to message (from spawn_agent).".to_string())),
         ),
-        (
-            "message".to_string(),
-            JsonSchema::string(Some(
-                "Legacy plain-text message to send to the agent. Use \
-                     either message or items."
-                    .to_string(),
-            )),
-        ),
         ("items".to_string(), create_collab_input_items_schema()),
         (
             "interrupt".to_string(),
@@ -1270,7 +1244,7 @@ pub(crate) fn create_send_input_tool() -> ToolSpec {
         defer_loading: None,
         parameters: JsonSchema::Object {
             properties,
-            required: Some(vec!["id".to_string()]),
+            required: Some(vec!["id".to_string(), "items".to_string()]),
             additional_properties: Some(false.into()),
         },
         output_schema: Some(send_input_output_schema()),
@@ -1278,17 +1252,7 @@ pub(crate) fn create_send_input_tool() -> ToolSpec {
 }
 
 pub(crate) fn create_send_to_supervisor_tool() -> ToolSpec {
-    let properties = BTreeMap::from([
-        (
-            "message".to_string(),
-            JsonSchema::string(Some(
-                "Plain-text message to send to your supervisor. Use either \
-                 message or items."
-                    .to_string(),
-            )),
-        ),
-        ("items".to_string(), create_collab_input_items_schema()),
-    ]);
+    let properties = BTreeMap::from([("items".to_string(), create_collab_input_items_schema())]);
 
     ToolSpec::Function(ResponsesApiTool {
         name: "send_to_supervisor".to_string(),
@@ -1302,7 +1266,7 @@ pub(crate) fn create_send_to_supervisor_tool() -> ToolSpec {
         defer_loading: None,
         parameters: JsonSchema::Object {
             properties,
-            required: None,
+            required: Some(vec!["items".to_string()]),
             additional_properties: Some(false.into()),
         },
         output_schema: Some(send_input_output_schema()),

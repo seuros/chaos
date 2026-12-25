@@ -29,7 +29,7 @@ const MAX_REDIRECTS: usize = 5;
 const MAX_ARCHIVE_BYTES: usize = 512 * 1024 * 1024;
 const CURRENT_VERSION: &str = env!("CHAOS_BUILD_VERSION");
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 pub struct UpdateCommand {
     /// Only report whether a newer release exists.
     #[usage(long)]

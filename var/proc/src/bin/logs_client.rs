@@ -1,5 +1,3 @@
-extern crate usage as usage_rs;
-
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -12,7 +10,7 @@ use owo_colors::OwoColorize;
 
 const STORAGE_URL_ENV: &str = "CHAOS_STORAGE_URL";
 
-#[derive(Debug, usage::Cli)]
+#[derive(Debug, usage_rs::Cli)]
 #[usage(
     bin = "chaos-state-logs",
     about = "Tail FreeChaOS logs from the runtime database with simple filters",

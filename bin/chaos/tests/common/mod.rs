@@ -23,8 +23,7 @@ pub fn chaos_command(chaos_home: &Path) -> Result<assert_cmd::Command> {
     chaos_kern::test_support::bootstrap_sqlite(chaos_home)?;
     let mut cmd = assert_cmd::Command::new(chaos_which::cargo_bin("chaos")?);
     cmd.env("CHAOS_HOME", chaos_home);
-    // Tests match plain-text stderr, but clap honors color-forcing variables
-    // from the invoking shell even when output is piped.
+    // Keep command output independent of the invoking shell's color settings.
     cmd.env_remove("CLICOLOR_FORCE");
     cmd.env_remove("FORCE_COLOR");
     cmd.env("NO_COLOR", "1");
@@ -57,15 +56,6 @@ impl McpCliHarness {
             .assert()
             .success()
             .stdout(contains(expected_stdout));
-        Ok(())
-    }
-
-    pub fn assert_failure_stderr(&self, args: &[&str], expected_stderr: &str) -> Result<()> {
-        self.command()?
-            .args(args)
-            .assert()
-            .failure()
-            .stderr(contains(expected_stderr));
         Ok(())
     }
 

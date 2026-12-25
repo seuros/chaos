@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
 /// CLI arguments for `chaos serve`.
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
+#[cfg_attr(test, derive(Default))]
 pub struct ServeCli {
     /// TCP bind address.
     #[usage(long = "bind", default = "127.0.0.1")]

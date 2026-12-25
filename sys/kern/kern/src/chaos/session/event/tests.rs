@@ -192,7 +192,7 @@ async fn publication_uses_preserved_failure_and_observation_never_resets_status(
     harness.next_update(CollabAgentStatus::Running);
     harness
         .emit(EventMsg::TurnAborted(TurnAbortedEvent {
-            turn_id: Some("child-turn".into()),
+            turn_id: "child-turn".into(),
             reason: TurnAbortReason::Interrupted,
         }))
         .await;

@@ -4,8 +4,6 @@ use std::ffi::CString;
 use std::path::PathBuf;
 
 use crate::landlock::apply_sandbox_policy_to_current_thread;
-use alcatraz_base::sandbox_policy::{EffectiveSandboxPolicies, resolve_sandbox_policies};
-use chaos_ipc::protocol::SandboxPolicy;
 use chaos_ipc::protocol::SocketPolicy;
 use chaos_ipc::protocol::VfsPolicy;
 use chaos_parole::sandbox::has_full_disk_write_access;
@@ -38,7 +36,7 @@ const PROXY_ENV_KEYS: &[&str] = &[
     "DOCKER_HTTPS_PROXY",
 ];
 
-#[derive(Debug, usage::Cli)]
+#[derive(Debug, usage_rs::Cli)]
 #[usage(bin = "alcatraz", unknown_flags = "error", args_override_self = false)]
 /// CLI surface for the Linux sandbox helper.
 ///
@@ -50,21 +48,12 @@ pub struct LandlockCommand {
     #[usage(long = "sandbox-policy-cwd")]
     pub sandbox_policy_cwd: PathBuf,
 
-    /// Legacy compatibility policy.
-    ///
-    /// Newer callers pass split filesystem/network policies as well so the
-    /// helper can migrate incrementally without breaking older invocations.
-    #[usage(long = "sandbox-policy", hide)]
-    pub sandbox_policy: Option<SandboxPolicy>,
-
     #[usage(long = "file-system-sandbox-policy", hide)]
-    pub vfs_policy: Option<VfsPolicy>,
+    pub vfs_policy: VfsPolicy,
 
     #[usage(long = "network-sandbox-policy", hide)]
-    pub socket_policy: Option<SocketPolicy>,
+    pub socket_policy: SocketPolicy,
 
-    /// Internal compatibility flag.
-    ///
     /// By default, restricted-network sandboxing uses isolated networking.
     /// If set, sandbox setup switches to proxy-only network mode.
     #[usage(long = "allow-network-for-proxy", hide)]
@@ -82,33 +71,16 @@ pub struct LandlockCommand {
 pub fn run_main() -> ! {
     let LandlockCommand {
         sandbox_policy_cwd,
-        sandbox_policy,
         vfs_policy,
         socket_policy,
         allow_network_for_proxy,
         command,
-        ..
     } = LandlockCommand::parse();
 
     if command.is_empty() {
         eprintln!("alcatraz: no command specified to execute.");
         std::process::exit(1);
     }
-    let EffectiveSandboxPolicies {
-        sandbox_policy,
-        vfs_policy,
-        socket_policy,
-    } = resolve_sandbox_policies(
-        sandbox_policy_cwd.as_path(),
-        sandbox_policy,
-        vfs_policy,
-        socket_policy,
-    )
-    .unwrap_or_else(|err| {
-        eprintln!("alcatraz: {err}");
-        std::process::exit(1);
-    });
-
     let allowed_proxy_ports = if allow_network_for_proxy {
         proxy_loopback_ports_from_env()
     } else {
@@ -124,6 +96,12 @@ pub fn run_main() -> ! {
         std::process::exit(1);
     }
 
+    let sandbox_policy = vfs_policy
+        .to_sandbox_policy(socket_policy, &sandbox_policy_cwd)
+        .unwrap_or_else(|err| {
+            eprintln!("alcatraz: {err}");
+            std::process::exit(1);
+        });
     let apply_landlock_fs = !has_full_disk_write_access(&vfs_policy) || allow_network_for_proxy;
 
     if let Err(e) = apply_sandbox_policy_to_current_thread(
@@ -217,6 +195,3 @@ fn exec_or_exit(command: Vec<String>) -> ! {
     eprintln!("alcatraz: failed to exec {}: {err}", command[0].as_str());
     std::process::exit(1);
 }
-
-#[cfg(test)]
-mod tests;

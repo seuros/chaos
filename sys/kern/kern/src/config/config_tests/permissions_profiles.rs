@@ -238,6 +238,25 @@ fn default_permissions_profile_populates_runtime_sandbox_policy() -> std::io::Re
 }
 
 #[test]
+fn sandbox_override_cannot_replace_permission_profile() -> std::io::Result<()> {
+    let home = TempDir::new()?;
+    let err = Config::load_from_base_config_with_overrides(
+        ConfigToml {
+            default_permissions: Some("workspace".into()),
+            ..Default::default()
+        },
+        ConfigOverrides {
+            sandbox_mode: Some(chaos_ipc::config_types::SandboxMode::RootAccess),
+            ..Default::default()
+        },
+        home.path().to_path_buf(),
+    )
+    .expect_err("conflicting permission sources");
+    assert!(err.to_string().contains("cannot be combined"));
+    Ok(())
+}
+
+#[test]
 fn permissions_profiles_require_default_permissions() -> std::io::Result<()> {
     let chaos_home = TempDir::new()?;
     let cwd = TempDir::new()?;

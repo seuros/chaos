@@ -27,7 +27,6 @@ use crate::config::types::OtelConfigToml;
 use crate::config::types::OtelExporterKind;
 use crate::config::types::UriBasedFileOpener;
 use crate::config::validation;
-use crate::config::validation::PermissionConfigSyntax;
 use crate::config_loader::ConfigLayerStack;
 use crate::config_loader::ConfigRequirements;
 use crate::config_loader::Sourced;
@@ -265,46 +264,29 @@ impl Config {
             .collect();
         let active_project_trust =
             active_project_trust_override.unwrap_or(ProjectTrust { trust_level: None });
-        let permission_config_syntax = validation::resolve_permission_config_syntax(
-            &config_layer_stack,
-            &cfg,
-            sandbox_mode,
-            config_profile.sandbox_mode,
-        );
         let has_permission_profiles = cfg
             .permissions
             .as_ref()
             .is_some_and(|profiles| !profiles.is_empty());
-        if has_permission_profiles
-            && !matches!(
-                permission_config_syntax,
-                Some(PermissionConfigSyntax::Legacy)
-            )
-            && cfg.default_permissions.is_none()
-        {
+        if has_permission_profiles && cfg.default_permissions.is_none() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "config defines `[permissions]` profiles but does not set `default_permissions`",
             ));
         }
 
-        let profiles_are_active = matches!(
-            permission_config_syntax,
-            Some(PermissionConfigSyntax::Profiles)
-        ) || (permission_config_syntax.is_none()
-            && has_permission_profiles);
+        if cfg.default_permissions.is_some() && sandbox_mode.is_some() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "permission profiles cannot be combined with a sandbox override",
+            ));
+        }
         let (configured_network_proxy_config, sandbox_policy, vfs_policy, socket_policy) =
-            if profiles_are_active {
+            if let Some(default_permissions) = cfg.default_permissions.as_deref() {
                 let permissions = cfg.permissions.as_ref().ok_or_else(|| {
                     std::io::Error::new(
                         std::io::ErrorKind::InvalidInput,
                         "default_permissions requires a `[permissions]` table",
-                    )
-                })?;
-                let default_permissions = cfg.default_permissions.as_deref().ok_or_else(|| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        "default_permissions requires a named permissions profile",
                     )
                 })?;
                 let profile = resolve_permission_profile(permissions, default_permissions)?;
@@ -331,7 +313,6 @@ impl Config {
                 let configured_network_proxy_config = NetworkProxyConfig::default();
                 let mut sandbox_policy = cfg.derive_sandbox_policy(
                     sandbox_mode,
-                    config_profile.sandbox_mode,
                     Some(&active_project_trust),
                     Some(&constrained_sandbox_policy),
                 );

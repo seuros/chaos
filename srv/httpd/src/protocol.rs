@@ -5,13 +5,12 @@ use chaos_ipc::ProcessId;
 
 /// Incoming trigger request body.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TriggerRequest {
-    /// The prompt to submit to Chaos. Also accepts `prompt` for shim compat.
-    #[serde(alias = "prompt")]
+    /// The prompt to submit to Chaos.
     pub request: Option<String>,
 
-    /// Caller-owned session identifier. Also accepts `session_id`.
-    #[serde(alias = "session_id")]
+    /// Caller-owned session identifier.
     pub caller_session_id: Option<String>,
 
     /// Correlation id for upstream systems and logs.

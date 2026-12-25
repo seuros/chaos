@@ -304,7 +304,8 @@ async fn native_ask_respects_hidden_user_input_and_fallback() -> anyhow::Result<
 #[tokio::test]
 async fn native_sampling_refuses_clamped_transport_without_provider_calls() -> anyhow::Result<()> {
     let (session, turn, tracker) = fixture().await;
-    session.services.model_client.set_clamped(true, None).await;
+    let client = &session.services.model_client;
+    client.set_clamped(true, client.clamp_backend()).await;
     session.services.tool_group_catalog.set_groups_enabled(
         &session.services.tool_group_state,
         [crate::tools::groups::WORKFLOWS],

@@ -171,8 +171,8 @@ impl CommandPopup {
                 }
             };
 
-        for (_, cmd) in self.builtins.iter() {
-            push_match(CommandItem::Builtin(*cmd), cmd.command(), None, 0);
+        for &(name, cmd) in &self.builtins {
+            push_match(CommandItem::Builtin(cmd), name, None, 0);
         }
         // Support both search styles:
         // - Typing "name" should surface "/prompts:name" results.
@@ -204,7 +204,7 @@ impl CommandPopup {
             .into_iter()
             .map(|(item, indices)| {
                 let (name, description) = match item {
-                    CommandItem::Builtin(cmd) => (format!("/{}", cmd.command()), cmd.description()),
+                    CommandItem::Builtin(cmd) => (format!("/{}", cmd.as_ref()), cmd.description()),
                     CommandItem::UserPrompt(i) => {
                         let prompt = &self.prompts[i];
                         let description = prompt

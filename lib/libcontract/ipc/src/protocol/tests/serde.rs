@@ -31,16 +31,15 @@ fn mcp_list_tools_response_round_trips_runtime_statuses() -> Result<()> {
     let event: McpListToolsResponseEvent = serde_json::from_value(value.clone())?;
     assert_eq!(serde_json::to_value(event)?, value);
 
-    let legacy: McpListToolsResponseEvent = serde_json::from_value(json!({
-        "tools": {},
-        "resources": {},
-        "resource_templates": {},
-        "auth_statuses": {}
-    }))?;
-    assert!(legacy.server_statuses.is_empty());
-    assert!(legacy.server_capabilities.is_empty());
-    assert!(legacy.server_versions.is_empty());
-    assert!(legacy.servers.is_empty());
+    assert!(
+        serde_json::from_value::<McpListToolsResponseEvent>(json!({
+            "tools": {},
+            "resources": {},
+            "resource_templates": {},
+            "auth_statuses": {}
+        }))
+        .is_err()
+    );
     Ok(())
 }
 
@@ -68,19 +67,11 @@ fn list_models_response_round_trips_with_submission_correlation() -> Result<()> 
 }
 
 #[test]
-fn set_clamped_preserves_legacy_toggle_and_round_trips_backends() -> Result<()> {
+fn set_clamped_requires_backend_and_round_trips_selections() -> Result<()> {
     use crate::config_types::ClampBackend;
 
     let legacy = json!({"type": "set_clamped", "enabled": true});
-    let op: Op = serde_json::from_value(legacy.clone())?;
-    assert_eq!(
-        op,
-        Op::SetClamped {
-            enabled: true,
-            backend: None
-        }
-    );
-    assert_eq!(serde_json::to_value(op)?, legacy);
+    assert!(serde_json::from_value::<Op>(legacy).is_err());
 
     for (backend, name) in [
         (ClampBackend::ClaudeCode, "claude-code"),
@@ -88,7 +79,7 @@ fn set_clamped_preserves_legacy_toggle_and_round_trips_backends() -> Result<()> 
     ] {
         let op = Op::SetClamped {
             enabled: true,
-            backend: Some(backend),
+            backend,
         };
         let value = serde_json::to_value(&op)?;
         assert_eq!(value["backend"], name);
@@ -98,17 +89,40 @@ fn set_clamped_preserves_legacy_toggle_and_round_trips_backends() -> Result<()> 
 }
 
 #[test]
-fn session_meta_preserves_legacy_tool_visibility_without_reemitting_aliases() -> Result<()> {
+fn session_meta_requires_source_and_explicit_instruction_selection() -> Result<()> {
+    let imported = serde_json::to_value(RolloutItem::SessionMeta(SessionMetaLine {
+        meta: SessionMeta {
+            source: SessionSource::Imported,
+            ..SessionMeta::default()
+        },
+        git: None,
+    }))?;
+    let item: RolloutItem = serde_json::from_value(imported.clone())?;
+    let history = InitialHistory::Forked(vec![item]);
+    assert_eq!(history.base_instructions(), None);
+    assert_eq!(history.get_protected_context(), None);
+    for field in ["source", "base_instructions"] {
+        let mut incomplete = imported.clone();
+        incomplete["payload"]
+            .as_object_mut()
+            .expect("meta")
+            .remove(field);
+        assert!(serde_json::from_value::<RolloutItem>(incomplete).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn session_meta_uses_registration_visibility_rules() -> Result<()> {
     for (visibility, deferred) in [
-        (json!({"exposeToContext": false}), true),
-        (json!({"exposeToContext": true}), false),
+        (json!({"exposeToContext": false}), None),
         (
             json!({"exposeToContext": false, "deferLoading": false}),
-            false,
+            None,
         ),
-        (json!({"deferLoading": true}), true),
-        (json!({"deferLoading": null}), false),
-        (json!({}), false),
+        (json!({"deferLoading": true}), Some(true)),
+        (json!({"deferLoading": null}), None),
+        (json!({}), Some(false)),
     ] {
         let mut tool = json!({
             "name": "lookup",
@@ -120,6 +134,10 @@ fn session_meta_preserves_legacy_tool_visibility_without_reemitting_aliases() ->
             .extend(visibility.as_object().expect("visibility object").clone());
         let mut value = serde_json::to_value(SessionMeta::default())?;
         value["dynamic_tools"] = json!([tool]);
+        let Some(deferred) = deferred else {
+            assert!(serde_json::from_value::<SessionMeta>(value).is_err());
+            continue;
+        };
         let meta: SessionMeta = serde_json::from_value(value)?;
         let tools = meta.dynamic_tools.as_ref().expect("persisted tools");
         assert_eq!(tools[0].defer_loading, deferred);
@@ -143,22 +161,22 @@ fn session_meta_preserves_legacy_tool_visibility_without_reemitting_aliases() ->
 }
 
 #[test]
-fn rollout_item_discards_retired_undo_events() -> Result<()> {
+fn rollout_item_rejects_retired_undo_events() {
     for event_type in ["undo_started", "undo_completed"] {
-        let item: RolloutItem = serde_json::from_value(json!({
+        let item = serde_json::from_value::<RolloutItem>(json!({
             "type": "event_msg",
             "payload": {
                 "type": event_type,
                 "success": true,
                 "message": null
             }
-        }))?;
-        std::assert_matches!(
-            item,
-            RolloutItem::ResponseItem(crate::models::ResponseItem::Other)
-        );
+        }));
+        assert!(item.is_err());
     }
+}
 
+#[test]
+fn unknown_response_item_decodes_as_other() -> Result<()> {
     let snapshot: RolloutItem = serde_json::from_value(json!({
         "type": "response_item",
         "payload": {
@@ -180,7 +198,7 @@ fn rollout_item_discards_retired_undo_events() -> Result<()> {
 }
 
 #[test]
-fn rollout_item_still_rejects_other_unknown_events() {
+fn rollout_item_rejects_unknown_events() {
     let result = serde_json::from_value::<RolloutItem>(json!({
         "type": "event_msg",
         "payload": {
@@ -206,6 +224,16 @@ fn generic_error_affects_turn_status() {
         chaos_error_info: Some(ChaosErrorInfo::Other),
     };
     assert!(event.affects_turn_status());
+}
+
+#[test]
+fn user_input_answer_requires_call_id() {
+    let mut answer = json!({
+        "type": "user_input_answer", "id": "turn", "response": {"answers": {}}
+    });
+    assert!(serde_json::from_value::<Op>(answer.clone()).is_err());
+    answer["call_id"] = json!("call");
+    assert!(serde_json::from_value::<Op>(answer).is_ok());
 }
 
 #[test]
@@ -289,21 +317,12 @@ fn user_message_event_serializes_empty_metadata_vectors() -> Result<()> {
 }
 
 #[test]
-fn turn_aborted_event_deserializes_without_turn_id() -> Result<()> {
-    let event: EventMsg = serde_json::from_value(json!({
+fn turn_aborted_event_requires_turn_id() {
+    let event = serde_json::from_value::<EventMsg>(json!({
         "type": "turn_aborted",
         "reason": "interrupted",
-    }))?;
-
-    match event {
-        EventMsg::TurnAborted(TurnAbortedEvent { turn_id, reason }) => {
-            assert_eq!(turn_id, None);
-            assert_eq!(reason, TurnAbortReason::Interrupted);
-        }
-        _ => panic!("expected turn_aborted event"),
-    }
-
-    Ok(())
+    }));
+    assert!(event.is_err());
 }
 
 #[test]
@@ -639,7 +658,7 @@ fn token_usage_difference_since_handles_process_resume_and_counter_resets() {
 }
 
 #[test]
-fn token_usage_serialization_is_additive_and_legacy_defaults_are_safe() -> Result<()> {
+fn token_usage_requires_cache_and_request_accounting() -> Result<()> {
     let usage = TokenUsage {
         input_tokens: 100,
         cache_creation_input_tokens: 20,
@@ -654,15 +673,16 @@ fn token_usage_serialization_is_additive_and_legacy_defaults_are_safe() -> Resul
     assert_eq!(value["cache_read_input_tokens"], 30);
     assert_eq!(value["provider_request_count"], 3);
 
-    let legacy: TokenUsage = serde_json::from_value(json!({
-        "input_tokens": 100,
-        "cache_read_input_tokens": 30,
-        "output_tokens": 10,
-        "reasoning_output_tokens": 2,
-        "total_tokens": 110
-    }))?;
-    assert_eq!(legacy.cache_creation_input_tokens, 0);
-    assert_eq!(legacy.provider_request_count, 0);
+    assert!(
+        serde_json::from_value::<TokenUsage>(json!({
+            "input_tokens": 100,
+            "cache_read_input_tokens": 30,
+            "output_tokens": 10,
+            "reasoning_output_tokens": 2,
+            "total_tokens": 110
+        }))
+        .is_err()
+    );
     Ok(())
 }
 

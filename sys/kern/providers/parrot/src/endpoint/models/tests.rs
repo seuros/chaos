@@ -120,6 +120,7 @@ fn wire_model(slug: &str) -> serde_json::Value {
         "default_reasoning_level": "medium",
         "supported_reasoning_levels": [{"effort": "medium", "description": "medium"}],
         "shell_type": "shell_command",
+        "input_modalities": ["text", "image"],
         "visibility": "list",
         "minimal_client_version": [0, 99, 0],
         "supported_in_api": true,

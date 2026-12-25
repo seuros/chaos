@@ -56,7 +56,8 @@ impl Harness {
             true,
         )?;
         // A regression must never fall back to contacting a native model.
-        native.services.model_client.set_clamped(true, None).await;
+        let client = &native.services.model_client;
+        client.set_clamped(true, client.clamp_backend()).await;
         let scope = attach(&native, OWNER).await?;
         let server = Server::builder("workflow-task-tests", "1")
             .with_tools(false)

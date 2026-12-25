@@ -1,16 +1,12 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use assert_cmd::Command;
-use chaos_diff::CHAOS_CORE_APPLY_PATCH_ARG1;
 use std::fs;
 use std::time::Duration;
 use tempfile::tempdir;
 
 const APPLY_PATCH_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// While we may add an `apply-patch` subcommand to the `chaos` CLI multitool
-/// at some point, we must ensure that the main binary can still emulate the
-/// `apply_patch` CLI through the secret exec entrypoint.
 #[test]
 fn test_standalone_exec_cli_can_use_apply_patch() -> anyhow::Result<()> {
     let tmp = tempdir()?;
@@ -18,8 +14,9 @@ fn test_standalone_exec_cli_can_use_apply_patch() -> anyhow::Result<()> {
     let absolute_path = tmp.path().join(relative_path);
     fs::write(&absolute_path, "original content\n")?;
 
-    Command::new(chaos_which::cargo_bin("chaos")?)
-        .arg(CHAOS_CORE_APPLY_PATCH_ARG1)
+    let helper = tmp.path().join("apply_patch");
+    std::os::unix::fs::symlink(chaos_which::cargo_bin("chaos")?, &helper)?;
+    Command::new(helper)
         .arg(
             r#"*** Begin Patch
 *** Update File: source.txt

@@ -118,7 +118,6 @@ impl ModeRegistry {
                 ModeKind::Default => DEFAULT_MODE_ID,
                 ModeKind::Plan => PLAN_MODE_ID,
                 ModeKind::Harness => HARNESS_MODE_ID,
-                _ => continue,
             };
             let instructions = preset
                 .developer_instructions
@@ -146,7 +145,6 @@ impl ModeRegistry {
                         planning_records: true,
                     },
                 ),
-                _ => continue,
             };
             modes.insert(
                 id.to_string(),
@@ -205,7 +203,7 @@ impl ModeRegistry {
         })
     }
 
-    pub(crate) fn mode_for_legacy_update<'a>(
+    pub(crate) fn mode_for_collaboration_update<'a>(
         &self,
         current_mode: &'a str,
         collaboration_mode: &CollaborationMode,
@@ -217,7 +215,6 @@ impl ModeRegistry {
                 DEFAULT_MODE_ID
             }
             ModeKind::Default => current_mode,
-            _ => current_mode,
         }
     }
 

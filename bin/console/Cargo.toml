@@ -77,7 +77,7 @@ unicode-width = { workspace = true }
 webbrowser = { workspace = true }
 uuid = { workspace = true }
 libui = { workspace = true }
-usage = { workspace = true }
+usage-rs = { workspace = true }
 
 [dev-dependencies]
 chaos-test-fixtures = { workspace = true }

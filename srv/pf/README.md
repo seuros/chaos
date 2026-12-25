@@ -89,7 +89,10 @@ When a request is blocked, the proxy responds with `403` and includes:
   - `blocked-by-method-policy`
   - `blocked-by-policy`
 
-In "limited" mode, only `GET`, `HEAD`, and `OPTIONS` are allowed. HTTPS `CONNECT` requests require
+For HTTPS tunnels, network rules, approval requests, blocked requests and audit events use `https`
+as the protocol. The HTTP method remains `CONNECT`.
+
+In "limited" mode, only `GET`, `HEAD`, and `OPTIONS` are allowed. HTTP `CONNECT` requests require
 MITM to enforce limited-mode method policy; otherwise they are blocked. SOCKS5 remains blocked in
 limited mode.
 
@@ -196,7 +199,7 @@ what it can reasonably guarantee.
   allowlisted (best-effort DNS lookup).
 - Limited mode enforcement:
   - only `GET`, `HEAD`, and `OPTIONS` are allowed
-  - HTTPS `CONNECT` remains a tunnel; limited-mode method enforcement does not apply to HTTPS
+  - the proxy blocks `CONNECT` unless it can enforce method policy on the inner HTTPS requests
 - Listener safety defaults:
   - the HTTP proxy listener clamps non-loopback binds unless explicitly enabled via
     `dangerously_allow_non_loopback_proxy`

@@ -22,7 +22,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 shlex = { workspace = true }
 thiserror = { workspace = true }
-usage = { workspace = true }
+usage-rs = { workspace = true }
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }

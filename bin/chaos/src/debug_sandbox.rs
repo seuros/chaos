@@ -82,7 +82,8 @@ pub async fn run_command_under_sandbox(
         sandbox_policy_cwd: sandbox_policy_cwd.as_path(),
         enforce_managed_network: managed_network_requirements_enabled,
         network: network.as_ref(),
-        platform_permissions: None,
+        #[cfg(target_os = "macos")]
+        macos_seatbelt_profile_extensions: Default::default(),
     })?;
 
     if let Some(network) = network.as_ref() {

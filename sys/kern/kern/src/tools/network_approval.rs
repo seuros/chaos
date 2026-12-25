@@ -286,7 +286,7 @@ impl NetworkApprovalService {
 
         let protocol = match request.protocol {
             NetworkProtocol::Http => NetworkApprovalProtocol::Http,
-            NetworkProtocol::HttpsConnect => NetworkApprovalProtocol::Https,
+            NetworkProtocol::Https => NetworkApprovalProtocol::Https,
             NetworkProtocol::Socks5Tcp => NetworkApprovalProtocol::Socks5Tcp,
             NetworkProtocol::Socks5Udp => NetworkApprovalProtocol::Socks5Udp,
         };
@@ -318,7 +318,7 @@ impl NetworkApprovalService {
                 if grant.payload["host"].as_str().is_some_and(|host| {
                     chaos_pf::normalize_host(host) == chaos_pf::normalize_host(&request.host)
                 }) && grant.payload["protocol"].as_str()
-                    == Some(key.protocol.replace('-', "_").as_str())
+                    == Some(request.protocol.as_policy_protocol())
                 {
                     if grant.payload["decision"] == "forbidden" {
                         return Ok::<_, anyhow::Error>(Some(false));

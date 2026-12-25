@@ -13,7 +13,21 @@ use rama::futures::stream;
 use rama::http::Body;
 use tokio::sync::Semaphore;
 
-use crate::{ServerState, monitor, sessions::SessionManager};
+use crate::{ServeCli, ServerState, monitor, sessions::SessionManager};
+
+/// Local listener with explicit test limits and no credentials from the environment.
+pub(crate) fn serve_cli() -> ServeCli {
+    ServeCli {
+        bind: "127.0.0.1".into(),
+        body_limit: 4096,
+        timeout: 5,
+        max_concurrent: 1,
+        session_ttl: 60,
+        max_sessions: 8,
+        mcp_max_streams: 4,
+        ..Default::default()
+    }
+}
 
 pub(crate) async fn server_state(
     body_limit: usize,

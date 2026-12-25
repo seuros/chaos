@@ -87,8 +87,8 @@ fn reserialize_shell_outputs(items: &mut [ResponseItem]) {
     let mut shell_call_ids: HashSet<String> = HashSet::new();
 
     items.iter_mut().for_each(|item| match item {
-        ResponseItem::LocalShellCall { call_id, id, .. } => {
-            if let Some(identifier) = call_id.clone().or_else(|| id.clone()) {
+        ResponseItem::LocalShellCall { call_id, .. } => {
+            if let Some(identifier) = call_id.clone() {
                 shell_call_ids.insert(identifier);
             }
         }

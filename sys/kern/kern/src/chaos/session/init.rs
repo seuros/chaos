@@ -36,7 +36,6 @@ use crate::config::resolve_web_search_mode_for_turn;
 use crate::exec_policy::ExecPolicyManager;
 use crate::file_watcher::FileWatcher;
 use crate::git_info::get_git_repo_root;
-use crate::mcp::McpManager;
 use crate::mcp::auth::compute_auth_statuses;
 use crate::minions::AgentControl;
 use crate::minions::AgentStatus;
@@ -167,7 +166,6 @@ impl Session {
         agent_status: watch::Sender<AgentStatus>,
         mut initial_history: InitialHistory,
         session_source: SessionSource,
-        mcp_manager: Arc<McpManager>,
         file_watcher: Arc<FileWatcher>,
         agent_control: AgentControl,
         invocation_parent: Option<crate::invocation::InvocationParent>,
@@ -266,22 +264,18 @@ impl Session {
             session_configuration.session_source,
             SessionSource::SubAgent(_)
         );
-        let auth_manager_clone = Arc::clone(&auth_manager);
-        let config_for_mcp = Arc::clone(&config);
-        let mcp_manager_for_mcp = Arc::clone(&mcp_manager);
-        let auth_and_mcp_fut = async move {
-            let auth = auth_manager_clone.auth().await;
-            let mcp_servers = mcp_manager_for_mcp.effective_servers(&config_for_mcp);
-            let auth_statuses =
-                compute_auth_statuses(mcp_servers.iter(), &config_for_mcp.chaos_home).await;
-            (auth, mcp_servers, auth_statuses)
+        let mcp_servers = config.mcp_servers.get();
+        let auth_and_mcp_fut = async {
+            let auth = auth_manager.auth().await;
+            let auth_statuses = compute_auth_statuses(mcp_servers.iter(), &config.chaos_home).await;
+            (auth, auth_statuses)
         }
         .instrument(info_span!(
             "session_init.auth_mcp",
             otel.name = "session_init.auth_mcp",
         ));
 
-        let (rollout_recorder_and_state_db, (auth, mcp_servers, auth_statuses)) =
+        let (rollout_recorder_and_state_db, (auth, auth_statuses)) =
             tokio::join!(rollout_fut, auth_and_mcp_fut);
         startup.mark("journal_and_auth_ready");
 
@@ -619,7 +613,6 @@ impl Session {
             session_telemetry,
             models_manager: Arc::clone(&models_manager),
             tool_approvals: Mutex::new(ApprovalStore::default()),
-            mcp_manager: Arc::clone(&mcp_manager),
             file_watcher,
             agent_control,
             network_proxy,
@@ -775,7 +768,7 @@ impl Session {
             .mcp_registry
             .client_identities_for(mcp_servers.keys().cloned());
         let (mcp_connection_manager, cancel_token) = McpConnectionManager::new(
-            &mcp_servers,
+            mcp_servers,
             &mcp_client_identities,
             auth_statuses.clone(),
             &session_configuration.approval_policy,

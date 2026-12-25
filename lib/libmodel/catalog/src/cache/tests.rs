@@ -216,6 +216,7 @@ fn test_model_info(slug: &str, family: &str, supported_in_api: bool, priority: i
             { "effort": "medium", "description": "medium" }
         ],
         "shell_type": "shell_command",
+        "input_modalities": ["text", "image"],
         "visibility": "list",
         "supported_in_api": supported_in_api,
         "priority": priority,

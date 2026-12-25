@@ -176,7 +176,7 @@ fn escape_from_single_option_provider_returns_to_provider_picker() {
         WireApi::ChatCompletions,
     );
     minimax.name = "MiniMax".to_string();
-    minimax.env_key = Some("MINIMAX_API_KEY".to_string());
+    minimax.auth.methods = vec![ProviderAuthMethod::ApiKey];
 
     let mut model_providers = HashMap::new();
     model_providers.insert("minimax".to_string(), minimax);

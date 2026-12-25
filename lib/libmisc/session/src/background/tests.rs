@@ -45,7 +45,7 @@ fn follows_only_the_admitted_journal_recovery_chain() {
     let replaced = |id: &str| Event {
         id: id.into(),
         msg: EventMsg::TurnAborted(TurnAbortedEvent {
-            turn_id: Some(id.into()),
+            turn_id: id.into(),
             reason: TurnAbortReason::Replaced,
         }),
     };

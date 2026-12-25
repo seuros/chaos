@@ -263,9 +263,6 @@ impl ChatWidget {
             return None;
         }
         let active_mode = self.active_mode_kind();
-        if !active_mode.is_tui_visible() {
-            return None;
-        }
         self.active_collaboration_mask
             .as_ref()
             .map(|mask| mask.name.as_str())
@@ -278,9 +275,6 @@ impl ChatWidget {
         }
         let effective_mode = self.effective_collaboration_mode();
         let kind = effective_mode.mode;
-        if !kind.is_tui_visible() {
-            return None;
-        }
         let mode_label = self
             .active_collaboration_mask
             .as_ref()

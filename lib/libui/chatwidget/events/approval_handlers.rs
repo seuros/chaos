@@ -18,7 +18,6 @@ impl ChatWidget {
         let command = shlex::try_join(ev.command.iter().map(String::as_str))
             .unwrap_or_else(|_| ev.command.join(" "));
         self.notify(Notification::ExecApprovalRequested { command });
-        let available_decisions = ev.effective_available_decisions();
         let request = ApprovalRequest::Exec {
             process_id: self.process_id.unwrap_or_default(),
             process_label: None,
@@ -26,7 +25,7 @@ impl ChatWidget {
             id: ev.effective_approval_id(),
             command: ev.command,
             reason: ev.reason,
-            available_decisions,
+            available_decisions: ev.available_decisions,
             network_approval_context: ev.network_approval_context,
             additional_permissions: ev.additional_permissions,
         };

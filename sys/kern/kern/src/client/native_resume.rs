@@ -13,9 +13,8 @@ use sha2::Sha256;
 use super::tools::render_clamp_response_item;
 use crate::client_common::Prompt;
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub(super) enum Backend {
-    #[default]
     Claude,
     Antigravity,
 }
@@ -38,7 +37,6 @@ impl Backend {
 #[derive(Debug, Deserialize, Serialize)]
 pub(super) struct Checkpoint {
     version: u8,
-    #[serde(default)]
     backend: Backend,
     session_id: String,
     model: String,

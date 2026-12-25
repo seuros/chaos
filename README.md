@@ -12,6 +12,14 @@ what it stands for vs. what you type.
 
 ---
 
+## Compatibility policy
+
+Keep one current format for each first-party interface. Update callers, schemas,
+examples and tests together instead of adding aliases, old-format readers or
+deprecated wrappers. Reject unsupported input rather than silently weakening
+permissions. Preserve database migrations. Keep variants required by current
+external protocols at their adapters and document why they are necessary.
+
 ## Architecture
 
 ```mermaid

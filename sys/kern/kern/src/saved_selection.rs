@@ -91,12 +91,10 @@ fn last_used_context<'a>(
                 segment.completed_turn = true;
             }
             RolloutItem::EventMsg(EventMsg::TurnAborted(event)) => {
-                if let Some(id) = event.turn_id.as_deref() {
-                    active
-                        .get_or_insert_with(Segment::default)
-                        .turn_id
-                        .get_or_insert(id);
-                }
+                active
+                    .get_or_insert_with(Segment::default)
+                    .turn_id
+                    .get_or_insert(event.turn_id.as_str());
             }
             RolloutItem::ResponseItem(ResponseItem::Message { role, .. }) if role == "user" => {
                 active.get_or_insert_with(Segment::default).user_turn = true;

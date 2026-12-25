@@ -331,7 +331,7 @@ async fn antigravity_tool_image_staging_handle_rejects_late_stage_after_proxy_re
     session
         .services
         .model_client
-        .set_clamped(true, Some(crate::config::ClampBackend::Antigravity))
+        .set_clamped(true, crate::config::ClampBackend::Antigravity)
         .await;
 
     let start_proxy = |label: &str| {

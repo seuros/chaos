@@ -446,7 +446,7 @@ impl SessionConfiguration {
             }
             let requested_mode = self
                 .mode_registry
-                .mode_for_legacy_update(&self.mode_policy.active_mode, &collaboration_mode);
+                .mode_for_collaboration_update(&self.mode_policy.active_mode, &collaboration_mode);
             let active_mode = if self.mode_policy.allowed_modes.contains(requested_mode) {
                 requested_mode
             } else {

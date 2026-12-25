@@ -3,7 +3,7 @@ use super::{
     ConfigEditsBuilder, CwdPromptAction, DiffSummary, Event, EventMsg, ExitMode, ExitReason,
     ExternalEditorState, HistoryCell, Line, Op, Ordering, Overlay, PaneId, Paragraph,
     ProcessEventStore, Renderable, Result, SessionSelection, Stylize, TuiEvent, Wrap,
-    ansi_escape_line, highlight_bash_to_lines, session_summary, strip_bash_lc_and_escape, thread,
+    ansi_escape_line, highlight_code_to_lines, session_summary, strip_bash_lc_and_escape, thread,
     tui,
 };
 use crate::onboarding::auth::AccountsWidget;
@@ -1076,7 +1076,7 @@ impl App {
                 }
                 ApprovalRequest::Exec { command, .. } => {
                     let full_cmd = strip_bash_lc_and_escape(&command);
-                    let full_cmd_lines = highlight_bash_to_lines(&full_cmd);
+                    let full_cmd_lines = highlight_code_to_lines(&full_cmd, "bash");
                     self.open_overlay(
                         tui,
                         Overlay::new_static_with_lines(full_cmd_lines, "E X E C".to_string()),

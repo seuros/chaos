@@ -280,49 +280,6 @@ fn confirm_terminal(message: &str, yes: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub async fn import_terminal(
-    home: &Path,
-    cwd: &Path,
-    file: &Path,
-    prefix: &str,
-    project: bool,
-    yes: bool,
-) -> anyhow::Result<()> {
-    ensure!(
-        !prefix.is_empty()
-            && prefix.len() <= 50
-            && prefix
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c)),
-        "invalid import prefix"
-    );
-    let content = std::fs::read_to_string(file)?;
-    let mut hooks = Vec::new();
-    for (index, mut definition) in chaos_dtrace::parse_legacy_hooks(&content)?
-        .into_iter()
-        .enumerate()
-    {
-        definition.project = if project {
-            Some(project_root(cwd)?)
-        } else {
-            None
-        };
-        validate_definition(&definition)?;
-        hooks.push((format!("{prefix}-{}", index + 1), definition));
-    }
-    confirm_terminal(
-        &format!(
-            "Import these hooks DISABLED? No files are deleted and nothing executes.\n{}",
-            serde_json::to_string_pretty(&hooks)?
-        ),
-        yes,
-    )?;
-    crate::user_settings::open(home)
-        .await?
-        .import_hooks(&hooks)
-        .await
-}
-
 pub(crate) async fn for_turn(
     session: &crate::chaos::Session,
     turn: &crate::chaos::TurnContext,

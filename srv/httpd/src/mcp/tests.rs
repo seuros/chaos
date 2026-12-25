@@ -1,4 +1,3 @@
-use std::ffi::OsStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chaos_argv::Arg0DispatchPaths;
@@ -8,20 +7,15 @@ use rama::http::{Body, StatusCode};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::test_support::{counting_body, server_state};
+use crate::test_support::{counting_body, serve_cli, server_state};
 
 mod workflow_http;
 
-#[derive(Debug, usage::Cli)]
-#[usage(bin = "httpd-test")]
-struct TestCli {
-    #[usage(flatten)]
-    serve: ServeCli,
-}
-
-fn cli(args: &[&str]) -> ServeCli {
-    let argv = args.iter().map(OsStr::new).collect::<Vec<_>>();
-    TestCli::parse_from(&argv).unwrap().serve
+fn mcp_cli() -> ServeCli {
+    ServeCli {
+        mcp: true,
+        ..serve_cli()
+    }
 }
 
 fn request(method: &str, token: Option<&str>, body: Body) -> Request {
@@ -120,13 +114,10 @@ async fn mount() -> (tempfile::TempDir, Arc<crate::ServerState>) {
     Arc::get_mut(&mut state).unwrap().mcp = Some(
         McpEndpoint::new(
             kernel,
-            &cli(&[
-                "--mcp",
-                "--body-limit",
-                "4096",
-                "--operator-token",
-                "operator-token",
-            ]),
+            &ServeCli {
+                operator_token: Some("operator-token".into()),
+                ..mcp_cli()
+            },
             "test-token",
             home.path(),
             state.monitor.mcp.logins(),
@@ -140,49 +131,69 @@ async fn mount() -> (tempfile::TempDir, Arc<crate::ServerState>) {
 fn plain_mcp_runs_the_control_plane_environment_check() {
     // Plain --mcp serves agents behind the bearer and may carry the operator
     // token, so it gets the same startup check as --sessions.
-    assert!(crate::checks_control_plane_environment(&cli(&["--mcp"])));
-    assert!(crate::checks_control_plane_environment(&cli(&[
-        "--sessions"
-    ])));
-    assert!(!crate::checks_control_plane_environment(&cli(&[])));
+    assert!(crate::checks_control_plane_environment(&mcp_cli()));
+    assert!(crate::checks_control_plane_environment(&ServeCli {
+        sessions: true,
+        ..serve_cli()
+    }));
+    assert!(!crate::checks_control_plane_environment(&serve_cli()));
 }
 
 #[test]
-fn flags_default_off_repeat_origins_and_refuse_recovery_only() {
-    let defaults = cli(&[]);
-    assert!(!defaults.mcp);
-    assert!(defaults.mcp_allowed_origin.is_empty());
-    assert!(validate_cli(&defaults).is_ok());
-    let enabled = cli(&[
-        "--mcp",
-        "--mcp-allowed-origin",
-        "https://one.example",
-        "--mcp-allowed-origin",
-        "https://two.example",
-    ]);
-    assert!(enabled.mcp);
-    assert_eq!(
-        enabled.mcp_allowed_origin,
-        ["https://one.example", "https://two.example"]
-    );
-    assert!(validate_cli(&enabled).is_ok());
-    assert!(validate_cli(&cli(&["--mcp", "--session-recovery-only"])).is_err());
-    assert!(validate_cli(&cli(&["--operator-token", "operator-token"])).is_err());
-    for clash in [
-        &["--bearer-token", "same"][..],
-        &["--recovery-token", "same"][..],
+fn mcp_rejects_invalid_listener_and_operator_settings() {
+    assert!(validate_cli(&serve_cli()).is_ok());
+    for invalid in [
+        ServeCli {
+            session_recovery_only: true,
+            ..mcp_cli()
+        },
+        ServeCli {
+            mcp_max_streams: 0,
+            ..mcp_cli()
+        },
+        ServeCli {
+            operator_token: Some("operator-token".into()),
+            ..serve_cli()
+        },
+        ServeCli {
+            operator_token: Some(" ".into()),
+            ..mcp_cli()
+        },
+        ServeCli {
+            operator_token: Some("same".into()),
+            bearer_token: Some("same".into()),
+            ..mcp_cli()
+        },
+        ServeCli {
+            operator_token: Some("same".into()),
+            recovery_token: Some("same".into()),
+            ..mcp_cli()
+        },
+        ServeCli {
+            mcp_allowed_origin: vec!["https://one.example".into()],
+            ..serve_cli()
+        },
     ] {
-        let mut args = vec!["--mcp", "--operator-token", "same"];
-        args.extend_from_slice(clash);
-        assert!(validate_cli(&cli(&args)).is_err(), "{args:?}");
+        assert!(validate_cli(&invalid).is_err(), "{invalid:?}");
     }
-    assert!(validate_cli(&cli(&["--mcp", "--operator-token", " "])).is_err());
-    assert!(validate_cli(&cli(&["--mcp", "--mcp-max-streams", "0"])).is_err());
-    assert!(validate_cli(&cli(&["--mcp-allowed-origin", "https://one.example"])).is_err());
     for invalid in ["*", "null", "file:///tmp", "https://one.example/path"] {
-        assert!(validate_cli(&cli(&["--mcp", "--mcp-allowed-origin", invalid])).is_err());
+        let cli = ServeCli {
+            mcp_allowed_origin: vec![invalid.into()],
+            ..mcp_cli()
+        };
+        assert!(validate_cli(&cli).is_err(), "{invalid}");
     }
+}
+
+#[test]
+fn mcp_transport_uses_listener_limits_and_origins() {
+    let enabled = ServeCli {
+        mcp_allowed_origin: vec!["https://one.example".into(), "https://two.example".into()],
+        ..mcp_cli()
+    };
+    validate_cli(&enabled).expect("valid MCP listener");
     let config = transport_config(&enabled, "test-token").unwrap();
+    assert_eq!(config.allowed_origins, enabled.mcp_allowed_origin);
     assert_eq!(config.max_request_body_size, enabled.body_limit);
     assert_eq!(config.max_sessions, enabled.max_sessions);
     assert_eq!(config.max_sse_connections, enabled.mcp_max_streams);
@@ -616,8 +627,12 @@ async fn authenticated_factory_lists_tools_resources_tasks_and_independent_sessi
 async fn sdk_pins_principal_to_session_and_explicit_nonlocal_origin() {
     // Production has one operator credential, not a multi-user product. This
     // fixture proves the delegated SDK path still enforces principal pinning.
-    let mut config = transport_config(&cli(&["--mcp", "--bind", "0.0.0.0"]), "test-token").unwrap();
-    config.allowed_origins = vec!["https://operator.example".to_owned()];
+    let cli = ServeCli {
+        bind: "0.0.0.0".into(),
+        mcp_allowed_origin: vec!["https://operator.example".into()],
+        ..mcp_cli()
+    };
+    let mut config = transport_config(&cli, "test-token").unwrap();
     config.bearer_auth = Some(
         HttpBearerAuthSet::new([
             HttpBearerAuthConfig::new("test-token", "owner").unwrap(),
@@ -677,7 +692,11 @@ async fn sdk_pins_principal_to_session_and_explicit_nonlocal_origin() {
 #[tokio::test]
 async fn sdk_bounds_sessions_and_streams_without_treating_disconnect_as_delete() {
     let config = transport_config(
-        &cli(&["--mcp", "--mcp-max-streams", "1", "--max-sessions", "1"]),
+        &ServeCli {
+            mcp_max_streams: 1,
+            max_sessions: 1,
+            ..mcp_cli()
+        },
         "test-token",
     )
     .unwrap();
@@ -732,7 +751,7 @@ async fn operator_tools_are_absent_without_an_operator_token() {
     Arc::get_mut(&mut state).unwrap().mcp = Some(
         McpEndpoint::new(
             kernel,
-            &cli(&["--mcp"]),
+            &mcp_cli(),
             "test-token",
             home.path(),
             state.monitor.mcp.logins(),

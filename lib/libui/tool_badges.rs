@@ -1,23 +1,7 @@
+use mcp_guest::ToolAnnotations;
 use ratatui::style::Modifier;
 use ratatui::style::Style;
 use serde::Deserialize;
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct ToolAnnotationsView {
-    #[serde(alias = "readOnlyHint")]
-    read_only_hint: Option<bool>,
-    #[serde(alias = "destructiveHint")]
-    destructive_hint: Option<bool>,
-    #[serde(alias = "idempotentHint")]
-    idempotent_hint: Option<bool>,
-    #[serde(alias = "openWorldHint")]
-    open_world_hint: Option<bool>,
-}
-
-fn parsed_annotations(annotations: Option<&serde_json::Value>) -> Option<ToolAnnotationsView> {
-    annotations.and_then(|value| ToolAnnotationsView::deserialize(value).ok())
-}
 
 pub fn tool_name_style() -> Style {
     Style::default()
@@ -72,7 +56,9 @@ pub fn tool_name_style_from_labels_and_annotations(
     labels: &[String],
     annotations: Option<&serde_json::Value>,
 ) -> Style {
-    let annotations = parsed_annotations(annotations).unwrap_or_default();
+    let annotations = annotations
+        .and_then(|value| ToolAnnotations::deserialize(value).ok())
+        .unwrap_or_default();
     // These flags are idempotent; duplicates need no owned merge or deduplication.
     let extra = [
         annotations

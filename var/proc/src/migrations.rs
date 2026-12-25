@@ -13,7 +13,7 @@ mod tests;
 mod execution_backend_tests;
 
 #[cfg(test)]
-mod cache_read_tokens_tests;
+mod journal_payload_tests;
 
 #[cfg(test)]
 mod spool_saga_settlement_tests;

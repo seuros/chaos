@@ -20,6 +20,7 @@ use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::Event;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::ProcessRolledBackEvent;
+use chaos_ipc::protocol::ReviewDecision;
 use chaos_ipc::protocol::SandboxPolicy;
 use chaos_ipc::protocol::SessionConfiguredEvent;
 use chaos_ipc::protocol::SessionSource;
@@ -263,7 +264,7 @@ async fn enqueue_primary_event_delivers_session_configured_before_buffered_appro
             proposed_execpolicy_amendment: None,
             proposed_network_policy_amendments: None,
             additional_permissions: None,
-            available_decisions: None,
+            available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
             parsed_cmd: Vec::new(),
         }),
     };
@@ -1029,7 +1030,7 @@ async fn replayed_interrupted_turn_restores_queued_input_to_composer() {
             events: vec![Event {
                 id: "turn-aborted".to_string(),
                 msg: EventMsg::TurnAborted(TurnAbortedEvent {
-                    turn_id: Some("turn-1".to_string()),
+                    turn_id: "turn-1".to_string(),
                     reason: TurnAbortReason::ReviewEnded,
                 }),
             }],
@@ -1387,7 +1388,7 @@ async fn refresh_pending_process_approvals_only_lists_inactive_processes() {
                 proposed_execpolicy_amendment: None,
                 proposed_network_policy_amendments: None,
                 additional_permissions: None,
-                available_decisions: None,
+                available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
                 parsed_cmd: Vec::new(),
             }),
         });
@@ -1476,7 +1477,7 @@ async fn inactive_process_approval_bubbles_into_active_view() -> Result<()> {
                 proposed_execpolicy_amendment: None,
                 proposed_network_policy_amendments: None,
                 additional_permissions: None,
-                available_decisions: None,
+                available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
                 parsed_cmd: Vec::new(),
             }),
         },

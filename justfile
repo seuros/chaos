@@ -205,17 +205,15 @@ _install profile:
 dist output="chaos-dist.tar.gz":
     #!/usr/bin/env sh
     set -e
-    {{cargo}} build --release --bin chaos --bin chaos_journald --bin chaos-forkve-wrapper
-    for bin in chaos chaos_journald chaos-forkve-wrapper; do
-        strip "target/release/$bin" 2>/dev/null || true
-    done
+    {{cargo}} build --release --bin chaos --bin chaos_journald --bin chaos-forkve-wrapper --bin alcatraz
     tmp=$(mktemp -d)
-    cp target/release/chaos "$tmp/chaos"
-    cp target/release/chaos_journald "$tmp/chaos_journald"
-    cp target/release/chaos-forkve-wrapper "$tmp/chaos-forkve-wrapper"
+    trap 'rm -rf "$tmp"' EXIT
+    for bin in chaos chaos_journald chaos-forkve-wrapper alcatraz; do
+        cp "${CARGO_TARGET_DIR:-target}/release/$bin" "$tmp/$bin"
+        strip "$tmp/$bin" 2>/dev/null || true
+    done
     cp scripts/dist-install.sh "$tmp/install.sh"
     tar czf "{{output}}" -C "$tmp" .
-    rm -rf "$tmp"
     echo "Created {{output}} ($(du -sh "{{output}}" | cut -f1))"
 
 # Format code

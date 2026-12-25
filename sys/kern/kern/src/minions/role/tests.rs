@@ -727,19 +727,9 @@ model_reasoning_effort = "high"
 }
 
 #[tokio::test]
-async fn apply_role_does_not_materialize_default_sandbox_workspace_write_fields() {
-    use chaos_ipc::protocol::SandboxPolicy;
-    let (home, mut config) = test_config_with_cli_overrides(vec![
-        (
-            "sandbox_mode".to_string(),
-            TomlValue::String("workspace-write".to_string()),
-        ),
-        (
-            "sandbox_workspace_write.network_access".to_string(),
-            TomlValue::Boolean(true),
-        ),
-    ])
-    .await;
+async fn apply_role_rejects_obsolete_workspace_settings() {
+    let (home, mut config) = test_config_with_cli_overrides(vec![]).await;
+    let original = config.permissions.clone();
     let role_path = write_role_config(
         &home,
         "sandbox-role.toml",
@@ -761,40 +751,12 @@ writable_roots = ["./sandbox-root"]
         },
     );
 
-    apply_role_to_config(&mut config, Some("custom"))
-        .await
-        .expect("custom role should apply");
-
-    let role_layer = config
-        .config_layer_stack
-        .get_layers(ConfigLayerStackOrdering::LowestPrecedenceFirst, true)
-        .into_iter()
-        .rfind(|layer| layer.name == ConfigLayerSource::SessionFlags)
-        .expect("expected a session flags layer");
-    let sandbox_workspace_write = role_layer
-        .config
-        .get("sandbox_workspace_write")
-        .and_then(TomlValue::as_table)
-        .expect("role layer should include sandbox_workspace_write");
-    assert_eq!(
-        sandbox_workspace_write.contains_key("network_access"),
-        false
+    assert!(
+        apply_role_to_config(&mut config, Some("custom"))
+            .await
+            .is_err()
     );
-    assert_eq!(
-        sandbox_workspace_write.contains_key("exclude_tmpdir_env_var"),
-        false
-    );
-    assert_eq!(
-        sandbox_workspace_write.contains_key("exclude_slash_tmp"),
-        false
-    );
-
-    match &*config.permissions.sandbox_policy {
-        SandboxPolicy::WorkspaceWrite { network_access, .. } => {
-            assert_eq!(*network_access, true);
-        }
-        other => panic!("expected workspace-write sandbox policy, got {other:?}"),
-    }
+    assert_eq!(config.permissions, original);
 }
 
 #[tokio::test]

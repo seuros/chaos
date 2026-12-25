@@ -115,9 +115,9 @@ async fn model_catalog_spans_accounts_but_resolution_keeps_metadata_and_bindings
     let second = provider(second_server.uri());
     let mut locked = second.clone();
     locked.experimental_bearer_token = None;
-    locked.auth = Some(crate::ProviderAuthCapabilities {
+    locked.auth = crate::ProviderAuthCapabilities {
         methods: vec![crate::ProviderAuthMethod::ApiKey],
-    });
+    };
     let mut first_model = test_remote_model("shared-model", ModelVisibility::List, 1);
     first_model.context_window = Some(10_000);
     let mut second_model = first_model.clone();

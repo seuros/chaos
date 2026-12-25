@@ -273,12 +273,10 @@ impl ChatWidget {
                 let item = event.item;
                 if let chaos_ipc::items::TurnItem::UserMessage(item) = &item {
                     let event = item.to_user_message_event();
-                    let rendered = Self::rendered_user_message_event_from_event(&event);
                     if from_replay {
-                        if self.last_rendered_user_message_event.as_ref() != Some(&rendered) {
-                            self.on_user_message_event(event);
-                        }
+                        self.on_user_message_event(event);
                     } else {
+                        let rendered = Self::rendered_user_message_event_from_event(&event);
                         let compare_key = Self::pending_steer_compare_key_from_item(item);
                         if self
                             .pending_steers

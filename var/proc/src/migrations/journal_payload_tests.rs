@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use chaos_ipc::protocol::EventMsg;
+use chaos_ipc::protocol::{EventMsg, RolloutItem};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::migrate::{Migration, Migrator};
@@ -24,12 +24,27 @@ fn usage(cached: i64) -> Value {
 }
 
 fn fixtures() -> Vec<Value> {
+    let mut total = usage(700);
+    total["provider_request_count"] = json!(4);
+    let mut last = usage(300);
+    last["cache_creation_input_tokens"] = json!(12);
+    let meta = json!({"type": "session_meta", "payload": {
+        "id": PROCESS_ID,
+        "timestamp": "2026-01-01T00:00:00Z",
+        "cwd": "/tmp",
+        "originator": "chaos",
+        "cli_version": "1"
+    }});
+    let mut recorded = meta.clone();
+    recorded["payload"]["base_instructions"] = json!({"text": "recorded"});
+    let mut imported = meta.clone();
+    imported["payload"]["source"] = json!("imported");
     vec![
         json!({"type": "event_msg", "payload": {
             "type": "token_count",
             "info": {
-                "total_token_usage": usage(700),
-                "last_token_usage": usage(300),
+                "total_token_usage": total,
+                "last_token_usage": last,
                 "model_context_window": 200000
             },
             "rate_limits": null
@@ -42,6 +57,9 @@ fn fixtures() -> Vec<Value> {
             "call_id": "c1",
             "output": "grep found cached_input_tokens"
         }}),
+        meta,
+        recorded,
+        imported,
     ]
 }
 
@@ -62,7 +80,16 @@ fn check_rows(rows: Vec<Value>) {
             .expect("fixture usage");
         usage["cache_read_input_tokens"] = cached;
     }
+    expected[0]["payload"]["info"]["total_token_usage"]["cache_creation_input_tokens"] = json!(0);
+    expected[0]["payload"]["info"]["last_token_usage"]["provider_request_count"] = json!(0);
+    expected[3]["payload"]["source"] = json!("cli");
+    expected[3]["payload"]["base_instructions"] = Value::Null;
+    expected[4]["payload"]["source"] = json!("cli");
+    expected[5]["payload"]["base_instructions"] = Value::Null;
     assert_eq!(rows, expected);
+    for row in &rows[3..] {
+        RolloutItem::deserialize(row).expect("upgraded session metadata must load");
+    }
     let EventMsg::TokenCount(event) =
         EventMsg::deserialize(&rows[0]["payload"]).expect("upgraded token count must load")
     else {
@@ -83,7 +110,7 @@ const SELECT: &str = "SELECT payload_json FROM journal_entries ORDER BY seq";
 const GUARD: &str = "UPDATE journal_entries SET recorded_at = 999";
 
 #[tokio::test]
-async fn sqlite_journal_token_counts_move_to_cache_read_input_tokens() -> anyhow::Result<()> {
+async fn sqlite_journal_payloads_upgrade_without_losing_recorded_values() -> anyhow::Result<()> {
     let mut connection = sqlx::SqliteConnection::connect("sqlite::memory:").await?;
     Migrator {
         migrations: Cow::Borrowed(prior_migrations(&STATE_MIGRATOR, SQLITE_VERSION)),
@@ -120,11 +147,11 @@ async fn sqlite_journal_token_counts_move_to_cache_read_input_tokens() -> anyhow
 
 #[tokio::test]
 #[ignore = "requires TEST_DATABASE_URL; uses a transaction-local schema and rolls it back"]
-async fn postgres_journal_token_counts_move_to_cache_read_input_tokens() -> anyhow::Result<()> {
+async fn postgres_journal_payloads_upgrade_without_losing_recorded_values() -> anyhow::Result<()> {
     let url = std::env::var("TEST_DATABASE_URL")?;
     let mut connection = sqlx::PgConnection::connect(&url).await?;
     let mut tx = connection.begin().await?;
-    let schema = format!("cache_read_test_{}", uuid::Uuid::new_v4().simple());
+    let schema = format!("journal_payload_test_{}", uuid::Uuid::new_v4().simple());
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "CREATE SCHEMA {schema}; SET LOCAL search_path = {schema};"
     )))
@@ -147,14 +174,15 @@ async fn postgres_journal_token_counts_move_to_cache_read_input_tokens() -> anyh
             .execute(&mut *tx)
             .await?;
     }
-    let upgrade = POSTGRES_STATE_MIGRATOR
+    for upgrade in POSTGRES_STATE_MIGRATOR
         .migrations
         .iter()
-        .find(|step| step.version == POSTGRES_VERSION)
-        .expect("upgrade migration");
-    sqlx::raw_sql(upgrade.sql.as_str())
-        .execute(&mut *tx)
-        .await?;
+        .filter(|step| step.version >= POSTGRES_VERSION)
+    {
+        sqlx::raw_sql(upgrade.sql.as_str())
+            .execute(&mut *tx)
+            .await?;
+    }
     let rows = sqlx::query(SELECT).fetch_all(&mut *tx).await?;
     check_rows(
         rows.iter()

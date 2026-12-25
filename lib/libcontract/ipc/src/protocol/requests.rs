@@ -218,12 +218,10 @@ pub enum Op {
     /// Enable or disable the model-callable parent effort control for future turns.
     SetDynamicParentEffort { enabled: bool },
 
-    /// Toggle first-party CLI transport, optionally selecting a backend.
+    /// Set the first-party CLI transport and its selected backend.
     SetClamped {
         enabled: bool,
-        /// When omitted, retain the session's configured or last-selected backend.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        backend: Option<ClampBackend>,
+        backend: ClampBackend,
     },
 
     /// Approve a command execution
@@ -266,9 +264,8 @@ pub enum Op {
     UserInputAnswer {
         /// Turn id for the in-flight request.
         id: String,
-        /// The question generation. Older local clients supplied only the turn.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        call_id: Option<String>,
+        /// Identifies the specific question within the turn.
+        call_id: String,
         /// User-provided answers.
         response: RequestUserInputResponse,
     },

@@ -9,14 +9,12 @@ use serde::Serialize;
 pub struct TokenUsage {
     pub input_tokens: i64,
     /// Input tokens written into the provider prompt cache.
-    #[serde(default)]
     pub cache_creation_input_tokens: i64,
     pub cache_read_input_tokens: i64,
     pub output_tokens: i64,
     pub reasoning_output_tokens: i64,
     pub total_tokens: i64,
     /// Number of model-provider requests dispatched for this usage scope.
-    #[serde(default)]
     pub provider_request_count: i64,
 }
 

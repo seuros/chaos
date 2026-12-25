@@ -380,12 +380,15 @@ async fn owned_run_cancellation_waits_for_late_spawn_cleanup() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn legacy_fallback_keeps_order_and_uses_the_same_step_lifecycle() {
+async fn fallback_keeps_job_order_and_tracks_each_step() {
     let jobs = vec![
         job("original/primary", false),
         job("original backup", false),
     ];
-    let root = build_legacy_tree(SynopsisMode::Fallback, &jobs);
+    let root = node(json!({"type":"fallback","id":"root","children":[
+        {"type":"job","id":"job_0","job_id":"original/primary"},
+        {"type":"job","id":"job_1","job_id":"original backup"}
+    ]}));
     let (snapshot, results, _) = run(root, jobs).await;
     assert_eq!(snapshot.status, RunStatus::Terminal(RunOutcome::Success));
     assert_eq!(results[0].id, "original/primary");

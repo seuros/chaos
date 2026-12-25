@@ -40,7 +40,7 @@ async fn switching_backends_preserves_the_original_api_selection() {
         let events = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
         assert!(events.iter().any(|event| matches!(
             event,
-            AppEvent::ChaosOp(Op::SetClamped { enabled: true, backend: Some(selected) })
+            AppEvent::ChaosOp(Op::SetClamped { enabled: true, backend: selected })
                 if *selected == backend
         )));
         assert!(
@@ -107,7 +107,7 @@ async fn configured_backend_is_used_by_toggle_and_startup() {
             assert!(
                 std::iter::from_fn(|| rx.try_recv().ok()).any(|event| matches!(
                     event,
-                    AppEvent::ChaosOp(Op::SetClamped { enabled: true, backend: Some(selected) })
+                    AppEvent::ChaosOp(Op::SetClamped { enabled: true, backend: selected })
                         if selected == backend
                 ))
             );

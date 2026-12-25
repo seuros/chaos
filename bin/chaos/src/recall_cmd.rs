@@ -1,10 +1,10 @@
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 pub struct RecallCommand {
     #[usage(subcommand)]
     sub: RecallSubcommand,
 }
 
-#[derive(Debug, usage::Subcommands)]
+#[derive(Debug, usage_rs::Subcommands)]
 enum RecallSubcommand {
     /// Download and verify the pinned model for later offline use.
     Prefetch {

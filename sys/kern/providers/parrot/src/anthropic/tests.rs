@@ -50,7 +50,7 @@ fn output_cap_overrides_legacy_limit_without_changing_ordinary_anthropic_payload
     request.extensions.insert("max_tokens".into(), json!(1234));
     assert_eq!(
         build_request_body(&request, "claude-test").unwrap()["max_tokens"],
-        1234
+        DEFAULT_MAX_TOKENS
     );
     for cap in [1, 37, u32::MAX] {
         request

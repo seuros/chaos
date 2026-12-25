@@ -29,7 +29,6 @@ use crate::error::ChaosErr;
 use crate::error::Result as ChaosResult;
 use crate::exec_policy::ExecPolicyManager;
 use crate::file_watcher::FileWatcher;
-use crate::mcp::McpManager;
 use crate::minions::AgentControl;
 use crate::minions::AgentStatus;
 use crate::models_manager::manager::ModelsManager;
@@ -108,7 +107,6 @@ pub(crate) struct ChaosSpawnArgs {
     pub(crate) config: Config,
     pub(crate) auth_manager: Arc<AuthManager>,
     pub(crate) models_manager: Arc<ModelsManager>,
-    pub(crate) mcp_manager: Arc<McpManager>,
     pub(crate) file_watcher: Arc<FileWatcher>,
     pub(crate) conversation_history: chaos_ipc::protocol::InitialHistory,
     pub(crate) session_source: SessionSource,
@@ -169,7 +167,6 @@ impl Chaos {
             mut config,
             auth_manager,
             models_manager,
-            mcp_manager,
             file_watcher,
             conversation_history,
             session_source,
@@ -237,15 +234,14 @@ impl Chaos {
             .get_default_model(&config.model, refresh_strategy)
             .await;
 
-        // Resolve base instructions for the session. Priority order:
-        // 1. config.base_instructions override
-        // 2. conversation history => session_meta.base_instructions
-        // 3. base_instructions for current model
+        // Overrides win over the recorded snapshot. New sessions and imported
+        // transcripts without a snapshot use the selected model's instructions.
         let model_info = models_manager.get_model_info(model.as_str(), &config).await;
         let base_instructions = config
             .base_instructions
-            .clone()
-            .or_else(|| conversation_history.get_base_instructions().map(|s| s.text))
+            .as_ref()
+            .or_else(|| conversation_history.base_instructions().map(|s| &s.text))
+            .cloned()
             .unwrap_or_else(|| model_info.get_model_instructions(config.personality));
 
         // The protected context is read once per session, when it is
@@ -371,7 +367,6 @@ impl Chaos {
             agent_status_tx.clone(),
             conversation_history,
             session_source_clone,
-            mcp_manager.clone(),
             file_watcher,
             agent_control,
             invocation_parent,

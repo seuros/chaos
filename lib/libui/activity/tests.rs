@@ -143,7 +143,7 @@ fn parallel_tools_and_waits_keep_their_reason_until_all_finish() {
         id,
         &Op::UserInputAnswer {
             id: "turn".into(),
-            call_id: None,
+            call_id: "priority".into(),
             response: chaos_ipc::request_user_input::RequestUserInputResponse {
                 answers: HashMap::new(),
             },
@@ -194,18 +194,19 @@ fn concurrent_input_prompts_are_not_cleared_by_a_single_answer() {
             now,
         );
     }
-    let answer = Op::UserInputAnswer {
+    let answer = |call: &str| Op::UserInputAnswer {
         id: "turn".into(),
-        call_id: None,
+        call_id: call.into(),
         response: chaos_ipc::request_user_input::RequestUserInputResponse {
             answers: HashMap::new(),
         },
     };
     let later = now + Duration::from_secs(500);
-    tracker.note_op(id, &answer, later);
+    tracker.note_op(id, &answer("two"), later);
+    tracker.note_op(id, &answer("two"), later);
     assert_eq!(tracker.get(id).phase, Phase::NeedsInput);
     assert!(!tracker.get(id).is_quiet(now + Duration::from_secs(500)));
-    tracker.note_op(id, &answer, later);
+    tracker.note_op(id, &answer("one"), later);
     assert_eq!(tracker.get(id).phase, Phase::Working);
     assert_eq!(
         tracker.get(id).last_activity,
@@ -265,7 +266,7 @@ fn stale_turns_terminal_events_and_reconnection() {
         &mut tracker,
         id,
         EventMsg::TurnAborted(TurnAbortedEvent {
-            turn_id: Some("turn".into()),
+            turn_id: "turn".into(),
             reason: TurnAbortReason::Interrupted,
         }),
         later,

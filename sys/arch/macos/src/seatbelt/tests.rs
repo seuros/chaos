@@ -2,26 +2,27 @@ use super::MACOS_SEATBELT_BASE_POLICY;
 use super::ProxyPolicyInputs;
 use super::UnixDomainSocketPolicy;
 use super::create_seatbelt_command_args;
-use super::create_seatbelt_command_args_for_policies_with_extensions;
-use super::create_seatbelt_command_args_with_extensions;
 use super::dynamic_network_policy;
 use super::normalize_path_for_sandbox;
 use super::platform_dir_params;
 use super::unix_socket_dir_params;
 use super::unix_socket_policy;
-use crate::protocol::ReadOnlyAccess;
-use crate::protocol::SandboxPolicy;
 use crate::seatbelt::MACOS_PATH_TO_SEATBELT_EXECUTABLE;
-use crate::seatbelt_permissions::MacOsAutomationPermission;
-use crate::seatbelt_permissions::MacOsContactsPermission;
-use crate::seatbelt_permissions::MacOsPreferencesPermission;
-use crate::seatbelt_permissions::MacOsSeatbeltProfileExtensions;
 use crate::seatbelt_permissions::build_seatbelt_extensions;
+use alcatraz_base::prepared_command::SandboxRequest;
+use chaos_ipc::models::MacOsAutomationPermission;
+use chaos_ipc::models::MacOsContactsPermission;
+use chaos_ipc::models::MacOsPreferencesPermission;
+use chaos_ipc::models::MacOsSeatbeltProfileExtensions;
 use chaos_ipc::permissions::SocketPolicy;
 use chaos_ipc::permissions::VfsAccessMode;
 use chaos_ipc::permissions::VfsEntry;
 use chaos_ipc::permissions::VfsPath;
 use chaos_ipc::permissions::VfsPolicy;
+use chaos_ipc::permissions::VfsSpecialPath;
+use chaos_ipc::protocol::ReadOnlyAccess;
+use chaos_ipc::protocol::SandboxPolicy;
+use chaos_parole::sandbox::vfs_policy_from_sandbox_policy;
 use chaos_realpath::AbsolutePathBuf;
 use pretty_assertions::assert_eq;
 use std::fs;
@@ -53,10 +54,6 @@ fn seatbelt_policy_arg(args: &[String]) -> &str {
         .expect("seatbelt args should include policy text")
 }
 
-fn default_extension_policy() -> String {
-    build_seatbelt_extensions(&MacOsSeatbeltProfileExtensions::default()).policy
-}
-
 #[test]
 fn base_policy_allows_node_cpu_sysctls() {
     assert!(
@@ -72,7 +69,7 @@ fn base_policy_allows_node_cpu_sysctls() {
 #[test]
 fn create_seatbelt_args_routes_network_through_proxy_ports() {
     let policy = dynamic_network_policy(
-        &SandboxPolicy::new_read_only_policy(),
+        SocketPolicy::Restricted,
         false,
         &ProxyPolicyInputs {
             ports: vec![43128, 48081],
@@ -110,7 +107,7 @@ fn explicit_unreadable_paths_are_excluded_from_full_disk_read_and_write_access()
     let file_system_policy = VfsPolicy::restricted(vec![
         VfsEntry {
             path: VfsPath::Special {
-                value: crate::protocol::VfsSpecialPath::Root,
+                value: VfsSpecialPath::Root,
             },
             access: VfsAccessMode::Write,
         },
@@ -120,14 +117,14 @@ fn explicit_unreadable_paths_are_excluded_from_full_disk_read_and_write_access()
         },
     ]);
 
-    let args = create_seatbelt_command_args_for_policies_with_extensions(
+    let args = create_seatbelt_command_args(
         vec!["/bin/true".to_string()],
         &file_system_policy,
         SocketPolicy::Restricted,
         Path::new("/"),
         false,
         None,
-        None,
+        &MacOsSeatbeltProfileExtensions::default(),
     );
 
     let policy = seatbelt_policy_arg(&args);
@@ -168,14 +165,14 @@ fn explicit_unreadable_paths_are_excluded_from_readable_roots() {
         },
     ]);
 
-    let args = create_seatbelt_command_args_for_policies_with_extensions(
+    let args = create_seatbelt_command_args(
         vec!["/bin/true".to_string()],
         &file_system_policy,
         SocketPolicy::Restricted,
         Path::new("/"),
         false,
         None,
-        None,
+        &MacOsSeatbeltProfileExtensions::default(),
     );
 
     let policy = seatbelt_policy_arg(&args);
@@ -213,13 +210,14 @@ fn seatbelt_args_include_built_permission_extensions_and_dir_params() {
         macos_contacts: MacOsContactsPermission::ReadOnly,
     };
     let expected_extensions = build_seatbelt_extensions(&extensions);
-    let args = create_seatbelt_command_args_with_extensions(
+    let args = create_seatbelt_command_args(
         command.clone(),
-        &SandboxPolicy::new_read_only_policy(),
+        &VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
+        SocketPolicy::Restricted,
         cwd.as_path(),
         false,
         None,
-        Some(&extensions),
+        &extensions,
     );
     let policy = seatbelt_policy_arg(&args);
 
@@ -248,19 +246,20 @@ fn bundle_id_automation_keeps_lsopen_denied() {
     let cwd = tmp.path().join("cwd");
     fs::create_dir_all(&cwd).expect("create cwd");
 
-    let args = create_seatbelt_command_args_with_extensions(
+    let args = create_seatbelt_command_args(
         chaos_test_process::command("os.exit(fixture.lsopen_allowed() and 0 or 13)")
             .expect("should locate shared process fixture"),
-        &SandboxPolicy::new_read_only_policy(),
+        &VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
+        SocketPolicy::Restricted,
         cwd.as_path(),
         false,
         None,
-        Some(&MacOsSeatbeltProfileExtensions {
+        &MacOsSeatbeltProfileExtensions {
             macos_automation: MacOsAutomationPermission::BundleIds(vec![
                 "com.apple.Notes".to_string(),
             ]),
             ..Default::default()
-        }),
+        },
     );
 
     let output = Command::new(MACOS_PATH_TO_SEATBELT_EXECUTABLE)
@@ -283,47 +282,41 @@ fn bundle_id_automation_keeps_lsopen_denied() {
 }
 
 #[test]
-fn legacy_extension_defaults_match_explicit_default_extension_profile() {
-    let cwd = std::env::temp_dir();
-    let command = vec!["echo".to_string(), "ok".to_string()];
-    let legacy_args = create_seatbelt_command_args(
-        command.clone(),
-        &SandboxPolicy::new_read_only_policy(),
-        cwd.as_path(),
-        false,
-        None,
-    );
-    let explicit_default_args = create_seatbelt_command_args_with_extensions(
-        command.clone(),
-        &SandboxPolicy::new_read_only_policy(),
-        cwd.as_path(),
-        false,
-        None,
-        Some(&MacOsSeatbeltProfileExtensions::default()),
-    );
-
-    assert_eq!(legacy_args, explicit_default_args);
-    assert!(
-        seatbelt_policy_arg(&legacy_args).contains(&default_extension_policy()),
-        "expected legacy path to include the default extension policy block:\n{}",
-        seatbelt_policy_arg(&legacy_args)
-    );
-
-    let command_index = legacy_args
-        .iter()
-        .position(|arg| arg == "--")
-        .expect("seatbelt args should include command separator");
-    assert_eq!(legacy_args[command_index + 1..], command);
+fn prepared_command_respects_default_and_disabled_preferences() {
+    let file_system_policy = VfsPolicy::from(&SandboxPolicy::new_read_only_policy());
+    let disabled = MacOsSeatbeltProfileExtensions {
+        macos_preferences: MacOsPreferencesPermission::None,
+        ..Default::default()
+    };
+    for (extensions, can_read) in [
+        (MacOsSeatbeltProfileExtensions::default(), true),
+        (disabled, false),
+    ] {
+        let prepared = crate::prepare_command(SandboxRequest {
+            executable: Path::new("/alcatraz"),
+            command: vec!["/bin/true".to_string()],
+            file_system_policy: &file_system_policy,
+            network_policy: SocketPolicy::Restricted,
+            sandbox_policy_cwd: Path::new("/"),
+            enforce_managed_network: false,
+            network: None,
+            macos_seatbelt_profile_extensions: extensions,
+        })
+        .expect("prepare seatbelt command");
+        let policy = seatbelt_policy_arg(&prepared.args);
+        assert_eq!(policy.contains("(allow user-preference-read)"), can_read);
+        assert!(!policy.contains("(allow user-preference-write)"));
+        assert_eq!(policy.contains("apple.cfprefs."), can_read);
+    }
 }
 
 #[test]
-fn seatbelt_legacy_workspace_write_nested_readable_root_stays_writable() {
+fn seatbelt_workspace_write_nested_readable_root_stays_writable() {
     let tmp = TempDir::new().expect("tempdir");
     let cwd = tmp.path().join("workspace");
     fs::create_dir_all(cwd.join("docs")).expect("create docs");
     let docs = AbsolutePathBuf::from_absolute_path(cwd.join("docs")).expect("absolute docs");
-    let args = create_seatbelt_command_args(
-        vec!["/bin/true".to_string()],
+    let policy = vfs_policy_from_sandbox_policy(
         &SandboxPolicy::WorkspaceWrite {
             writable_roots: vec![],
             read_only_access: ReadOnlyAccess::Restricted {
@@ -335,25 +328,32 @@ fn seatbelt_legacy_workspace_write_nested_readable_root_stays_writable() {
             exclude_slash_tmp: true,
         },
         cwd.as_path(),
+    );
+    let args = create_seatbelt_command_args(
+        vec!["/bin/true".to_string()],
+        &policy,
+        SocketPolicy::Restricted,
+        cwd.as_path(),
         false,
         None,
+        &MacOsSeatbeltProfileExtensions::default(),
     );
 
     let docs_param = format!("-DWRITABLE_ROOT_0_RO_0={}", docs.as_path().display());
     assert!(
         !seatbelt_policy_arg(&args).contains("WRITABLE_ROOT_0_RO_0"),
-        "legacy workspace-write readable roots under cwd should not become seatbelt carveouts:\n{args:#?}"
+        "workspace-write readable roots under cwd should not become seatbelt carveouts:\n{args:#?}"
     );
     assert!(
         !args.iter().any(|arg| arg == &docs_param),
-        "unexpected seatbelt carveout parameter for redundant legacy readable root: {args:#?}"
+        "unexpected seatbelt carveout parameter for redundant readable root: {args:#?}"
     );
 }
 
 #[test]
 fn create_seatbelt_args_allows_local_binding_when_explicitly_enabled() {
     let policy = dynamic_network_policy(
-        &SandboxPolicy::new_read_only_policy(),
+        SocketPolicy::Restricted,
         false,
         &ProxyPolicyInputs {
             ports: vec![43128],
@@ -384,13 +384,7 @@ fn create_seatbelt_args_allows_local_binding_when_explicitly_enabled() {
 #[test]
 fn dynamic_network_policy_preserves_restricted_policy_when_proxy_config_without_ports() {
     let policy = dynamic_network_policy(
-        &SandboxPolicy::WorkspaceWrite {
-            writable_roots: vec![],
-            read_only_access: Default::default(),
-            network_access: true,
-            exclude_tmpdir_env_var: false,
-            exclude_slash_tmp: false,
-        },
+        SocketPolicy::Enabled,
         false,
         &ProxyPolicyInputs {
             ports: vec![],
@@ -417,13 +411,7 @@ fn dynamic_network_policy_preserves_restricted_policy_when_proxy_config_without_
 #[test]
 fn dynamic_network_policy_preserves_restricted_policy_for_managed_network_without_proxy_config() {
     let policy = dynamic_network_policy(
-        &SandboxPolicy::WorkspaceWrite {
-            writable_roots: vec![],
-            read_only_access: Default::default(),
-            network_access: true,
-            exclude_tmpdir_env_var: false,
-            exclude_slash_tmp: false,
-        },
+        SocketPolicy::Enabled,
         true,
         &ProxyPolicyInputs {
             ports: vec![],
@@ -446,7 +434,7 @@ fn dynamic_network_policy_preserves_restricted_policy_for_managed_network_withou
 #[test]
 fn create_seatbelt_args_allowlists_unix_socket_paths() {
     let policy = dynamic_network_policy(
-        &SandboxPolicy::new_read_only_policy(),
+        SocketPolicy::Restricted,
         false,
         &ProxyPolicyInputs {
             ports: vec![43128],
@@ -539,7 +527,7 @@ fn normalize_path_for_sandbox_rejects_relative_paths() {
 #[test]
 fn create_seatbelt_args_allows_all_unix_sockets_when_enabled() {
     let policy = dynamic_network_policy(
-        &SandboxPolicy::new_read_only_policy(),
+        SocketPolicy::Restricted,
         false,
         &ProxyPolicyInputs {
             ports: vec![43128],
@@ -570,13 +558,7 @@ fn create_seatbelt_args_allows_all_unix_sockets_when_enabled() {
 #[test]
 fn create_seatbelt_args_full_network_with_proxy_is_still_proxy_only() {
     let policy = dynamic_network_policy(
-        &SandboxPolicy::WorkspaceWrite {
-            writable_roots: vec![],
-            read_only_access: Default::default(),
-            network_access: true,
-            exclude_tmpdir_env_var: false,
-            exclude_slash_tmp: false,
-        },
+        SocketPolicy::Enabled,
         false,
         &ProxyPolicyInputs {
             ports: vec![43128],
@@ -644,7 +626,17 @@ fn create_seatbelt_args_with_read_only_git_and_codex_subpaths() {
     .iter()
     .map(std::string::ToString::to_string)
     .collect();
-    let args = create_seatbelt_command_args(shell_command.clone(), &policy, &cwd, false, None);
+    let extensions = MacOsSeatbeltProfileExtensions::default();
+    let policy = vfs_policy_from_sandbox_policy(&policy, &cwd);
+    let args = create_seatbelt_command_args(
+        shell_command.clone(),
+        &policy,
+        SocketPolicy::Restricted,
+        &cwd,
+        false,
+        None,
+        &extensions,
+    );
 
     // Build the expected policy text using a raw string for readability.
     // Note that the policy includes:
@@ -660,7 +652,7 @@ fn create_seatbelt_args_with_read_only_git_and_codex_subpaths() {
 )
 
 {default_extension_policy}"#,
-        default_extension_policy = default_extension_policy(),
+        default_extension_policy = build_seatbelt_extensions(&extensions).policy,
     );
 
     assert_eq!(seatbelt_policy_arg(&args), expected_policy);
@@ -742,8 +734,15 @@ fn create_seatbelt_args_with_read_only_git_and_codex_subpaths() {
     .iter()
     .map(std::string::ToString::to_string)
     .collect();
-    let write_hooks_file_args =
-        create_seatbelt_command_args(shell_command_git, &policy, &cwd, false, None);
+    let write_hooks_file_args = create_seatbelt_command_args(
+        shell_command_git,
+        &policy,
+        SocketPolicy::Restricted,
+        &cwd,
+        false,
+        None,
+        &extensions,
+    );
     let output = Command::new(MACOS_PATH_TO_SEATBELT_EXECUTABLE)
         .args(&write_hooks_file_args)
         .current_dir(&cwd)
@@ -773,8 +772,15 @@ fn create_seatbelt_args_with_read_only_git_and_codex_subpaths() {
     .iter()
     .map(std::string::ToString::to_string)
     .collect();
-    let write_allowed_file_args =
-        create_seatbelt_command_args(shell_command_allowed, &policy, &cwd, false, None);
+    let write_allowed_file_args = create_seatbelt_command_args(
+        shell_command_allowed,
+        &policy,
+        SocketPolicy::Restricted,
+        &cwd,
+        false,
+        None,
+        &extensions,
+    );
     let output = Command::new(MACOS_PATH_TO_SEATBELT_EXECUTABLE)
         .args(&write_allowed_file_args)
         .current_dir(&cwd)
@@ -835,7 +841,17 @@ fn create_seatbelt_args_with_read_only_git_pointer_file() {
     .iter()
     .map(std::string::ToString::to_string)
     .collect();
-    let args = create_seatbelt_command_args(shell_command, &policy, &cwd, false, None);
+    let extensions = MacOsSeatbeltProfileExtensions::default();
+    let policy = vfs_policy_from_sandbox_policy(&policy, &cwd);
+    let args = create_seatbelt_command_args(
+        shell_command,
+        &policy,
+        SocketPolicy::Restricted,
+        &cwd,
+        false,
+        None,
+        &extensions,
+    );
 
     let output = Command::new(MACOS_PATH_TO_SEATBELT_EXECUTABLE)
         .args(&args)
@@ -865,8 +881,15 @@ fn create_seatbelt_args_with_read_only_git_pointer_file() {
     .iter()
     .map(std::string::ToString::to_string)
     .collect();
-    let gitdir_args =
-        create_seatbelt_command_args(shell_command_gitdir, &policy, &cwd, false, None);
+    let gitdir_args = create_seatbelt_command_args(
+        shell_command_gitdir,
+        &policy,
+        SocketPolicy::Restricted,
+        &cwd,
+        false,
+        None,
+        &extensions,
+    );
     let output = Command::new(MACOS_PATH_TO_SEATBELT_EXECUTABLE)
         .args(&gitdir_args)
         .current_dir(&cwd)
@@ -923,12 +946,15 @@ fn create_seatbelt_args_for_cwd_as_git_repo() {
     .iter()
     .map(std::string::ToString::to_string)
     .collect();
+    let extensions = MacOsSeatbeltProfileExtensions::default();
     let args = create_seatbelt_command_args(
         shell_command.clone(),
-        &policy,
+        &vfs_policy_from_sandbox_policy(&policy, vulnerable_root.as_path()),
+        SocketPolicy::Restricted,
         vulnerable_root.as_path(),
         false,
         None,
+        &extensions,
     );
 
     let tmpdir_env_var = std::env::var("TMPDIR")
@@ -957,7 +983,7 @@ fn create_seatbelt_args_for_cwd_as_git_repo() {
 )
 
 {default_extension_policy}"#,
-        default_extension_policy = default_extension_policy(),
+        default_extension_policy = build_seatbelt_extensions(&extensions).policy,
     );
 
     let mut expected_args = vec![

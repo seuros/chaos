@@ -33,10 +33,8 @@ impl ChatWidget {
         self.config.clamp = enabled;
         self.config.clamp_backend = backend;
         crate::theme::set_clamped(enabled);
-        self.app_event_tx.send(AppEvent::ChaosOp(Op::SetClamped {
-            enabled,
-            backend: Some(backend),
-        }));
+        self.app_event_tx
+            .send(AppEvent::ChaosOp(Op::SetClamped { enabled, backend }));
 
         if enabled {
             if !was_clamped || changed_backend {

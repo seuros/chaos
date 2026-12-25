@@ -4,13 +4,13 @@ use anyhow::{Context, bail};
 use chaos_kern::user_documents::{self, DocumentKind};
 use std::path::PathBuf;
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 pub struct DocumentsCommand {
     #[usage(subcommand)]
     pub action: DocumentsAction,
 }
 
-#[derive(Debug, usage::Subcommands)]
+#[derive(Debug, usage_rs::Subcommands)]
 pub enum DocumentsAction {
     /// List stored documents.
     List,

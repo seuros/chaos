@@ -1,5 +1,3 @@
-extern crate usage as usage_rs;
-
 // mimalloc reclaims per-thread arenas faster than glibc's default malloc, which
 // keeps RSS flatter during long model streams where Chaos allocates and frees
 // millions of small buffers per conversation turn.
@@ -69,7 +67,7 @@ use chaos_sysinfo::terminal::TerminalName;
     not(feature = "tui"),
     doc = "Built without the TUI. Use serve, taskd, or exec for headless operation."
 )]
-#[derive(Debug, usage::Cli)]
+#[derive(Debug, usage_rs::Cli)]
 #[cfg_attr(
     feature = "tui",
     usage(usage = "chaos [OPTIONS] [PROMPT]\n       chaos [OPTIONS] <COMMAND> [ARGS]")
@@ -126,15 +124,9 @@ impl MultitoolCli {
             self.config_profile.as_deref()
         }
     }
-
-    fn normalize(&mut self) {
-        if let Some(Subcommand::Exec(exec)) = &mut self.subcommand {
-            exec.normalize();
-        }
-    }
 }
 
-#[derive(Debug, usage::Subcommands)]
+#[derive(Debug, usage_rs::Subcommands)]
 enum Subcommand {
     /// Manage database user settings and bootstrap recovery.
     Config(config_cmd::ConfigCommand),
@@ -161,18 +153,13 @@ enum Subcommand {
     /// Diagnose configured reflex backends without sending session contents.
     Reflex(reflex_cmd::ReflexCommand),
     /// Run Chaos non-interactively.
-    #[usage(alias = "e")]
     Exec(ExecCli),
 
     /// Run a code review non-interactively.
     Review(ReviewArgs),
 
     /// Manage provider accounts and connections.
-    #[usage(alias = "login")]
     Accounts(AccountsCommand),
-
-    /// Disconnect stored provider accounts.
-    Logout(LogoutCommand),
 
     /// Manage external MCP servers for Chaos.
     Mcp(McpCli),
@@ -180,9 +167,6 @@ enum Subcommand {
     /// Expose Chaos as an ACP agent over stdio.
     #[cfg(feature = "acp")]
     Acp,
-
-    /// Generate shell completion scripts.
-    Completion(CompletionCommand),
 
     /// Run a command inside the platform sandbox (landlock on Linux, seatbelt on macOS).
     Sandbox(chaos_boot::SandboxCommand),
@@ -219,40 +203,8 @@ enum Subcommand {
     ClampSessionBridge,
 }
 
-#[derive(Debug, usage::Args)]
-struct CompletionCommand {
-    /// Shell to generate completions for
-    #[usage(value_enum, default = "bash")]
-    shell: CompletionShell,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, usage::ValueEnum)]
-enum CompletionShell {
-    Bash,
-    Elvish,
-    Fish,
-    #[usage(name = "nushell", alias = "nu")]
-    Nushell,
-    #[usage(name = "powershell", alias = "pwsh")]
-    PowerShell,
-    Zsh,
-}
-
-impl From<CompletionShell> for usage::complete::Shell {
-    fn from(shell: CompletionShell) -> Self {
-        match shell {
-            CompletionShell::Bash => Self::Bash,
-            CompletionShell::Elvish => Self::Elvish,
-            CompletionShell::Fish => Self::Fish,
-            CompletionShell::Nushell => Self::Nu,
-            CompletionShell::PowerShell => Self::PowerShell,
-            CompletionShell::Zsh => Self::Zsh,
-        }
-    }
-}
-
 #[cfg(feature = "tui")]
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 struct ResumeCommand {
     /// Conversation/session id (UUID) or thread name. UUIDs take precedence if it parses.
     /// If omitted, use --last to pick the most recent recorded session.
@@ -272,7 +224,7 @@ struct ResumeCommand {
 }
 
 #[cfg(feature = "tui")]
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 struct ForkCommand {
     /// Conversation/session id (UUID). When provided, forks this session.
     /// If omitted, use --last to pick the most recent recorded session.
@@ -294,20 +246,20 @@ struct ForkCommand {
 // SandboxCommand is defined in chaos_boot::SandboxCommand — platform-agnostic,
 // auto-dispatches to seatbelt (macOS) or landlock (Linux) at runtime.
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 struct ExecpolicyCommand {
     #[usage(subcommand)]
     sub: ExecpolicySubcommand,
 }
 
-#[derive(Debug, usage::Subcommands)]
+#[derive(Debug, usage_rs::Subcommands)]
 enum ExecpolicySubcommand {
     /// Check execpolicy files against a command.
     #[usage(name = "check")]
     Check(ExecPolicyCheckCommand),
 }
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 struct AccountsCommand {
     #[usage(skip)]
     config_overrides: CliConfigOverrides,
@@ -337,7 +289,7 @@ struct AccountsCommand {
     action: Option<AccountsSubcommand>,
 }
 
-#[derive(Debug, usage::Subcommands)]
+#[derive(Debug, usage_rs::Subcommands)]
 enum AccountsSubcommand {
     /// Show provider account status.
     Status,
@@ -369,12 +321,6 @@ enum AccountsSubcommand {
         #[usage(long = "label", value_name = "LABEL", conflicts = "all")]
         label: Option<String>,
     },
-}
-
-#[derive(Debug, usage::Args)]
-struct LogoutCommand {
-    #[usage(skip)]
-    config_overrides: CliConfigOverrides,
 }
 
 #[cfg(feature = "tui")]
@@ -465,8 +411,7 @@ macro_rules! prepend_root_flags {
 }
 
 async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
-    let mut cli = MultitoolCli::parse();
-    cli.normalize();
+    let cli = MultitoolCli::parse();
     let models_profile = cli.config_profile().map(str::to_owned);
 
     let MultitoolCli {
@@ -605,18 +550,6 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
                     }
                 }
             }
-        }
-        Some(Subcommand::Logout(mut logout_cli)) => {
-            prepend_root_flags!(logout_cli, root_config_overrides);
-            run_disconnect(
-                logout_cli.config_overrides,
-                /*all*/ true,
-                /*label*/ None,
-            )
-            .await;
-        }
-        Some(Subcommand::Completion(completion_cli)) => {
-            print_completion(completion_cli);
         }
         Some(Subcommand::Sandbox(mut sandbox_cmd)) => {
             prepend_root_flags!(sandbox_cmd, root_config_overrides);
@@ -757,7 +690,6 @@ fn merge_interactive_cli_flags(interactive: &mut TuiCli, subcommand_cli: TuiCli)
     if let Some(cwd) = subcommand_cli.cwd {
         interactive.cwd = Some(cwd);
     }
-    interactive.web_search |= subcommand_cli.web_search;
     interactive.add_dir.extend(subcommand_cli.add_dir);
     interactive.prompt = subcommand_cli.prompt.or(interactive.prompt.take());
 
@@ -767,11 +699,7 @@ fn merge_interactive_cli_flags(interactive: &mut TuiCli, subcommand_cli: TuiCli)
         .extend(subcommand_cli.config_overrides.raw_overrides);
 }
 
-fn print_completion(cmd: CompletionCommand) {
-    print!("{}", MultitoolCli::completion_script(cmd.shell.into()));
-}
-
-#[cfg(test)]
+#[cfg(all(test, feature = "tui"))]
 mod tests;
 
 /// Which processes run sessions worth watching; serve is the one listening.

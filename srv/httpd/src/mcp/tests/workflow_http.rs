@@ -17,7 +17,7 @@ async fn http_workflows_tasks_and_apps_use_the_same_isolated_owner() {
     Arc::get_mut(&mut state).unwrap().mcp = Some(
         McpEndpoint::new(
             kernel,
-            &cli(&["--mcp", "--body-limit", "4096"]),
+            &mcp_cli(),
             "test-token",
             home.path(),
             state.monitor.mcp.logins(),

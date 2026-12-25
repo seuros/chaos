@@ -4,8 +4,6 @@
 // For both modes, any other output must be written to stderr.
 #![deny(clippy::print_stdout)]
 
-extern crate usage as usage_rs;
-
 mod cli;
 mod event_processor;
 mod event_processor_with_human_output;
@@ -211,9 +209,7 @@ fn exec_root_span() -> tracing::Span {
     )
 }
 
-pub async fn run_main(mut cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
-    cli.normalize();
-
+pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
     if let Err(err) = set_default_originator("chaos_fork".to_string()) {
         tracing::warn!(?err, "Failed to set chaos exec originator override {err:?}");
     }
@@ -507,7 +503,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
     let default_socket_policy = config.permissions.socket_policy;
     let default_effort = config.model_reasoning_effort;
 
-    // When --yolo (headless) is set, also skip the git repo check
+    // When --headless is set, also skip the git repo check
     // since the user is explicitly running in an externally sandboxed environment.
     if !skip_git_repo_check && !headless && get_git_repo_root(&default_cwd).is_none() {
         eprintln!("Not inside a trusted directory and --skip-git-repo-check was not specified.");
@@ -554,44 +550,18 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
     let primary_process_id_for_span = session_configured.session_id.to_string();
     exec_span.record("thread.id", primary_process_id_for_span.as_str());
 
-    let (initial_operation, prompt_summary) = match (command.as_ref(), prompt) {
-        (Some(ExecCommand::Review(review_cli)), _) => {
-            let review_request = build_review_request(review_cli)?;
+    let (initial_operation, prompt_summary) = match command {
+        Some(ExecCommand::Review(review_cli)) => {
+            let review_request = build_review_request(&review_cli)?;
             let summary = chaos_kern::review_prompts::user_facing_hint(&review_request.target);
             (InitialOperation::Review { review_request }, summary)
         }
-        (Some(ExecCommand::Resume(args)), root_prompt) => {
-            let prompt_arg = args
-                .prompt
-                .clone()
-                .or_else(|| {
-                    if args.last {
-                        args.session_id.clone()
-                    } else {
-                        None
-                    }
-                })
-                .or(root_prompt);
+        command => {
+            let prompt_arg = match command {
+                Some(ExecCommand::Resume(args)) => args.into_prompt().or(prompt),
+                _ => prompt,
+            };
             let prompt_text = resolve_prompt(prompt_arg);
-            let mut items = vec![UserInput::Text {
-                text: prompt_text.clone(),
-                // CLI input doesn't track UI element ranges, so none are available here.
-                text_elements: Vec::new(),
-            }];
-            for path in &audio {
-                items.push(UserInput::LocalAudio { path: path.clone() });
-            }
-            let output_schema = load_output_schema(output_schema_path.clone())?;
-            (
-                InitialOperation::UserTurn {
-                    items,
-                    output_schema,
-                },
-                prompt_text,
-            )
-        }
-        (None, root_prompt) => {
-            let prompt_text = resolve_prompt(root_prompt);
             let mut items = vec![UserInput::Text {
                 text: prompt_text.clone(),
                 // CLI input doesn't track UI element ranges, so none are available here.
@@ -717,9 +687,7 @@ fn exec_event_decision(
             ExecEventDecision::Dispatch { fatal: true }
         }
         EventMsg::TurnComplete(payload) if payload.turn_id != task_id => ExecEventDecision::Ignore,
-        EventMsg::TurnAborted(payload) if payload.turn_id.as_deref() != Some(task_id) => {
-            ExecEventDecision::Ignore
-        }
+        EventMsg::TurnAborted(payload) if payload.turn_id != task_id => ExecEventDecision::Ignore,
         EventMsg::McpStartupUpdate(update) if required_mcp_servers.contains(&update.server) => {
             if let chaos_ipc::protocol::McpStartupStatus::Failed { error } = &update.status {
                 ExecEventDecision::Stop {

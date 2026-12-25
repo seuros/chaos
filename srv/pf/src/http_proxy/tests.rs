@@ -2,6 +2,9 @@ use super::*;
 
 use crate::config::NetworkMode;
 use crate::config::NetworkProxySettings;
+use crate::network_policy::test_support::POLICY_DECISION_EVENT_NAME;
+use crate::network_policy::test_support::capture_events;
+use crate::network_policy::test_support::find_event_by_name;
 use crate::runtime::network_proxy_state_for_policy;
 use helpers::remove_hop_by_hop_request_headers;
 use helpers::validate_absolute_form_host_header;
@@ -23,6 +26,18 @@ use tokio::net::TcpListener as TokioTcpListener;
 use tokio::time::Duration;
 use tokio::time::timeout;
 
+async fn assert_blocked_connect(state: &NetworkProxyState, source: &str) {
+    let blocked = state
+        .blocked_snapshot()
+        .await
+        .expect("read blocked requests");
+    assert_eq!(blocked.len(), 1);
+    assert_eq!(blocked[0].protocol, "https");
+    assert_eq!(blocked[0].method.as_deref(), Some("CONNECT"));
+    assert_eq!(blocked[0].decision.as_deref(), Some("deny"));
+    assert_eq!(blocked[0].source.as_deref(), Some(source));
+}
+
 #[tokio::test]
 async fn http_connect_accept_blocks_in_limited_mode() {
     let policy = NetworkProxySettings {
@@ -38,7 +53,7 @@ async fn http_connect_accept_blocks_in_limited_mode() {
         .header("host", "example.com:443")
         .body(Body::empty())
         .unwrap();
-    req.extensions().insert_arc(state);
+    req.extensions().insert_arc(Arc::clone(&state));
 
     let response = request_handler::http_connect_accept(None, req)
         .await
@@ -48,6 +63,7 @@ async fn http_connect_accept_blocks_in_limited_mode() {
         response.headers().get("x-proxy-error").unwrap(),
         "blocked-by-mitm-required"
     );
+    assert_blocked_connect(&state, "mode_guard").await;
 }
 
 #[tokio::test]
@@ -220,16 +236,20 @@ async fn http_connect_accept_denies_denylisted_host() {
         .header("host", "api.openai.com:443")
         .body(Body::empty())
         .unwrap();
-    req.extensions().insert_arc(state);
+    req.extensions().insert_arc(Arc::clone(&state));
 
-    let response = request_handler::http_connect_accept(None, req)
-        .await
-        .unwrap_err();
+    let (result, events) = capture_events(|| request_handler::http_connect_accept(None, req)).await;
+    let response = result.expect_err("denylisted host should be blocked");
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(
         response.headers().get("x-proxy-error").unwrap(),
         "blocked-by-denylist"
     );
+    assert_blocked_connect(&state, "baseline_policy").await;
+    let event = find_event_by_name(&events, POLICY_DECISION_EVENT_NAME)
+        .expect("expected policy decision audit event");
+    assert_eq!(event.field("network.transport.protocol"), Some("https"));
+    assert_eq!(event.field("http.request.method"), Some("CONNECT"));
 }
 
 #[tokio::test]

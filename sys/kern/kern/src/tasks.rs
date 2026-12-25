@@ -1,6 +1,8 @@
 mod distill;
 mod regular;
 mod review;
+#[cfg(test)]
+mod tests;
 mod user_shell;
 
 use std::future::Future;
@@ -529,7 +531,7 @@ impl Session {
         }
 
         let event = EventMsg::TurnAborted(TurnAbortedEvent {
-            turn_id: Some(task.turn_context.sub_id.clone()),
+            turn_id: task.turn_context.sub_id.clone(),
             reason,
         });
         self.send_event(task.turn_context.as_ref(), event).await;

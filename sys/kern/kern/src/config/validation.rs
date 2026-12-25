@@ -3,16 +3,12 @@
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 
-use chaos_ipc::config_types::SandboxMode;
 use chaos_sysctl::Constrained;
 use chaos_sysctl::ConstraintResult;
 
-use super::ConfigLayerStack as CLayerStack;
 use super::types::McpServerConfig;
 use super::types::McpServerDisabledReason;
 use super::types::McpServerTransportConfig;
-use crate::config::ConfigToml;
-use crate::config_loader::ConfigLayerStackOrdering;
 use crate::config_loader::McpServerIdentity;
 use crate::config_loader::McpServerRequirement;
 use crate::config_loader::Sourced;
@@ -110,54 +106,4 @@ fn mcp_server_matches_requirement(
                 if got_url == want_url
         ),
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PermissionConfigSyntax {
-    Legacy,
-    Profiles,
-}
-
-#[derive(Debug, serde::Deserialize, Default)]
-struct PermissionSelectionToml {
-    default_permissions: Option<String>,
-    sandbox_mode: Option<SandboxMode>,
-}
-
-pub(crate) fn resolve_permission_config_syntax(
-    config_layer_stack: &CLayerStack,
-    cfg: &ConfigToml,
-    sandbox_mode_override: Option<SandboxMode>,
-    profile_sandbox_mode: Option<SandboxMode>,
-) -> Option<PermissionConfigSyntax> {
-    if sandbox_mode_override.is_some() || profile_sandbox_mode.is_some() {
-        return Some(PermissionConfigSyntax::Legacy);
-    }
-
-    let mut selection = None;
-    for layer in config_layer_stack.get_layers(
-        ConfigLayerStackOrdering::LowestPrecedenceFirst,
-        /*include_disabled*/ false,
-    ) {
-        let Ok(layer_selection) = layer.config.clone().try_into::<PermissionSelectionToml>() else {
-            continue;
-        };
-
-        if layer_selection.sandbox_mode.is_some() {
-            selection = Some(PermissionConfigSyntax::Legacy);
-        }
-        if layer_selection.default_permissions.is_some() {
-            selection = Some(PermissionConfigSyntax::Profiles);
-        }
-    }
-
-    selection.or_else(|| {
-        if cfg.default_permissions.is_some() {
-            Some(PermissionConfigSyntax::Profiles)
-        } else if cfg.sandbox_mode.is_some() {
-            Some(PermissionConfigSyntax::Legacy)
-        } else {
-            None
-        }
-    })
 }

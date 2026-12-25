@@ -23,14 +23,6 @@ fn request_user_input_unavailable_messages_respect_default_mode_feature_flag() {
         request_user_input_unavailable_message(ModeKind::Harness, true),
         None
     );
-    assert_eq!(
-        request_user_input_unavailable_message(ModeKind::Execute, false),
-        Some("request_user_input is unavailable in Execute mode".to_string())
-    );
-    assert_eq!(
-        request_user_input_unavailable_message(ModeKind::PairProgramming, false),
-        Some("request_user_input is unavailable in Pair Programming mode".to_string())
-    );
 }
 
 #[test]

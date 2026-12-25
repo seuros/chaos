@@ -5,13 +5,13 @@ use chaos_kern::config::ConfigBuilder;
 use chaos_kern::config::ConfigOverrides;
 use chaos_kern::reflex::diagnostics;
 
-#[derive(Debug, usage::Args)]
+#[derive(Debug, usage_rs::Args)]
 pub struct ReflexCommand {
     #[usage(subcommand)]
     pub command: ReflexSubcommand,
 }
 
-#[derive(Debug, usage::Subcommands)]
+#[derive(Debug, usage_rs::Subcommands)]
 pub enum ReflexSubcommand {
     /// Test saved Jev credentials with a synthetic read-only action (no files or chat sent).
     Test,

@@ -36,7 +36,7 @@ tokio = { workspace = true, features = [
     "time",
 ] }
 tracing = { workspace = true, features = ["log"] }
-usage = { workspace = true }
+usage-rs = { workspace = true }
 uuid = { workspace = true }
 
 
@@ -45,7 +45,6 @@ chaos-test-fixtures = { workspace = true }
 chaos-test-process = { workspace = true }
 alcatraz = { workspace = true }
 assert_cmd = { workspace = true }
-chaos-diff = { workspace = true }
 chaos-which = { workspace = true }
 chaos-realpath = { workspace = true }
 core_test_support = { workspace = true }

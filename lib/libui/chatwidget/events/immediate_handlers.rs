@@ -1,4 +1,4 @@
-//! Immediate-mode exec/MCP/patch handlers called by `InterruptManager::drain_queue`.
+//! Exec, MCP and patch handlers shared by immediate and queued events.
 
 use chaos_ipc::protocol::ExecCommandBeginEvent;
 use chaos_ipc::protocol::ExecCommandEndEvent;
@@ -8,8 +8,8 @@ use chaos_ipc::protocol::McpToolCallEndEvent;
 
 use crate::app_event::AppEvent;
 use crate::exec_cell::CommandOutput;
+use crate::exec_cell::ExecCall;
 use crate::exec_cell::ExecCell;
-use crate::exec_cell::new_active_exec_command;
 use crate::history_cell;
 use crate::history_cell::McpToolCallCell;
 
@@ -19,111 +19,74 @@ use super::super::core::RunningCommand;
 
 impl ChatWidget {
     pub fn handle_exec_end_now(&mut self, ev: ExecCommandEndEvent) {
-        enum ExecEndTarget {
-            ActiveTracked,
-            OrphanHistoryWhileActiveExec,
-            NewCell,
-        }
-
         let running = self.running_commands.remove(&ev.call_id);
         if self.suppressed_exec_calls.remove(&ev.call_id) {
             return;
         }
+        self.had_work_activity = true;
         let (command, parsed, source) = match running {
             Some(rc) => (rc.command, rc.parsed_cmd, rc.source),
-            None => (ev.command.clone(), ev.parsed_cmd.clone(), ev.source),
+            None => (ev.command, ev.parsed_cmd, ev.source),
         };
-        let is_exec_interaction = matches!(source, ExecCommandSource::ExecInteraction);
-        let end_target = match self.active_cell.as_ref() {
-            Some(cell) => match cell.as_any().downcast_ref::<ExecCell>() {
-                Some(exec_cell)
-                    if exec_cell
-                        .iter_calls()
-                        .any(|call| call.call_id == ev.call_id) =>
-                {
-                    ExecEndTarget::ActiveTracked
-                }
-                Some(exec_cell) if exec_cell.is_active() => {
-                    ExecEndTarget::OrphanHistoryWhileActiveExec
-                }
-                Some(_) | None => ExecEndTarget::NewCell,
-            },
-            None => ExecEndTarget::NewCell,
-        };
-
-        let output = if is_exec_interaction {
+        let output = if matches!(source, ExecCommandSource::ExecInteraction) {
             CommandOutput {
                 exit_code: ev.exit_code,
-                formatted_output: String::new(),
-                aggregated_output: String::new(),
+                ..CommandOutput::default()
             }
         } else {
             CommandOutput {
                 exit_code: ev.exit_code,
-                formatted_output: ev.formatted_output.clone(),
-                aggregated_output: ev.aggregated_output.clone(),
+                formatted_output: ev.formatted_output,
+                aggregated_output: ev.aggregated_output,
             }
         };
 
-        match end_target {
-            ExecEndTarget::ActiveTracked => {
-                if let Some(cell) = self
-                    .active_cell
-                    .as_mut()
-                    .and_then(|c| c.as_any_mut().downcast_mut::<ExecCell>())
-                {
-                    let completed = cell.complete_call(&ev.call_id, output, ev.duration);
-                    debug_assert!(completed, "active exec cell should contain {}", ev.call_id);
-                    if cell.should_flush() {
-                        self.flush_active_cell();
-                    } else {
-                        self.bump_active_cell_revision();
-                        self.request_redraw();
-                    }
-                }
-            }
-            ExecEndTarget::OrphanHistoryWhileActiveExec => {
-                let mut orphan = new_active_exec_command(
-                    ev.call_id.clone(),
-                    command,
-                    parsed,
-                    source,
-                    ev.interaction_input.clone(),
-                    self.config.animations,
-                );
-                let completed = orphan.complete_call(&ev.call_id, output, ev.duration);
-                debug_assert!(
-                    completed,
-                    "new orphan exec cell should contain {}",
-                    ev.call_id
-                );
-                self.needs_final_message_separator = true;
-                self.app_event_tx
-                    .send(AppEvent::InsertHistoryCell(Box::new(orphan)));
+        let mut active = self
+            .active_cell
+            .as_mut()
+            .and_then(|c| c.as_any_mut().downcast_mut::<ExecCell>());
+        if let Some(cell) = active.as_deref_mut()
+            && let Some(call) = cell.call_mut(&ev.call_id)
+        {
+            call.complete(output, ev.duration);
+            if cell.should_flush() {
+                self.flush_active_cell();
+            } else {
+                self.bump_active_cell_revision();
                 self.request_redraw();
             }
-            ExecEndTarget::NewCell => {
-                self.flush_active_cell();
-                let mut cell = new_active_exec_command(
-                    ev.call_id.clone(),
-                    command,
-                    parsed,
-                    source,
-                    ev.interaction_input.clone(),
-                    self.config.animations,
-                );
-                let completed = cell.complete_call(&ev.call_id, output, ev.duration);
-                debug_assert!(completed, "new exec cell should contain {}", ev.call_id);
-                if cell.should_flush() {
-                    self.add_to_history(cell);
-                } else {
-                    self.active_cell = Some(Box::new(cell));
-                    self.bump_active_cell_revision();
-                    self.request_redraw();
-                }
-            }
+            return;
         }
-        self.had_work_activity = true;
+
+        let cell = ExecCell::new(
+            ExecCall {
+                call_id: ev.call_id,
+                command,
+                parsed,
+                output: Some(output),
+                source,
+                start_time: None,
+                duration: Some(ev.duration),
+                interaction_input: ev.interaction_input,
+            },
+            self.config.animations,
+        );
+        if active.is_some_and(|other| other.is_active()) {
+            // An orphan completion must not flush an unrelated running command.
+            self.needs_final_message_separator = true;
+            self.app_event_tx
+                .send(AppEvent::InsertHistoryCell(Box::new(cell)));
+            self.request_redraw();
+            return;
+        }
+        self.flush_active_cell();
+        if cell.should_flush() {
+            self.add_to_history(cell);
+        } else {
+            self.active_cell = Some(Box::new(cell));
+            self.bump_active_cell_revision();
+            self.request_redraw();
+        }
     }
 
     pub fn handle_patch_apply_end_now(&mut self, event: chaos_ipc::protocol::PatchApplyEndEvent) {
@@ -143,54 +106,41 @@ impl ChatWidget {
                 source: ev.source,
             },
         );
-        let is_wait_interaction = matches!(ev.source, ExecCommandSource::ExecInteraction)
-            && ev
-                .interaction_input
-                .as_deref()
-                .map(str::is_empty)
-                .unwrap_or(true);
-        let command_display = ev.command.join(" ");
-        let should_suppress_exec_wait = is_wait_interaction
-            && self
+        if matches!(ev.source, ExecCommandSource::ExecInteraction)
+            && ev.interaction_input.as_deref().is_none_or(str::is_empty)
+        {
+            let command_display = ev.command.join(" ");
+            if self
                 .last_exec_wait
                 .as_ref()
-                .is_some_and(|wait| wait.is_duplicate(&command_display));
-        if is_wait_interaction {
+                .is_some_and(|wait| wait.is_duplicate(&command_display))
+            {
+                self.suppressed_exec_calls.insert(ev.call_id);
+                return;
+            }
             self.last_exec_wait = Some(ExecWaitState::new(command_display));
         } else {
             self.last_exec_wait = None;
         }
-        if should_suppress_exec_wait {
-            self.suppressed_exec_calls.insert(ev.call_id);
-            return;
-        }
-        let interaction_input = ev.interaction_input.clone();
+        let call = ExecCall::active(
+            ev.call_id,
+            ev.command,
+            ev.parsed_cmd,
+            ev.source,
+            ev.interaction_input,
+        );
         if let Some(cell) = self
             .active_cell
             .as_mut()
             .and_then(|c| c.as_any_mut().downcast_mut::<ExecCell>())
-            && let Some(new_exec) = cell.with_added_call(
-                ev.call_id.clone(),
-                ev.command.clone(),
-                ev.parsed_cmd.clone(),
-                ev.source,
-                interaction_input.clone(),
-            )
+            && cell.can_group(&call)
         {
-            *cell = new_exec;
-            self.bump_active_cell_revision();
+            cell.calls.push(call);
         } else {
             self.flush_active_cell();
-            self.active_cell = Some(Box::new(new_active_exec_command(
-                ev.call_id.clone(),
-                ev.command.clone(),
-                ev.parsed_cmd,
-                ev.source,
-                interaction_input,
-                self.config.animations,
-            )));
-            self.bump_active_cell_revision();
+            self.active_cell = Some(Box::new(ExecCell::new(call, self.config.animations)));
         }
+        self.bump_active_cell_revision();
         self.request_redraw();
     }
 

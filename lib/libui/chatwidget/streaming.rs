@@ -22,7 +22,7 @@ use crate::streaming::commit_tick::run_commit_tick;
 use super::ChatWidget;
 use super::core::extract_first_bold;
 use super::core::has_websocket_timing_metrics;
-use super::interrupts::InterruptManager;
+use super::interrupts::QueuedInterrupt;
 
 impl ChatWidget {
     /// Flush any accumulated exec wait streak into a history cell.
@@ -310,16 +310,12 @@ impl ChatWidget {
     }
 
     #[inline]
-    pub(super) fn defer_or_handle(
-        &mut self,
-        push: impl FnOnce(&mut InterruptManager),
-        handle: impl FnOnce(&mut Self),
-    ) {
+    pub(super) fn defer_or_handle(&mut self, event: QueuedInterrupt) {
         if self.stream_controller.is_some() || !self.interrupts.is_empty() {
-            push(&mut self.interrupts);
+            self.interrupts.push(event);
             self.refresh_terminal_title_if_attention_changed();
         } else {
-            handle(self);
+            event.handle(self);
         }
     }
 

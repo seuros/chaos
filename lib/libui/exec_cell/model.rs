@@ -54,24 +54,19 @@ impl ExecCell {
         source: ExecCommandSource,
         interaction_input: Option<String>,
     ) -> Option<Self> {
-        let call = ExecCall {
-            call_id,
-            command,
-            parsed,
-            output: None,
-            source,
-            start_time: Some(Instant::now()),
-            duration: None,
-            interaction_input,
-        };
-        if self.is_exploring_cell() && Self::is_exploring_call(&call) {
-            Some(Self {
-                calls: [self.calls.clone(), vec![call]].concat(),
-                animations_enabled: self.animations_enabled,
-            })
-        } else {
-            None
-        }
+        let call = ExecCall::active(call_id, command, parsed, source, interaction_input);
+        self.can_group(&call).then(|| Self {
+            calls: self.calls.iter().cloned().chain([call]).collect(),
+            animations_enabled: self.animations_enabled,
+        })
+    }
+
+    pub(crate) fn can_group(&self, call: &ExecCall) -> bool {
+        Self::is_exploring_call(call) && self.is_exploring_cell()
+    }
+
+    pub(crate) fn call_mut(&mut self, call_id: &str) -> Option<&mut ExecCall> {
+        self.calls.iter_mut().rfind(|call| call.call_id == call_id)
     }
 
     /// Marks the most recently matching call as finished and returns whether a call was found.
@@ -85,12 +80,10 @@ impl ExecCell {
         output: CommandOutput,
         duration: Duration,
     ) -> bool {
-        let Some(call) = self.calls.iter_mut().rev().find(|c| c.call_id == call_id) else {
+        let Some(call) = self.call_mut(call_id) else {
             return false;
         };
-        call.output = Some(output);
-        call.duration = Some(duration);
-        call.start_time = None;
+        call.complete(output, duration);
         true
     }
 
@@ -143,7 +136,7 @@ impl ExecCell {
         if chunk.is_empty() {
             return false;
         }
-        let Some(call) = self.calls.iter_mut().rev().find(|c| c.call_id == call_id) else {
+        let Some(call) = self.call_mut(call_id) else {
             return false;
         };
         let output = call.output.get_or_insert_with(CommandOutput::default);
@@ -166,6 +159,31 @@ impl ExecCell {
 }
 
 impl ExecCall {
+    pub(crate) fn active(
+        call_id: String,
+        command: Vec<String>,
+        parsed: Vec<ParsedCommand>,
+        source: ExecCommandSource,
+        interaction_input: Option<String>,
+    ) -> Self {
+        Self {
+            call_id,
+            command,
+            parsed,
+            output: None,
+            source,
+            start_time: Some(Instant::now()),
+            duration: None,
+            interaction_input,
+        }
+    }
+
+    pub(crate) fn complete(&mut self, output: CommandOutput, duration: Duration) {
+        self.output = Some(output);
+        self.duration = Some(duration);
+        self.start_time = None;
+    }
+
     pub fn is_user_shell_command(&self) -> bool {
         matches!(self.source, ExecCommandSource::UserShell)
     }

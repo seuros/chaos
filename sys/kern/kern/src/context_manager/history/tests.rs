@@ -668,7 +668,8 @@ fn drop_last_n_user_turns_ignores_session_prefix_user_messages() {
         user_input_text_msg("<environment_context>ctx</environment_context>"),
         user_input_text_msg("<user_shell_command>echo 42</user_shell_command>"),
         user_input_text_msg(
-            "<subagent_notification>{\"agent_id\":\"a\",\"status\":\"completed\"}</subagent_notification>",
+            "<subagent_notification>{\"agent_id\":\"a\",\"status\":\"completed\"}\
+             </subagent_notification>",
         ),
         user_input_text_msg("turn 1 user"),
         assistant_msg("turn 1 assistant"),
@@ -677,59 +678,11 @@ fn drop_last_n_user_turns_ignores_session_prefix_user_messages() {
     ];
 
     let modalities = default_input_modalities();
-    let mut history = create_history_with_items(items);
-    history.drop_last_n_user_turns(1);
-
-    let expected_prefix_and_first_turn = vec![
-        user_input_text_msg("<environment_context>ctx</environment_context>"),
-        user_input_text_msg("<user_shell_command>echo 42</user_shell_command>"),
-        user_input_text_msg(
-            "<subagent_notification>{\"agent_id\":\"a\",\"status\":\"completed\"}</subagent_notification>",
-        ),
-        user_input_text_msg("turn 1 user"),
-        assistant_msg("turn 1 assistant"),
-    ];
-
-    assert_eq!(
-        history.for_prompt(&modalities),
-        expected_prefix_and_first_turn
-    );
-
-    let expected_prefix_only = vec![
-        user_input_text_msg("<environment_context>ctx</environment_context>"),
-        user_input_text_msg("<user_shell_command>echo 42</user_shell_command>"),
-        user_input_text_msg(
-            "<subagent_notification>{\"agent_id\":\"a\",\"status\":\"completed\"}</subagent_notification>",
-        ),
-    ];
-
-    let mut history = create_history_with_items(vec![
-        user_input_text_msg("<environment_context>ctx</environment_context>"),
-        user_input_text_msg("<user_shell_command>echo 42</user_shell_command>"),
-        user_input_text_msg(
-            "<subagent_notification>{\"agent_id\":\"a\",\"status\":\"completed\"}</subagent_notification>",
-        ),
-        user_input_text_msg("turn 1 user"),
-        assistant_msg("turn 1 assistant"),
-        user_input_text_msg("turn 2 user"),
-        assistant_msg("turn 2 assistant"),
-    ]);
-    history.drop_last_n_user_turns(2);
-    assert_eq!(history.for_prompt(&modalities), expected_prefix_only);
-
-    let mut history = create_history_with_items(vec![
-        user_input_text_msg("<environment_context>ctx</environment_context>"),
-        user_input_text_msg("<user_shell_command>echo 42</user_shell_command>"),
-        user_input_text_msg(
-            "<subagent_notification>{\"agent_id\":\"a\",\"status\":\"completed\"}</subagent_notification>",
-        ),
-        user_input_text_msg("turn 1 user"),
-        assistant_msg("turn 1 assistant"),
-        user_input_text_msg("turn 2 user"),
-        assistant_msg("turn 2 assistant"),
-    ]);
-    history.drop_last_n_user_turns(3);
-    assert_eq!(history.for_prompt(&modalities), expected_prefix_only);
+    for (turns, retained) in [(1, 5), (2, 3), (3, 3)] {
+        let mut history = create_history_with_items(items.clone());
+        history.drop_last_n_user_turns(turns);
+        assert_eq!(history.for_prompt(&modalities), &items[..retained]);
+    }
 }
 
 #[test]
@@ -904,8 +857,8 @@ fn assert_truncated_message_matches(message: &str, line: &str, expected_removed:
 }
 
 fn truncated_message_pattern(line: &str) -> String {
-    let escaped_line = regex_lite::escape(line);
-    format!(r"(?s)^(?P<body>{escaped_line}.*?)(?:\r?)?…(?P<removed>\d+) tokens truncated…(?:.*)?$")
+    let line = regex_lite::escape(line);
+    format!(r"(?s)^(?P<body>{line}.*?)(?:\r?)?…(?P<removed>\d+) tokens truncated…(?:.*)?$")
 }
 
 #[test]
@@ -1173,34 +1126,38 @@ fn normalize_mixed_inserts_and_removals() {
 }
 
 #[test]
-fn normalize_adds_missing_output_for_function_call_inserts_output() {
-    let items = vec![ResponseItem::FunctionCall {
+fn normalize_inserts_missing_outputs_by_kind_and_preserves_order() {
+    let call = ResponseItem::FunctionCall {
         id: None,
         name: "do_it".to_string(),
         namespace: None,
         arguments: "{}".to_string(),
         call_id: "call-x".to_string(),
         provider_metadata: None,
-    }];
-    let mut h = create_history_with_items(items);
-    h.normalize_history(&default_input_modalities());
+    };
+    let aborted = ResponseItem::FunctionCallOutput {
+        call_id: "call-x".to_string(),
+        output: FunctionCallOutputPayload::from_text("aborted".to_string()),
+        tool_name: None,
+    };
+    // A custom output before its call satisfies that call, but neither function call.
+    let custom = ResponseItem::CustomToolCall {
+        id: None,
+        status: None,
+        call_id: "call-x".to_string(),
+        name: "custom".to_string(),
+        input: "{}".to_string(),
+    };
+    let output = custom_tool_call_output("call-x", "ok");
+    let history = create_history_with_items(vec![
+        call.clone(),
+        output.clone(),
+        call.clone(),
+        custom.clone(),
+    ]);
     assert_eq!(
-        h.raw_items(),
-        vec![
-            ResponseItem::FunctionCall {
-                id: None,
-                name: "do_it".to_string(),
-                namespace: None,
-                arguments: "{}".to_string(),
-                call_id: "call-x".to_string(),
-                provider_metadata: None,
-            },
-            ResponseItem::FunctionCallOutput {
-                call_id: "call-x".to_string(),
-                output: FunctionCallOutputPayload::from_text("aborted".to_string()),
-                tool_name: None,
-            },
-        ]
+        history.for_prompt(&default_input_modalities()),
+        vec![call.clone(), aborted.clone(), output, call, aborted, custom]
     );
 }
 

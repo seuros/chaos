@@ -186,31 +186,15 @@ impl ContextManager {
     /// Replace image content in the last turn if it originated from a tool output.
     /// Returns true when a tool image was replaced, false otherwise.
     pub(crate) fn replace_last_turn_images(&mut self, placeholder: &str) -> bool {
-        let Some(index) = self.items.iter().rposition(|item| {
+        let item = self.items.iter_mut().rfind(|item| {
             matches!(item, ResponseItem::FunctionCallOutput { .. })
                 || matches!(item, ResponseItem::Message { role, .. } if role == "user")
-        }) else {
-            return false;
-        };
+        });
 
-        match &mut self.items[index] {
-            ResponseItem::FunctionCallOutput { output, .. } => {
-                let Some(content_items) = output.content_items_mut() else {
-                    return false;
-                };
-                let mut replaced = false;
-                let placeholder = placeholder.to_string();
-                for item in content_items.iter_mut() {
-                    if matches!(item, FunctionCallOutputContentItem::InputImage { .. }) {
-                        *item = FunctionCallOutputContentItem::InputText {
-                            text: placeholder.clone(),
-                        };
-                        replaced = true;
-                    }
-                }
-                replaced
+        match item {
+            Some(ResponseItem::FunctionCallOutput { output, .. }) => {
+                normalize::replace_tool_images(output, placeholder)
             }
-            ResponseItem::Message { role, .. } if role == "user" => false,
             _ => false,
         }
     }
@@ -342,18 +326,9 @@ impl ContextManager {
         }
     }
 
-    /// This function enforces a couple of invariants on the in-memory history:
-    /// 1. every call (function/custom) has a corresponding output entry
-    /// 2. every output has a corresponding call entry
-    /// 3. when images are unsupported, image content is stripped from messages and tool outputs
+    /// Repair tool call/output pairs and strip images unsupported by the model.
     fn normalize_history(&mut self, input_modalities: &[InputModality]) {
-        // all function/tool calls must have a corresponding output
-        normalize::ensure_call_outputs_present(&mut self.items);
-
-        // all outputs must have a corresponding function/tool call
-        normalize::remove_orphan_outputs(&mut self.items);
-
-        // strip images when model does not support them
+        normalize::normalize_call_outputs(&mut self.items);
         normalize::strip_images_when_unsupported(input_modalities, &mut self.items);
     }
 

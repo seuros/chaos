@@ -46,16 +46,7 @@ pub fn new_active_exec_command(
     animations_enabled: bool,
 ) -> ExecCell {
     ExecCell::new(
-        ExecCall {
-            call_id,
-            command,
-            parsed,
-            output: None,
-            source,
-            start_time: Some(Instant::now()),
-            duration: None,
-            interaction_input,
-        },
+        ExecCall::active(call_id, command, parsed, source, interaction_input),
         animations_enabled,
     )
 }
@@ -90,7 +81,7 @@ fn summarize_interaction_input(input: &str) -> String {
     preview
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct OutputLines {
     pub lines: Vec<Line<'static>>,
     pub omitted: Option<usize>,
@@ -103,76 +94,45 @@ pub fn output_lines(output: Option<&CommandOutput>, params: OutputLinesParams) -
         include_angle_pipe,
         include_prefix,
     } = params;
-    let CommandOutput {
-        aggregated_output, ..
-    } = match output {
-        Some(output) if only_err && output.exit_code == 0 => {
-            return OutputLines {
-                lines: Vec::new(),
-                omitted: None,
-            };
-        }
-        Some(output) => output,
-        None => {
-            return OutputLines {
-                lines: Vec::new(),
-                omitted: None,
-            };
-        }
+    let Some(output) = output.filter(|o| !only_err || o.exit_code != 0) else {
+        return OutputLines::default();
     };
 
-    let src = aggregated_output;
-    let lines: Vec<&str> = src.lines().collect();
-    let total = lines.len();
-    let mut out: Vec<Line<'static>> = Vec::new();
-
-    let head_end = total.min(line_limit);
-    for (i, raw) in lines[..head_end].iter().enumerate() {
-        let mut line = ansi_escape_line(raw);
-        let prefix = if !include_prefix {
-            ""
-        } else if i == 0 && include_angle_pipe {
-            "  └ "
-        } else {
-            "    "
-        };
-        line.spans.insert(0, prefix.into());
-        line.spans.iter_mut().for_each(|span| {
-            span.style = span.style.add_modifier(Modifier::DIM);
-        });
-        out.push(line);
-    }
-
-    let show_ellipsis = total > 2 * line_limit;
-    let omitted = if show_ellipsis {
-        Some(total - 2 * line_limit)
-    } else {
-        None
-    };
-    if show_ellipsis {
-        let omitted = total - 2 * line_limit;
-        out.push(format!("… +{omitted} lines").into());
-    }
-
-    let tail_start = if show_ellipsis {
-        total - line_limit
-    } else {
-        head_end
-    };
-    for raw in lines[tail_start..].iter() {
+    let render = |raw: &str, first: bool| {
         let mut line = ansi_escape_line(raw);
         if include_prefix {
-            line.spans.insert(0, "    ".into());
+            let prefix = if first && include_angle_pipe {
+                "  └ "
+            } else {
+                "    "
+            };
+            line.spans.insert(0, prefix.into());
         }
-        line.spans.iter_mut().for_each(|span| {
+        for span in &mut line.spans {
             span.style = span.style.add_modifier(Modifier::DIM);
-        });
-        out.push(line);
+        }
+        line
+    };
+
+    // Take both ends from one iterator. Only count the hidden middle; don't
+    // allocate a line index proportional to the full command output.
+    let mut source = output.aggregated_output.lines();
+    let mut lines: Vec<_> = source
+        .by_ref()
+        .take(line_limit)
+        .enumerate()
+        .map(|(i, raw)| render(raw, i == 0))
+        .collect();
+    let tail: Vec<_> = source.by_ref().rev().take(line_limit).collect();
+    let omitted = source.count();
+    if omitted > 0 {
+        lines.push(format!("… +{omitted} lines").into());
     }
+    lines.extend(tail.into_iter().rev().map(|raw| render(raw, false)));
 
     OutputLines {
-        lines: out,
-        omitted,
+        lines,
+        omitted: (omitted > 0).then_some(omitted),
     }
 }
 
@@ -245,104 +205,71 @@ impl HistoryCell for ExecCell {
     }
 }
 
+fn reads_only(call: &ExecCall) -> bool {
+    call.parsed
+        .iter()
+        .all(|parsed| matches!(parsed, ParsedCommand::Read { .. }))
+}
+
 impl ExecCell {
     fn exploring_display_lines(&self, width: u16) -> Vec<Line<'static>> {
-        let mut out: Vec<Line<'static>> = Vec::new();
-        out.push(Line::from(vec![
-            if self.is_active() {
-                spinner(self.active_start_time(), self.animations_enabled())
-            } else {
-                "•".dim()
-            },
-            " ".into(),
-            if self.is_active() {
-                "Exploring".bold()
-            } else {
-                "Explored".bold()
-            },
-        ]));
-
-        let mut calls = self.calls.clone();
+        let (bullet, title) = match self.calls.iter().find(|call| call.output.is_none()) {
+            Some(call) => (
+                spinner(call.start_time, self.animations_enabled()),
+                "Exploring",
+            ),
+            None => ("•".dim(), "Explored"),
+        };
+        let mut out = vec![Line::from(vec![bullet, " ".into(), title.bold()])];
         let mut out_indented = Vec::new();
-        while !calls.is_empty() {
-            let mut call = calls.remove(0);
-            if call
-                .parsed
-                .iter()
-                .all(|parsed| matches!(parsed, ParsedCommand::Read { .. }))
-            {
-                while let Some(next) = calls.first() {
-                    if next
-                        .parsed
-                        .iter()
-                        .all(|parsed| matches!(parsed, ParsedCommand::Read { .. }))
-                    {
-                        call.parsed.extend(next.parsed.clone());
-                        calls.remove(0);
-                    } else {
-                        break;
-                    }
-                }
-            }
+        let mut push = |title: &'static str, line: Line<'_>| {
+            let initial_indent =
+                Line::from(vec![title.fg(crate::theme::accent_color()), " ".into()]);
+            let subsequent_indent = " ".repeat(initial_indent.width()).into();
+            let wrapped = adaptive_wrap_line(
+                &line,
+                RtOptions::new(width as usize)
+                    .initial_indent(initial_indent)
+                    .subsequent_indent(subsequent_indent),
+            );
+            push_owned_lines(&wrapped, &mut out_indented);
+        };
 
-            let reads_only = call
-                .parsed
-                .iter()
-                .all(|parsed| matches!(parsed, ParsedCommand::Read { .. }));
-
-            let call_lines: Vec<(&str, Vec<Span<'static>>)> = if reads_only {
-                let names = call
-                    .parsed
-                    .iter()
-                    .map(|parsed| match parsed {
-                        ParsedCommand::Read { name, .. } => name.clone(),
-                        _ => unreachable!(),
+        // Coalesce only consecutive all-read calls. A mixed command keeps
+        // its own order and separates the read groups on either side.
+        for group in self.calls.chunk_by(|a, b| reads_only(a) && reads_only(b)) {
+            let commands = group.iter().flat_map(|call| &call.parsed);
+            if reads_only(&group[0]) {
+                let names = commands
+                    .filter_map(|parsed| match parsed {
+                        ParsedCommand::Read { name, .. } => Some(name.as_str()),
+                        _ => None,
                     })
                     .unique();
-                vec![(
+                push(
                     "Read",
-                    Itertools::intersperse(names.into_iter().map(Into::into), ", ".dim()).collect(),
-                )]
-            } else {
-                let mut lines = Vec::new();
-                for parsed in &call.parsed {
-                    match parsed {
-                        ParsedCommand::Read { name, .. } => {
-                            lines.push(("Read", vec![name.clone().into()]));
-                        }
-                        ParsedCommand::ListFiles { cmd, path } => {
-                            lines.push(("List", vec![path.clone().unwrap_or(cmd.clone()).into()]));
-                        }
-                        ParsedCommand::Search { cmd, query, path } => {
-                            let spans = match (query, path) {
-                                (Some(q), Some(p)) => {
-                                    vec![q.clone().into(), " in ".dim(), p.clone().into()]
-                                }
-                                (Some(q), None) => vec![q.clone().into()],
-                                _ => vec![cmd.clone().into()],
-                            };
-                            lines.push(("Search", spans));
-                        }
-                        ParsedCommand::Unknown { cmd } => {
-                            lines.push(("Run", vec![cmd.clone().into()]));
-                        }
-                    }
-                }
-                lines
-            };
-
-            for (title, line) in call_lines {
-                let line = Line::from(line);
-                let initial_indent =
-                    Line::from(vec![title.fg(crate::theme::accent_color()), " ".into()]);
-                let subsequent_indent = " ".repeat(initial_indent.width()).into();
-                let wrapped = adaptive_wrap_line(
-                    &line,
-                    RtOptions::new(width as usize)
-                        .initial_indent(initial_indent)
-                        .subsequent_indent(subsequent_indent),
+                    Line::from_iter(Itertools::intersperse(names.map(Span::from), ", ".dim())),
                 );
-                push_owned_lines(&wrapped, &mut out_indented);
+                continue;
+            }
+            for parsed in commands {
+                match parsed {
+                    ParsedCommand::Read { name, .. } => push("Read", name.as_str().into()),
+                    ParsedCommand::ListFiles { cmd, path } => {
+                        push("List", path.as_deref().unwrap_or(cmd).into());
+                    }
+                    ParsedCommand::Search { cmd, query, path } => {
+                        let line = match (query.as_deref(), path.as_deref()) {
+                            (Some(q), Some(p)) => {
+                                Line::from(vec![q.into(), " in ".dim(), p.into()])
+                            }
+                            (Some(q), None) => q.into(),
+                            _ => cmd.as_str().into(),
+                        };
+                        push("Search", line);
+                    }
+                    ParsedCommand::Unknown { cmd } => push("Run", cmd.as_str().into()),
+                }
             }
         }
 

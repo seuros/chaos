@@ -3,6 +3,7 @@
 use super::*;
 use crate::bottom_pane::SelectionItem;
 use crate::bottom_pane::SelectionViewParams;
+use crate::chatwidget::interrupts::QueuedInterrupt;
 use crate::chatwidget::tests::drain_terminal_titles;
 use crate::chatwidget::tests::make_chatwidget_manual;
 use chaos_ipc::approvals::ElicitationRequest;
@@ -276,7 +277,7 @@ async fn deferred_requests_require_attention_before_display() {
     drain_terminal_titles(&mut rx);
     assert!(chat.stream_controller.is_some());
 
-    chat.interrupts.push_exec_begin(ExecCommandBeginEvent {
+    chat.defer_or_handle(QueuedInterrupt::ExecBegin(ExecCommandBeginEvent {
         call_id: "running-exec".to_string(),
         process_id: None,
         turn_id: "turn-1".to_string(),
@@ -285,8 +286,7 @@ async fn deferred_requests_require_attention_before_display() {
         parsed_cmd: vec![],
         source: ExecCommandSource::Agent,
         interaction_input: None,
-    });
-    chat.refresh_terminal_title_if_attention_changed();
+    }));
     assert!(drain_terminal_titles(&mut rx).is_empty());
     chat.on_exec_approval_request("event-1".to_string(), exec_request("exec-1"));
     assert!(!chat.bottom_pane.has_active_view());

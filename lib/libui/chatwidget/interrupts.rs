@@ -1,5 +1,3 @@
-use std::collections::VecDeque;
-
 use chaos_ipc::approvals::ElicitationRequestEvent;
 use chaos_ipc::protocol::ApplyPatchApprovalRequestEvent;
 use chaos_ipc::protocol::ExecApprovalRequestEvent;
@@ -27,16 +25,34 @@ pub enum QueuedInterrupt {
     PatchEnd(PatchApplyEndEvent),
 }
 
+impl QueuedInterrupt {
+    pub(super) fn handle(self, chat: &mut ChatWidget) {
+        match self {
+            Self::ExecApproval(ev) => chat.handle_exec_approval_now(ev),
+            Self::ApplyPatchApproval(ev) => chat.handle_apply_patch_approval_now(ev),
+            Self::Elicitation(ev) => chat.handle_elicitation_request_now(ev),
+            Self::RequestPermissions(ev) => chat.handle_request_permissions_now(ev),
+            Self::RequestUserInput(ev) => chat.handle_request_user_input_now(ev),
+            Self::ExecBegin(ev) => chat.handle_exec_begin_now(ev),
+            Self::ExecEnd(ev) => chat.handle_exec_end_now(ev),
+            Self::McpBegin(ev) => chat.handle_mcp_begin_now(ev),
+            Self::McpEnd(ev) => chat.handle_mcp_end_now(ev),
+            Self::PatchEnd(ev) => chat.handle_patch_apply_end_now(ev),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct InterruptManager {
-    queue: VecDeque<QueuedInterrupt>,
+    queue: Vec<QueuedInterrupt>,
+    // The queue is always drained as a batch, so attention can only turn on
+    // between flushes. Avoid scanning the queue on every title refresh.
+    requires_user_attention: bool,
 }
 
 impl InterruptManager {
     pub fn new() -> Self {
-        Self {
-            queue: VecDeque::new(),
-        }
+        Self::default()
     }
 
     #[inline]
@@ -45,74 +61,25 @@ impl InterruptManager {
     }
 
     pub fn requires_user_attention(&self) -> bool {
-        self.queue.iter().any(|event| {
-            matches!(
-                event,
-                QueuedInterrupt::ExecApproval(_)
-                    | QueuedInterrupt::ApplyPatchApproval(_)
-                    | QueuedInterrupt::Elicitation(_)
-                    | QueuedInterrupt::RequestPermissions(_)
-                    | QueuedInterrupt::RequestUserInput(_)
-            )
-        })
+        self.requires_user_attention
     }
 
-    pub fn push_exec_approval(&mut self, ev: ExecApprovalRequestEvent) {
-        self.queue.push_back(QueuedInterrupt::ExecApproval(ev));
-    }
-
-    pub fn push_apply_patch_approval(&mut self, ev: ApplyPatchApprovalRequestEvent) {
-        self.queue
-            .push_back(QueuedInterrupt::ApplyPatchApproval(ev));
-    }
-
-    pub fn push_elicitation(&mut self, ev: ElicitationRequestEvent) {
-        self.queue.push_back(QueuedInterrupt::Elicitation(ev));
-    }
-
-    pub fn push_request_permissions(&mut self, ev: RequestPermissionsEvent) {
-        self.queue
-            .push_back(QueuedInterrupt::RequestPermissions(ev));
-    }
-
-    pub fn push_user_input(&mut self, ev: RequestUserInputEvent) {
-        self.queue.push_back(QueuedInterrupt::RequestUserInput(ev));
-    }
-
-    pub fn push_exec_begin(&mut self, ev: ExecCommandBeginEvent) {
-        self.queue.push_back(QueuedInterrupt::ExecBegin(ev));
-    }
-
-    pub fn push_exec_end(&mut self, ev: ExecCommandEndEvent) {
-        self.queue.push_back(QueuedInterrupt::ExecEnd(ev));
-    }
-
-    pub fn push_mcp_begin(&mut self, ev: McpToolCallBeginEvent) {
-        self.queue.push_back(QueuedInterrupt::McpBegin(ev));
-    }
-
-    pub fn push_mcp_end(&mut self, ev: McpToolCallEndEvent) {
-        self.queue.push_back(QueuedInterrupt::McpEnd(ev));
-    }
-
-    pub fn push_patch_end(&mut self, ev: PatchApplyEndEvent) {
-        self.queue.push_back(QueuedInterrupt::PatchEnd(ev));
+    pub fn push(&mut self, event: QueuedInterrupt) {
+        self.requires_user_attention |= matches!(
+            event,
+            QueuedInterrupt::ExecApproval(_)
+                | QueuedInterrupt::ApplyPatchApproval(_)
+                | QueuedInterrupt::Elicitation(_)
+                | QueuedInterrupt::RequestPermissions(_)
+                | QueuedInterrupt::RequestUserInput(_)
+        );
+        self.queue.push(event);
     }
 
     pub fn flush_all(&mut self, chat: &mut ChatWidget) {
-        while let Some(q) = self.queue.pop_front() {
-            match q {
-                QueuedInterrupt::ExecApproval(ev) => chat.handle_exec_approval_now(ev),
-                QueuedInterrupt::ApplyPatchApproval(ev) => chat.handle_apply_patch_approval_now(ev),
-                QueuedInterrupt::Elicitation(ev) => chat.handle_elicitation_request_now(ev),
-                QueuedInterrupt::RequestPermissions(ev) => chat.handle_request_permissions_now(ev),
-                QueuedInterrupt::RequestUserInput(ev) => chat.handle_request_user_input_now(ev),
-                QueuedInterrupt::ExecBegin(ev) => chat.handle_exec_begin_now(ev),
-                QueuedInterrupt::ExecEnd(ev) => chat.handle_exec_end_now(ev),
-                QueuedInterrupt::McpBegin(ev) => chat.handle_mcp_begin_now(ev),
-                QueuedInterrupt::McpEnd(ev) => chat.handle_mcp_end_now(ev),
-                QueuedInterrupt::PatchEnd(ev) => chat.handle_patch_apply_end_now(ev),
-            }
+        self.requires_user_attention = false;
+        for event in self.queue.drain(..) {
+            event.handle(chat);
         }
     }
 }

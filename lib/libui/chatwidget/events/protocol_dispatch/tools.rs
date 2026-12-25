@@ -13,18 +13,17 @@ use crate::history_cell;
 use crate::history_cell::WebSearchCell;
 
 use super::super::super::ChatWidget;
+use super::super::super::interrupts::QueuedInterrupt;
 
 impl ChatWidget {
     // ── MCP tool call events ──────────────────────────────────────────────────
 
     pub(crate) fn on_mcp_tool_call_begin(&mut self, ev: McpToolCallBeginEvent) {
-        let ev2 = ev.clone();
-        self.defer_or_handle(|q| q.push_mcp_begin(ev), |s| s.handle_mcp_begin_now(ev2));
+        self.defer_or_handle(QueuedInterrupt::McpBegin(ev));
     }
 
     pub(crate) fn on_mcp_tool_call_end(&mut self, ev: McpToolCallEndEvent) {
-        let ev2 = ev.clone();
-        self.defer_or_handle(|q| q.push_mcp_end(ev), |s| s.handle_mcp_end_now(ev2));
+        self.defer_or_handle(QueuedInterrupt::McpEnd(ev));
     }
 
     // ── Web search events ─────────────────────────────────────────────────────

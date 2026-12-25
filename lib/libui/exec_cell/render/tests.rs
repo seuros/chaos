@@ -52,7 +52,7 @@ fn user_shell_output_is_limited_by_screen_lines() {
     // this ever fails, the test no longer exercises the regression.
     assert!(
         full_screen_lines > USER_SHELL_TOOL_CALL_MAX_LINES,
-        "expected unbounded wrapping to produce more than {USER_SHELL_TOOL_CALL_MAX_LINES} screen lines, got {full_screen_lines}",
+        "unbounded output should exceed the limit, got {full_screen_lines} rows",
     );
 
     let call = ExecCall {
@@ -87,7 +87,7 @@ fn user_shell_output_is_limited_by_screen_lines() {
     // wrapping. The row-aware truncation now caps visible output rows.
     assert!(
         output_screen_rows <= USER_SHELL_TOOL_CALL_MAX_LINES,
-        "expected at most {USER_SHELL_TOOL_CALL_MAX_LINES} output rows, got {output_screen_rows} (total rows: {rendered_rows})",
+        "output exceeded the row limit: {output_screen_rows} of {rendered_rows} total rows",
     );
     assert!(
         contains_ellipsis,
@@ -97,6 +97,7 @@ fn user_shell_output_is_limited_by_screen_lines() {
 
 pub(crate) fn exec_cell_render_suite() {
     user_shell_output_is_limited_by_screen_lines();
+    output_preview_keeps_non_overlapping_ends();
     truncate_lines_middle_keeps_omitted_count_in_line_units();
     truncate_lines_middle_does_not_truncate_blank_prefixed_output_lines();
     command_display_does_not_split_long_url_token();
@@ -104,6 +105,36 @@ pub(crate) fn exec_cell_render_suite() {
     output_display_does_not_split_long_url_like_token_without_scheme();
     desired_transcript_height_accounts_for_wrapped_url_like_rows();
 }
+
+fn output_preview_keeps_non_overlapping_ends() {
+    let output = CommandOutput {
+        aggregated_output: "first\r\nsecond\r\nthird\r\nlast\r\n".into(),
+        ..CommandOutput::default()
+    };
+    for (limit, omitted, expected) in [
+        (0, Some(4), vec!["… +4 lines"]),
+        (1, Some(2), vec!["  └ first", "… +2 lines", "    last"]),
+        (
+            3,
+            None,
+            vec!["  └ first", "    second", "    third", "    last"],
+        ),
+    ] {
+        let preview = output_lines(
+            Some(&output),
+            OutputLinesParams {
+                line_limit: limit,
+                only_err: false,
+                include_angle_pipe: true,
+                include_prefix: true,
+            },
+        );
+        assert_eq!(preview.omitted, omitted);
+        let text: Vec<_> = preview.lines.iter().map(ToString::to_string).collect();
+        assert_eq!(text, expected);
+    }
+}
+
 #[cfg(test)]
 fn truncate_lines_middle_keeps_omitted_count_in_line_units() {
     let lines = vec![
@@ -144,7 +175,8 @@ fn truncate_lines_middle_does_not_truncate_blank_prefixed_output_lines() {
 
 #[cfg(test)]
 fn command_display_does_not_split_long_url_token() {
-    let url = "http://example.com/long-url-with-dashes-wider-than-terminal-window/blah-blah-blah-text/more-gibberish-text";
+    let url = "http://example.com/long-url-with-dashes-wider-than-terminal-window/\
+               blah-blah-blah-text/more-gibberish-text";
 
     let call = ExecCall {
         call_id: "call-id".to_string(),
@@ -178,7 +210,8 @@ fn command_display_does_not_split_long_url_token() {
 
 #[cfg(test)]
 fn exploring_display_does_not_split_long_url_like_search_query() {
-    let url_like = "example.test/api/v1/projects/alpha-team/releases/2026-02-17/builds/1234567890/artifacts/reports/performance/summary/detail/with/a/very/long/path";
+    let url_like = "example.test/api/v1/projects/alpha-team/releases/2026-02-17/builds/\
+                    1234567890/artifacts/reports/performance/summary/detail/with/a/very/long/path";
     let call = ExecCall {
         call_id: "call-id".to_string(),
         command: vec!["bash".into(), "-lc".into(), "rg foo".into()],
@@ -218,7 +251,9 @@ fn exploring_display_does_not_split_long_url_like_search_query() {
 
 #[cfg(test)]
 fn output_display_does_not_split_long_url_like_token_without_scheme() {
-    let url = "example.test/api/v1/projects/alpha-team/releases/2026-02-17/builds/1234567890/artifacts/reports/performance/summary/detail/session_id=abc123def456ghi789jkl012mno345pqr678";
+    let url = "example.test/api/v1/projects/alpha-team/releases/2026-02-17/builds/1234567890/\
+               artifacts/reports/performance/summary/detail/\
+               session_id=abc123def456ghi789jkl012mno345pqr678";
 
     let call = ExecCall {
         call_id: "call-id".to_string(),
@@ -256,7 +291,9 @@ fn output_display_does_not_split_long_url_like_token_without_scheme() {
 
 #[cfg(test)]
 fn desired_transcript_height_accounts_for_wrapped_url_like_rows() {
-    let url = "https://example.test/api/v1/projects/alpha-team/releases/2026-02-17/builds/1234567890/artifacts/reports/performance/summary/detail/with/a/very/long/path/that/keeps/going/for/testing/purposes";
+    let url = "https://example.test/api/v1/projects/alpha-team/releases/2026-02-17/builds/\
+               1234567890/artifacts/reports/performance/summary/detail/with/a/very/long/path/\
+               that/keeps/going/for/testing/purposes";
     let call = ExecCall {
         call_id: "call-id".to_string(),
         command: vec!["bash".into(), "-lc".into(), "echo done".into()],
@@ -279,6 +316,6 @@ fn desired_transcript_height_accounts_for_wrapped_url_like_rows() {
 
     assert!(
         wrapped_height > logical_height,
-        "expected transcript height to account for wrapped URL-like rows, logical_height={logical_height}, wrapped_height={wrapped_height}"
+        "expected wrapped height {wrapped_height} to exceed logical height {logical_height}"
     );
 }

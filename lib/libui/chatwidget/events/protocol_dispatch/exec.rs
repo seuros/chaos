@@ -18,6 +18,7 @@ use super::super::super::core::ExecProcessSummary;
 use super::super::super::core::ExecWaitStreak;
 use super::super::super::core::is_exec_source;
 use super::super::super::core::is_standard_tool_call;
+use super::super::super::interrupts::QueuedInterrupt;
 
 impl ChatWidget {
     // ── Exec events ───────────────────────────────────────────────────────────
@@ -34,8 +35,7 @@ impl ChatWidget {
                 return;
             }
         }
-        let ev2 = ev.clone();
-        self.defer_or_handle(|q| q.push_exec_begin(ev), |s| s.handle_exec_begin_now(ev2));
+        self.defer_or_handle(QueuedInterrupt::ExecBegin(ev));
     }
 
     pub(crate) fn on_exec_command_output_delta(&mut self, ev: ExecCommandOutputDeltaEvent) {
@@ -116,11 +116,7 @@ impl ChatWidget {
     }
 
     pub(crate) fn on_patch_apply_end(&mut self, event: chaos_ipc::protocol::PatchApplyEndEvent) {
-        let ev2 = event.clone();
-        self.defer_or_handle(
-            |q| q.push_patch_end(event),
-            |s| s.handle_patch_apply_end_now(ev2),
-        );
+        self.defer_or_handle(QueuedInterrupt::PatchEnd(event));
     }
 
     pub(crate) fn on_exec_command_end(&mut self, ev: ExecCommandEndEvent) {
@@ -138,8 +134,7 @@ impl ChatWidget {
                 return;
             }
         }
-        let ev2 = ev.clone();
-        self.defer_or_handle(|q| q.push_exec_end(ev), |s| s.handle_exec_end_now(ev2));
+        self.defer_or_handle(QueuedInterrupt::ExecEnd(ev));
     }
 
     pub(crate) fn track_exec_process_begin(&mut self, ev: &ExecCommandBeginEvent) {

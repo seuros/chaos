@@ -702,6 +702,7 @@ impl Config {
             antigravity: cfg.antigravity.clone().unwrap_or_default(),
             reflex: cfg.reflex.clone().unwrap_or_default(),
             reflex_enabled: cfg.reflex_enabled.unwrap_or(true),
+            reflex_backend: cfg.reflex_backend,
             model_reasoning_effort: config_profile
                 .model_reasoning_effort
                 .or(cfg.model_reasoning_effort),

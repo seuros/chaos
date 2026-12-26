@@ -63,7 +63,13 @@ async fn reflex_dialog_masks_keys_and_returns_to_picker_on_cancel() {
     ] {
         let mut overlay = SettingsOverlay::new("reflex", chat.reflex_picker_view());
         let picker = rendered(&overlay, 120, 40);
-        for backend in ["typesafe", "openrouter", "minicheck", "shieldgemma"] {
+        for backend in [
+            "typesafe",
+            "openrouter",
+            "minicheck",
+            "shieldgemma",
+            "openai-decisions",
+        ] {
             assert!(picker.contains(backend), "{backend} missing");
         }
         overlay.handle_key_event(KeyEvent::new_with_kind(

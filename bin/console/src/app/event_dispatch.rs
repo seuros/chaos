@@ -992,6 +992,23 @@ impl App {
                 }
                 tui.frame_requester().schedule_frame();
             }
+            AppEvent::SelectReflexBackend(name) => {
+                match chaos_kern::reflex::configuration::select_backend(&self.config, &name).await {
+                    Ok(()) => {
+                        self.config.reflex_backend = Some(name.clone());
+                        self.chat_widget.reflex_backend_selected(name.clone());
+                        self.chat_widget.submit_op(Op::ReloadUserConfig);
+                        self.chat_widget.add_info_message(
+                            format!("Reflex will use {name} from the next turn."),
+                            None,
+                        );
+                    }
+                    Err(err) => self
+                        .chat_widget
+                        .add_error_message(format!("Could not select reflex backend: {err}")),
+                }
+                tui.frame_requester().schedule_frame();
+            }
             AppEvent::OpenReflexSetup { name, settings } => {
                 if let Some(Overlay::Settings(overlay)) = &mut self.overlay
                     && overlay.title == "reflex"

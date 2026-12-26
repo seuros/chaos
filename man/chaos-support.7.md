@@ -60,6 +60,7 @@ Only action risk runs automatically; other judgments are library-only.
 | `kind` | Transport | Judgments | Authentication | Level |
 |--------|-----------|-----------|----------------|-------|
 | `jev` | Decisions API (TypeSafe or OpenRouter) | action risk, grounding, policy violation | API key required | Experimental |
+| `openai-decisions` | OpenAI Decisions | action risk, grounding, policy violation | Separate API key required | Experimental |
 | `minicheck` | OpenAI-compatible chat completions | grounding | optional API key | Experimental |
 | `shieldgemma` | OpenAI-compatible chat completions | policy violation | optional API key | Experimental |
 

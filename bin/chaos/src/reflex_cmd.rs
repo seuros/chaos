@@ -13,7 +13,7 @@ pub struct ReflexCommand {
 
 #[derive(Debug, usage_rs::Subcommands)]
 pub enum ReflexSubcommand {
-    /// Test saved Jev credentials with a synthetic read-only action (no files or chat sent).
+    /// Test the selected decision backend with a synthetic action (no files or chat sent).
     Test,
 }
 

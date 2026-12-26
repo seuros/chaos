@@ -28,7 +28,8 @@ pub(crate) enum ArcMonitorOutcome {
 
 pub(crate) fn monitoring_required(config: &crate::config::Config) -> bool {
     config.reflex_enabled
-        && (crate::reflex::action_risk_settings(config).is_some()
+        && (config.reflex_backend.is_some()
+            || crate::reflex::action_risk_settings(config).is_some()
             || std::env::var_os(CHAOS_ARC_MONITOR_TOKEN).is_some()
             || std::env::var_os(CHAOS_ARC_MONITOR_ENDPOINT_OVERRIDE).is_some())
 }
@@ -165,6 +166,8 @@ async fn monitor_action_inner(
         {
             return outcome;
         }
+    } else if turn_context.config.reflex_backend.is_some() {
+        return ArcMonitorOutcome::Unavailable("reflex_backend_unavailable");
     }
     let auth = match turn_context.auth_manager.as_ref() {
         Some(auth_manager) => match auth_manager.auth().await {

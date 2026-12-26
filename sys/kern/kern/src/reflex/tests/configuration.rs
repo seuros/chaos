@@ -1,4 +1,5 @@
 use super::*;
+use crate::OPENAI_PROVIDER_ID;
 use crate::auth::{AuthCredentialsStoreMode, login_with_provider_api_key};
 use crate::chaos::make_session_and_context_with_home;
 use crate::reflex::configuration::{presets, resolve_api_key, save_backend, set_enabled, validate};
@@ -11,6 +12,72 @@ fn auth(config: &Config) -> crate::AuthManager {
         false,
         AuthCredentialsStoreMode::Ephemeral,
     )
+}
+
+#[tokio::test]
+#[serial]
+async fn decisions_uses_its_own_vault_key_and_persisted_route_not_the_chat_login() {
+    use crate::reflex::configuration::select_backend;
+    chaos_vault::testing::isolate();
+    let home = tempfile::tempdir().unwrap();
+    let (session, context) = make_session_and_context_with_home(home.path()).await;
+    let config = &context.config;
+    login_with_provider_api_key(
+        home.path(),
+        OPENAI_PROVIDER_ID,
+        "sk-proj-chat-test",
+        AuthCredentialsStoreMode::Ephemeral,
+    )
+    .unwrap();
+    let auth = auth(config);
+    let (name, settings) = presets()
+        .into_iter()
+        .find(|(_, s)| s.kind == ReflexKind::OpenAiDecisions)
+        .unwrap();
+    assert!(resolve_api_key(config, &settings, Some(&auth)).is_err());
+    let mut invalid = settings.clone();
+    invalid.auth_provider = Some(OPENAI_PROVIDER_ID.into());
+    assert!(validate(config, &invalid).is_err());
+    let mut invalid = settings.clone();
+    invalid.base_url = Some("https://other.example/v1".into());
+    assert!(validate(config, &invalid).is_err());
+    let saved = save_backend(config, &auth, name, settings, Some("test-decisions-key"))
+        .await
+        .unwrap();
+    let (jev, settings) = presets().into_iter().next().unwrap();
+    save_backend(config, &auth, jev, settings, Some("test-jev-key"))
+        .await
+        .unwrap();
+    session.reload_user_config_layer().await;
+    let before = session.get_config().await;
+    assert_eq!(action_risk_settings(&before).unwrap().0, jev);
+    assert!(select_backend(&before, "unknown").await.is_err());
+    select_backend(&before, name).await.unwrap();
+    session.reload_user_config_layer().await;
+    let mut selected = session.get_config().await;
+    assert_eq!(action_risk_settings(&selected), Some((name, &saved)));
+    assert_eq!(action_risk_settings(&before).unwrap().0, jev);
+    assert_eq!(
+        resolve_api_key(&selected, &saved, None).unwrap().as_deref(),
+        Some("test-decisions-key")
+    );
+    assert_eq!(
+        auth.auth_for_provider(OPENAI_PROVIDER_ID)
+            .unwrap()
+            .api_key(),
+        Some("sk-proj-chat-test")
+    );
+    let client = goal_client(&selected, None).unwrap();
+    assert_eq!(client.base_url(), "https://api.openai.com/v1");
+    assert_eq!(client.path(), "/decisions");
+    assert_eq!(client.model(), "gpt-6-luna");
+    assert!(from_config(&selected, None).unwrap().is_some());
+    std::sync::Arc::make_mut(&mut selected).reflex.remove(name);
+    assert!(from_config(&selected, None).is_err());
+    assert!(goal_client(&selected, None).is_err());
+    for settings in before.reflex.values() {
+        secrets::remove(home.path(), settings.api_key.as_deref().unwrap()).unwrap();
+    }
 }
 
 #[test]

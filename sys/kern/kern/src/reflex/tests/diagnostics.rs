@@ -141,7 +141,7 @@ async fn live_check_requires_an_action_risk_backend() {
     );
     config.reflex = crate::reflex::configuration::presets()
         .into_iter()
-        .filter(|(_, settings)| settings.kind != ReflexKind::Jev)
+        .filter(|(_, settings)| !settings.kind.supports_decisions())
         .map(|(name, settings)| (name.to_string(), settings))
         .collect();
     assert!(

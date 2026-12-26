@@ -198,9 +198,16 @@ impl Session {
                 installation.revision,
                 installation.settings,
             );
-        let reflex = config
-            .config_layer_stack
-            .effective_config()
+        let effective = config.config_layer_stack.effective_config();
+        config.reflex_backend = match effective.get("reflex_backend") {
+            Some(toml::Value::String(name)) => Some(name.clone()),
+            None => None,
+            _ => {
+                warn!("failed to reload reflex backend selection");
+                return;
+            }
+        };
+        let reflex = effective
             .get("reflex")
             .cloned()
             .map(toml::Value::try_into)
@@ -212,9 +219,7 @@ impl Session {
                 return;
             }
         }
-        let enabled = config
-            .config_layer_stack
-            .effective_config()
+        let enabled = effective
             .get("reflex_enabled")
             .cloned()
             .map(toml::Value::try_into::<bool>)

@@ -57,10 +57,11 @@ impl fmt::Display for TestReport {
     }
 }
 
-/// Test the first Jev backend with synthetic input and no fallback.
+/// Test the selected decision backend with synthetic input and no fallback.
 pub async fn test(config: &Config, auth: Option<&AuthManager>) -> anyhow::Result<TestReport> {
-    let (name, settings) = super::action_risk_settings(config)
-        .context("No action-risk backend configured. Open /reflex to add Jev.")?;
+    let (name, settings) = super::action_risk_settings(config).context(
+        "No action-risk backend selected. Open /reflex to configure Jev or OpenAI Decisions.",
+    )?;
     let api_key = configuration::resolve_api_key(config, settings, auth)
         .with_context(|| format!("Reflex test could not initialize backend {name:?}"))?;
     let backend = build_backend(name, settings, build_http_client(), api_key)

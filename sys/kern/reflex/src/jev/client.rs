@@ -24,9 +24,16 @@ const MODELS_PATH: &str = "/v1/models";
 const DEFAULT_MAX_ATTEMPTS: u32 = 3;
 const DEFAULT_BASE_DELAY: Duration = Duration::from_millis(200);
 
-/// Non-streaming client for the System One endpoint.
+#[derive(Clone, Copy, Debug)]
+enum Protocol {
+    SystemOne,
+    OpenAiDecisions,
+}
+
+/// Non-streaming typed decisions client. The protocol is never inferred from a URL.
 #[derive(Clone)]
 pub struct JevClient {
+    protocol: Protocol,
     http: ChaosHttpClient,
     base_url: String,
     api_key: String,
@@ -55,6 +62,7 @@ impl JevClient {
     ) -> Self {
         let base_url: String = base_url.into();
         Self {
+            protocol: Protocol::SystemOne,
             http,
             base_url: base_url.trim_end_matches('/').to_string(),
             api_key: api_key.into(),
@@ -63,6 +71,15 @@ impl JevClient {
             timeout: crate::DEFAULT_TIMEOUT,
             max_attempts: DEFAULT_MAX_ATTEMPTS,
             base_delay: DEFAULT_BASE_DELAY,
+        }
+    }
+
+    pub fn openai_decisions(http: ChaosHttpClient, base_url: &str, key: String) -> Self {
+        Self {
+            protocol: Protocol::OpenAiDecisions,
+            model: super::OPENAI_MODEL.into(),
+            path: "/decisions".into(),
+            ..Self::new(http, base_url, key)
         }
     }
 
@@ -124,22 +141,36 @@ impl JevClient {
             questions,
         };
         let url = format!("{}{}", self.base_url, self.path);
-        let response: SystemOneResponse = self
-            .send_with_retry(|| self.http.post(&url).json(&body))
-            .await?;
+        let response: SystemOneResponse = match self.protocol {
+            Protocol::SystemOne => {
+                self.send_with_retry(|| self.http.post(&url).json(&body))
+                    .await?
+            }
+            Protocol::OpenAiDecisions => {
+                let payload = super::openai::request(&body);
+                let reply: super::openai::Decision = self
+                    .send_with_retry(|| self.http.post(&url).json(&payload))
+                    .await?;
+                reply.normalize(&body.questions)?
+            }
+        };
         response.validate(&body.questions)?;
         debug!(
             model = %response.model,
             answers = response.answers.len(),
             input_tokens = response.usage.input_tokens,
-            "system one evaluation completed"
+            "decision evaluation completed"
         );
         Ok(response)
     }
 
     /// List the model routes the endpoint currently serves.
     pub async fn list_models(&self) -> Result<ModelsResponse, JevError> {
-        let url = format!("{}{MODELS_PATH}", self.base_url);
+        let path = match self.protocol {
+            Protocol::SystemOne => MODELS_PATH,
+            Protocol::OpenAiDecisions => "/models",
+        };
+        let url = format!("{}{path}", self.base_url);
         self.send_with_retry(|| self.http.get(&url)).await
     }
 

@@ -285,6 +285,9 @@ impl ReflexBackendSettings {
 pub enum ReflexKind {
     /// TypeSafe Jev over the System One HTTP API.
     Jev,
+    /// OpenAI Decisions, independent of the active ChatGPT login.
+    #[serde(rename = "openai-decisions")]
+    OpenAiDecisions,
     /// MiniCheck grounding checker over an OpenAI-compatible chat endpoint.
     Minicheck,
     /// ShieldGemma content-policy classifier over an OpenAI-compatible chat endpoint.
@@ -292,9 +295,14 @@ pub enum ReflexKind {
 }
 
 impl ReflexKind {
+    pub fn supports_decisions(self) -> bool {
+        matches!(self, Self::Jev | Self::OpenAiDecisions)
+    }
+
     pub fn default_model(self) -> &'static str {
         match self {
             Self::Jev => chaos_reflex::jev::DEFAULT_MODEL,
+            Self::OpenAiDecisions => chaos_reflex::jev::OPENAI_MODEL,
             Self::Minicheck => chaos_reflex::MiniCheckBackend::DEFAULT_MODEL,
             Self::Shieldgemma => chaos_reflex::ShieldGemmaBackend::DEFAULT_MODEL,
         }
@@ -474,6 +482,8 @@ pub struct Config {
 
     /// Reflex backends keyed by name, in answer order.
     pub reflex: std::collections::BTreeMap<String, ReflexBackendSettings>,
+    /// Explicit decision backend for action-risk checks and goal verification.
+    pub reflex_backend: Option<String>,
 
     /// Enable automatic MCP action-risk checks, including the remote monitor.
     pub reflex_enabled: bool,
@@ -951,6 +961,8 @@ pub struct ConfigToml {
     /// Reflex backends keyed by name. See chaos-providers(7).
     #[serde(default)]
     pub reflex: Option<std::collections::BTreeMap<String, ReflexBackendSettings>>,
+    /// Select a saved decision backend instead of choosing by name.
+    pub reflex_backend: Option<String>,
 
     /// Enable automatic MCP action-risk checks. Defaults to `true`.
     pub reflex_enabled: Option<bool>,

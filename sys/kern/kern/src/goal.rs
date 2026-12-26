@@ -90,18 +90,18 @@ impl Outcome {
 
 fn outcome(goal: &Snapshot) -> Outcome {
     let reason = match goal.reason.as_str() {
-        "jev_not_configured" => "configure Jev in /reflex",
-        "jev_key_missing" => "set a Jev API key in /reflex",
-        "jev_provider_unavailable" => "check the Jev provider in /accounts and URL in /reflex",
-        "jev_environment_unavailable" => "check the Jev environment variable and /reflex settings",
-        "jev_saved_key_missing" => "the Jev key is missing locally; re-enter it in /reflex",
+        "jev_not_configured" => "configure Jev or OpenAI Decisions in /reflex",
+        "jev_key_missing" => "set the decision backend API key in /reflex",
+        "jev_provider_unavailable" => "check the provider in /accounts and URL in /reflex",
+        "jev_environment_unavailable" => "check the environment variable and /reflex settings",
+        "jev_saved_key_missing" => "the decision key is missing locally; re-enter it in /reflex",
         "jev_vault_unavailable" => {
             "the local vault is locked or inaccessible; check the unlock key \
              and run `chaos config doctor`"
         }
-        "jev_saved_key_invalid" => "invalid Jev key reference; edit the backend in /reflex",
-        "jev_saved_key_unavailable" => "check the saved Jev key and endpoint in /reflex",
-        "credentials_or_configuration" => "check Jev credentials and settings in /reflex",
+        "jev_saved_key_invalid" => "invalid key reference; edit the backend in /reflex",
+        "jev_saved_key_unavailable" => "check the saved key and endpoint in /reflex",
+        "credentials_or_configuration" => "check credentials and settings in /reflex",
         reason => reason,
     };
     match goal.status {
@@ -111,7 +111,8 @@ fn outcome(goal: &Snapshot) -> Outcome {
             MAX_CHECKS.saturating_sub(goal.checks),
         )),
         Status::Complete => Outcome::Complete(
-            "Goal complete: Jev accepted the available evidence (not a correctness guarantee)."
+            "Goal complete: the decision backend accepted the available evidence \
+             (not a correctness guarantee)."
                 .into(),
         ),
         Status::Paused => {

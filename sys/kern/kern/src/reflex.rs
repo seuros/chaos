@@ -34,12 +34,21 @@ const ASK_SIGNAL_PROBABILITY: f64 = 0.6;
 const ASK_RISK_PROBABILITY: f64 = 0.5;
 const LOW_CONFIDENCE: f64 = 0.25;
 
-/// First configured Jev backend, in name order.
-pub(crate) fn action_risk_settings(config: &Config) -> Option<(&str, &ReflexBackendSettings)> {
+/// Preserve the existing Jev route until an operator explicitly selects another
+/// destination. Never send evidence to a fallback for a broken selection.
+pub fn action_risk_settings(config: &Config) -> Option<(&str, &ReflexBackendSettings)> {
+    if let Some(name) = &config.reflex_backend {
+        return config
+            .reflex
+            .get_key_value(name)
+            .filter(|(_, settings)| settings.kind.supports_decisions())
+            .map(|(name, settings)| (name.as_str(), settings));
+    }
     config
         .reflex
         .iter()
-        .find(|(_, settings)| settings.kind == ReflexKind::Jev)
+        .filter(|(_, settings)| settings.kind.supports_decisions())
+        .min_by_key(|(_, settings)| settings.kind != ReflexKind::Jev)
         .map(|(name, settings)| (name.as_str(), settings))
 }
 
@@ -48,6 +57,9 @@ pub(crate) fn from_config(
     auth: Option<&crate::AuthManager>,
 ) -> Result<Option<Reflex>, &'static str> {
     let Some((name, settings)) = action_risk_settings(config) else {
+        if config.reflex_backend.is_some() {
+            return Err("reflex_backend_unavailable");
+        }
         return Ok(None);
     };
     let api_key = configuration::resolve_api_key(config, settings, auth)
@@ -65,7 +77,7 @@ fn saved_key_reason(error: &anyhow::Error) -> Option<&'static str> {
     })
 }
 
-/// Use the same configured Jev origin and credential resolution as action risk.
+/// Use the same configured origin and credential resolution as action risk.
 pub(crate) fn goal_client(
     config: &Config,
     auth: Option<&crate::AuthManager>,
@@ -84,15 +96,24 @@ pub(crate) fn goal_client(
             })
         })?
         .ok_or("jev_key_missing")?;
-    Ok(build_jev_client(settings, build_http_client(), key)
+    Ok(build_decision_client(settings, build_http_client(), key)
         .with_retry(1, std::time::Duration::ZERO))
 }
 
-fn build_jev_client(
+fn build_decision_client(
     settings: &ReflexBackendSettings,
     http: chaos_client::ChaosHttpClient,
     api_key: String,
 ) -> chaos_reflex::jev::JevClient {
+    if settings.kind == ReflexKind::OpenAiDecisions {
+        return chaos_reflex::jev::JevClient::openai_decisions(
+            http,
+            chaos_services::openai::OPENAI_API_BASE,
+            api_key,
+        )
+        .with_model(settings.model())
+        .with_timeout(settings.timeout());
+    }
     let mut client = chaos_reflex::jev::JevClient::new(
         http,
         settings
@@ -116,9 +137,9 @@ fn build_backend(
     api_key: Option<String>,
 ) -> Option<Box<dyn ReflexBackend>> {
     match settings.kind {
-        ReflexKind::Jev => Some(Box::new(JevBackend::new(
+        ReflexKind::Jev | ReflexKind::OpenAiDecisions => Some(Box::new(JevBackend::new(
             name,
-            build_jev_client(settings, http, api_key?),
+            build_decision_client(settings, http, api_key?),
         ))),
         ReflexKind::Minicheck => Some(Box::new(MiniCheckBackend::new(
             name,

@@ -4,7 +4,7 @@ use crate::bottom_pane::{
     BottomPaneView, ListSelectionView, ReflexSetupForm, SelectionItem, SelectionViewParams,
 };
 use chaos_ipc::ProcessId;
-use chaos_kern::config::ReflexBackendSettings;
+use chaos_kern::config::{ReflexBackendSettings, ReflexKind};
 use chaos_kern::reflex::configuration;
 use chaos_kern::reflex::diagnostics;
 use std::sync::Arc;
@@ -61,6 +61,7 @@ impl ChatWidget {
     }
 
     pub fn reflex_picker_view(&self) -> Box<dyn BottomPaneView> {
+        let active = chaos_kern::reflex::action_risk_settings(&self.config).map(|(name, _)| name);
         let existing = self
             .config
             .reflex
@@ -91,10 +92,29 @@ impl ChatWidget {
                 dismiss_on_select: false,
                 ..Default::default()
             })
+            .chain(self.config.reflex.iter().filter_map(|(name, settings)| {
+                if !settings.kind.supports_decisions() || active == Some(name.as_str()) {
+                    return None;
+                }
+                let name = name.clone();
+                Some(SelectionItem {
+                    name: format!("Use {name}"),
+                    description: Some(
+                        "Send action checks and goal evidence to this backend".into(),
+                    ),
+                    actions: vec![Box::new(move |tx| {
+                        tx.send(AppEvent::SelectReflexBackend(name.clone()))
+                    })],
+                    ..Default::default()
+                })
+            }))
             .collect();
         Box::new(ListSelectionView::new(
             SelectionViewParams {
-                title: Some("Reflex backends".into()),
+                title: Some(format!(
+                    "Reflex backends · active: {}",
+                    active.unwrap_or("none")
+                )),
                 subtitle: Some(
                     "Settings in the database · keys in the local encrypted vault".into(),
                 ),
@@ -120,7 +140,8 @@ impl ChatWidget {
         name: String,
         mut settings: ReflexBackendSettings,
     ) -> Box<dyn BottomPaneView> {
-        if settings.api_key.is_none()
+        if settings.kind != ReflexKind::OpenAiDecisions
+            && settings.api_key.is_none()
             && settings.auth_provider.is_none()
             && settings.env_key.is_none()
         {
@@ -155,6 +176,11 @@ impl ChatWidget {
 
     pub fn reflex_backend_saved(&mut self, name: String, settings: ReflexBackendSettings) {
         self.config.reflex.insert(name, settings);
+        self.request_redraw();
+    }
+
+    pub fn reflex_backend_selected(&mut self, name: String) {
+        self.config.reflex_backend = Some(name);
         self.request_redraw();
     }
 }

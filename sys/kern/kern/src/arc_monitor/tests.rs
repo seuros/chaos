@@ -422,4 +422,9 @@ async fn absent_monitor_is_disabled_but_explicit_broken_monitor_is_unavailable()
         monitor_action(&session, &context, serde_json::json!({})).await,
         ArcMonitorOutcome::Unavailable("remote_credentials")
     );
+    std::sync::Arc::make_mut(&mut context.config).reflex_backend = Some("missing".into());
+    assert_eq!(
+        monitor_action(&session, &context, serde_json::json!({})).await,
+        ArcMonitorOutcome::Unavailable("reflex_backend_unavailable")
+    );
 }

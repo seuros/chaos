@@ -300,11 +300,13 @@ pub struct Usage {
 /// Wire body returned by `GET /v1/models`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelsResponse {
+    #[serde(alias = "data")]
     pub models: Vec<ModelCard>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelCard {
+    #[serde(alias = "id")]
     pub name: String,
     #[serde(default)]
     pub description: String,

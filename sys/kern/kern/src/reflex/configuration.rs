@@ -21,8 +21,26 @@ pub async fn set_enabled(config: &Config, enabled: bool) -> anyhow::Result<()> {
         .await
 }
 
+pub async fn select_backend(config: &Config, name: &str) -> anyhow::Result<()> {
+    ensure!(
+        config
+            .reflex
+            .get(name)
+            .is_some_and(|s| s.kind.supports_decisions()),
+        "choose a saved decision backend in /reflex"
+    );
+    crate::user_settings::install_persistence();
+    ConfigEditsBuilder::new(&config.chaos_home)
+        .with_edits([ConfigEdit::SetPath {
+            segments: vec!["reflex_backend".into()],
+            value: name.into(),
+        }])
+        .apply()
+        .await
+}
+
 /// Interactive setup presets.
-pub fn presets() -> [(&'static str, ReflexBackendSettings); 4] {
+pub fn presets() -> [(&'static str, ReflexBackendSettings); 5] {
     let settings = |kind, base_url: &str| ReflexBackendSettings {
         kind,
         base_url: Some(base_url.into()),
@@ -51,12 +69,21 @@ pub fn presets() -> [(&'static str, ReflexBackendSettings); 4] {
             "shieldgemma",
             settings(ReflexKind::Shieldgemma, "http://localhost:11434/v1"),
         ),
+        (
+            "openai-decisions",
+            settings(
+                ReflexKind::OpenAiDecisions,
+                chaos_services::openai::OPENAI_API_BASE,
+            ),
+        ),
     ]
 }
 
 fn endpoint(settings: &ReflexBackendSettings) -> anyhow::Result<Url> {
-    let base = settings.base_url.as_deref().or_else(|| {
-        (settings.kind == ReflexKind::Jev).then_some(chaos_reflex::jev::DEFAULT_BASE_URL)
+    let base = settings.base_url.as_deref().or(match settings.kind {
+        ReflexKind::Jev => Some(chaos_reflex::jev::DEFAULT_BASE_URL),
+        ReflexKind::OpenAiDecisions => Some(chaos_services::openai::OPENAI_API_BASE),
+        _ => None,
     });
     let url = Url::parse(base.context("this backend requires a base URL")?)
         .map_err(|_| anyhow::anyhow!("invalid reflex base URL"))?;
@@ -91,6 +118,16 @@ fn require_secure_transport(endpoint: &Url) -> anyhow::Result<()> {
 /// Validate without reading any credentials or contacting the endpoint.
 pub fn validate(config: &Config, settings: &ReflexBackendSettings) -> anyhow::Result<()> {
     let endpoint = endpoint(settings)?;
+    if settings.kind == ReflexKind::OpenAiDecisions {
+        ensure!(
+            endpoint.as_str().trim_end_matches('/') == chaos_services::openai::OPENAI_API_BASE,
+            "OpenAI Decisions requires the OpenAI API base URL"
+        );
+        ensure!(
+            settings.auth_provider.is_none(),
+            "OpenAI Decisions uses its own API key, not a chat account"
+        );
+    }
     let sources = [
         settings.api_key.as_deref(),
         settings.auth_provider.as_deref(),
@@ -187,8 +224,8 @@ pub(super) fn resolve_api_key(
         "reflex credential is empty"
     );
     ensure!(
-        settings.kind != ReflexKind::Jev || key.is_some(),
-        "Jev requires a saved key or provider account; open /reflex"
+        !settings.kind.supports_decisions() || key.is_some(),
+        "A decision backend requires a key; open /reflex"
     );
     Ok(key)
 }

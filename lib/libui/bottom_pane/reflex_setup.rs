@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use chaos_ipc::ProcessId;
 use chaos_kern::AuthManager;
-use chaos_kern::config::{Config, ReflexBackendSettings};
+use chaos_kern::config::{Config, ReflexBackendSettings, ReflexKind};
 use chaos_kern::reflex::configuration;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -83,6 +83,18 @@ impl ReflexSetupForm {
         }
     }
 
+    fn visible_fields(&self) -> &'static [usize] {
+        if self.settings.kind == ReflexKind::OpenAiDecisions {
+            &[NAME, MODEL, TIMEOUT, KEY]
+        } else {
+            &[NAME, URL, MODEL, PATH, TIMEOUT, ACCOUNT, KEY]
+        }
+    }
+
+    fn focused_field(&self) -> usize {
+        self.visible_fields()[self.focused]
+    }
+
     fn value(&self, field: usize) -> Option<String> {
         let value = self.fields[field].text().trim();
         (!value.is_empty()).then(|| value.to_owned())
@@ -102,7 +114,11 @@ impl ReflexSetupForm {
             Ok(timeout) => timeout,
             Err(_) => {
                 self.error = Some("Timeout must be a positive integer".into());
-                self.focused = TIMEOUT;
+                self.focused = self
+                    .visible_fields()
+                    .iter()
+                    .position(|&f| f == TIMEOUT)
+                    .unwrap_or(0);
                 return;
             }
         };
@@ -150,9 +166,9 @@ impl BottomPaneView for ReflexSetupForm {
                 self.on_ctrl_c();
             }
             KeyCode::BackTab => self.focused = self.focused.saturating_sub(1),
-            KeyCode::Tab => self.focused = (self.focused + 1) % LABELS.len(),
+            KeyCode::Tab => self.focused = (self.focused + 1) % self.visible_fields().len(),
             KeyCode::Enter if event.modifiers == KeyModifiers::NONE => {
-                if self.focused == KEY {
+                if self.focused_field() == KEY {
                     self.submit();
                 } else {
                     self.focused += 1;
@@ -161,14 +177,16 @@ impl BottomPaneView for ReflexSetupForm {
             KeyCode::Enter => {}
             KeyCode::Char('j' | 'm') if event.modifiers == KeyModifiers::CONTROL => {}
             _ => {
-                self.fields[self.focused].input(event);
+                let field = self.focused_field();
+                self.fields[field].input(event);
                 self.error = None;
             }
         }
     }
 
     fn handle_paste(&mut self, pasted: String) -> bool {
-        if self.fields[self.focused].insert_str(pasted.trim()) {
+        let field = self.focused_field();
+        if self.fields[field].insert_str(pasted.trim()) {
             self.error = None;
         } else {
             self.error = Some("Paste a single-line value".into());
@@ -189,7 +207,7 @@ impl BottomPaneView for ReflexSetupForm {
 
 impl Renderable for ReflexSetupForm {
     fn desired_height(&self, _width: u16) -> u16 {
-        19
+        5 + 2 * self.visible_fields().len() as u16
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
@@ -197,11 +215,17 @@ impl Renderable for ReflexSetupForm {
             return;
         }
         Clear.render(area, buf);
-        let layout = FormLayout::new(area, LABELS.len(), self.focused, 3);
-        Paragraph::new("Reflex setup · database settings / local encrypted vault".bold())
-            .render(layout.title, buf);
-        for (index, label_area, input_area) in layout.fields {
-            let label = if index == self.focused {
+        let fields = self.visible_fields();
+        let layout = FormLayout::new(area, fields.len(), self.focused, 3);
+        let title = if self.settings.kind == ReflexKind::OpenAiDecisions {
+            "OpenAI Decisions · separate API key · api.openai.com/v1/decisions"
+        } else {
+            "Reflex setup · database settings / local encrypted vault"
+        };
+        Paragraph::new(title.bold()).render(layout.title, buf);
+        for (row, label_area, input_area) in layout.fields {
+            let index = fields[row];
+            let label = if row == self.focused {
                 format!("> {}", LABELS[index]).cyan()
             } else {
                 LABELS[index].to_string().dim()

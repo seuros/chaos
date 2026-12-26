@@ -37,6 +37,18 @@ running turns retain their settings. No file edits or exported keys are needed.
 Setup checks configuration and credential availability, not remote inference.
 Both slash commands work while idle, even without a main-model account.
 
+### Using OpenAI Decisions alongside ChatGPT
+
+Choose **Add openai-decisions** in `/reflex` and enter a separate API key in
+the masked field. This does not add or switch a chat account. OpenAI Decisions
+uses a fixed endpoint and never reads the active `/accounts` login.
+
+The picker shows the active backend. To change it, reopen `/reflex`, choose
+**Use** followed by the saved backend name, then run `/reflex test`. This saves
+`reflex_backend` for automatic action checks and opt-in goal checks. Without an
+explicit selection, the first Jev backend in name order wins, or the first
+OpenAI Decisions backend if no Jev backend exists.
+
 ### Turning automatic checks off
 
 Use **`/reflex off`** to disable automatic MCP action-risk checks, including the
@@ -61,19 +73,20 @@ credentials and inference:
 
 Only a fixed, synthetic "read README.md" example is sent: no files are read,
 no tools run, and no real chat history, instructions, or file contents are sent.
-The first configured action-risk backend in name order is tested. Initialization
+Only the selected action-risk backend is tested. Initialization
 or inference errors are reported without trying another backend or the safety
 monitor; upstream error bodies are hidden.
 
 ## BACKENDS
 
-Only `jev` supports MCP action-risk checks and `/reflex test`.
+Both `jev` and `openai-decisions` support MCP action-risk checks and `/reflex test`.
 MiniCheck and ShieldGemma do not run automatic checks.
 
 | Preset | Base URL | Decisions path | Model |
 |--------|----------|----------------|-------|
 | TypeSafe | `https://api.typesafe.ai` | `/v1/systemone` | `jev-latest` |
 | OpenRouter | `https://openrouter.ai/api` | `/alpha/decisions` | `typesafe/jev-1.13` |
+| OpenAI Decisions | `https://api.openai.com/v1` | `/decisions` | `gpt-6-luna` |
 
 Action risk is a four-level harm score divided by 3, **not a calibrated probability
 of harm**. Classification errors remain possible.
@@ -84,12 +97,12 @@ Settings live under `reflex.<name>`. Use `/reflex` for normal setup.
 
 | Field | Meaning |
 |-------|---------|
-| `kind` | Required: `jev`, `minicheck`, or `shieldgemma` |
+| `kind` | Required: `jev`, `openai-decisions`, `minicheck`, or `shieldgemma` |
 | `base_url` | Required for MiniCheck/ShieldGemma; Jev defaults to TypeSafe |
 | `path` | Jev decisions path; default `/v1/systemone` |
-| `model` | Defaults by kind: `jev-latest`, `bespoke-minicheck`, `shieldgemma` |
+| `model` | Defaults by kind: `jev-latest`, `gpt-6-luna`, `bespoke-minicheck`, `shieldgemma` |
 | `api_key` | Generated vault reference; literal keys rejected |
-| `auth_provider` | Saved API-key account ID; same endpoint origin required |
+| `auth_provider` | Saved API-key account ID; same endpoint origin required; not supported by OpenAI Decisions |
 | `env_key` | Explicit environment credential source for headless use |
 | `timeout_ms` | Per-attempt timeout including response body; default `10000` |
 | `allow_remote_fallback` | Allow sending action-risk input to the remote safety monitor on failure; default `false` |
@@ -100,7 +113,7 @@ is missing. A broken primary does not silently select another backend.
 
 ## REFLEX ARC
 
-The first configured action-risk backend in name order checks MCP calls before
+The selected action-risk backend checks MCP calls before
 approval shortcuts, including read-only annotations, remembered grants and
 headless mode. This applies to synchronous calls, asynchronous calls, and task
 cancellation. Runtime checks share a 30-second deadline for credentials, retries,
@@ -133,7 +146,7 @@ These signals are not a safety guarantee.
 ## PRIVACY
 
 Opt-in goal checks send bounded requests, criteria, claims, and tool evidence
-to the same Jev backend, without remote fallback. Tool text may contain secrets.
+to the same decision backend, without remote fallback. Tool text may contain secrets.
 
 Action-risk checks send recent conversation, instructions, and tool arguments
 to the configured backend endpoint. Conversation JSON is capped at 96,000 UTF-8

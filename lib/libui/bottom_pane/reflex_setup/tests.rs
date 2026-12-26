@@ -64,6 +64,35 @@ async fn key_entry_is_masked_and_cancel_never_emits_it() {
 }
 
 #[tokio::test]
+async fn decisions_form_skips_endpoint_and_chat_account_and_masks_the_key() {
+    let (_home, mut form, mut rx) = form().await;
+    form.settings = configuration::presets()
+        .into_iter()
+        .find(|(_, settings)| settings.kind == ReflexKind::OpenAiDecisions)
+        .unwrap()
+        .1;
+    for field in [NAME, MODEL, TIMEOUT] {
+        assert_eq!(form.focused_field(), field);
+        form.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    }
+    assert_eq!(form.focused_field(), KEY);
+    form.handle_paste("test-decisions-key".into());
+    let area = Rect::new(0, 0, 95, form.desired_height(95));
+    let mut buffer = Buffer::empty(area);
+    form.render(area, &mut buffer);
+    let rendered: String = buffer
+        .content
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect();
+    assert!(rendered.contains("••••••••"));
+    assert!(!rendered.contains("test-decisions-key"));
+    assert!(!rendered.contains("Saved provider account"));
+    form.on_ctrl_c();
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn paste_and_validation_errors_never_echo_the_key() {
     let (_home, mut form, mut rx) = form().await;
     form.focused = KEY;

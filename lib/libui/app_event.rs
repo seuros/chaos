@@ -269,6 +269,7 @@ pub enum AppEvent {
     OpenReflexPopup,
 
     SetReflexEnabled(bool),
+    SelectReflexBackend(String),
 
     OpenReflexSetup {
         name: String,

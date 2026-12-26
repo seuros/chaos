@@ -30,6 +30,7 @@ use chaos_parrot::ModelsClient;
 use chaos_parrot::RamaTransport;
 use chaos_parrot::RequestTelemetry;
 use chaos_parrot::TransportError;
+use chaos_parrot::endpoint::models::ModelCatalog;
 use chaos_snitch::TelemetryAuthMode;
 use chrono_machines::Exponential;
 use chrono_machines::Retry;
@@ -91,6 +92,15 @@ enum FetchedCatalog {
         etag: Option<String>,
     },
     Unsupported,
+}
+
+impl FetchedCatalog {
+    fn from_abi(models: &[chaos_abi::AbiModelInfo], etag: Option<String>) -> Self {
+        Self::Live {
+            models: models.iter().map(model_info::model_info_from_abi).collect(),
+            etag,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -898,9 +908,8 @@ impl ModelsManager {
         if crate::model_provider_info::is_anthropic_wire(self.provider.base_url.as_deref()) {
             return self.fetch_catalog_via_adapter().await;
         }
-        // The chaos backend always speaks the chaos-flavored ModelsResponse with
-        // rich metadata — whether or not base_url is overridden (e.g. in tests).
-        // Use ModelsClient for any openai-provider configuration.
+        // OpenAI accounts can receive either catalog shape, including behind
+        // a custom base URL. ModelsClient distinguishes them on the wire.
         if self.provider.is_openai() {
             return self.fetch_catalog_via_models_client().await;
         }
@@ -924,7 +933,7 @@ impl ModelsManager {
             .with_telemetry(Some(request_telemetry));
 
         let client_version = crate::models_manager::client_version_to_whole();
-        let (models, etag) = timeout(
+        let (catalog, etag) = timeout(
             MODELS_REFRESH_TIMEOUT,
             client.list_models(&client_version, HeaderMap::new()),
         )
@@ -932,7 +941,10 @@ impl ModelsManager {
         .map_err(|_| ChaosErr::Timeout)?
         .map_err(map_api_error)?;
 
-        Ok(FetchedCatalog::Live { models, etag })
+        Ok(match catalog {
+            ModelCatalog::Rich(models) => FetchedCatalog::Live { models, etag },
+            ModelCatalog::Standard(models) => FetchedCatalog::from_abi(&models, etag),
+        })
     }
 
     /// Fetch models via the Anthropic adapter.
@@ -957,16 +969,8 @@ impl ModelsManager {
 
         match abi_models {
             Ok(models) => {
-                let kern_models: Vec<ModelInfo> =
-                    models.iter().map(model_info::model_info_from_abi).collect();
-                info!(
-                    count = kern_models.len(),
-                    "fetched models via Anthropic adapter"
-                );
-                Ok(FetchedCatalog::Live {
-                    models: kern_models,
-                    etag: None,
-                })
+                info!(count = models.len(), "fetched models via Anthropic adapter");
+                Ok(FetchedCatalog::from_abi(&models, None))
             }
             Err(ListModelsError::Unsupported) => Err(ChaosErr::Stream(
                 "Anthropic model discovery is unavailable".into(),
@@ -1028,17 +1032,12 @@ impl ModelsManager {
 
         match abi_models {
             Ok(models) => {
-                let kern_models: Vec<ModelInfo> =
-                    models.iter().map(model_info::model_info_from_abi).collect();
                 info!(
-                    count = kern_models.len(),
+                    count = models.len(),
                     provider = self.provider.name,
                     "fetched models via OpenAI-compat adapter"
                 );
-                Ok(FetchedCatalog::Live {
-                    models: kern_models,
-                    etag: None,
-                })
+                Ok(FetchedCatalog::from_abi(&models, None))
             }
             Err(ListModelsError::Unsupported) => Ok(FetchedCatalog::Unsupported),
             Err(ListModelsError::Failed { message }) => {

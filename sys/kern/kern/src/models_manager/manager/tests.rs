@@ -47,30 +47,33 @@ fn remote_model_with_visibility(
     visibility: &str,
 ) -> ModelInfo {
     serde_json::from_value(json!({
-            "slug": slug,
-            "display_name": display,
-            "description": format!("{display} desc"),
-            "default_reasoning_level": "medium",
-            "supported_reasoning_levels": [{"effort": "low", "description": "low"}, {"effort": "medium", "description": "medium"}],
-            "shell_type": "shell_command",
-            "input_modalities": ["text", "image"],
-            "visibility": visibility,
-            "minimal_client_version": [0, 1, 0],
-            "supported_in_api": true,
-            "priority": priority,
-            "upgrade": null,
-            "base_instructions": "base instructions",
-            "supports_reasoning_summaries": false,
-            "support_verbosity": false,
-            "default_verbosity": null,
-            "apply_patch_tool_type": null,
-            "truncation_policy": {"mode": "bytes", "limit": 10_000},
-            "supports_parallel_tool_calls": false,
-            "supports_image_detail_original": false,
-            "context_window": 272_000,
-            "experimental_supported_tools": [],
-        }))
-        .expect("valid model")
+        "slug": slug,
+        "display_name": display,
+        "description": format!("{display} desc"),
+        "default_reasoning_level": "medium",
+        "supported_reasoning_levels": [
+            {"effort": "low", "description": "low"},
+            {"effort": "medium", "description": "medium"}
+        ],
+        "shell_type": "shell_command",
+        "input_modalities": ["text", "image"],
+        "visibility": visibility,
+        "minimal_client_version": [0, 1, 0],
+        "supported_in_api": true,
+        "priority": priority,
+        "upgrade": null,
+        "base_instructions": "base instructions",
+        "supports_reasoning_summaries": false,
+        "support_verbosity": false,
+        "default_verbosity": null,
+        "apply_patch_tool_type": null,
+        "truncation_policy": {"mode": "bytes", "limit": 10_000},
+        "supports_parallel_tool_calls": false,
+        "supports_image_detail_original": false,
+        "context_window": 272_000,
+        "experimental_supported_tools": [],
+    }))
+    .expect("valid model")
 }
 
 fn assert_models_contain(actual: &[ModelInfo], expected: &[ModelInfo]) {
@@ -131,6 +134,58 @@ fn anthropic_provider_for(gateway: &MockServer) -> ModelProviderInfo {
         experimental_bearer_token: Some("test-bearer-token".into()),
         ..provider_for(crate::model_provider_info::ANTHROPIC_DEFAULT_BASE_URL.into())
     }
+}
+
+#[tokio::test]
+async fn openai_api_key_discovers_and_caches_standard_model_list() {
+    let home = tempdir().unwrap();
+    let server = MockServer::start().await;
+    let manager = manager_over_own_cache(
+        home.path().to_path_buf(),
+        AuthManager::from_auth_for_testing(ChaosAuth::from_api_key("test-key")),
+        account_provider("OpenAI", &format!("{}/v1", server.uri())),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .and(wiremock::matchers::header(
+            "authorization",
+            "Bearer test-key",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("etag", "\"api-catalog\"")
+                .set_body_json(json!({
+                    "object": "list",
+                    "data": [
+                        {"id": "gpt-live-1.2", "object": "model", "created": 1797375733,
+                         "owned_by": "system", "shutdown_date": null},
+                        {"id": "gpt-6.3-astra", "object": "model"},
+                        {"id": "text-embedding-3-small", "object": "model"}
+                    ]
+                })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    manager
+        .refresh_models(RefreshStrategy::Online)
+        .await
+        .unwrap();
+    let presets = manager.list_models(RefreshStrategy::Offline).await;
+    assert_eq!(
+        presets.iter().map(|p| p.model.as_str()).collect::<Vec<_>>(),
+        ["gpt-live-1.2", "gpt-6.3-astra"]
+    );
+    let cached = manager
+        .load_fresh_cache()
+        .await
+        .expect("cached API catalog");
+    assert_eq!(cached.etag.as_deref(), Some("\"api-catalog\""));
+    assert_eq!(cached.models[1].display_name, "gpt-6.3-astra");
+    assert_eq!(cached.models[1].context_window, None);
+    server.verify().await;
 }
 
 #[tokio::test]
@@ -310,7 +365,9 @@ async fn refresh_models_forces_network_and_propagates_failure() {
             result = tokio::time::timeout(Duration::from_secs(5), requested.notified()) => {
                 result.expect("catalog fetch started");
             }
-            result = &mut refresh => panic!("delayed fetch completed before cancellation: {result:?}"),
+            result = &mut refresh => {
+                panic!("delayed fetch completed before cancellation: {result:?}")
+            }
         }
         drop(refresh);
         tokio::time::sleep(Duration::from_millis(300)).await;

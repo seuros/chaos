@@ -13,6 +13,7 @@ use pretty_assertions::assert_eq;
 use rama::http::HeaderMap;
 use rama::http::StatusCode;
 use serde_json::json;
+use std::assert_matches;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -81,21 +82,26 @@ fn provider(base_url: &str) -> Provider {
     }
 }
 
-#[tokio::test]
-async fn appends_client_version_query() {
-    let transport = CapturingTransport::default();
-
+async fn list_rich_models(transport: CapturingTransport) -> (Vec<ModelInfo>, Option<String>) {
     let client = ModelsClient::new(
-        transport.clone(),
+        transport,
         provider("https://example.com/api/chaos"),
         DummyAuth,
     );
-
-    let (models, _) = client
+    let (ModelCatalog::Rich(models), etag) = client
         .list_models("0.99.0", HeaderMap::new())
         .await
-        .expect("request should succeed");
+        .expect("request should succeed")
+    else {
+        panic!("expected rich catalog");
+    };
+    (models, etag)
+}
 
+#[tokio::test]
+async fn appends_client_version_query() {
+    let transport = CapturingTransport::default();
+    let (models, _) = list_rich_models(transport.clone()).await;
     assert_eq!(models.len(), 0);
 
     let url = transport
@@ -147,22 +153,11 @@ async fn parses_models_response() {
     unsupported["input_modalities"] = json!(["video", "future-modality"]);
     let legacy = wire_model("legacy-model");
 
-    let transport = CapturingTransport {
-        last_request: Arc::new(Mutex::new(None)),
+    let (models, _) = list_rich_models(CapturingTransport {
         body: json!({"models": [mixed, unsupported, legacy]}),
-        etag: None,
-    };
-
-    let client = ModelsClient::new(
-        transport,
-        provider("https://example.com/api/chaos"),
-        DummyAuth,
-    );
-
-    let (models, _) = client
-        .list_models("0.99.0", HeaderMap::new())
-        .await
-        .expect("request should succeed");
+        ..Default::default()
+    })
+    .await;
 
     assert_eq!(models.len(), 3);
     assert_eq!(models[0].slug, TEST_MODEL);
@@ -201,19 +196,11 @@ async fn keeps_models_and_known_choices_when_a_catalog_effort_is_unknown() {
     let mut legitimately_empty = wire_model("no-efforts");
     legitimately_empty["default_reasoning_level"] = Value::Null;
     legitimately_empty["supported_reasoning_levels"] = json!([]);
-    let client = ModelsClient::new(
-        CapturingTransport {
-            body: json!({"models": [legacy, unknown_only, astra, legitimately_empty]}),
-            ..Default::default()
-        },
-        provider("https://example.com/api/chaos"),
-        DummyAuth,
-    );
-
-    let (models, _) = client
-        .list_models("0.99.0", HeaderMap::new())
-        .await
-        .unwrap();
+    let (models, _) = list_rich_models(CapturingTransport {
+        body: json!({"models": [legacy, unknown_only, astra, legitimately_empty]}),
+        ..Default::default()
+    })
+    .await;
     assert_eq!(models.len(), 3);
     assert_eq!(models[0].slug, "legacy-model");
     assert_eq!(
@@ -249,6 +236,30 @@ async fn keeps_models_and_known_choices_when_a_catalog_effort_is_unknown() {
     assert_eq!(models[2].slug, "no-efforts");
     assert_eq!(models[2].default_reasoning_level, None);
     assert!(models[2].supported_reasoning_levels.is_empty());
+}
+
+#[test]
+fn standard_catalog_uses_declared_capabilities_and_rejects_malformed_entries() {
+    let body = json!({"object": "list", "data": [
+        {"id": "unlisted", "capabilities": {"chat": false}},
+        {"id": "chat", "context_window": 128000, "capabilities": {"vision": true}}
+    ]});
+    let ModelCatalog::Standard(models) = decode_catalog(body.to_string().as_bytes()).unwrap()
+    else {
+        panic!("expected standard catalog");
+    };
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].id, "chat");
+    assert_eq!(models[0].max_input_tokens, Some(128000));
+    assert!(models[0].supports_images);
+
+    for invalid in [
+        json!({}),
+        json!({"data": [{}]}),
+        json!({"data": [{"id": 42}]}),
+    ] {
+        assert!(decode_catalog(invalid.to_string().as_bytes()).is_err());
+    }
 }
 
 #[test]
@@ -288,10 +299,10 @@ async fn rejects_non_string_input_modality() {
         provider("https://example.com/api/chaos"),
         DummyAuth,
     );
-    assert!(matches!(
+    assert_matches!(
         client.list_models("0.99.0", HeaderMap::new()).await,
         Err(ApiError::Stream(_))
-    ));
+    );
 }
 
 #[tokio::test]
@@ -301,17 +312,7 @@ async fn list_models_includes_etag() {
         ..Default::default()
     };
 
-    let client = ModelsClient::new(
-        transport,
-        provider("https://example.com/api/chaos"),
-        DummyAuth,
-    );
-
-    let (models, etag) = client
-        .list_models("0.1.0", HeaderMap::new())
-        .await
-        .expect("request should succeed");
-
+    let (models, etag) = list_rich_models(transport).await;
     assert_eq!(models.len(), 0);
     assert_eq!(etag, Some("\"abc\"".to_string()));
 }

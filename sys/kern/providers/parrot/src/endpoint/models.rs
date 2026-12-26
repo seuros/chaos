@@ -2,6 +2,8 @@ use crate::auth::AuthProvider;
 use crate::endpoint::session::EndpointSession;
 use crate::error::ApiError;
 use crate::provider::Provider;
+use crate::responses_adapter::ModelsListResponse;
+use chaos_abi::AbiModelInfo;
 use chaos_client::HttpTransport;
 use chaos_client::RequestTelemetry;
 use chaos_ipc::openai_models::ModelInfo;
@@ -16,6 +18,14 @@ use std::sync::Arc;
 
 pub struct ModelsClient<T: HttpTransport, A: AuthProvider> {
     session: EndpointSession<T, A>,
+}
+
+/// The ChatGPT backend publishes full metadata; the API lists model IDs
+/// and optional capabilities, just like other OpenAI-compatible endpoints.
+#[derive(Debug)]
+pub enum ModelCatalog {
+    Rich(Vec<ModelInfo>),
+    Standard(Vec<AbiModelInfo>),
 }
 
 impl<T: HttpTransport, A: AuthProvider> ModelsClient<T, A> {
@@ -44,7 +54,7 @@ impl<T: HttpTransport, A: AuthProvider> ModelsClient<T, A> {
         &self,
         client_version: &str,
         extra_headers: HeaderMap,
-    ) -> Result<(Vec<ModelInfo>, Option<String>), ApiError> {
+    ) -> Result<(ModelCatalog, Option<String>), ApiError> {
         let resp = self
             .session
             .execute_with(
@@ -64,20 +74,21 @@ impl<T: HttpTransport, A: AuthProvider> ModelsClient<T, A> {
             .and_then(|value| value.to_str().ok())
             .map(ToString::to_string);
 
-        let models = decode_catalog(&resp.body).map_err(|e| {
-            ApiError::Stream(format!(
-                "failed to decode models response: {e}; body: {}",
-                String::from_utf8_lossy(&resp.body)
-            ))
-        })?;
+        let models = decode_catalog(&resp.body)
+            .map_err(|e| ApiError::Stream(format!("failed to decode models response: {e}")))?;
 
         Ok((models, header_etag))
     }
 }
 
 #[derive(Deserialize)]
-struct CatalogResponse {
-    models: Vec<Value>,
+#[serde(
+    untagged,
+    expecting = "a `models` catalog or a `data` list of model IDs"
+)]
+enum CatalogResponse {
+    Rich { models: Vec<Value> },
+    Standard(ModelsListResponse),
 }
 
 #[derive(Deserialize)]
@@ -94,11 +105,14 @@ fn is_known_effort(name: &str) -> bool {
     .is_ok()
 }
 
-/// Only the provider's metadata may advertise efforts this client cannot send.
-fn decode_catalog(body: &[u8]) -> serde_json::Result<Vec<ModelInfo>> {
-    let response: CatalogResponse = serde_json::from_slice(body)?;
-    let mut models = Vec::with_capacity(response.models.len());
-    for mut wire in response.models {
+fn decode_catalog(body: &[u8]) -> serde_json::Result<ModelCatalog> {
+    let entries = match serde_json::from_slice(body)? {
+        CatalogResponse::Standard(response) => return Ok(ModelCatalog::Standard(response.data)),
+        CatalogResponse::Rich { models } => models,
+    };
+    // Only the rich catalog may advertise efforts this client cannot send.
+    let mut models = Vec::with_capacity(entries.len());
+    for mut wire in entries {
         let slug = wire
             .get("slug")
             .and_then(Value::as_str)
@@ -112,7 +126,10 @@ fn decode_catalog(body: &[u8]) -> serde_json::Result<Vec<ModelInfo>> {
                 if is_known_effort(&entry.effort) {
                     recognized.push(choice);
                 } else {
-                    warn!(model = %slug, effort = %entry.effort, "ignoring unknown catalog reasoning effort");
+                    warn!(
+                        model = %slug, effort = %entry.effort,
+                        "ignoring unknown catalog reasoning effort"
+                    );
                     dropped_choice = true;
                 }
             }
@@ -123,7 +140,10 @@ fn decode_catalog(body: &[u8]) -> serde_json::Result<Vec<ModelInfo>> {
             && let Some(name) = default.as_str()
             && !is_known_effort(name)
         {
-            warn!(model = %slug, effort = %name, "ignoring unknown catalog default reasoning effort");
+            warn!(
+                model = %slug, effort = %name,
+                "ignoring unknown catalog default reasoning effort"
+            );
             *default = Value::Null;
             dropped_default = true;
         }
@@ -140,7 +160,7 @@ fn decode_catalog(body: &[u8]) -> serde_json::Result<Vec<ModelInfo>> {
         }
         models.push(info);
     }
-    Ok(models)
+    Ok(ModelCatalog::Rich(models))
 }
 
 #[cfg(test)]

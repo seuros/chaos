@@ -13,6 +13,7 @@ use chaos_client::RequestTelemetry;
 use rama::http::HeaderMap;
 use rama::http::HeaderName;
 use rama::http::HeaderValue;
+use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
@@ -279,13 +280,23 @@ async fn fetch_models(
 fn models_from_slice(
     body: &[u8],
 ) -> Result<Vec<chaos_abi::AbiModelInfo>, chaos_abi::ListModelsError> {
-    use serde::Deserialize;
+    serde_json::from_slice::<ModelsListResponse>(body)
+        .map(|response| response.data)
+        .map_err(|e| chaos_abi::ListModelsError::Failed {
+            message: format!("parse: {e}"),
+        })
+}
 
-    #[derive(Deserialize)]
-    struct ModelsListResponse {
-        data: Vec<ModelEntry>,
-    }
+#[derive(Deserialize)]
+pub(crate) struct ModelsListResponse {
+    #[serde(deserialize_with = "deserialize_models")]
+    pub(crate) data: Vec<chaos_abi::AbiModelInfo>,
+}
 
+fn deserialize_models<'de, D>(deserializer: D) -> Result<Vec<chaos_abi::AbiModelInfo>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
     #[derive(Deserialize)]
     struct ModelEntry {
         id: String,
@@ -324,13 +335,7 @@ fn models_from_slice(
         reasoning: Option<bool>,
     }
 
-    let resp: ModelsListResponse =
-        serde_json::from_slice(body).map_err(|e| chaos_abi::ListModelsError::Failed {
-            message: format!("parse: {e}"),
-        })?;
-
-    Ok(resp
-        .data
+    Ok(Vec::<ModelEntry>::deserialize(deserializer)?
         .into_iter()
         .filter(|m| {
             can_carry_a_turn(

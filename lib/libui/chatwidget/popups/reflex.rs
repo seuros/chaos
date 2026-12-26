@@ -95,7 +95,9 @@ impl ChatWidget {
         Box::new(ListSelectionView::new(
             SelectionViewParams {
                 title: Some("Reflex backends".into()),
-                subtitle: Some("Settings in the database · new keys in the OS keyring".into()),
+                subtitle: Some(
+                    "Settings in the database · keys in the local encrypted vault".into(),
+                ),
                 footer_note: Some(
                     if self.config.reflex_enabled {
                         "Checks on · sends conversation and tool arguments · \

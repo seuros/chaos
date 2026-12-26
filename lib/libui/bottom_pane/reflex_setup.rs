@@ -198,7 +198,7 @@ impl Renderable for ReflexSetupForm {
         }
         Clear.render(area, buf);
         let layout = FormLayout::new(area, LABELS.len(), self.focused, 3);
-        Paragraph::new("Reflex setup · database settings / OS keyring keys".bold())
+        Paragraph::new("Reflex setup · database settings / local encrypted vault".bold())
             .render(layout.title, buf);
         for (index, label_area, input_area) in layout.fields {
             let label = if index == self.focused {

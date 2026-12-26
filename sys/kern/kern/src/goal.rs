@@ -62,7 +62,8 @@ impl Outcome {
             Self::Continue(message) => Some(message.clone()),
             Self::Complete(message) => Some(format!(
                 "{message} The goal is complete, but this turn remains open. \
-                 Respond to the user with the result and limitations. Do not recheck unchanged evidence."
+                 Respond to the user with the result and limitations. \
+                 Do not recheck unchanged evidence."
             )),
             Self::Paused(message) => Some(format!(
                 "{message} This turn remains open for your response. Explain the blocker; \
@@ -88,31 +89,34 @@ impl Outcome {
 }
 
 fn outcome(goal: &Snapshot) -> Outcome {
+    let reason = match goal.reason.as_str() {
+        "jev_not_configured" => "configure Jev in /reflex",
+        "jev_key_missing" => "set a Jev API key in /reflex",
+        "jev_provider_unavailable" => "check the Jev provider in /accounts and URL in /reflex",
+        "jev_environment_unavailable" => "check the Jev environment variable and /reflex settings",
+        "jev_saved_key_missing" => "the Jev key is missing locally; re-enter it in /reflex",
+        "jev_vault_unavailable" => {
+            "the local vault is locked or inaccessible; check the unlock key \
+             and run `chaos config doctor`"
+        }
+        "jev_saved_key_invalid" => "invalid Jev key reference; edit the backend in /reflex",
+        "jev_saved_key_unavailable" => "check the saved Jev key and endpoint in /reflex",
+        "credentials_or_configuration" => "check Jev credentials and settings in /reflex",
+        reason => reason,
+    };
     match goal.status {
         Status::Active => Outcome::Continue(format!(
-            "Goal check did not pass: {}. Continue within the original scope, gather new \
+            "Goal check did not pass: {reason}. Continue within the original scope, gather new \
              evidence, then check again. {} checks remain. Pause if blocked.",
-            match goal.reason.as_str() {
-                "jev_not_configured" => "configure Jev in /reflex",
-                "jev_key_missing" => "set a Jev API key in /reflex",
-                "jev_provider_unavailable" =>
-                    "check the Jev provider in /accounts and its endpoint in /reflex",
-                "jev_environment_unavailable" =>
-                    "check the Jev environment variable and /reflex settings",
-                "jev_saved_key_unavailable" => "check the saved Jev key and endpoint in /reflex",
-                "credentials_or_configuration" => "check Jev credentials and settings in /reflex",
-                reason => reason,
-            },
             MAX_CHECKS.saturating_sub(goal.checks),
         )),
         Status::Complete => Outcome::Complete(
             "Goal complete: Jev accepted the available evidence (not a correctness guarantee)."
                 .into(),
         ),
-        Status::Paused => Outcome::Paused(format!(
-            "Goal paused: {}; completion is unverified.",
-            goal.reason,
-        )),
+        Status::Paused => {
+            Outcome::Paused(format!("Goal paused: {reason}; completion is unverified."))
+        }
         Status::Checking => Outcome::None,
     }
 }

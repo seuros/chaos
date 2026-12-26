@@ -4,6 +4,8 @@ use chaos_kern::user_settings;
 use chaos_sysctl::persistence::SettingsScope;
 use std::path::PathBuf;
 
+mod doctor;
+
 #[derive(Debug, usage_rs::Args)]
 pub struct ConfigCommand {
     /// Target the settings shared by every installation instead of this one.
@@ -28,7 +30,7 @@ pub enum ConfigAction {
     Export,
     /// Replace settings from a JSON file using a revision-checked write.
     Import { file: PathBuf },
-    /// Diagnose bootstrap/storage without starting providers or MCP servers.
+    /// Check storage and local credentials without starting providers or MCP servers.
     Doctor,
     /// Inspect or edit bootstrap settings without opening storage.
     Bootstrap(BootstrapCommand),
@@ -80,14 +82,7 @@ pub async fn run(command: ConfigCommand) -> anyhow::Result<()> {
                 println!("Bootstrap updated; restart ChaOS to use it.");
             }
         },
-        ConfigAction::Doctor => {
-            user_settings::BootstrapConfig::read(&home)?;
-            println!("Bootstrap: valid");
-            let snapshot = user_settings::snapshot(&home).await?;
-            println!("Database settings: revision {}", snapshot.revision);
-            let installation = user_settings::installation_snapshot(&home).await?;
-            println!("Installation settings: revision {}", installation.revision);
-        }
+        ConfigAction::Doctor => doctor::run(home, scope).await?,
         ConfigAction::Get { key } => {
             let settings = if command.global {
                 user_settings::snapshot(&home).await?.settings

@@ -175,6 +175,15 @@ impl LocalSecretsBackend {
         Ok(self.load_file()?.credentials.get(key).cloned().flatten())
     }
 
+    /// Check a batch against one vault snapshot without returning credential values.
+    pub fn credential_presence(&self, keys: &[String]) -> Result<Vec<bool>> {
+        let file = self.load_file()?;
+        Ok(keys
+            .iter()
+            .map(|key| file.credentials.get(key).is_some_and(Option::is_some))
+            .collect())
+    }
+
     pub fn save_credential(&self, key: &str, value: &str) -> Result<()> {
         self.update(|file| {
             file.credentials
@@ -223,7 +232,7 @@ impl LocalSecretsBackend {
             .state
             .lock()
             .map_err(|_| anyhow::anyhow!("vault lock poisoned"))?;
-        if !self.secrets_path().exists() {
+        if !self.secrets_path().try_exists()? {
             state.snapshot = None;
             return Ok(SecretsFile::new_empty());
         }
@@ -265,7 +274,7 @@ impl LocalSecretsBackend {
 
     fn read_locked(&self, state: &mut VaultState) -> Result<SecretsFile> {
         let path = self.secrets_path();
-        if !path.exists() {
+        if !path.try_exists()? {
             state.snapshot = None;
             return Ok(SecretsFile::new_empty());
         }
@@ -305,7 +314,7 @@ impl LocalSecretsBackend {
     }
 
     fn write_locked(&self, state: &mut VaultState, mut file: SecretsFile) -> Result<()> {
-        let sealed = self.secrets_path().exists();
+        let sealed = self.secrets_path().try_exists()?;
         if !sealed {
             state.passphrase = None;
             state.volatile = None;

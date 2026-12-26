@@ -8,8 +8,32 @@ use serde_json::Value;
 const PREFIX: &str = "keyring:chaos-settings/";
 const SERVICE: &str = "chaos-settings";
 
+/// Safe to show in diagnostics: never includes a reference, value or backend error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum CredentialError {
+    #[error("invalid credential reference")]
+    InvalidReference,
+    #[error(
+        "credential is missing from the local vault; re-enter it or restore the vault \
+         and its unlock key"
+    )]
+    Missing,
+    #[error(
+        "local credential vault is locked or inaccessible; check permissions and the unlock key"
+    )]
+    VaultUnavailable,
+}
+
 fn credential_key(account: &str) -> String {
     format!("{SERVICE}/{account}")
+}
+
+fn reference_key(reference: &str) -> Result<String, CredentialError> {
+    let account = reference
+        .strip_prefix(PREFIX)
+        .ok_or(CredentialError::InvalidReference)?;
+    uuid::Uuid::parse_str(account).map_err(|_| CredentialError::InvalidReference)?;
+    Ok(credential_key(account))
 }
 
 #[cfg(test)]
@@ -21,19 +45,20 @@ pub fn is_reference(value: &str) -> bool {
 
 /// Resolve through the shared encrypted vault, never through legacy Keychain items.
 pub fn resolve(home: &Path, value: &str) -> anyhow::Result<String> {
-    let Some(account) = value.strip_prefix(PREFIX) else {
+    if !is_reference(value) {
         return Ok(value.into());
-    };
-    uuid::Uuid::parse_str(account).context("invalid credential reference")?;
+    }
+    let key = reference_key(value)?;
     LocalSecretsBackend::shared(home.to_path_buf())
-        .load_credential(&credential_key(account))?
-        .context("configuration credential is unavailable in the vault; re-enter it or restore the vault and its unlock key")
+        .load_credential(&key)
+        .map_err(|_| CredentialError::VaultUnavailable)?
+        .context(CredentialError::Missing)
 }
 
 pub fn externalize(home: &Path, value: &str) -> anyhow::Result<String> {
     if is_reference(value) {
         // Validate references offline; resolve them at execution.
-        uuid::Uuid::parse_str(&value[PREFIX.len()..]).context("invalid credential reference")?;
+        reference_key(value)?;
         return Ok(value.into());
     }
     let id = uuid::Uuid::new_v4().to_string();
@@ -43,17 +68,18 @@ pub fn externalize(home: &Path, value: &str) -> anyhow::Result<String> {
 
 /// Delete an unused credential.
 pub fn remove(home: &Path, reference: &str) -> anyhow::Result<()> {
-    let account = reference
-        .strip_prefix(PREFIX)
-        .context("expected a secure credential reference")?;
-    uuid::Uuid::parse_str(account).context("invalid credential reference")?;
-    LocalSecretsBackend::shared(home.to_path_buf()).delete_credential(&credential_key(account))?;
+    let key = reference_key(reference)?;
+    LocalSecretsBackend::shared(home.to_path_buf()).delete_credential(&key)?;
     Ok(())
 }
 
 pub fn has_literals(value: &Value) -> bool {
+    any_credential(value, &mut |_, text| !is_reference(text))
+}
+
+fn any_credential(value: &Value, predicate: &mut impl FnMut(&str, &str) -> bool) -> bool {
     if let Some(values) = value.as_array() {
-        return values.iter().any(has_literals);
+        return values.iter().any(|value| any_credential(value, predicate));
     }
     let Some(object) = value.as_object() else {
         return false;
@@ -63,16 +89,58 @@ pub fn has_literals(value: &Value) -> bool {
             key.as_str(),
             "bearer_token" | "experimental_bearer_token" | "api_key"
         ) {
-            value.as_str().is_some_and(|text| !is_reference(text))
+            value.as_str().is_some_and(|text| predicate(key, text))
         } else if matches!(key.as_str(), "env" | "http_headers" | "headers") {
             value.as_object().is_some_and(|map| {
                 map.values()
-                    .any(|value| value.as_str().is_some_and(|text| !is_reference(text)))
+                    .any(|value| value.as_str().is_some_and(|text| predicate(key, text)))
             })
         } else {
-            has_literals(value)
+            any_credential(value, predicate)
         }
     })
+}
+
+#[derive(Debug, Default)]
+pub struct CredentialReport {
+    pub checked: usize,
+    pub issues: Vec<(String, CredentialError)>,
+}
+
+/// Check labeled configuration sections in one vault read. Only section labels
+/// and credential field types are reported, never environment or header names.
+pub fn check_credentials<'a>(
+    home: &Path,
+    sections: impl IntoIterator<Item = (String, &'a Value)>,
+) -> Result<CredentialReport, CredentialError> {
+    let mut report = CredentialReport::default();
+    let mut keys = Vec::new();
+    let mut labels = Vec::new();
+    for (section, value) in sections {
+        any_credential(value, &mut |field, text| {
+            let label = format!("{section}.{field}");
+            report.checked += 1;
+            match reference_key(text) {
+                Ok(key) => {
+                    keys.push(key);
+                    labels.push(label);
+                }
+                Err(error) => report.issues.push((label, error)),
+            }
+            false
+        });
+    }
+    if !keys.is_empty() {
+        let presence = LocalSecretsBackend::shared(home.to_path_buf())
+            .credential_presence(&keys)
+            .map_err(|_| CredentialError::VaultUnavailable)?;
+        for (label, present) in labels.into_iter().zip(presence) {
+            if !present {
+                report.issues.push((label, CredentialError::Missing));
+            }
+        }
+    }
+    Ok(report)
 }
 
 /// Transform credential fields only, never instructions or tool arguments.

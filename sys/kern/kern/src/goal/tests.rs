@@ -20,6 +20,25 @@ fn snapshot() -> Snapshot {
     }
 }
 
+#[test]
+fn paused_jev_goals_show_local_recovery_instead_of_reason_codes() {
+    let mut goal = snapshot();
+    goal.status = Status::Paused;
+    for (reason, hint) in [
+        ("credentials_or_configuration", "/reflex"),
+        ("jev_saved_key_missing", "re-enter it in /reflex"),
+        ("jev_vault_unavailable", "unlock key"),
+    ] {
+        goal.reason = reason.into();
+        let Some(EventMsg::Warning(warning)) = outcome(&goal).status_event() else {
+            panic!("expected a pause warning");
+        };
+        assert!(warning.message.contains(hint));
+        assert!(!warning.message.contains(reason));
+        assert!(warning.message.contains("completion is unverified"));
+    }
+}
+
 fn gate() -> GoalGate {
     let mut gate = GoalGate::default();
     gate.begin_turn("turn", "Fix the regression and test it");

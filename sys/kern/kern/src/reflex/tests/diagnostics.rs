@@ -105,7 +105,25 @@ async fn missing_saved_key_is_an_error_not_a_skipped_backend() {
         Some(chaos_sysctl::secrets::externalize(&config.chaos_home, "later-key").unwrap());
     config.reflex.insert("z-later".into(), later);
     let err = test(&config, None).await.unwrap_err();
-    assert!(format!("{err:#}").contains("saved reflex credential is unavailable"));
+    let message = format!("{err:#}");
+    assert!(message.contains("missing locally"));
+    assert!(message.contains("/reflex"));
+    assert!(!message.contains("7b795f3b"));
+
+    std::fs::write(
+        config.chaos_home.join("secrets/local.age"),
+        b"invalid vault",
+    )
+    .unwrap();
+    let err = test(&config, None).await.unwrap_err();
+    let message = format!("{err:#}");
+    assert!(message.contains("vault is locked or inaccessible"));
+    assert!(!message.contains("re-enter"));
+    assert!(!message.contains("7b795f3b"));
+    assert_eq!(
+        goal_client(&config, None).err(),
+        Some("jev_vault_unavailable")
+    );
     assert!(server.received_requests().await.unwrap().is_empty());
 }
 

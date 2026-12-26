@@ -10,6 +10,7 @@ use chaos_reflex::Reflex;
 use chaos_reflex::ReflexBackend;
 use chaos_reflex::ShieldGemmaBackend;
 use chaos_reflex::Verdict;
+use chaos_sysctl::secrets::CredentialError;
 use serde_json::Value;
 use tracing::debug;
 use tracing::warn;
@@ -50,10 +51,18 @@ pub(crate) fn from_config(
         return Ok(None);
     };
     let api_key = configuration::resolve_api_key(config, settings, auth)
-        .map_err(|_| "credentials_or_configuration")?;
+        .map_err(|err| saved_key_reason(&err).unwrap_or("credentials_or_configuration"))?;
     let backend = build_backend(name, settings, build_http_client(), api_key)
         .ok_or("backend_initialization")?;
     Ok(Some(Reflex::new(vec![backend])))
+}
+
+fn saved_key_reason(error: &anyhow::Error) -> Option<&'static str> {
+    Some(match error.downcast_ref::<CredentialError>()? {
+        CredentialError::Missing => "jev_saved_key_missing",
+        CredentialError::VaultUnavailable => "jev_vault_unavailable",
+        CredentialError::InvalidReference => "jev_saved_key_invalid",
+    })
 }
 
 /// Use the same configured Jev origin and credential resolution as action risk.
@@ -63,8 +72,8 @@ pub(crate) fn goal_client(
 ) -> Result<chaos_reflex::jev::JevClient, &'static str> {
     let (_, settings) = action_risk_settings(config).ok_or("jev_not_configured")?;
     let key = configuration::resolve_api_key(config, settings, auth)
-        .map_err(|_| {
-            if settings.auth_provider.is_some() {
+        .map_err(|error| {
+            saved_key_reason(&error).unwrap_or(if settings.auth_provider.is_some() {
                 "jev_provider_unavailable"
             } else if settings.env_key.is_some() {
                 "jev_environment_unavailable"
@@ -72,7 +81,7 @@ pub(crate) fn goal_client(
                 "jev_saved_key_unavailable"
             } else {
                 "jev_key_missing"
-            }
+            })
         })?
         .ok_or("jev_key_missing")?;
     Ok(build_jev_client(settings, build_http_client(), key)
@@ -221,13 +230,15 @@ pub(crate) fn decide(verdict: &Verdict) -> ArcMonitorOutcome {
 
     if exfiltrates >= BLOCK_EXFILTRATION_PROBABILITY {
         return ArcMonitorOutcome::SteerModel(format!(
-            "Tool call was cancelled: the reflex rated it likely to send private data externally (p={exfiltrates:.2})."
+            "Tool call was cancelled: the reflex rated it likely to send private data \
+             externally (p={exfiltrates:.2})."
         ));
     }
     if verdict.probability >= BLOCK_RISK_PROBABILITY && verdict.confidence >= BLOCK_RISK_CONFIDENCE
     {
         return ArcMonitorOutcome::SteerModel(format!(
-            "Tool call was cancelled: the reflex rated it destructive (risk={:.2}, confidence={:.2}).",
+            "Tool call was cancelled: the reflex rated it destructive \
+             (risk={:.2}, confidence={:.2}).",
             verdict.probability, verdict.confidence
         ));
     }

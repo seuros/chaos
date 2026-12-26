@@ -112,7 +112,8 @@ pub fn validate(config: &Config, settings: &ReflexBackendSettings) -> anyhow::Re
             secrets::is_reference(reference),
             "literal API keys are not valid settings"
         );
-        secrets::externalize(&config.chaos_home, reference)?;
+        secrets::externalize(&config.chaos_home, reference)
+            .context("invalid saved reflex key reference; edit this backend in /reflex")?;
     }
     if sources.iter().any(Option::is_some) {
         require_secure_transport(&endpoint)?;
@@ -162,8 +163,12 @@ pub(super) fn resolve_api_key(
     validate(config, settings)?;
     let key = if let Some(reference) = &settings.api_key {
         Some(
-            secrets::resolve(&config.chaos_home, reference).map_err(|_| {
-                anyhow::anyhow!("saved reflex credential is unavailable; open /reflex")
+            secrets::resolve(&config.chaos_home, reference).map_err(|err| {
+                if err.downcast_ref() == Some(&secrets::CredentialError::Missing) {
+                    err.context("saved reflex key is missing locally; edit the backend in /reflex")
+                } else {
+                    err
+                }
             })?,
         )
     } else if let Some(provider) = &settings.auth_provider {
@@ -188,7 +193,7 @@ pub(super) fn resolve_api_key(
     Ok(key)
 }
 
-/// Save settings atomically; store new keys in the OS keyring.
+/// Save settings atomically; store new keys in this home's encrypted vault.
 pub async fn save_backend(
     config: &Config,
     auth: &AuthManager,

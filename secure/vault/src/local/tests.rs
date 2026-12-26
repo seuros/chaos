@@ -183,6 +183,7 @@ fn missing_or_denied_unlock_key_never_replaces_an_existing_key_or_file() -> Resu
     let ciphertext = fs::read(writer.secrets_path())?;
     let reader = keyring.backend(home.path());
     keyring.key.set_unreachable(true);
+    assert!(reader.credential_presence(&["auth".into()]).is_err());
     assert!(reader.load_credential("auth").is_err());
     keyring.key.set_unreachable(false);
     assert_eq!(reader.load_credential("auth")?.as_deref(), Some("secret"));

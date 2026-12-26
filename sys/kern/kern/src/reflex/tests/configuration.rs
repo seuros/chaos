@@ -147,10 +147,13 @@ async fn mcp_safety_and_goal_clients_share_the_saved_credential_cache() {
     }
 
     secrets::remove(&config.chaos_home, &reference).unwrap();
-    assert!(from_config(&config, None).is_err());
+    assert_eq!(
+        from_config(&config, None).err(),
+        Some("jev_saved_key_missing")
+    );
     assert_eq!(
         goal_client(&config, None).err(),
-        Some("jev_saved_key_unavailable")
+        Some("jev_saved_key_missing")
     );
 }
 

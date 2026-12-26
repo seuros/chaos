@@ -177,6 +177,19 @@ chaos config bootstrap set storage_url env:CHAOS_DATABASE_URL
 chaos config doctor
 ```
 
+`chaos config doctor` checks saved credential references in the effective
+database settings and the global MCP registry against this home's encrypted
+vault. Use `-g` to check shared settings without installation overrides. The
+check may prompt to unlock the vault. It does not print keys or references,
+contact providers, or test whether a remote service accepts a key. It exits
+with an error if a reference is invalid, missing locally, or cannot be checked.
+
+If a Jev key is missing, open `/reflex` on this installation, edit the affected
+backend and enter the key in the masked field. The database stores a reference;
+the key itself stays in the local vault. Use `chaos reflex test` to test the
+configured Jev backend. If the vault is locked or inaccessible, check its
+permissions and unlock key first, then rerun `chaos config doctor`.
+
 Inspection redacts bootstrap connection values and preserves opaque credential
 references. API user layers use `userDatabase` and `installationDatabase` with a
 revision; writes take a `scope` and return an explicit source. Stale revisions

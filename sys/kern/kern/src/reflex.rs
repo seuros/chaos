@@ -63,8 +63,18 @@ pub(crate) fn goal_client(
 ) -> Result<chaos_reflex::jev::JevClient, &'static str> {
     let (_, settings) = action_risk_settings(config).ok_or("jev_not_configured")?;
     let key = configuration::resolve_api_key(config, settings, auth)
-        .map_err(|_| "credentials_or_configuration")?
-        .ok_or("credentials_or_configuration")?;
+        .map_err(|_| {
+            if settings.auth_provider.is_some() {
+                "jev_provider_unavailable"
+            } else if settings.env_key.is_some() {
+                "jev_environment_unavailable"
+            } else if settings.api_key.is_some() {
+                "jev_saved_key_unavailable"
+            } else {
+                "jev_key_missing"
+            }
+        })?
+        .ok_or("jev_key_missing")?;
     Ok(build_jev_client(settings, build_http_client(), key)
         .with_retry(1, std::time::Duration::ZERO))
 }

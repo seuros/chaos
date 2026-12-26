@@ -92,7 +92,17 @@ fn outcome(goal: &Snapshot) -> Outcome {
         Status::Active => Outcome::Continue(format!(
             "Goal check did not pass: {}. Continue within the original scope, gather new \
              evidence, then check again. {} checks remain. Pause if blocked.",
-            goal.reason,
+            match goal.reason.as_str() {
+                "jev_not_configured" => "configure Jev in /reflex",
+                "jev_key_missing" => "set a Jev API key in /reflex",
+                "jev_provider_unavailable" =>
+                    "check the Jev provider in /accounts and its endpoint in /reflex",
+                "jev_environment_unavailable" =>
+                    "check the Jev environment variable and /reflex settings",
+                "jev_saved_key_unavailable" => "check the saved Jev key and endpoint in /reflex",
+                "credentials_or_configuration" => "check Jev credentials and settings in /reflex",
+                reason => reason,
+            },
             MAX_CHECKS.saturating_sub(goal.checks),
         )),
         Status::Complete => Outcome::Complete(

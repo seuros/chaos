@@ -262,6 +262,7 @@ impl McpToolApprovalDecision {
 
 pub(crate) struct McpToolApprovalMetadata {
     goal_protocol: bool,
+    task_support: Option<chaos_mcp_runtime::McpTaskSupport>,
     annotations: Option<ToolAnnotations>,
     connector_id: Option<String>,
     connector_name: Option<String>,
@@ -850,6 +851,11 @@ pub(crate) async fn lookup_mcp_tool_metadata(
     let connector_description = tool_info.connector_description.clone();
 
     Some(McpToolApprovalMetadata {
+        task_support: tool_info
+            .tool
+            .execution
+            .as_ref()
+            .and_then(|e| e.task_support),
         goal_protocol: tool_info
             .tool
             .meta
@@ -1268,6 +1274,25 @@ async fn finish_mcp_task_call(
     outcome
 }
 
+fn require_task_support(
+    server: &str,
+    tool: &str,
+    metadata: &McpToolApprovalMetadata,
+) -> Result<(), FunctionCallError> {
+    use chaos_mcp_runtime::McpTaskSupport::{Optional, Required};
+    if matches!(metadata.task_support, Some(Optional | Required)) {
+        return Ok(());
+    }
+    let hint = if metadata.goal_protocol && tool == "check_goal" {
+        r#" with {"claim":"<what you completed>"}"#
+    } else {
+        ""
+    };
+    Err(FunctionCallError::RespondToModel(format!(
+        "Synchronous only. Call mcp__{server}__{tool} directly{hint}, not call_mcp_tool_async."
+    )))
+}
+
 /// Submit an approved MCP task; retrieve its result through `tasks://`.
 pub(crate) async fn handle_mcp_tool_call_async(
     sess: Arc<Session>,
@@ -1292,6 +1317,9 @@ pub(crate) async fn handle_mcp_tool_call_async(
 
     let metadata =
         lookup_mcp_tool_metadata(sess.as_ref(), turn_context.as_ref(), &server, &tool).await;
+    if let Some(info) = &metadata {
+        require_task_support(&server, &tool, info)?;
+    }
     let request_meta = build_mcp_tool_call_request_meta(&server, metadata.as_ref());
     let approval_mode =
         configured_mcp_tool_approval_mode(turn_context, &invocation, metadata.as_ref());

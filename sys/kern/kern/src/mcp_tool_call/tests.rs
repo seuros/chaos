@@ -31,6 +31,23 @@ fn annotations(
     }
 }
 
+#[test]
+fn async_preflight_requires_advertised_support_and_guides_goal_checks() {
+    use chaos_mcp_runtime::McpTaskSupport::{Forbidden, Optional, Required};
+    let mut info = approval_metadata(None, None, None, None, None);
+    info.goal_protocol = true;
+    for support in [None, Some(Forbidden)] {
+        info.task_support = support;
+        let error = require_task_support("helmsman", "check_goal", &info).unwrap_err();
+        assert!(error.to_string().contains("mcp__helmsman__check_goal"));
+        assert!(error.to_string().contains("\"claim\""));
+    }
+    for support in [Optional, Required] {
+        info.task_support = Some(support);
+        assert!(require_task_support("server", "job", &info).is_ok());
+    }
+}
+
 fn approval_metadata(
     connector_id: Option<&str>,
     connector_name: Option<&str>,
@@ -40,6 +57,7 @@ fn approval_metadata(
 ) -> McpToolApprovalMetadata {
     McpToolApprovalMetadata {
         goal_protocol: false,
+        task_support: None,
         annotations: None,
         connector_id: connector_id.map(str::to_string),
         connector_name: connector_name.map(str::to_string),
@@ -559,6 +577,7 @@ fn sanitize_mcp_tool_result_for_model_uses_structured_content_only_when_present(
 fn codex_apps_tool_call_request_meta_includes_codex_apps_meta() {
     let metadata = McpToolApprovalMetadata {
         goal_protocol: false,
+        task_support: None,
         annotations: None,
         connector_id: Some("calendar".to_string()),
         connector_name: Some("Calendar".to_string()),
@@ -888,6 +907,7 @@ async fn approve_mode_skips_when_annotations_do_not_require_approval() {
     };
     let metadata = McpToolApprovalMetadata {
         goal_protocol: false,
+        task_support: None,
         annotations: Some(annotations(Some(true), None, None)),
         connector_id: None,
         connector_name: None,
@@ -958,6 +978,7 @@ async fn approve_mode_blocks_when_arc_returns_interrupt_for_model() {
     };
     let metadata = McpToolApprovalMetadata {
         goal_protocol: false,
+        task_support: None,
         annotations: Some(annotations(Some(false), Some(true), Some(true))),
         connector_id: Some("calendar".to_string()),
         connector_name: Some("Calendar".to_string()),

@@ -1743,7 +1743,9 @@ pub(crate) fn create_call_mcp_tool_async_tool() -> ToolSpec {
 
     ToolSpec::Function(ResponsesApiTool {
         name: "call_mcp_tool_async".to_string(),
-        description: "Invoke an MCP tool as an async task. Returns a task ID.".to_string(),
+        description: "Only for tools marked [async available] or [async only]. Returns a task ID. \
+                      Call all other MCP tools directly by their exposed name."
+            .to_string(),
         strict: false,
         defer_loading: None,
         parameters: JsonSchema::Object {

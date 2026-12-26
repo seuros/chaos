@@ -1132,7 +1132,7 @@ impl McpConnectionManager {
                 _ => {
                     return Err(anyhow!(
                         "tool '{tool}' on server '{server}' does not support async execution \
-                         (taskSupport is Forbidden or absent); use call_mcp_tool instead"
+                         (taskSupport is Forbidden or absent); call the exposed tool directly"
                     ));
                 }
             }

@@ -88,7 +88,8 @@ async fn request_user_code(
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 format!(
-                    "device code login is not enabled for this {OS_NAME} server. Use the browser login or verify the server URL."
+                    "device code login is not enabled for this {OS_NAME} server. \
+                     Use the browser login or verify the server URL."
                 ),
             ));
         }
@@ -158,10 +159,13 @@ async fn poll_for_token(
 fn print_device_code_prompt(verification_url: &str, code: &str) {
     let product_name = display_name();
     println!(
-        "\nWelcome to {product_name} [v{ANSI_GRAY}{CHAOS_VERSION}{ANSI_RESET}]\n{ANSI_GRAY}Provider-agnostic command-line coding agent{ANSI_RESET}\n\
+        "\nWelcome to {product_name} [v{ANSI_GRAY}{CHAOS_VERSION}{ANSI_RESET}]\n\
+{ANSI_GRAY}Provider-agnostic command-line coding agent{ANSI_RESET}\n\
 \nFollow these steps to sign in with ChatGPT using device code authorization:\n\
-\n1. Open this link in your browser and sign in to your account\n   {ANSI_BLUE}{verification_url}{ANSI_RESET}\n\
-\n2. Enter this one-time code {ANSI_GRAY}(expires in 15 minutes){ANSI_RESET}\n   {ANSI_BLUE}{code}{ANSI_RESET}\n\
+\n1. Open this link in your browser and sign in to your account\
+\n   {ANSI_BLUE}{verification_url}{ANSI_RESET}\n\
+\n2. Enter this one-time code {ANSI_GRAY}(expires in 15 minutes){ANSI_RESET}\
+\n   {ANSI_BLUE}{code}{ANSI_RESET}\n\
 \n{ANSI_GRAY}Device codes are a common phishing target. Never share this code.{ANSI_RESET}\n",
     );
 }
@@ -226,6 +230,7 @@ pub async fn complete_device_code_login(
 
     crate::server::persist_tokens_async(
         &opts.chaos_home,
+        opts.account_label,
         /*api_key*/ None,
         tokens.id_token,
         tokens.access_token,

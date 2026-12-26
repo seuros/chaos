@@ -63,7 +63,8 @@ pub fn enforce_login_restrictions(config: &Config) -> std::io::Result<()> {
                 return logout_with_message(
                     &config.chaos_home,
                     format!(
-                        "Failed to load ChatGPT credentials while enforcing workspace restrictions: {err}. Logging out."
+                        "Failed to load ChatGPT credentials while enforcing workspace \
+                         restrictions: {err}. Logging out."
                     ),
                     config.cli_auth_credentials_store_mode,
                 );
@@ -75,10 +76,12 @@ pub fn enforce_login_restrictions(config: &Config) -> std::io::Result<()> {
         if chatgpt_account_id != Some(expected_account_id) {
             let message = match chatgpt_account_id {
                 Some(actual) => format!(
-                    "Login is restricted to workspace {expected_account_id}, but current credentials belong to {actual}. Logging out."
+                    "Login is restricted to workspace {expected_account_id}, but current \
+                     credentials belong to {actual}. Logging out."
                 ),
                 None => format!(
-                    "Login is restricted to workspace {expected_account_id}, but current credentials lack a workspace identifier. Logging out."
+                    "Login is restricted to workspace {expected_account_id}, but current \
+                     credentials lack a workspace identifier. Logging out."
                 ),
             };
             return logout_with_message(
@@ -172,7 +175,7 @@ pub fn disconnect_all_provider_accounts(
     logout_all_stores(chaos_home, auth_credentials_store_mode)
 }
 
-/// Writes an `auth.json` that contains only the API key.
+/// Connect an OpenAI API key without removing any other accounts.
 pub fn login_with_api_key(
     chaos_home: &Path,
     api_key: &str,
@@ -209,7 +212,7 @@ pub fn login_with_provider_api_key(
 /// Like [`login_with_provider_api_key`], but stores the key as the account
 /// named `label`. A provider's first account becomes active; later labels are
 /// kept in standby until selected with [`switch_provider_account`]. Without a
-/// label the active account is replaced.
+/// label, select the matching key or add and activate a new account.
 pub fn login_with_provider_api_key_account(
     chaos_home: &Path,
     provider_id: &str,
@@ -222,10 +225,6 @@ pub fn login_with_provider_api_key_account(
     let api_key = api_key.trim();
     super::validate_provider_api_key(provider_id, api_key)
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err))?;
-    let label = label.map(validate_account_label).transpose()?;
-
-    let mut auth_dot_json =
-        super::load_auth_dot_json(chaos_home, auth_credentials_store_mode)?.unwrap_or_default();
     let record = ProviderAuthRecord {
         credential_subject: None,
         auth_mode: Some(ApiAuthMode::ApiKey),
@@ -233,14 +232,16 @@ pub fn login_with_provider_api_key_account(
         tokens: None,
         last_refresh: None,
     };
-    match label {
-        Some(label) => auth_dot_json.upsert_provider_account(provider_id, label, record),
-        None => auth_dot_json.set_provider_record(provider_id, record),
-    }
-    super::save_auth(chaos_home, &auth_dot_json, auth_credentials_store_mode)
+    super::save_provider_login(
+        chaos_home,
+        provider_id,
+        label,
+        record,
+        auth_credentials_store_mode,
+    )
 }
 
-fn validate_account_label(label: &str) -> std::io::Result<&str> {
+pub(super) fn validate_account_label(label: &str) -> std::io::Result<&str> {
     let label = label.trim();
     if label.is_empty()
         || label.len() > 64
@@ -254,6 +255,22 @@ fn validate_account_label(label: &str) -> std::io::Result<&str> {
         ));
     }
     Ok(label)
+}
+
+/// Read all saved account summaries in one store access. The picker needs
+/// labels and sign-in methods, not the underlying keys or tokens.
+pub fn list_saved_accounts(
+    chaos_home: &Path,
+    mode: AuthCredentialsStoreMode,
+) -> std::io::Result<std::collections::HashMap<String, Vec<ProviderAccountSummary>>> {
+    let Some(auth) = super::load_auth_dot_json(chaos_home, mode)? else {
+        return Ok(Default::default());
+    };
+    Ok(auth
+        .providers
+        .keys()
+        .map(|id| (id.clone(), auth.provider_accounts(id)))
+        .collect())
 }
 
 /// List the accounts stored for a provider, active first.
@@ -277,6 +294,26 @@ pub fn switch_provider_account(
     label: &str,
     auth_credentials_store_mode: AuthCredentialsStoreMode,
 ) -> std::io::Result<bool> {
+    switch_provider_account_checked(
+        chaos_home,
+        provider_id,
+        label,
+        auth_credentials_store_mode,
+        None,
+        None,
+    )
+}
+
+/// Check the selected record before persisting a switch. The picker may have
+/// been left open while another process changed the account behind the label.
+pub fn switch_provider_account_checked(
+    chaos_home: &Path,
+    provider_id: &str,
+    label: &str,
+    auth_credentials_store_mode: AuthCredentialsStoreMode,
+    forced_method: Option<ForcedLoginMethod>,
+    forced_workspace: Option<&str>,
+) -> std::io::Result<bool> {
     let Some(mut auth_dot_json) =
         super::load_auth_dot_json(chaos_home, auth_credentials_store_mode)?
     else {
@@ -284,6 +321,28 @@ pub fn switch_provider_account(
     };
     if !auth_dot_json.switch_provider_account(provider_id, label) {
         return Ok(false);
+    }
+    use chaos_ipc::api::AuthMode as ApiAuthMode;
+    let selected = &auth_dot_json.providers[provider_id];
+    let mode = selected.resolved_mode();
+    let allowed = match forced_method {
+        Some(ForcedLoginMethod::Api) => mode == ApiAuthMode::ApiKey,
+        Some(ForcedLoginMethod::Chatgpt) => mode == ApiAuthMode::Chatgpt,
+        None => true,
+    };
+    if !allowed
+        || (mode == ApiAuthMode::Chatgpt
+            && forced_workspace.is_some()
+            && selected
+                .tokens
+                .as_ref()
+                .and_then(|t| t.id_token.chatgpt_account_id.as_deref())
+                != forced_workspace)
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "This account does not match the required login method or workspace.",
+        ));
     }
     super::save_auth(chaos_home, &auth_dot_json, auth_credentials_store_mode)?;
     Ok(true)
@@ -320,6 +379,24 @@ pub fn login_with_xai_oauth_tokens(
     refresh_token: &str,
     auth_credentials_store_mode: AuthCredentialsStoreMode,
 ) -> std::io::Result<()> {
+    login_with_xai_oauth_account(
+        chaos_home,
+        None,
+        id_token,
+        access_token,
+        refresh_token,
+        auth_credentials_store_mode,
+    )
+}
+
+pub fn login_with_xai_oauth_account(
+    chaos_home: &Path,
+    label: Option<&str>,
+    id_token: Option<&str>,
+    access_token: &str,
+    refresh_token: &str,
+    auth_credentials_store_mode: AuthCredentialsStoreMode,
+) -> std::io::Result<()> {
     use chaos_ipc::api::AuthMode as ApiAuthMode;
 
     // xAI normally returns an ID token for the requested `openid` scope, but
@@ -331,10 +408,10 @@ pub fn login_with_xai_oauth_tokens(
         crate::token_data::parse_jwt_subject(identity_token).map_err(std::io::Error::other)?;
     let id_token = crate::token_data::parse_chatgpt_jwt_claims(identity_token)
         .map_err(std::io::Error::other)?;
-    let mut auth_dot_json =
-        super::load_auth_dot_json(chaos_home, auth_credentials_store_mode)?.unwrap_or_default();
-    auth_dot_json.set_provider_record(
+    super::save_provider_login(
+        chaos_home,
         XAI_PROVIDER_ID,
+        label,
         ProviderAuthRecord {
             credential_subject: None,
             auth_mode: Some(ApiAuthMode::Xai),
@@ -347,8 +424,8 @@ pub fn login_with_xai_oauth_tokens(
             }),
             last_refresh: Some(Timestamp::now()),
         },
-    );
-    super::save_auth(chaos_home, &auth_dot_json, auth_credentials_store_mode)
+        auth_credentials_store_mode,
+    )
 }
 
 /// Writes an in-memory auth payload for externally managed ChatGPT tokens.

@@ -317,6 +317,10 @@ impl ModelsManager {
         &self.provider_id
     }
 
+    pub(crate) fn provider_auth(&self) -> &Arc<AuthManager> {
+        &self.auth_manager
+    }
+
     /// The provider this manager refreshes and resolves models from.
     pub fn provider(&self) -> &ModelProviderInfo {
         &self.provider

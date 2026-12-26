@@ -17,7 +17,7 @@ use chaos_kern::auth::disconnect_provider_account_label;
 use chaos_kern::auth::list_provider_accounts;
 use chaos_kern::auth::load_auth_dot_json;
 use chaos_kern::auth::login_with_provider_api_key_account;
-use chaos_kern::auth::switch_provider_account;
+use chaos_kern::auth::switch_provider_account_checked;
 use chaos_kern::config::Config;
 use chaos_kern::config::ConfigOverrides;
 use chaos_kern::config::load_config_or_exit as kern_load_config_or_exit;
@@ -52,7 +52,8 @@ const ACCOUNT_LOGIN_DISABLED_MESSAGE: &str =
     "Subscription account connection is disabled. Use an API key connection instead.";
 const API_KEY_LOGIN_DISABLED_MESSAGE: &str =
     "API key connection is disabled. Use a ChatGPT account instead.";
-const DEBUG_LOG_FILTER: &str = "warn,chaos_kern=debug,chaos_coreboot=debug,chaos_boot=debug,chaos_fork=debug,\
+const DEBUG_LOG_FILTER: &str = "warn,chaos_kern=debug,chaos_coreboot=debug,\
+chaos_boot=debug,chaos_fork=debug,\
 chaos_console=debug,chaos_mcpd=debug,chaos_pam=debug,chaos_snitch=debug,\
 chaos_ipc=debug,chaos_selinux=debug,chaos_dtrace=debug,chaos_halluacinate=debug,\
 mcp_guest=debug,chaos_clamp=debug,chaos_parrot=debug";
@@ -129,7 +130,9 @@ fn init_accounts_file_logging(config: &Config) -> Vec<WorkerGuard> {
 
 fn print_browser_sign_in_prompt(actual_port: u16, auth_url: &str) {
     eprintln!(
-        "Starting local account sign-in server on http://localhost:{actual_port}.\nIf your browser did not open, navigate to this URL to authenticate:\n\n{auth_url}\n\nOn a remote or headless machine? Use `chaos accounts --device-auth` instead."
+        "Starting local account sign-in server on http://localhost:{actual_port}.\n\
+         If your browser did not open, navigate to this URL to authenticate:\n\n{auth_url}\n\n\
+         On a remote or headless machine? Use `chaos accounts --device-auth` instead."
     );
 }
 
@@ -195,7 +198,24 @@ async fn run_chatgpt_account_flow(opts: ServerOptions, mode: LoginFlowMode) -> s
     ))
 }
 
-pub async fn run_connect_with_chatgpt_account(cli_config_overrides: CliConfigOverrides) -> ! {
+fn require_chatgpt_login(config: &Config, method: &str) {
+    if !config
+        .model_provider
+        .supports_auth_method(ProviderAuthMethod::ChatgptAccount)
+    {
+        eprintln!(
+            "{} does not support {method} account connections. \
+             Use `chaos --provider {} accounts --with-api-key` instead.",
+            config.model_provider.name, config.model_provider_id
+        );
+        std::process::exit(1);
+    }
+}
+
+pub async fn run_connect_with_chatgpt_account(
+    cli_config_overrides: CliConfigOverrides,
+    label: Option<String>,
+) -> ! {
     let config = load_config_or_exit(cli_config_overrides).await;
     let _login_log_guards = init_accounts_file_logging(&config);
     tracing::info!(
@@ -207,27 +227,19 @@ pub async fn run_connect_with_chatgpt_account(cli_config_overrides: CliConfigOve
         eprintln!("{CHATGPT_LOGIN_DISABLED_MESSAGE}");
         std::process::exit(1);
     }
-    if !config
-        .model_provider
-        .supports_auth_method(ProviderAuthMethod::ChatgptAccount)
-    {
-        eprintln!(
-            "{} does not support ChatGPT account connections. Use `chaos --provider {} accounts --with-api-key` instead.",
-            config.model_provider.name, config.model_provider_id
-        );
-        std::process::exit(1);
-    }
+    require_chatgpt_login(&config, "ChatGPT");
 
     let forced_chatgpt_workspace_id = config.forced_chatgpt_workspace_id.clone();
     let provider_name = config.model_provider.name.clone();
 
-    let opts = ServerOptions::new(
+    let mut opts = ServerOptions::new(
         config.chaos_home,
         CLIENT_ID.to_string(),
         forced_chatgpt_workspace_id,
         config.cli_auth_credentials_store_mode,
     );
 
+    opts.account_label = label;
     match run_chatgpt_account_flow(opts, LoginFlowMode::Browser).await {
         Ok(_) => {
             eprintln!("Successfully connected {provider_name} using your ChatGPT account");
@@ -296,7 +308,8 @@ pub fn read_api_key_from_stdin() -> String {
 
     if stdin.is_terminal() {
         eprintln!(
-            "--with-api-key expects the API key on stdin. Try piping it, e.g. `printenv OPENAI_API_KEY | chaos accounts --with-api-key`."
+            "--with-api-key expects the API key on stdin. Try piping it, e.g. \
+             `printenv OPENAI_API_KEY | chaos accounts --with-api-key`."
         );
         std::process::exit(1);
     }
@@ -321,6 +334,7 @@ pub fn read_api_key_from_stdin() -> String {
 /// Connect a supported subscription account using its OAuth device-code flow.
 pub async fn run_connect_with_device_code(
     cli_config_overrides: CliConfigOverrides,
+    label: Option<String>,
     issuer_base_url: Option<String>,
     client_id: Option<String>,
 ) -> ! {
@@ -340,6 +354,7 @@ pub async fn run_connect_with_device_code(
     {
         let mut opts =
             XaiDeviceCodeOptions::new(config.chaos_home, config.cli_auth_credentials_store_mode);
+        opts.account_label = label;
         if let Some(issuer) = issuer_base_url {
             opts.issuer = issuer;
         }
@@ -371,16 +386,7 @@ pub async fn run_connect_with_device_code(
             }
         }
     }
-    if !config
-        .model_provider
-        .supports_auth_method(ProviderAuthMethod::ChatgptAccount)
-    {
-        eprintln!(
-            "{} does not support subscription account connections. Use `chaos --provider {} accounts --with-api-key` instead.",
-            config.model_provider.name, config.model_provider_id
-        );
-        std::process::exit(1);
-    }
+    require_chatgpt_login(&config, "subscription");
     let forced_chatgpt_workspace_id = config.forced_chatgpt_workspace_id.clone();
     let mut opts = ServerOptions::new(
         config.chaos_home,
@@ -388,6 +394,7 @@ pub async fn run_connect_with_device_code(
         forced_chatgpt_workspace_id,
         config.cli_auth_credentials_store_mode,
     );
+    opts.account_label = label;
     if let Some(iss) = issuer_base_url {
         opts.issuer = iss;
     }
@@ -1045,7 +1052,13 @@ pub async fn run_accounts_list(cli_config_overrides: CliConfigOverrides) -> ! {
             println!("{provider_name}:");
             for account in accounts {
                 let marker = if account.active { "*" } else { " " };
-                println!("  {marker} {}", account.label);
+                let method = match account.mode {
+                    chaos_ipc::api::AuthMode::ApiKey => "API key",
+                    chaos_ipc::api::AuthMode::Xai => "xAI",
+                    chaos_ipc::api::AuthMode::Chatgpt
+                    | chaos_ipc::api::AuthMode::ChatgptAuthTokens => "ChatGPT",
+                };
+                println!("  {marker} {} ({method})", account.label);
             }
             std::process::exit(0);
         }
@@ -1059,11 +1072,13 @@ pub async fn run_accounts_list(cli_config_overrides: CliConfigOverrides) -> ! {
 pub async fn run_accounts_use(cli_config_overrides: CliConfigOverrides, label: String) -> ! {
     let config = load_config_or_exit(cli_config_overrides).await;
     let provider_name = provider_display_name(&config, &config.model_provider_id);
-    match switch_provider_account(
+    match switch_provider_account_checked(
         &config.chaos_home,
         &config.model_provider_id,
         &label,
         config.cli_auth_credentials_store_mode,
+        config.forced_login_method,
+        config.forced_chatgpt_workspace_id.as_deref(),
     ) {
         Ok(true) => {
             eprintln!("{provider_name} now uses account `{label}`");

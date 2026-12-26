@@ -7,6 +7,41 @@ use pretty_assertions::assert_eq;
 use wiremock::MockServer;
 
 #[tokio::test]
+async fn account_switch_reloads_the_non_default_provider_catalog() {
+    use crate::auth::{
+        AuthCredentialsStoreMode, login_with_provider_api_key, switch_provider_account,
+    };
+
+    let home = tempdir().unwrap();
+    let store = AuthCredentialsStoreMode::File;
+    let mut config = test_config();
+    config.chaos_home = home.path().to_path_buf();
+    config.model_provider_id = "moonshotai".into();
+    config.model_provider = crate::built_in_model_providers()["moonshotai"].clone();
+    for key in ["sk-first-example", "sk-second-example"] {
+        login_with_provider_api_key(home.path(), "moonshotai", key, store).unwrap();
+    }
+    let table = ProcessTable::new(
+        &config,
+        AuthManager::shared(config.chaos_home.clone(), false, store),
+        SessionSource::Cli,
+        CollaborationModesConfig::default(),
+    );
+    let catalog = table.get_models_manager();
+    let auth = catalog.provider_auth();
+    assert_eq!(
+        auth.auth_cached().unwrap().api_key(),
+        Some("sk-second-example")
+    );
+    assert!(switch_provider_account(home.path(), "moonshotai", "default", store).unwrap());
+    table.reload_provider_account("moonshotai", None).await;
+    assert_eq!(
+        auth.auth_cached().unwrap().api_key(),
+        Some("sk-first-example")
+    );
+}
+
+#[tokio::test]
 async fn new_uses_configured_openai_provider_for_model_refresh() {
     let server = MockServer::start().await;
     let models_mock = mount_models_once(&server, ModelsResponse { models: vec![] }).await;

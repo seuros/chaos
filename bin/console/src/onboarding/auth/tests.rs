@@ -1,4 +1,5 @@
 use super::*;
+use std::assert_matches;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -13,11 +14,13 @@ use chaos_kern::auth::AuthCredentialsStoreMode;
 
 mod key_validation;
 mod moonshotai;
+mod saved_accounts;
 
 impl std::fmt::Debug for SignInState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Report the state without exposing API keys or device-login credentials.
         f.write_str(match self {
+            Self::PickAccount => "PickAccount",
             Self::PickProvider => "PickProvider",
             Self::PickMode => "PickMode",
             Self::ChatGptContinueInBrowser(_) => "ChatGptContinueInBrowser(..)",
@@ -36,27 +39,20 @@ fn accounts_widget_regressions() {
     auth_suite();
 }
 
+fn openai_providers() -> HashMap<String, ModelProviderInfo> {
+    HashMap::from([(
+        OPENAI_PROVIDER_ID.into(),
+        ModelProviderInfo::create_openai_provider(None),
+    )])
+}
+
 fn widget_forced_chatgpt() -> (AccountsWidget, TempDir) {
     let chaos_home = TempDir::new().unwrap();
-    let chaos_home_path = chaos_home.path().to_path_buf();
-    let mut model_providers = HashMap::new();
-    model_providers.insert(
-        "openai".to_string(),
-        ModelProviderInfo::create_openai_provider(None),
-    );
-    let widget = AccountsWidget::new(
-        FrameRequester::test_dummy(),
-        chaos_home_path.clone(),
-        AuthCredentialsStoreMode::File,
-        Arc::new(AuthManager::new(
-            chaos_home_path,
-            false,
-            AuthCredentialsStoreMode::File,
-        )),
-        &model_providers,
-        None,
+    let widget = widget_at(
+        &chaos_home,
+        &openai_providers(),
+        OPENAI_PROVIDER_ID,
         Some(ForcedLoginMethod::Chatgpt),
-        true,
     );
     (widget, chaos_home)
 }
@@ -65,8 +61,18 @@ fn widget_with_model_providers(
     model_providers: HashMap<String, ModelProviderInfo>,
 ) -> (AccountsWidget, TempDir) {
     let chaos_home = TempDir::new().unwrap();
+    let widget = widget_at(&chaos_home, &model_providers, OPENAI_PROVIDER_ID, None);
+    (widget, chaos_home)
+}
+
+fn widget_at(
+    chaos_home: &TempDir,
+    model_providers: &HashMap<String, ModelProviderInfo>,
+    current: &str,
+    forced_method: Option<ForcedLoginMethod>,
+) -> AccountsWidget {
     let chaos_home_path = chaos_home.path().to_path_buf();
-    let widget = AccountsWidget::new(
+    AccountsWidget::new(
         FrameRequester::test_dummy(),
         chaos_home_path.clone(),
         AuthCredentialsStoreMode::File,
@@ -75,12 +81,12 @@ fn widget_with_model_providers(
             false,
             AuthCredentialsStoreMode::File,
         )),
-        &model_providers,
+        model_providers,
+        current,
         None,
-        None,
+        forced_method,
         true,
-    );
-    (widget, chaos_home)
+    )
 }
 
 pub(crate) fn auth_suite() {
@@ -104,7 +110,7 @@ fn xai_poll_is_cancelled_on_escape_or_widget_drop() {
         .block_on(async {
             for escape in [true, false] {
                 let (mut widget, _tmp) = widget_forced_chatgpt();
-                *widget.selected_provider_id.write().unwrap() = Some("openai".into());
+                *widget.selected_provider_id.write().unwrap() = Some(OPENAI_PROVIDER_ID.into());
                 let poll = tokio::spawn(std::future::pending::<()>());
                 let cancelled = Arc::new(AtomicBool::new(false));
                 widget
@@ -123,7 +129,7 @@ fn xai_poll_is_cancelled_on_escape_or_widget_drop() {
                 if escape {
                     widget.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
                     assert!(cancelled.load(Ordering::SeqCst));
-                    assert!(matches!(widget.sign_in_state(), SignInState::PickMode));
+                    assert_matches!(widget.sign_in_state(), SignInState::PickMode);
                 }
                 drop(widget);
                 assert!(owner.upgrade().is_none());

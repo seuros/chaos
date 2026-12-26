@@ -34,13 +34,16 @@ state_machine! {
     initial: PickProvider,
     states: [
         superstate View {
-            state PickProvider, state PickMode, state BrowserWaiting(ContinueInBrowserState),
-            state DeviceWaiting(ContinueWithDeviceCodeState), state XaiWaiting(XaiDeviceCodeLoginState),
+            state PickAccount, state PickProvider, state PickMode,
+            state BrowserWaiting(ContinueInBrowserState),
+            state DeviceWaiting(ContinueWithDeviceCodeState),
+            state XaiWaiting(XaiDeviceCodeLoginState),
             state SuccessMessage, state Succeeded, state KeyEditing(ApiKeyInputState),
             state KeyConfigured(AccountProvider),
         }
     ],
     events {
+        accounts { transition: { from: View, to: PickAccount } }
         providers { transition: { from: View, to: PickProvider } }
         modes { transition: { from: View, to: PickMode } }
         browser {
@@ -120,6 +123,7 @@ impl Drop for SignIn {
 impl SignIn {
     pub(super) fn snapshot(&self) -> SignInState {
         match self.machine.current_state() {
+            AccountSignInState::PickAccount => SignInState::PickAccount,
             AccountSignInState::PickProvider => SignInState::PickProvider,
             AccountSignInState::PickMode => SignInState::PickMode,
             AccountSignInState::BrowserWaiting => SignInState::ChatGptContinueInBrowser(
@@ -199,6 +203,7 @@ impl SignIn {
             self.cancel_pending_login();
         }
         let event = match next {
+            SignInState::PickAccount => AccountSignInEvent::Accounts,
             SignInState::PickProvider => AccountSignInEvent::Providers,
             SignInState::PickMode => AccountSignInEvent::Modes,
             SignInState::ChatGptContinueInBrowser(data) => AccountSignInEvent::Browser(Some(data)),

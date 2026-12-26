@@ -37,6 +37,7 @@ pub enum SlashCommand {
     McpAdd,
     Tools,
     Clamp,
+    #[strum(to_string = "accounts", serialize = "account")]
     Accounts,
     Reflex,
     Quit,
@@ -88,9 +89,7 @@ impl SlashCommand {
             SlashCommand::McpAdd => "add a new MCP server".into(),
             SlashCommand::Tools => "show all tools visible to the model".into(),
             SlashCommand::Clamp => "toggle CLI transport: /clamp claude|agy|off".into(),
-            SlashCommand::Accounts => {
-                "manage provider accounts and connections (disconnect via CLI)".into()
-            }
+            SlashCommand::Accounts => "switch saved accounts or add a new account".into(),
             SlashCommand::Reflex => {
                 "configure reflex backends, toggle /reflex on|off, or run /reflex test".into()
             }

@@ -3,6 +3,7 @@
 use chaos_ipc::product::OS_NAME;
 use chaos_kern::AuthManager;
 use chaos_kern::ModelProviderInfo;
+use chaos_kern::OPENAI_PROVIDER_ID;
 use chaos_kern::ProviderAuthMethod;
 use chaos_kern::auth::AuthCredentialsStoreMode;
 use chaos_kern::auth::CLIENT_ID;
@@ -40,6 +41,7 @@ use ratatui::widgets::WidgetRef;
 use ratatui::widgets::Wrap;
 
 use chaos_ipc::config_types::ForcedLoginMethod;
+#[cfg(test)]
 use chaos_kern::auth::AuthMode;
 use std::sync::Arc;
 use std::sync::RwLock;
@@ -98,10 +100,13 @@ use super::onboarding_screen::StepState;
 
 mod headless_chatgpt_login;
 mod lifecycle;
+mod saved;
 use lifecycle::SignIn;
+use saved::AccountPicker;
 
 #[derive(Clone)]
 pub(crate) enum SignInState {
+    PickAccount,
     PickProvider,
     PickMode,
     ChatGptContinueInBrowser(ContinueInBrowserState),
@@ -217,6 +222,10 @@ impl KeyboardHandler for AccountsWidget {
         if self.handle_api_key_entry_key_event(&key_event) {
             return;
         }
+        if matches!(self.sign_in_state(), SignInState::PickAccount) {
+            self.handle_account_key(key_event.code);
+            return;
+        }
 
         match key_event.code {
             KeyCode::Up | KeyCode::Char('k') => {
@@ -237,10 +246,10 @@ impl KeyboardHandler for AccountsWidget {
             }
             KeyCode::Char(digit @ '1'..='9') => {
                 let index = digit as usize - '1' as usize;
-                if matches!(self.sign_in_state(), SignInState::PickProvider) {
-                    self.select_provider_by_index(index);
-                } else {
-                    self.select_option_by_index(index);
+                match self.sign_in_state() {
+                    SignInState::PickProvider => self.select_provider_by_index(index),
+                    SignInState::PickMode => self.select_option_by_index(index),
+                    _ => {}
                 }
             }
             KeyCode::Enter => {
@@ -253,10 +262,7 @@ impl KeyboardHandler for AccountsWidget {
                         self.handle_sign_in_option(self.highlighted_mode);
                     }
                     SignInState::ChatGptSuccessMessage => {
-                        self.sign_in_state
-                            .write()
-                            .unwrap()
-                            .transition(SignInState::ChatGptSuccess);
+                        self.transition_to(SignInState::ChatGptSuccess);
                     }
                     _ => {}
                 }
@@ -279,6 +285,12 @@ impl KeyboardHandler for AccountsWidget {
                         drop(sign_in_state);
                         self.request_frame.schedule_frame();
                     }
+                    SignInState::PickProvider if !self.accounts.is_empty() => {
+                        sign_in_state.transition(SignInState::PickAccount);
+                        drop(sign_in_state);
+                        self.set_error(None);
+                        self.request_frame.schedule_frame();
+                    }
                     _ => {}
                 }
             }
@@ -298,7 +310,6 @@ pub(crate) struct AccountsWidget {
     pub highlighted_mode: SignInOption,
     pub error: Arc<RwLock<Option<String>>>,
     pub sign_in_state: Arc<RwLock<SignIn>>,
-    login_generation: Arc<AtomicU64>,
     pub chaos_home: PathBuf,
     pub cli_auth_credentials_store_mode: AuthCredentialsStoreMode,
     pub auth_manager: Arc<AuthManager>,
@@ -306,6 +317,9 @@ pub(crate) struct AccountsWidget {
     pub animations_enabled: bool,
     pub providers: Vec<AccountProvider>,
     pub selected_provider_id: Arc<RwLock<Option<String>>>,
+    login_generation: Arc<AtomicU64>,
+    forced_login_method: Option<ForcedLoginMethod>,
+    accounts: AccountPicker,
 }
 
 impl AccountsWidget {
@@ -316,12 +330,13 @@ impl AccountsWidget {
         cli_auth_credentials_store_mode: AuthCredentialsStoreMode,
         auth_manager: Arc<AuthManager>,
         model_providers: &std::collections::HashMap<String, ModelProviderInfo>,
+        current_provider: &str,
         forced_chatgpt_workspace_id: Option<String>,
         forced_login_method: Option<ForcedLoginMethod>,
         animations_enabled: bool,
     ) -> Self {
         let providers = Self::build_connectable_providers(model_providers, forced_login_method);
-        Self {
+        let mut widget = Self {
             request_frame,
             highlighted_provider: 0,
             highlighted_mode: SignInOption::ChatGpt,
@@ -332,14 +347,25 @@ impl AccountsWidget {
             cli_auth_credentials_store_mode,
             auth_manager,
             forced_chatgpt_workspace_id,
+            forced_login_method,
             animations_enabled,
             providers,
+            accounts: AccountPicker::default(),
             selected_provider_id: Arc::new(RwLock::new(None)),
-        }
+        };
+        widget.load_saved_accounts(current_provider);
+        widget
     }
 
     pub(crate) fn sign_in_state(&self) -> SignInState {
         self.sign_in_state.read().unwrap().snapshot()
+    }
+
+    fn transition_to(&self, state: SignInState) {
+        self.sign_in_state
+            .write()
+            .expect("account state lock poisoned")
+            .transition(state);
     }
 
     pub(crate) fn completion(&self) -> Option<AccountsCompletion> {
@@ -360,18 +386,19 @@ impl AccountsWidget {
     }
 
     pub(crate) fn should_close_on_escape(&self) -> bool {
-        matches!(
-            self.sign_in_state(),
-            SignInState::PickProvider
-                | SignInState::ChatGptSuccess
-                | SignInState::ApiKeyConfigured(_)
-        )
+        match self.sign_in_state() {
+            SignInState::PickProvider => self.accounts.is_empty(),
+            SignInState::PickAccount
+            | SignInState::ChatGptSuccess
+            | SignInState::ApiKeyConfigured(_) => true,
+            _ => false,
+        }
     }
 
     fn back_destination_for_selected_provider(&self) -> SignInState {
         let option_count = self
             .selected_provider()
-            .map(|provider| self.provider_sign_in_options(&provider).len())
+            .map(|provider| Self::provider_sign_in_options(&provider).len())
             .unwrap_or_default();
         if option_count <= 1 {
             SignInState::PickProvider
@@ -451,7 +478,7 @@ impl AccountsWidget {
             .unwrap_or(false)
     }
 
-    fn provider_sign_in_options(&self, provider: &AccountProvider) -> Vec<SignInOption> {
+    fn provider_sign_in_options(provider: &AccountProvider) -> Vec<SignInOption> {
         let mut options = Vec::new();
         if provider.supports_chatgpt_account {
             options.push(SignInOption::ChatGpt);
@@ -468,7 +495,7 @@ impl AccountsWidget {
 
     fn displayed_sign_in_options(&self) -> Vec<SignInOption> {
         self.selected_provider()
-            .map(|provider| self.provider_sign_in_options(&provider))
+            .map(|provider| Self::provider_sign_in_options(&provider))
             .unwrap_or_default()
     }
 
@@ -518,17 +545,14 @@ impl AccountsWidget {
 
     fn open_provider(&mut self, provider: AccountProvider) {
         self.set_selected_provider(&provider);
-        let options = self.provider_sign_in_options(&provider);
+        let options = Self::provider_sign_in_options(&provider);
         if options.len() == 1 {
             self.highlighted_mode = options[0];
             self.handle_sign_in_option(options[0]);
             return;
         }
         self.highlighted_mode = options.first().copied().unwrap_or(SignInOption::ApiKey);
-        self.sign_in_state
-            .write()
-            .unwrap()
-            .transition(SignInState::PickMode);
+        self.transition_to(SignInState::PickMode);
         self.set_error(None);
         self.request_frame.schedule_frame();
     }
@@ -575,10 +599,7 @@ impl AccountsWidget {
             .find(|option| *option != SignInOption::ApiKey)
             .unwrap_or(SignInOption::ChatGpt);
         self.set_error(Some(API_KEY_DISABLED_MESSAGE.to_string()));
-        self.sign_in_state
-            .write()
-            .unwrap()
-            .transition(SignInState::PickMode);
+        self.transition_to(SignInState::PickMode);
         self.request_frame.schedule_frame();
     }
 
@@ -602,10 +623,7 @@ impl AccountsWidget {
         let end = (start + max_visible_providers).min(self.providers.len());
 
         let mut lines: Vec<Line> = vec![
-            Line::from(vec![
-                "  ".into(),
-                "Choose a provider account to connect".into(),
-            ]),
+            Line::from(vec!["  ".into(), "Add account · Choose a provider".into()]),
             "".into(),
         ];
         for (idx, provider) in self
@@ -616,17 +634,6 @@ impl AccountsWidget {
             .take(end.saturating_sub(start))
         {
             let selected = self.highlighted_provider == idx;
-            let title = format!(
-                "{} {}",
-                provider.display_name,
-                if provider.id == "openai" {
-                    "(ChatGPT or API key)"
-                } else {
-                    ""
-                }
-            )
-            .trim()
-            .to_string();
             let description = match (
                 provider.supports_chatgpt_account,
                 provider.supports_xai_account,
@@ -638,7 +645,12 @@ impl AccountsWidget {
                 (false, true, false) => "xAI account",
                 _ => "API key",
             };
-            lines.extend(numbered_item_lines(idx, selected, &title, description));
+            lines.extend(numbered_item_lines(
+                idx,
+                selected,
+                &provider.display_name,
+                description,
+            ));
             lines.push("".into());
         }
         if show_window_hint {
@@ -654,11 +666,7 @@ impl AccountsWidget {
             );
         }
         lines.push("  Use ↑/↓ (or j/k) to choose".dim().into());
-        lines.push(
-            "  Press Enter to continue, or 1–9 for a shortcut"
-                .dim()
-                .into(),
-        );
+        lines.push("  Enter select · 1–9 shortcut · Esc back".dim().into());
         push_error_line(&mut lines, error);
 
         Paragraph::new(lines)
@@ -704,7 +712,27 @@ impl AccountsWidget {
         };
         let device_code_description = "Sign in from another device with a one-time code";
 
-        for (idx, option) in self.displayed_sign_in_options().into_iter().enumerate() {
+        let options = self.displayed_sign_in_options();
+        let selected = options
+            .iter()
+            .position(|o| *o == self.highlighted_mode)
+            .unwrap_or(0);
+        let reserved = if self.error_message().is_some() { 8 } else { 6 };
+        let visible = usize::from(area.height.saturating_sub(reserved) / 3).max(1);
+        let start = selected
+            .saturating_sub(visible / 2)
+            .min(options.len().saturating_sub(visible));
+        if options.len() > visible {
+            lines[1] = format!(
+                "  Showing {}–{} of {} options",
+                start + 1,
+                start + visible,
+                options.len()
+            )
+            .dim()
+            .into();
+        }
+        for (idx, option) in options.into_iter().enumerate().skip(start).take(visible) {
             match option {
                 SignInOption::ChatGpt => {
                     lines.extend(create_mode_item(
@@ -776,7 +804,10 @@ impl AccountsWidget {
         let auth_url = if let SignInState::ChatGptContinueInBrowser(state) = &sign_in_state
             && !state.auth_url.is_empty()
         {
-            lines.push("  If the link doesn't open automatically, open the following link to authenticate:".into());
+            lines.push(
+                "  If the link doesn't open automatically, open the following link to authenticate:"
+                    .into(),
+            );
             lines.push("".into());
             lines.push(Line::from(vec![
                 "  ".into(),
@@ -1042,10 +1073,7 @@ impl AccountsWidget {
         let provider = self.selected_provider();
         if provider.is_none() {
             self.set_error(Some("Choose a provider first.".to_string()));
-            self.sign_in_state
-                .write()
-                .unwrap()
-                .transition(SignInState::PickProvider);
+            self.transition_to(SignInState::PickProvider);
             self.request_frame.schedule_frame();
         }
         provider
@@ -1064,7 +1092,7 @@ impl AccountsWidget {
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
             .or_else(|| {
-                (provider.id == "openai")
+                (provider.id == OPENAI_PROVIDER_ID)
                     .then(read_openai_api_key_from_env)
                     .flatten()
             });
@@ -1106,10 +1134,7 @@ impl AccountsWidget {
             Ok(()) => {
                 self.set_error(None);
                 self.auth_manager.reload();
-                self.sign_in_state
-                    .write()
-                    .unwrap()
-                    .transition(SignInState::ApiKeyConfigured(provider));
+                self.transition_to(SignInState::ApiKeyConfigured(provider));
             }
             Err(err) => {
                 self.set_error(Some(format!("Failed to save API key: {err}")));
@@ -1133,36 +1158,6 @@ impl AccountsWidget {
         self.request_frame.schedule_frame();
     }
 
-    fn handle_existing_chatgpt_connection(&mut self) -> bool {
-        self.handle_existing_account_connection(AuthMode::Chatgpt)
-    }
-
-    fn handle_existing_account_connection(&mut self, auth_mode: AuthMode) -> bool {
-        let Some(selected_provider_id) = self.selected_provider().map(|provider| provider.id)
-        else {
-            return false;
-        };
-        if self
-            .auth_manager
-            .auth_for_provider(&selected_provider_id)
-            .as_ref()
-            .is_some_and(|auth| auth.auth_mode() == auth_mode)
-            && self
-                .auth_manager
-                .refresh_failure(&selected_provider_id)
-                .is_none()
-        {
-            self.sign_in_state
-                .write()
-                .unwrap()
-                .transition(SignInState::ChatGptSuccess);
-            self.request_frame.schedule_frame();
-            true
-        } else {
-            false
-        }
-    }
-
     fn chatgpt_server_options(&self) -> ServerOptions {
         ServerOptions::new(
             self.chaos_home.clone(),
@@ -1175,33 +1170,22 @@ impl AccountsWidget {
     /// Kicks off the ChatGPT account flow and keeps the UI state consistent with the attempt.
     fn start_chatgpt_account_connection(&mut self) {
         self.begin_login_attempt();
-        // If we're already connected with ChatGPT, don't start a new flow –
-        // just proceed to the success message flow.
-        if self.handle_existing_chatgpt_connection() {
-            return;
-        }
 
         self.set_error(None);
         let handle = spawn_login_flow(self.chatgpt_server_options(), LoginFlowMode::Browser);
         let cancel = handle.cancel_handle();
-        self.sign_in_state
-            .write()
-            .unwrap()
-            .transition(SignInState::ChatGptContinueInBrowser(
-                ContinueInBrowserState {
-                    auth_url: String::new(),
-                    cancel: Some(cancel),
-                },
-            ));
+        self.transition_to(SignInState::ChatGptContinueInBrowser(
+            ContinueInBrowserState {
+                auth_url: String::new(),
+                cancel: Some(cancel),
+            },
+        ));
         self.request_frame.schedule_frame();
         self.consume_chatgpt_account_flow(handle);
     }
 
     fn start_device_code_connection(&mut self) {
         self.begin_login_attempt();
-        if self.handle_existing_chatgpt_connection() {
-            return;
-        }
 
         self.set_error(None);
         let mut opts = self.chatgpt_server_options();
@@ -1213,33 +1197,24 @@ impl AccountsWidget {
             },
         );
         let cancel = handle.cancel_handle();
-        self.sign_in_state
-            .write()
-            .unwrap()
-            .transition(SignInState::ChatGptDeviceCode(
-                ContinueWithDeviceCodeState {
-                    device_code: None,
-                    cancel: Some(cancel),
-                },
-            ));
+        self.transition_to(SignInState::ChatGptDeviceCode(
+            ContinueWithDeviceCodeState {
+                device_code: None,
+                cancel: Some(cancel),
+            },
+        ));
         self.request_frame.schedule_frame();
         self.consume_chatgpt_account_flow(handle);
     }
 
     fn start_xai_account_connection(&mut self) {
         self.begin_login_attempt();
-        if self.handle_existing_account_connection(AuthMode::Xai) {
-            return;
-        }
 
         self.set_error(None);
-        self.sign_in_state
-            .write()
-            .unwrap()
-            .transition(SignInState::XaiDeviceCode(XaiDeviceCodeLoginState {
-                device_code: None,
-                cancel: None,
-            }));
+        self.transition_to(SignInState::XaiDeviceCode(XaiDeviceCodeLoginState {
+            device_code: None,
+            cancel: None,
+        }));
         self.request_frame.schedule_frame();
 
         let opts = XaiDeviceCodeOptions::new(
@@ -1406,7 +1381,8 @@ impl StepStateProvider for AccountsWidget {
     fn get_step_state(&self) -> StepState {
         let sign_in_state = self.sign_in_state();
         match &sign_in_state {
-            SignInState::PickProvider
+            SignInState::PickAccount
+            | SignInState::PickProvider
             | SignInState::PickMode
             | SignInState::ApiKeyEntry(_)
             | SignInState::ChatGptContinueInBrowser(_)
@@ -1422,6 +1398,7 @@ impl WidgetRef for AccountsWidget {
     fn render_ref(&self, area: Rect, buf: &mut Buffer) {
         let sign_in_state = self.sign_in_state();
         match &sign_in_state {
+            SignInState::PickAccount => self.render_pick_account(area, buf),
             SignInState::PickProvider => {
                 self.render_pick_provider(area, buf);
             }

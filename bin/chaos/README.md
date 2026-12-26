@@ -51,8 +51,10 @@ Use the CLI to disconnect stored provider credentials:
 - disconnect all stored providers:
   - `chaos accounts disconnect --all`
 
-The interactive TUI exposes `/accounts` for connecting and managing providers,
-but it does not expose `/logout`. Disconnect accounts from the CLI instead.
+In the TUI, `/account` and `/accounts` list saved logins across providers.
+Use ↑/↓ and Enter to switch, or **Add account** to connect another login.
+With no saved accounts, the provider picker opens directly. Disconnect
+accounts from the CLI instead of `/logout`.
 
 API-key saves in `/accounts` and the CLI share kernel validation. Keys with the
 wrong format for a known provider are rejected before writing credentials; an

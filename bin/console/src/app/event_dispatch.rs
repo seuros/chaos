@@ -966,6 +966,7 @@ impl App {
                         self.config.cli_auth_credentials_store_mode,
                         self.auth_manager.clone(),
                         &self.config.model_providers,
+                        &self.chat_widget.config_ref().model_provider_id,
                         self.config.forced_chatgpt_workspace_id.clone(),
                         self.config.forced_login_method,
                         self.config.animations,

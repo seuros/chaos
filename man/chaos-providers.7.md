@@ -54,6 +54,28 @@ FreeChaOS ships with these providers preconfigured:
 
 Add other providers with a custom configuration entry.
 
+### Multiple accounts
+
+Open `/account` or `/accounts` to see saved logins across providers. The current
+account appears first. Use ↑/↓ and Enter to switch, or press 1–9 to select a
+numbered row directly. Press **a** for **Add account**, then choose a provider
+and sign-in method. With no saved logins, the provider list opens directly.
+Esc goes back or closes the window without switching.
+
+Only one account per provider is active at a time. Connecting without
+a label activates the new login and keeps the previous one. Reconnecting the
+same key or recognized subscription selects its existing slot.
+
+Use `chaos accounts list` to see labels and login methods (`*` marks the active
+account). Switch with `chaos accounts use LABEL`. To add a login without switching,
+use `chaos accounts --label work` for browser sign-in, or add `--device-auth` or
+`--with-api-key` (key on stdin). The first account becomes active. Reusing an
+explicit label replaces that slot. `chaos accounts disconnect --label work`
+removes just that account; without `--label` it removes all accounts for that provider.
+
+To keep ChatGPT active and use an independent key just for OpenAI Decisions,
+configure the key in `/reflex`, not `/accounts`. See [chaos-reflex(7)](./chaos-reflex.7.md).
+
 ### API-key validation
 
 Add keys through `/accounts` or `chaos accounts --with-api-key`.
@@ -402,7 +424,7 @@ Z.ai is the international brand for ZhipuAI's GLM models (GLM-5, GLM-5.1).
 Bundled as two providers with separate endpoints and credentials. No custom
 provider configuration is required.
 
-In the TUI, open `/accounts` and choose **Moonshot AI** for the pay-per-token
+In the TUI, open `/accounts`, select **Add account** if shown, and choose **Moonshot AI** for the pay-per-token
 API or **Moonshot AI Coding** for a Kimi Code subscription. Both open API-key
 entry with the corresponding key-creation instructions. Paste the key and
 press Enter to save it in the configured credential store; environment

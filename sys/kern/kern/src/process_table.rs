@@ -267,6 +267,30 @@ impl ProcessTable {
         self.state.models_manager.clone()
     }
 
+    /// An explicit account switch must reach both discovery and the live
+    /// conversation. Non-default providers can have separate auth caches.
+    pub async fn reload_provider_account(&self, provider_id: &str, process_id: Option<ProcessId>) {
+        let root = &self.state.auth_manager;
+        if root.provider_id() == provider_id {
+            root.reload();
+        }
+        let catalog = self.state.models_manager.provider_auth();
+        if catalog.provider_id() == provider_id && !Arc::ptr_eq(root, catalog) {
+            catalog.reload();
+        }
+        if let Some(id) = process_id
+            && let Ok(process) = self.get_process(id).await
+        {
+            let session = &process.chaos.session.services.auth_manager;
+            if session.provider_id() == provider_id
+                && !Arc::ptr_eq(session, root)
+                && !Arc::ptr_eq(session, catalog)
+            {
+                session.reload();
+            }
+        }
+    }
+
     pub async fn list_models(
         &self,
         refresh_strategy: crate::models_manager::manager::RefreshStrategy,

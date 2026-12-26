@@ -452,7 +452,8 @@ impl App {
 
         let crate::onboarding::auth::AccountsCompletion::ConnectedProvider { provider_id } =
             auth_completion;
-        let provider_changed = provider_id != self.config.model_provider_id;
+        let provider_changed = provider_id != self.config.model_provider_id
+            || provider_id != self.chat_widget.config_ref().model_provider_id;
 
         if provider_changed {
             let persist_result = ConfigEditsBuilder::new(&self.config.chaos_home)
@@ -471,7 +472,8 @@ impl App {
             }
             if let Err(err) = self.refresh_in_memory_config_from_disk().await {
                 self.chat_widget.add_error_message(format!(
-                    "Connected provider account, but failed to reload config for {provider_id}: {err}"
+                    "Connected provider account, but failed to reload config \
+                     for {provider_id}: {err}"
                 ));
                 return;
             }
@@ -486,7 +488,11 @@ impl App {
             ));
         }
 
-        self.auth_manager.reload();
+        if !provider_changed {
+            self.server
+                .reload_provider_account(&provider_id, self.chat_widget.process_id())
+                .await;
+        }
         let models_manager = self.server.get_models_manager();
         let models_refresh_result = models_manager.refresh_models(RefreshStrategy::Online).await;
         let refreshed_models = models_manager.try_list_models().unwrap_or_default();
@@ -521,7 +527,11 @@ impl App {
                 "Refreshed auth-dependent state for this session, but model discovery failed: {err}"
             ))
         } else if refreshed_models.is_empty() {
-            Some("Refreshed auth-dependent state for this session; model discovery did not return any models yet.".to_string())
+            Some(
+                "Refreshed auth-dependent state for this session; \
+                 model discovery did not return any models yet."
+                    .to_string(),
+            )
         } else {
             Some(
                 "Refreshed auth-dependent state and available models for this session.".to_string(),

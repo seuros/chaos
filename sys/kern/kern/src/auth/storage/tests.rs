@@ -635,6 +635,7 @@ fn provider_accounts_swap_between_active_and_standby() -> anyhow::Result<()> {
     let summary = |label: &str, active| ProviderAccountSummary {
         label: label.to_string(),
         active,
+        mode: AuthMode::ApiKey,
     };
 
     let mut auth = AuthDotJson::default();

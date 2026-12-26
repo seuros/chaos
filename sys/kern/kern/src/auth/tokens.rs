@@ -24,7 +24,6 @@ use crate::auth::storage::AuthDotJson;
 use crate::auth::storage::AuthStorageBackend;
 use crate::error::RefreshTokenFailedError;
 use crate::error::RefreshTokenFailedReason;
-use crate::token_data::TokenData;
 use crate::token_data::parse_chatgpt_jwt_claims;
 use crate::util::try_parse_error_message;
 use base64::Engine;
@@ -36,12 +35,24 @@ use serde::Serialize;
 
 use super::permissions::logout_all_stores;
 
-const REFRESH_TOKEN_EXPIRED_MESSAGE: &str = "Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.";
-const REFRESH_TOKEN_REUSED_MESSAGE: &str = "Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.";
-const REFRESH_TOKEN_INVALIDATED_MESSAGE: &str = "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.";
+const REFRESH_TOKEN_EXPIRED_MESSAGE: &str = concat!(
+    "Your access token could not be refreshed because your refresh token has expired. ",
+    "Please log out and sign in again.",
+);
+const REFRESH_TOKEN_REUSED_MESSAGE: &str = concat!(
+    "Your access token could not be refreshed because your refresh token was already used. ",
+    "Please log out and sign in again.",
+);
+const REFRESH_TOKEN_INVALIDATED_MESSAGE: &str = concat!(
+    "Your access token could not be refreshed because your refresh token was revoked. ",
+    "Please log out and sign in again.",
+);
 const REFRESH_TOKEN_UNKNOWN_MESSAGE: &str =
     "Your access token could not be refreshed. Please log out and sign in again.";
-const REFRESH_TOKEN_ACCOUNT_MISMATCH_MESSAGE: &str = "Your access token could not be refreshed because you have since logged out or signed in to another account. Please sign in again.";
+const REFRESH_TOKEN_ACCOUNT_MISMATCH_MESSAGE: &str = concat!(
+    "Your access token could not be refreshed because you have since logged out or signed in ",
+    "to another account. Please sign in again.",
+);
 const REFRESH_TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
 const XAI_REFRESH_TOKEN_URL: &str = "https://auth.x.ai/oauth2/token";
 const XAI_CLIENT_ID: &str = "b1a00492-073a-47ea-816f-4c329264a828";
@@ -93,6 +104,7 @@ pub(super) fn refresh_token_endpoint() -> String {
 pub(crate) fn persist_tokens(
     storage: &Arc<dyn AuthStorageBackend>,
     provider_id: &str,
+    previous_refresh_token: &str,
     id_token: Option<String>,
     access_token: Option<String>,
     refresh_token: Option<String>,
@@ -101,10 +113,30 @@ pub(crate) fn persist_tokens(
         .load()?
         .ok_or(std::io::Error::other("Token data is not available."))?;
 
-    let mut record = auth_dot_json
-        .provider_record(provider_id)
-        .ok_or(std::io::Error::other("Token data is not available."))?;
-    let tokens = record.tokens.get_or_insert_with(TokenData::default);
+    // A sign-in or account switch may have happened during the network call.
+    // Only rotate the credential that actually initiated this refresh.
+    let record = auth_dot_json
+        .providers
+        .get_mut(provider_id)
+        .into_iter()
+        .chain(
+            auth_dot_json
+                .standby
+                .get_mut(provider_id)
+                .into_iter()
+                .flat_map(|accounts| accounts.values_mut()),
+        )
+        .find(|record| {
+            record
+                .tokens
+                .as_ref()
+                .is_some_and(|tokens| tokens.refresh_token == previous_refresh_token)
+        })
+        .ok_or_else(|| std::io::Error::other("The account changed during token refresh."))?;
+    let tokens = record
+        .tokens
+        .as_mut()
+        .ok_or_else(|| std::io::Error::other("Token data is not available."))?;
     if let Some(id_token) = id_token {
         tokens.id_token = parse_chatgpt_jwt_claims(&id_token).map_err(std::io::Error::other)?;
     }
@@ -115,9 +147,37 @@ pub(crate) fn persist_tokens(
         tokens.refresh_token = refresh_token;
     }
     record.last_refresh = Some(Timestamp::now());
-    auth_dot_json.set_provider_record(provider_id, record);
     storage.save(&auth_dot_json)?;
     Ok(auth_dot_json)
+}
+
+/// Never log out unrelated providers or promote a standby (possibly billed)
+/// account as a side effect of a rejected refresh. With standby accounts the
+/// operator must explicitly switch or reconnect the rejected login.
+fn clear_spent_login(auth: &ChatgptAuth, rejected: &str) -> std::io::Result<()> {
+    let Some(mut stored) = auth.storage().load()? else {
+        return Ok(());
+    };
+    let provider = auth.provider_id();
+    if stored
+        .standby
+        .get(provider)
+        .is_some_and(|others| !others.is_empty())
+        || stored
+            .providers
+            .get(provider)
+            .and_then(|r| r.tokens.as_ref())
+            .is_none_or(|tokens| tokens.refresh_token != rejected)
+    {
+        return Ok(());
+    }
+    stored.clear_provider_record(provider);
+    if stored.providers.is_empty() {
+        auth.storage().delete()?;
+    } else {
+        auth.storage().save(&stored)?;
+    }
+    Ok(())
 }
 
 /// Requests refreshed ChatGPT OAuth tokens from the auth service using a refresh token.
@@ -503,7 +563,8 @@ impl AuthManager {
         if new_account_id.as_deref() != Some(expected_account_id) {
             let found_account_id = new_account_id.as_deref().unwrap_or("unknown");
             tracing::info!(
-                "Skipping auth reload due to account id mismatch (expected: {expected_account_id}, found: {found_account_id})"
+                "Skipping auth reload due to account id mismatch \
+                 (expected: {expected_account_id}, found: {found_account_id})"
             );
             return ReloadOutcome::Skipped;
         }
@@ -800,30 +861,19 @@ impl AuthManager {
         }
 
         tracing::info!("Refreshing token");
-        match auth {
+        match &auth {
             ChaosAuth::ChatgptAuthTokens(_) => {
                 self.refresh_external_auth(ExternalAuthRefreshReason::Unauthorized)
                     .await
             }
-            ChaosAuth::Chatgpt(chatgpt_auth) => {
-                let token_data = chatgpt_auth.current_token_data().ok_or_else(|| {
+            ChaosAuth::Chatgpt(managed) | ChaosAuth::Xai(managed) => {
+                let token_data = managed.current_token_data().ok_or_else(|| {
                     RefreshTokenError::Transient(std::io::Error::other(
                         "Token data is not available.",
                     ))
                 })?;
-                self.refresh_and_persist_chatgpt_token(&chatgpt_auth, token_data.refresh_token)
-                    .await?;
-                Ok(())
-            }
-            ChaosAuth::Xai(xai_auth) => {
-                let token_data = xai_auth.current_token_data().ok_or_else(|| {
-                    RefreshTokenError::Transient(std::io::Error::other(
-                        "Token data is not available.",
-                    ))
-                })?;
-                self.refresh_and_persist_xai_token(&xai_auth, token_data.refresh_token)
-                    .await?;
-                Ok(())
+                self.refresh_and_persist_token(&auth, token_data.refresh_token)
+                    .await
             }
             ChaosAuth::ApiKey(_) => unreachable!("returned above"),
         }
@@ -914,17 +964,7 @@ impl AuthManager {
             }
         }
 
-        match auth {
-            ChaosAuth::Chatgpt(_) => {
-                self.refresh_and_persist_chatgpt_token(managed_auth, refresh_token)
-                    .await?;
-            }
-            ChaosAuth::Xai(_) => {
-                self.refresh_and_persist_xai_token(managed_auth, refresh_token)
-                    .await?;
-            }
-            _ => unreachable!("managed auth was matched above"),
-        }
+        self.refresh_and_persist_token(auth, refresh_token).await?;
         Ok(true)
     }
 
@@ -963,7 +1003,8 @@ impl AuthManager {
         {
             return Err(RefreshTokenError::Transient(std::io::Error::other(
                 format!(
-                    "external auth refresh returned workspace {:?}, expected {expected_workspace_id:?}",
+                    "external auth refresh returned workspace {:?}, \
+                     expected {expected_workspace_id:?}",
                     refreshed.chatgpt_account_id,
                 ),
             )));
@@ -1019,67 +1060,44 @@ impl AuthManager {
         Ok(())
     }
 
-    pub(super) async fn refresh_and_persist_chatgpt_token(
+    async fn refresh_and_persist_token(
         &self,
-        auth: &ChatgptAuth,
+        auth: &ChaosAuth,
         refresh_token: String,
     ) -> Result<(), RefreshTokenError> {
         if let Some(failed) = self.rejected_refreshes.get(&refresh_token) {
             return Err(failed.into());
         }
-        let refresh_response =
-            match request_chatgpt_token_refresh(refresh_token.clone(), auth.client()).await {
-                Ok(response) => response,
-                Err(err) => {
-                    self.rejected_refreshes.record(refresh_token, &err);
-                    // A reused refresh token means the authority already rotated it
-                    // (typically a write the previous run never persisted), so the
-                    // on-disk token is permanently spent. Clear it now; otherwise
-                    // every subsequent launch replays the same dead token and loops
-                    // on "log out and sign in again" until the user does it by hand.
-                    if err.failed_reason() == Some(RefreshTokenFailedReason::Exhausted)
-                        && let Err(logout_err) = self.logout()
-                    {
-                        tracing::warn!(
-                            "Failed to clear auth after reused refresh token: {logout_err}"
-                        );
+        let (managed, result) = match auth {
+            ChaosAuth::Chatgpt(login) => (
+                login,
+                request_chatgpt_token_refresh(refresh_token.clone(), login.client()).await,
+            ),
+            ChaosAuth::Xai(login) => (
+                login,
+                request_xai_token_refresh(refresh_token.clone(), login.client()).await,
+            ),
+            _ => unreachable!("only managed logins refresh tokens here"),
+        };
+        let refresh_response = match result {
+            Ok(response) => response,
+            Err(err) => {
+                if matches!(auth, ChaosAuth::Chatgpt(_))
+                    && err.failed_reason() == Some(RefreshTokenFailedReason::Exhausted)
+                {
+                    if let Err(error) = clear_spent_login(managed, &refresh_token) {
+                        tracing::warn!("Failed to clear spent login: {error}");
                     }
-                    return Err(err);
+                    self.reload();
                 }
-            };
-
+                self.rejected_refreshes.record(refresh_token, &err);
+                return Err(err);
+            }
+        };
         persist_tokens(
-            auth.storage(),
-            auth.provider_id(),
-            refresh_response.id_token,
-            refresh_response.access_token,
-            refresh_response.refresh_token,
-        )
-        .map_err(RefreshTokenError::from)?;
-        self.reload();
-
-        Ok(())
-    }
-
-    async fn refresh_and_persist_xai_token(
-        &self,
-        auth: &ChatgptAuth,
-        refresh_token: String,
-    ) -> Result<(), RefreshTokenError> {
-        if let Some(failed) = self.rejected_refreshes.get(&refresh_token) {
-            return Err(failed.into());
-        }
-        let refresh_response =
-            match request_xai_token_refresh(refresh_token.clone(), auth.client()).await {
-                Ok(response) => response,
-                Err(err) => {
-                    self.rejected_refreshes.record(refresh_token, &err);
-                    return Err(err);
-                }
-            };
-        persist_tokens(
-            auth.storage(),
-            auth.provider_id(),
+            managed.storage(),
+            managed.provider_id(),
+            &refresh_token,
             refresh_response.id_token,
             refresh_response.access_token,
             refresh_response.refresh_token,

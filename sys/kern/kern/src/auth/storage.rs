@@ -78,6 +78,7 @@ pub const DEFAULT_ACCOUNT_LABEL: &str = "default";
 pub struct ProviderAccountSummary {
     pub label: String,
     pub active: bool,
+    pub mode: AuthMode,
 }
 
 pub(super) fn get_auth_file(chaos_home: &Path) -> PathBuf {
@@ -495,17 +496,23 @@ impl AuthDotJson {
     /// All accounts stored for a provider, active first, then by label.
     pub fn provider_accounts(&self, provider_id: &str) -> Vec<ProviderAccountSummary> {
         let mut accounts = Vec::new();
-        if self.providers.contains_key(provider_id) {
+        if let Some(record) = self.providers.get(provider_id) {
             accounts.push(ProviderAccountSummary {
                 label: self.active_label(provider_id),
                 active: true,
+                mode: record.resolved_mode(),
             });
         }
         if let Some(standby) = self.standby.get(provider_id) {
-            accounts.extend(standby.keys().map(|label| ProviderAccountSummary {
-                label: label.clone(),
-                active: false,
-            }));
+            accounts.extend(
+                standby
+                    .iter()
+                    .map(|(label, record)| ProviderAccountSummary {
+                        label: label.clone(),
+                        active: false,
+                        mode: record.resolved_mode(),
+                    }),
+            );
         }
         accounts
     }

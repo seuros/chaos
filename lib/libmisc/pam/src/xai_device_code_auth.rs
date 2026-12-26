@@ -1,6 +1,6 @@
 use chaos_client::ChaosHttpClient;
 use chaos_kern::auth::AuthCredentialsStoreMode;
-use chaos_kern::auth::login_with_xai_oauth_tokens;
+use chaos_kern::auth::login_with_xai_oauth_account;
 use deadline_machines::Deadline;
 use deadline_machines::tokio_support::TokioClock;
 use serde::Deserialize;
@@ -18,6 +18,7 @@ const DEFAULT_POLL_INTERVAL_SECS: u64 = 5;
 
 #[derive(Debug, Clone)]
 pub struct XaiDeviceCodeOptions {
+    pub account_label: Option<String>,
     pub chaos_home: PathBuf,
     pub issuer: String,
     pub client_id: String,
@@ -27,6 +28,7 @@ pub struct XaiDeviceCodeOptions {
 impl XaiDeviceCodeOptions {
     pub fn new(chaos_home: PathBuf, auth_credentials_store_mode: AuthCredentialsStoreMode) -> Self {
         Self {
+            account_label: None,
             chaos_home,
             issuer: XAI_OAUTH_ISSUER.to_string(),
             client_id: XAI_OAUTH_CLIENT_ID.to_string(),
@@ -268,8 +270,9 @@ pub async fn complete_xai_device_code_login(
         }
     };
 
-    login_with_xai_oauth_tokens(
+    login_with_xai_oauth_account(
         &opts.chaos_home,
+        opts.account_label.as_deref(),
         tokens.id_token.as_deref(),
         &tokens.access_token,
         &tokens.refresh_token,

@@ -28,11 +28,13 @@ fn login_required_hides_all_but_logged_out_safe_commands() {
     assert!(visible.contains(&SlashCommand::Clamp));
     assert!(visible.iter().all(|cmd| cmd.available_when_logged_out()));
     assert!(!visible.contains(&SlashCommand::Model));
-    // /accounts must still resolve when typed so the user can connect.
-    assert_eq!(
-        find_builtin_command("accounts", flags),
-        Some(SlashCommand::Accounts)
-    );
+    for name in ["account", "accounts"] {
+        assert_eq!(
+            find_builtin_command(name, flags),
+            Some(SlashCommand::Accounts)
+        );
+    }
+    assert!(builtins_for_input(flags).contains(&("accounts", SlashCommand::Accounts)));
     assert_eq!(find_builtin_command("model", flags), None);
     assert_eq!(
         find_builtin_command("clamp", flags),

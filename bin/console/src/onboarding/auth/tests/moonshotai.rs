@@ -186,6 +186,7 @@ fn moonshotai_accounts_save_reload_and_disconnect_credentials_independently() {
         .unwrap()
         .unwrap();
     assert_eq!(stored.providers.len(), 3);
+    assert_eq!(stored.provider_accounts("moonshotai").len(), 2);
     for (id, expected) in [
         ("openai", "sk-proj-existing-openai"),
         ("moonshotai", "sk-meteredreplaced"),

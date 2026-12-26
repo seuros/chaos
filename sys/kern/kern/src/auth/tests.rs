@@ -20,6 +20,8 @@ use auth_test_fixtures::build_fake_jwt;
 use auth_test_fixtures::openai_auth;
 use auth_test_fixtures::parse_id_token;
 
+mod accounts;
+
 fn access_token_with_expiration(expiration: i64) -> String {
     let header = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"alg":"none"}"#);
     let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -148,6 +150,7 @@ async fn refresh_without_id_token() {
     let updated = crate::auth::tokens::persist_tokens(
         &storage,
         DEFAULT_AUTH_PROVIDER_ID,
+        "test-refresh-token",
         None,
         Some("new-access-token".to_string()),
         Some("new-refresh-token".to_string()),
@@ -563,8 +566,7 @@ async fn enforce_login_restrictions_allows_matching_workspace() {
 }
 
 #[tokio::test]
-async fn enforce_login_restrictions_allows_api_key_if_login_method_not_set_but_forced_chatgpt_workspace_id_is_set()
- {
+async fn enforce_login_restrictions_allows_api_key_with_only_a_workspace_restriction() {
     let chaos_home = tempdir().unwrap();
     login_with_api_key(chaos_home.path(), "sk-test", AuthCredentialsStoreMode::File)
         .expect("seed api key");

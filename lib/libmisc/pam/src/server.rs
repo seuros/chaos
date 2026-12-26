@@ -34,10 +34,9 @@ use chaos_client::ChaosHttpClient;
 use chaos_ipc::api::AuthMode;
 use chaos_ipc::product::OS_NAME;
 use chaos_kern::auth::AuthCredentialsStoreMode;
-use chaos_kern::auth::AuthDotJson;
 use chaos_kern::auth::DEFAULT_AUTH_PROVIDER_ID;
 use chaos_kern::auth::ProviderAuthRecord;
-use chaos_kern::auth::save_auth;
+use chaos_kern::auth::save_provider_login;
 use chaos_kern::default_client::originator;
 use chaos_kern::token_data::TokenData;
 use chaos_kern::token_data::parse_chatgpt_jwt_claims;
@@ -62,6 +61,7 @@ const BIND_RETRY: Constant = match Constant::new(Duration::from_millis(200), 0.0
 /// Options for launching the local login callback server.
 #[derive(Debug, Clone)]
 pub struct ServerOptions {
+    pub account_label: Option<String>,
     pub chaos_home: PathBuf,
     pub client_id: String,
     pub issuer: String,
@@ -81,6 +81,7 @@ impl ServerOptions {
         cli_auth_credentials_store_mode: AuthCredentialsStoreMode,
     ) -> Self {
         Self {
+            account_label: None,
             chaos_home,
             client_id,
             issuer: DEFAULT_ISSUER.to_string(),
@@ -200,12 +201,14 @@ pub fn run_login_server(opts: ServerOptions) -> io::Result<LoginServer> {
                         };
 
                         let url_raw = req.url().to_string();
-                        let response =
-                            process_request(&url_raw, &opts, &redirect_uri, &pkce, actual_port, &state).await;
+                        let response = process_request(
+                            &url_raw, &opts, &redirect_uri, &pkce, actual_port, &state,
+                        ).await;
 
                         let exit_result = match response {
                             HandledRequest::Response(response) => {
-                                let _ = tokio::task::spawn_blocking(move || req.respond(response)).await;
+                                let _ = tokio::task::spawn_blocking(move || req.respond(response))
+                                    .await;
                                 None
                             }
                             HandledRequest::ResponseAndExit {
@@ -221,7 +224,8 @@ pub fn run_login_server(opts: ServerOptions) -> io::Result<LoginServer> {
                             }
                             HandledRequest::RedirectWithHeader(header) => {
                                 let redirect = Response::empty(302).with_header(header);
-                                let _ = tokio::task::spawn_blocking(move || req.respond(redirect)).await;
+                                let _ = tokio::task::spawn_blocking(move || req.respond(redirect))
+                                    .await;
                                 None
                             }
                         };
@@ -356,6 +360,7 @@ async fn process_request(
                         .ok();
                     if let Err(err) = persist_tokens_async(
                         &opts.chaos_home,
+                        opts.account_label.clone(),
                         api_key.clone(),
                         tokens.id_token.clone(),
                         tokens.access_token.clone(),
@@ -739,6 +744,7 @@ pub(crate) async fn exchange_code_for_tokens(
 /// Persists exchanged credentials using the configured local auth store.
 pub(crate) async fn persist_tokens_async(
     chaos_home: &Path,
+    account_label: Option<String>,
     api_key: Option<String>,
     id_token: String,
     access_token: String,
@@ -760,12 +766,10 @@ pub(crate) async fn persist_tokens_async(
         {
             tokens.account_id = Some(acc.to_string());
         }
-        let mut auth = AuthDotJson {
-            providers: Default::default(),
-            ..Default::default()
-        };
-        auth.set_provider_record(
+        save_provider_login(
+            &chaos_home,
             DEFAULT_AUTH_PROVIDER_ID,
+            account_label.as_deref(),
             ProviderAuthRecord {
                 credential_subject: None,
                 auth_mode: Some(AuthMode::Chatgpt),
@@ -773,8 +777,8 @@ pub(crate) async fn persist_tokens_async(
                 tokens: Some(tokens),
                 last_refresh: Some(jiff::Timestamp::now()),
             },
-        );
-        save_auth(&chaos_home, &auth, auth_credentials_store_mode)
+            auth_credentials_store_mode,
+        )
     })
     .await
     .map_err(|e| io::Error::other(format!("persist task failed: {e}")))?
@@ -865,7 +869,11 @@ pub(crate) fn ensure_workspace_allowed(
 
     let claims = jwt_auth_claims(id_token);
     let Some(actual) = claims.get("chatgpt_account_id").and_then(JsonValue::as_str) else {
-        return Err("Login is restricted to a specific workspace, but the token did not include an chatgpt_account_id claim.".to_string());
+        return Err(
+            "Login is restricted to a specific workspace, but the token did not include \
+             an chatgpt_account_id claim."
+                .to_string(),
+        );
     };
 
     if actual == expected {
@@ -907,7 +915,9 @@ fn is_missing_chaos_entitlement_error(error_code: &str, error_description: Optio
 /// Converts OAuth callback errors into a user-facing message.
 fn oauth_callback_error_message(error_code: &str, error_description: Option<&str>) -> String {
     if is_missing_chaos_entitlement_error(error_code, error_description) {
-        return "Chaos is not enabled for your workspace. Contact your workspace administrator to request access to Chaos.".to_string();
+        return "Chaos is not enabled for your workspace. Contact your workspace \
+                administrator to request access to Chaos."
+            .to_string();
     }
 
     if let Some(description) = error_description
@@ -1003,7 +1013,8 @@ fn render_login_error_page(
                 "This account is not currently authorized to use Chaos in this workspace."
                     .to_string(),
                 "Contact your workspace administrator to request access to Chaos.".to_string(),
-                "Contact your workspace administrator to get access to Chaos, then return to Chaos and try again."
+                "Contact your workspace administrator to get access to Chaos, \
+                 then return to Chaos and try again."
                     .to_string(),
             )
         } else {
@@ -1011,7 +1022,8 @@ fn render_login_error_page(
                 "Sign-in could not be completed".to_string(),
                 message.to_string(),
                 error_description.unwrap_or(message).to_string(),
-                "Return to Chaos to retry, switch accounts, or contact your workspace admin if access is restricted."
+                "Return to Chaos to retry, switch accounts, or contact your workspace admin \
+                 if access is restricted."
                     .to_string(),
             )
         };

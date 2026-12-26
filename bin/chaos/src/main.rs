@@ -533,6 +533,7 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
                     if accounts_cli.use_device_code {
                         run_connect_with_device_code(
                             accounts_cli.config_overrides,
+                            accounts_cli.label,
                             accounts_cli.issuer_base_url,
                             accounts_cli.client_id,
                         )
@@ -546,7 +547,11 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
                         )
                         .await;
                     } else {
-                        run_connect_with_chatgpt_account(accounts_cli.config_overrides).await;
+                        run_connect_with_chatgpt_account(
+                            accounts_cli.config_overrides,
+                            accounts_cli.label,
+                        )
+                        .await;
                     }
                 }
             }

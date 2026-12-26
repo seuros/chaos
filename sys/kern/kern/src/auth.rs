@@ -1,3 +1,4 @@
+mod accounts;
 mod api_key_validation;
 pub(crate) mod permissions;
 pub(crate) mod policies;
@@ -39,6 +40,7 @@ use chaos_ipc::account::PlanType as AccountPlanType;
 use thiserror::Error;
 
 // Re-export the public surface from submodules.
+pub use accounts::save_provider_login;
 pub use api_key_validation::ApiKeyValidationError;
 pub use api_key_validation::validate_provider_api_key;
 pub use permissions::disconnect_all_provider_accounts;
@@ -46,12 +48,15 @@ pub use permissions::disconnect_provider_account;
 pub use permissions::disconnect_provider_account_label;
 pub use permissions::enforce_login_restrictions;
 pub use permissions::list_provider_accounts;
+pub use permissions::list_saved_accounts;
 pub use permissions::login_with_api_key;
 pub use permissions::login_with_chatgpt_auth_tokens;
 pub use permissions::login_with_provider_api_key;
 pub use permissions::login_with_provider_api_key_account;
+pub use permissions::login_with_xai_oauth_account;
 pub use permissions::login_with_xai_oauth_tokens;
 pub use permissions::switch_provider_account;
+pub use permissions::switch_provider_account_checked;
 pub use policies::UnauthorizedRecovery;
 pub use policies::UnauthorizedRecoveryStepResult;
 pub use tokens::AuthManager;

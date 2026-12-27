@@ -92,7 +92,7 @@ pub fn get_platform_sandbox() -> SandboxType {
     }
     #[cfg(target_os = "freebsd")]
     {
-        SandboxType::FreeBSDCapsicum
+        SandboxType::FreeBSDGulag
     }
 }
 

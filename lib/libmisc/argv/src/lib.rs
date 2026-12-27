@@ -80,6 +80,25 @@ pub fn arg0_dispatch() -> Option<Arg0PathEntryGuard> {
         chaos_diff::main();
     }
 
+    // `chaos gulag launch` re-execs this binary through sudo, which does not
+    // set argv[0] to "alcatraz". Enter the same single-threaded launcher
+    // before client bootstrap, dotenv loading or runtime initialization.
+    #[cfg(target_os = "freebsd")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == alcatraz::gulag_client::LAUNCH_FLAG)
+    {
+        alcatraz::run_main();
+    }
+
+    #[cfg(target_os = "freebsd")]
+    // SAFETY: the GULAG launcher transfers a unique descriptor before any
+    // runtime, threads, dotenv processing or child spawns.
+    if let Err(error) = unsafe { alcatraz::gulag_client::initialize() } {
+        eprintln!("GULAG bootstrap: {error}");
+        std::process::exit(1);
+    }
+
     // This modifies the environment, which is not thread-safe, so do this
     // before creating any threads/the Tokio runtime.
     load_dotenv();

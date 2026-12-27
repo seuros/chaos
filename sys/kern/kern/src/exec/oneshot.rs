@@ -152,7 +152,7 @@ pub enum SandboxType {
     LinuxSeccomp,
 
     /// Only available on FreeBSD.
-    FreeBSDCapsicum,
+    FreeBSDGulag,
 }
 
 impl SandboxType {
@@ -161,7 +161,7 @@ impl SandboxType {
             SandboxType::None => "none",
             SandboxType::MacosSeatbelt => "seatbelt",
             SandboxType::LinuxSeccomp => "seccomp",
-            SandboxType::FreeBSDCapsicum => "capsicum",
+            SandboxType::FreeBSDGulag => "gulag",
         }
     }
 }
@@ -457,7 +457,7 @@ pub(crate) fn is_likely_sandbox_denied(
         // FreeBSD Capsicum: SIGTRAP with TRAP_CAP when kern.trap_enotcap is set,
         // or ECAPMODE (94) / ENOTCAPABLE (93) returned as exit codes.
         const SIGTRAP_CODE: i32 = libc::SIGTRAP;
-        if sandbox_type == SandboxType::FreeBSDCapsicum
+        if sandbox_type == SandboxType::FreeBSDGulag
             && exec_output.exit_code == EXIT_CODE_SIGNAL_BASE + SIGTRAP_CODE
         {
             return true;

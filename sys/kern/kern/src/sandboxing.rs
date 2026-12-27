@@ -394,10 +394,8 @@ impl SandboxManager {
         pref: SandboxablePreference,
         has_managed_network_requirements: bool,
     ) -> SandboxType {
-        // FreeBSD Capsicum: the Alcatraz helper applies what it can
-        // (procctl hardening) and warns about unenforced dimensions. The
-        // helper itself decides enforcement scope — the selector should not
-        // reject it.
+        // On FreeBSD, GULAG validates the requested policy in the Alcatraz
+        // helper and rejects restrictions it cannot enforce.
         match pref {
             SandboxablePreference::Forbid => SandboxType::None,
             SandboxablePreference::Require => crate::safety::get_platform_sandbox(),

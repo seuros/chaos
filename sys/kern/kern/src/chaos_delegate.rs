@@ -89,7 +89,7 @@ pub(crate) async fn run_chaos_process_interactive(
         auth_manager,
         models_manager,
         file_watcher: Arc::clone(&parent_session.services.file_watcher),
-        conversation_history: initial_history.unwrap_or(InitialHistory::New),
+        conversation_history: initial_history.unwrap_or(InitialHistory::New).into(),
         session_source: SessionSource::SubAgent(subagent_source),
         agent_control: parent_session.services.agent_control.clone(),
         dynamic_tools: Vec::new(),

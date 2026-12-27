@@ -165,6 +165,7 @@ impl Session {
         tx_event: Sender<Event>,
         agent_status: watch::Sender<AgentStatus>,
         mut initial_history: InitialHistory,
+        journal_snapshot: Option<i64>,
         session_source: SessionSource,
         file_watcher: Arc<FileWatcher>,
         agent_control: AgentControl,
@@ -700,6 +701,36 @@ impl Session {
             "session configured",
         );
 
+        // Validate under the writer lease before publishing any replay events.
+        // A materialized prefix is sparse: its length is not the journal cursor.
+        if session_configuration.session_source != SessionSource::Acp
+            && let InitialHistory::Resumed(resumed) = &mut initial_history
+            && sess.services.rollout.lock().await.is_some()
+        {
+            let current = match journal_snapshot {
+                Some(next_seq) => {
+                    RolloutRecorder::snapshot_is_current(
+                        &config.storage_home,
+                        conversation_id,
+                        next_seq,
+                    )
+                    .await?
+                }
+                None => false,
+            };
+            if !current {
+                let InitialHistory::Resumed(fresh) =
+                    RolloutRecorder::get_rollout_history_for_process(
+                        &config.storage_home,
+                        conversation_id,
+                    )
+                    .await?
+                else {
+                    anyhow::bail!("journal reload did not return resumed history");
+                };
+                *resumed = fresh;
+            }
+        }
         let initial_messages =
             submission_loop::initial_replay_event_msgs(&initial_history, conversation_id);
         let events = std::iter::once(Event {
@@ -730,16 +761,9 @@ impl Session {
         sess.send_attached_plan().await?;
 
         if session_configuration.session_source != SessionSource::Acp
-            && let InitialHistory::Resumed(_) = &initial_history
+            && let InitialHistory::Resumed(resumed) = &mut initial_history
         {
-            if sess.services.rollout.lock().await.is_some() {
-                initial_history = RolloutRecorder::get_rollout_history_for_process(
-                    &config.storage_home,
-                    conversation_id,
-                )
-                .await?;
-            }
-            crate::goal::recover(&sess, &initial_history.get_rollout_items())
+            crate::goal::recover(&sess, &resumed.history)
                 .await
                 .map_err(anyhow::Error::msg)?;
         }
@@ -844,14 +868,11 @@ impl Session {
         };
 
         if session_configuration.session_source != SessionSource::Acp
-            && let InitialHistory::Resumed(_) = &initial_history
+            && let InitialHistory::Resumed(resumed) = &initial_history
         {
             if config.unattended_recovery
-                && let Err(error) = crate::background_recovery::validate_claimed(
-                    &config,
-                    &initial_history.get_rollout_items(),
-                )
-                .await
+                && let Err(error) =
+                    crate::background_recovery::validate_claimed(&config, &resumed.history).await
             {
                 let _ = sess.services.mcp_registry.shutdown().await;
                 if let Some(recorder) = sess.services.rollout.lock().await.take() {
@@ -859,8 +880,7 @@ impl Session {
                 }
                 return Err(error);
             }
-            sess.recover_background_tasks(&initial_history.get_rollout_items())
-                .await;
+            sess.recover_background_tasks(&resumed.history).await;
         }
         sess.record_initial_history(initial_history)
             .instrument(info_span!("session_init.initial_history"))

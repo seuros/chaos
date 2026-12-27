@@ -1,0 +1,26 @@
+#!/bin/sh
+# PROVIDE: gulag
+# REQUIRE: LOGIN
+# KEYWORD: shutdown
+
+. /etc/rc.subr
+name=gulag
+rcvar=gulag_enable
+load_rc_config "$name"
+: "${gulag_enable:=NO}"
+: "${gulag_experimental_workspace:=NO}"
+pidfile=/var/run/gulag/monitor.pid
+procname=/usr/sbin/daemon
+command=/usr/sbin/daemon
+start_precmd=gulag_prepare
+gulag_prepare()
+{
+    install -d -o root -g gulag -m 0750 /var/run/gulag || return 1
+    install -d -o root -g wheel -m 0700 /.gulag-state || return 1
+}
+# Stop the monitor, not the worker: explicit stop must never trigger restart.
+command_args="-P $pidfile -p /var/run/gulag/service.pid -R 2 -C 3 -S -T gulag /usr/local/libexec/gulag --gulag-service"
+if checkyesno gulag_experimental_workspace; then
+    command_args="$command_args --experimental-workspace"
+fi
+run_rc_command "$1"

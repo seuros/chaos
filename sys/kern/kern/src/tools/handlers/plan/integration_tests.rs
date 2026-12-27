@@ -85,6 +85,50 @@ async fn call(
 }
 
 #[tokio::test]
+async fn discover_workspace_without_checkout_or_attachment() -> anyhow::Result<()> {
+    use serde_json::{Value, json};
+    let (_home, session, execution, _rx, plan) = fixture().await?;
+    for action in ["workspaces", "locate"] {
+        assert!(
+            call(
+                &session,
+                &execution,
+                "plan_progress",
+                json!({"action":action})
+            )
+            .await
+            .is_err()
+        );
+    }
+    let turn = switch_mode(&session, &execution, "plan").await?;
+    let db = session.runtime_db().expect("fixture database");
+    let id = session.conversation_id.to_string();
+    db.planning_attach(&id, None).await?;
+    let query = async |args: Value| -> anyhow::Result<Value> {
+        let response = call(&session, &turn, "plan", args).await?;
+        Ok(serde_json::from_str(&response.into_text())?)
+    };
+    assert!(query(json!({"action":"locate"})).await?.is_null());
+    assert!(
+        query(json!({"action":"list"}))
+            .await
+            .expect_err("unbound")
+            .to_string()
+            .contains("workspaces")
+    );
+    let page = query(json!({"action":"workspaces"})).await?;
+    assert_eq!(page["items"][0]["name"], "tools");
+    assert_eq!(
+        query(json!({"action":"workspaces","offset":1})).await?["items"],
+        json!([])
+    );
+    let plans = query(json!({"action":"list","workspace":page["items"][0]["code"]})).await?;
+    assert_eq!(plans["items"][0]["id"], plan.id);
+    assert!(db.planning_attachment(&id).await?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
 async fn planning_replanning_round_trip_and_stale_calls() -> anyhow::Result<()> {
     use serde_json::json;
     let (_home, session, execution, rx, plan) = fixture().await?;

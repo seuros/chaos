@@ -20,6 +20,8 @@ pub struct PlanHandler;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Operation {
+    Workspaces,
+    Locate,
     List,
     Projects,
     Read,
@@ -119,7 +121,14 @@ pub(crate) fn planning_tool(
             "clarify",
             "reopen",
         ]);
-        actions.extend(["consolidate", "list", "projects", "attach"]);
+        actions.extend([
+            "consolidate",
+            "workspaces",
+            "locate",
+            "list",
+            "projects",
+            "attach",
+        ]);
         if planning.dependencies {
             changes.extend(["link", "unlink"]);
         }
@@ -224,7 +233,7 @@ pub(crate) fn planning_tool(
         properties.insert(
             "workspace".into(),
             string(
-                "For list/projects; otherwise inferred from this installation's checkout binding.",
+                "Workspace UUID or six-hex code for list/projects. Defaults to the local checkout binding.",
             ),
         );
     }
@@ -238,7 +247,9 @@ pub(crate) fn planning_tool(
     ToolSpec::Function(ResponsesApiTool {
         name: if authoring { "plan" } else { "plan_progress" }.into(),
         description: if authoring {
-            "Author durable database plans. Attach explicitly before \
+            "Author durable database plans. Use locate for the current checkout binding \
+             (null if unbound), workspaces for paginated workspace discovery, then \
+             list/projects with an explicit workspace. Attach explicitly before \
              execution. Read bounded pages; IDs are immutable, ordering is \
              separate. After replanning, switch back to execution mode \
              yourself."
@@ -303,7 +314,13 @@ impl ToolHandler for PlanHandler {
         )?)?;
         let uses_attached_plan = args.action == Operation::Detach
             || (args.plan.is_none()
-                && !matches!(args.action, Operation::List | Operation::Projects)
+                && !matches!(
+                    args.action,
+                    Operation::Workspaces
+                        | Operation::Locate
+                        | Operation::List
+                        | Operation::Projects
+                )
                 && !matches!(&args.change, Some(PlanChange::Create { .. })));
         if uses_attached_plan && invocation.turn.tools_config.attached_plan != attached {
             return Err(error(
@@ -326,6 +343,14 @@ impl ToolHandler for PlanHandler {
         let require_plan =
             || plan.ok_or_else(|| error("select an explicit plan or attach one first"));
         match args.action {
+            Operation::Workspaces if authoring => {
+                output(db.planning_workspaces(args.offset).await.map_err(error)?)
+            }
+            Operation::Locate if authoring => output(
+                db.planning_checkout(&installation, &turn.cwd)
+                    .await
+                    .map_err(error)?,
+            ),
             Operation::List | Operation::Projects if authoring => {
                 let workspace = match args.workspace {
                     Some(w) => w,
@@ -336,8 +361,8 @@ impl ToolHandler for PlanHandler {
                         .map(|checkout| checkout.workspace_id)
                         .ok_or_else(|| {
                             error(
-                                "no checkout binding; operator must register \
-                             workspace/projects or supply workspace ID",
+                                "no checkout binding; use action=workspaces, then retry with \
+                                 workspace set to the selected UUID or six-hex code",
                             )
                         })?,
                 };
@@ -529,6 +554,10 @@ mod tests {
             assert_eq!(postgres.contains("\"body\""), authoring);
             assert_eq!(postgres.contains("\"text\""), authoring);
             assert_eq!(postgres.contains("consolidate,"), authoring);
+            for schema in [&sqlite, &postgres] {
+                assert_eq!(schema.contains("workspaces,"), authoring);
+                assert_eq!(schema.contains("locate,"), authoring);
+            }
             assert!(postgres.contains("clarifications"));
             assert!(postgres.contains("consolidation"));
         }

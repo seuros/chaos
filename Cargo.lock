@@ -1208,6 +1208,7 @@ dependencies = [
  "core_test_support",
  "flate2",
  "hmac 0.13.0",
+ "libc",
  "mimalloc",
  "owo-colors",
  "predicates",

@@ -75,6 +75,9 @@ tokio = { workspace = true, features = [
 usage-rs = { workspace = true, features = ["completions"] }
 zeroize = { workspace = true }
 
+[target.'cfg(target_os = "freebsd")'.dependencies]
+libc = { workspace = true }
+
 [dev-dependencies]
 assert_cmd = { workspace = true }
 chaos-pty = { workspace = true }

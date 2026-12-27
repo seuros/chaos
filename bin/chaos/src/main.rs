@@ -41,6 +41,8 @@ mod agents_cmd;
 mod config_cmd;
 mod debug_logging;
 mod documents_cmd;
+#[cfg(target_os = "freebsd")]
+mod gulag_cmd;
 mod hooks_cmd;
 mod mcp_cmd;
 mod models_cmd;
@@ -168,8 +170,12 @@ enum Subcommand {
     #[cfg(feature = "acp")]
     Acp,
 
-    /// Run a command inside the platform sandbox (landlock on Linux, seatbelt on macOS).
+    /// Run a command inside the platform sandbox (Landlock, Seatbelt or GULAG).
     Sandbox(chaos_boot::SandboxCommand),
+
+    /// Inspect or launch GULAG, the FreeBSD sandbox.
+    #[cfg(target_os = "freebsd")]
+    Gulag(gulag_cmd::GulagCommand),
 
     /// Execpolicy tooling.
     #[usage(hide)]
@@ -563,6 +569,10 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
                 arg0_paths.alcatraz_exe.clone(),
             )
             .await?;
+        }
+        #[cfg(target_os = "freebsd")]
+        Some(Subcommand::Gulag(command)) => {
+            gulag_cmd::run(command, &arg0_paths, root_config_overrides).await?;
         }
         Some(Subcommand::Execpolicy(ExecpolicyCommand { sub })) => match sub {
             ExecpolicySubcommand::Check(cmd) => run_execpolicycheck(cmd)?,

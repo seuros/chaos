@@ -1303,6 +1303,7 @@ dependencies = [
  "image",
  "insta",
  "jiff 1.1.1",
+ "libc",
  "libui",
  "pretty_assertions",
  "pulldown-cmark",

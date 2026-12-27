@@ -5,6 +5,7 @@ use std::io::{self, Write};
 
 pub(crate) fn write_stderr(message: fmt::Arguments<'_>) {
     // Diagnostics are best effort; eprintln! would panic if the terminal is gone.
+    // In particular, FreeBSD returns ENXIO after a terminal has been revoked.
     let _ = writeln!(io::stderr().lock(), "{message}");
 }
 

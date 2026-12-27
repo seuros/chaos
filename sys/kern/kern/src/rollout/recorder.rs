@@ -670,14 +670,56 @@ impl RolloutRecorder {
         self.writer_status.clone()
     }
 
+    /// PostgreSQL journals are append-only and numbered from zero. Check the
+    /// durable cursor under the lease, never just the pre-lease process metadata.
+    pub(crate) async fn snapshot_is_current(
+        storage_home: &Path,
+        process_id: ProcessId,
+        next_seq: i64,
+    ) -> std::io::Result<bool> {
+        let client = journal_client_for(storage_home)
+            .await
+            .map_err(IoError::other)?;
+        if !matches!(client, JournalClient::Postgres(_)) {
+            return Ok(false);
+        }
+        let cursor = client
+            .writer_window(process_id, 0, 0)
+            .await
+            .map_err(IoError::other)?;
+        Ok(cursor.next_seq == next_seq)
+    }
+
     pub async fn get_rollout_history_for_process(
         storage_home: &Path,
         process_id: ProcessId,
     ) -> std::io::Result<InitialHistory> {
+        Self::read_history(storage_home, process_id, false)
+            .await
+            .map(|(history, _)| history)
+    }
+
+    pub(crate) async fn resume_history(
+        storage_home: &Path,
+        process_id: ProcessId,
+    ) -> std::io::Result<(InitialHistory, i64)> {
+        Self::read_history(storage_home, process_id, true).await
+    }
+
+    async fn read_history(
+        storage_home: &Path,
+        process_id: ProcessId,
+        resume: bool,
+    ) -> std::io::Result<(InitialHistory, i64)> {
         let client = journal_client_for(storage_home)
             .await
             .map_err(IoError::other)?;
-        let loaded = match client.load_journal(process_id).await {
+        let result = if resume {
+            client.load_resume(process_id).await
+        } else {
+            client.load_journal(process_id).await
+        };
+        let loaded = match result {
             Ok(loaded) => loaded,
             Err(JournalClientError::Remote(payload))
                 if payload.code == JournalErrorCode::NotFound =>
@@ -716,10 +758,13 @@ impl RolloutRecorder {
             journal_items = history.len(),
             "Resumed process history directly from journal"
         );
-        Ok(InitialHistory::Resumed(ResumedHistory {
-            conversation_id: process_id,
-            history,
-        }))
+        Ok((
+            InitialHistory::Resumed(ResumedHistory {
+                conversation_id: process_id,
+                history,
+            }),
+            loaded.next_seq,
+        ))
     }
 
     /// Returns the default session ID stored in the DB, if any.
@@ -1239,7 +1284,7 @@ impl ActiveJournalWriter {
             next_seq: 0,
             pending_items: Vec::new(),
         };
-        match writer.client.load_journal(config.process_id).await {
+        match writer.client.writer_window(config.process_id, 0, 0).await {
             Ok(loaded) => {
                 writer.next_seq = loaded.next_seq;
                 Ok(writer)
@@ -1305,7 +1350,11 @@ impl ActiveJournalWriter {
                     // forward and append the same history a second time.
                     let loaded = match tokio::time::timeout(
                         JOURNAL_REQUEST_TIMEOUT,
-                        self.client.load_journal(self.process_id),
+                        self.client.writer_window(
+                            self.process_id,
+                            self.next_seq,
+                            self.pending_items.len(),
+                        ),
                     )
                     .await
                     .map_err(|_| "journal reconciliation timed out".to_string())?
@@ -1466,7 +1515,7 @@ impl ActiveJournalWriter {
         self.lease_token = lease.lease_token;
         let loaded = self
             .client
-            .load_journal(self.process_id)
+            .writer_window(self.process_id, self.next_seq, self.pending_items.len())
             .await
             .map_err(|error| format!("journal lease recovery reconciliation failed: {error}"))?;
         if self.committed_pending_prefix(&loaded).is_none() {

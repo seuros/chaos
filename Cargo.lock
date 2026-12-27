@@ -2454,6 +2454,7 @@ dependencies = [
  "tokio",
  "usage-rs",
  "uuid",
+ "zstd",
 ]
 
 [[package]]

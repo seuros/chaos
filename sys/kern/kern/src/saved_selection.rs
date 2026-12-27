@@ -42,7 +42,14 @@ pub fn saved_selection(items: &[RolloutItem]) -> Option<SavedSelection> {
 fn selection_from_items<'a>(
     items: impl DoubleEndedIterator<Item = &'a RolloutItem>,
 ) -> Option<SavedSelection> {
-    let context = last_used_context(items)?;
+    selection_from_window(items, true)
+}
+
+fn selection_from_window<'a>(
+    items: impl DoubleEndedIterator<Item = &'a RolloutItem>,
+    starts_at_zero: bool,
+) -> Option<SavedSelection> {
+    let context = last_used_context(items, starts_at_zero)?;
     Some(SavedSelection {
         provider: context.model_provider.clone(),
         model: context.model.clone(),
@@ -54,6 +61,7 @@ fn selection_from_items<'a>(
 /// Compaction may clear a prompt baseline, but does not clear the last used model.
 fn last_used_context<'a>(
     items: impl DoubleEndedIterator<Item = &'a RolloutItem>,
+    starts_at_zero: bool,
 ) -> Option<&'a TurnContextItem> {
     #[derive(Default)]
     struct Segment<'a> {
@@ -121,6 +129,10 @@ fn last_used_context<'a>(
             _ => {}
         }
     }
+    // A partial oldest turn may still contain an earlier rollback or boundary.
+    if !starts_at_zero {
+        return None;
+    }
     active.and_then(|segment| finish(segment, &mut rollback))
 }
 
@@ -180,6 +192,32 @@ pub async fn load_saved_selection(
     storage_home: &std::path::Path,
     process_id: ProcessId,
 ) -> std::io::Result<Option<SavedSelection>> {
+    let client = crate::rollout::recorder::journal_client_for(storage_home)
+        .await
+        .map_err(std::io::Error::other)?;
+    if matches!(client, chaos_journald::JournalClient::Postgres(_)) {
+        let cursor = client
+            .writer_window(process_id, 0, 0)
+            .await
+            .map_err(std::io::Error::other)?;
+        let mut width = 64_i64;
+        while cursor.next_seq > width {
+            let first = cursor.next_seq - width;
+            let tail = client
+                .writer_window(process_id, first, width as usize)
+                .await
+                .map_err(std::io::Error::other)?;
+            if tail.next_seq != cursor.next_seq || tail.items.len() != width as usize {
+                break;
+            }
+            if let Some(saved) =
+                selection_from_window(tail.items.iter().map(|entry| &entry.item), false)
+            {
+                return Ok(Some(saved));
+            }
+            width = width.saturating_mul(4);
+        }
+    }
     let journal = RolloutRecorder::get_journal_for_process(storage_home, process_id).await?;
     Ok(selection_from_items(
         journal.items.iter().map(|entry| &entry.item),

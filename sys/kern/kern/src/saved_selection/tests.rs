@@ -44,6 +44,16 @@ fn turn(id: &str, provider: &str, model: &str) -> Vec<RolloutItem> {
 }
 
 #[test]
+fn partial_window_requires_a_complete_turn_boundary() {
+    let items = turn("1", "first", "model-a");
+    assert_eq!(super::selection_from_window(items[1..].iter(), false), None);
+    assert_eq!(
+        super::selection_from_window(items.iter(), false),
+        saved_selection(&items)
+    );
+}
+
+#[test]
 fn saved_selection_tracks_used_turns_rollback_compaction_and_fork_cutoff() {
     let mut items = turn("1", "first", "model-a");
     let first = saved_selection(&items).unwrap();

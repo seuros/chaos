@@ -146,6 +146,14 @@ impl fmt::Display for McpAuthStatus {
     }
 }
 
+/// Server implementation metadata negotiated during MCP initialization.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+pub struct McpServerInfo {
+    pub name: String,
+    pub version: String,
+    pub capabilities: serde_json::Value,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 pub struct McpListToolsResponseEvent {
     pub server_statuses: std::collections::HashMap<String, McpStartupStatus>,

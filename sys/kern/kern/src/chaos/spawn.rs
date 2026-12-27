@@ -103,12 +103,25 @@ pub struct ChaosSpawnOk {
     pub process_id: ProcessId,
 }
 
+/// Only a complete journal read can be reused after acquiring the writer lease.
+/// Caller-supplied history may be truncated or synthetic even at the same length.
+pub(crate) enum SpawnHistory {
+    Journal(chaos_ipc::protocol::InitialHistory, i64),
+    Supplied(chaos_ipc::protocol::InitialHistory),
+}
+
+impl From<chaos_ipc::protocol::InitialHistory> for SpawnHistory {
+    fn from(history: chaos_ipc::protocol::InitialHistory) -> Self {
+        Self::Supplied(history)
+    }
+}
+
 pub(crate) struct ChaosSpawnArgs {
     pub(crate) config: Config,
     pub(crate) auth_manager: Arc<AuthManager>,
     pub(crate) models_manager: Arc<ModelsManager>,
     pub(crate) file_watcher: Arc<FileWatcher>,
-    pub(crate) conversation_history: chaos_ipc::protocol::InitialHistory,
+    pub(crate) conversation_history: SpawnHistory,
     pub(crate) session_source: SessionSource,
     pub(crate) agent_control: AgentControl,
     pub(crate) dynamic_tools: Vec<DynamicToolSpec>,
@@ -179,6 +192,10 @@ impl Chaos {
             invocation_parent,
             submission_activation,
         } = args;
+        let (conversation_history, journal_snapshot) = match conversation_history {
+            SpawnHistory::Journal(history, next_seq) => (history, Some(next_seq)),
+            SpawnHistory::Supplied(history) => (history, None),
+        };
         let (tx_sub, rx_sub) = async_channel::bounded(SUBMISSION_CHANNEL_CAPACITY);
         let (tx_event, rx_event) = async_channel::unbounded();
 
@@ -366,6 +383,7 @@ impl Chaos {
             tx_event.clone(),
             agent_status_tx.clone(),
             conversation_history,
+            journal_snapshot,
             session_source_clone,
             file_watcher,
             agent_control,

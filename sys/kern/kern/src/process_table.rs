@@ -463,14 +463,16 @@ impl ProcessTable {
         auth_manager: Arc<AuthManager>,
         parent_trace: Option<W3cTraceContext>,
     ) -> ChaosResult<NewProcess> {
-        let initial_history =
-            RolloutRecorder::get_rollout_history_for_process(&config.storage_home, process_id)
-                .await?;
-        Box::pin(self.resume_process_with_history(
+        let (initial_history, next_seq) =
+            RolloutRecorder::resume_history(&config.storage_home, process_id).await?;
+        Box::pin(self.state.spawn_process(
             config,
-            initial_history,
+            crate::chaos::spawn::SpawnHistory::Journal(initial_history, next_seq),
             auth_manager,
+            self.agent_control(),
+            Vec::new(),
             /*persist_extended_history*/ false,
+            None,
             parent_trace,
         ))
         .await
@@ -778,7 +780,7 @@ impl ProcessTableState {
     pub(crate) async fn spawn_process(
         &self,
         config: Config,
-        initial_history: InitialHistory,
+        initial_history: impl Into<crate::chaos::spawn::SpawnHistory>,
         auth_manager: Arc<AuthManager>,
         agent_control: AgentControl,
         dynamic_tools: Vec<chaos_ipc::dynamic_tools::DynamicToolSpec>,
@@ -839,7 +841,7 @@ impl ProcessTableState {
     pub(crate) async fn spawn_process_with_source(
         &self,
         config: Config,
-        initial_history: InitialHistory,
+        initial_history: impl Into<crate::chaos::spawn::SpawnHistory>,
         auth_manager: Arc<AuthManager>,
         agent_control: AgentControl,
         session_source: SessionSource,
@@ -876,7 +878,7 @@ impl ProcessTableState {
             auth_manager,
             models_manager,
             file_watcher: Arc::clone(&self.file_watcher),
-            conversation_history: initial_history,
+            conversation_history: initial_history.into(),
             session_source,
             agent_control,
             dynamic_tools,

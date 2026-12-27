@@ -15,10 +15,8 @@ use crate::lease_policy::{
 use crate::model::AppendBatchInput;
 use crate::model::AppendBatchResult;
 use crate::model::CreateProcessInput;
-use crate::model::EntrySeq;
 use crate::model::InitializeProcessInput;
 use crate::model::InitializeProcessResult;
-use crate::model::JournalEntry;
 use crate::model::Lease;
 use crate::model::LoadedJournal;
 use crate::model::OwnerId;
@@ -26,10 +24,11 @@ use crate::model::ProcessRecord;
 use crate::store::JournalStore;
 use crate::store::{journal_item_type, timestamp_from_epoch_seconds, validate_sequences};
 
-use self::codec::{deserialize_item, process_row_to_record, serialize_item};
+use self::codec::{process_row_to_record, serialize_item};
 use self::transactions::{
     ensure_process_exists, ensure_process_exists_in_tx, load_lease_row_in_tx, next_seq_in_tx,
 };
+use crate::resume;
 
 mod codec;
 mod processes;
@@ -61,6 +60,42 @@ impl SqliteJournalStore {
 
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
+    }
+}
+
+// Only the append crossing a boundary reads a page. Never require the cache
+// to be present to commit a canonical append (including during upgrades).
+async fn seal_page(db: &mut sqlx::SqliteConnection, process: ProcessId, seq: i64) {
+    let size = resume::PAGE as i64;
+    if seq % size != size - 1 {
+        return;
+    }
+    let id = process.to_string();
+    let Ok(rows) = sqlx::query_as::<_, resume::Row>(
+        "SELECT seq, recorded_at, payload_json FROM journal_entries
+         WHERE process_id = ? AND seq BETWEEN ? AND ? ORDER BY seq",
+    )
+    .bind(&id)
+    .bind(seq - (size - 1))
+    .bind(seq)
+    .fetch_all(&mut *db)
+    .await
+    else {
+        return;
+    };
+    let key = id.clone();
+    if let Ok(Some((start, end, body))) =
+        tokio::task::spawn_blocking(move || resume::encode(&key, &rows)).await
+    {
+        drop(
+            sqlx::query(resume::UPSERT)
+                .bind(id)
+                .bind(start)
+                .bind(end)
+                .bind(body)
+                .execute(db)
+                .await,
+        );
     }
 }
 
@@ -325,6 +360,7 @@ impl JournalStore for SqliteJournalStore {
             .bind(payload_json)
             .execute(&mut *tx)
             .await?;
+            seal_page(&mut tx, input.process_id, entry.seq).await;
             updated_at = entry.recorded_at;
         }
 
@@ -353,26 +389,40 @@ impl JournalStore for SqliteJournalStore {
             .await?
             .ok_or(JournalError::ProcessNotFound(*process_id))?;
 
-        let rows = sqlx::query(
-            "SELECT seq, recorded_at, payload_json
-             FROM journal_entries
-             WHERE process_id = ?
-             ORDER BY seq ASC",
+        let id = process_id.to_string();
+        let pages = sqlx::query_as::<_, resume::Page>(
+            "SELECT first_seq, end_seq, body FROM journal_resume_pages
+             WHERE process_id = ? AND end_seq <=
+                (SELECT MAX(seq) + 1 FROM journal_entries WHERE process_id = ?)
+             ORDER BY first_seq",
         )
-        .bind(process_id.to_string())
+        .bind(&id)
+        .bind(&id)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap_or_default();
+        let prefix = resume::prefix(id.clone(), pages).await;
+        let rows = sqlx::query_as::<_, resume::Row>(
+            "SELECT seq, recorded_at, payload_json FROM journal_entries
+             WHERE process_id = ? AND seq >= ? ORDER BY seq",
+        )
+        .bind(&id)
+        .bind(prefix.len() as i64)
         .fetch_all(&self.pool)
         .await?;
-
-        let mut items = Vec::with_capacity(rows.len());
-        for row in rows {
-            let seq: EntrySeq = row.get("seq");
-            let recorded_at = timestamp_from_epoch_seconds(row.get("recorded_at"))?;
-            let item = deserialize_item(row.get("payload_json"))?;
-            items.push(JournalEntry {
-                seq,
-                recorded_at,
-                item,
-            });
+        let (items, pages) = resume::replay(id.clone(), prefix, rows).await?;
+        for (start, end, body) in pages {
+            if sqlx::query(resume::UPSERT)
+                .bind(&id)
+                .bind(start)
+                .bind(end)
+                .bind(body)
+                .execute(&self.pool)
+                .await
+                .is_err()
+            {
+                break;
+            }
         }
         let next_seq = items.last().map(|item| item.seq + 1).unwrap_or(0);
 

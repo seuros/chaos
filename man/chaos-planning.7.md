@@ -61,6 +61,11 @@ workspace/project IDs and bind that machine's paths. Plans remain readable
 without local checkout bindings. Registering a project does not grant access
 to its files.
 
+In Plan mode, `plan` action `locate` returns the current checkout binding or
+`null`. Use `workspaces` with optional `offset` to discover workspace IDs and
+codes without a binding. Pass the selected `workspace` to `list` or `projects`.
+These actions do not register a checkout or change the attached plan.
+
 `workspace list` and `workspace projects` accept `--offset`. Rename a workspace
 with `workspace rename WORKSPACE REVISION NAME`.
 

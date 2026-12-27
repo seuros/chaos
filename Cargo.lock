@@ -1673,6 +1673,7 @@ dependencies = [
  "chaos_journald",
  "chardetng",
  "chrono-machines",
+ "core_test_support",
  "csv",
  "deadline-machines",
  "encoding_rs",

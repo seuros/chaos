@@ -10,6 +10,111 @@ use core_test_support::streaming_sse::{
 use serde_json::Value;
 use tokio::sync::oneshot;
 
+#[cfg(target_os = "freebsd")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "root-only UI/GULAG gate; requires ABI 1, explicit helper/journal and non-root user"]
+async fn freebsd_gulag_ui_readonly_exec_resize_and_shutdown() -> Result<()> {
+    gulag_ui(false).await
+}
+
+#[cfg(target_os = "freebsd")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a disposable FreeBSD guest with GULAG"]
+async fn freebsd_gulag_ui_workspace_exec_resize_and_shutdown() -> Result<()> {
+    gulag_ui(true).await
+}
+
+#[cfg(target_os = "freebsd")]
+async fn gulag_ui(writable: bool) -> Result<()> {
+    use super::gulag::GulagLaunch;
+    use core_test_support::responses::ev_function_call;
+
+    let mut launch = GulagLaunch::from_test_environment()?;
+    let service = launch.service_parent.is_some();
+    launch.writable = writable;
+    let write_check = if writable {
+        "printf edited > result; tmp=$(/usr/bin/mktemp /tmp/gulag-ui.XXXXXXXX); /bin/rm \"$tmp\""
+    } else {
+        "if (printf denied > result); then exit 91; fi"
+    };
+    let command = format!(
+        "set -eu; test \"$(/sbin/sysctl -n security.jail.jailed)\" = 1; \
+         test \"$(/usr/bin/id -u)\" = {}; \
+         {write_check}; \
+         if (printf forbidden > .agents/gulag-readonly-canary) 2>/dev/null; then exit 90; fi; \
+         printf 'GULAG_UI_EXEC_OK\\n'",
+        launch.uid
+    );
+    let arguments = serde_json::json!({
+        "cmd": command,
+        "login": false,
+        "tty": false,
+        "yield_time_ms": 1000,
+    });
+    let (server, _completions) = start_streaming_sse_server(vec![
+        vec![StreamingSseChunk {
+            gate: None,
+            body: sse(vec![
+                ev_response_created("gulag-ui-enable"),
+                ev_function_call(
+                    "gulag-ui-enable-shell",
+                    "enable_tools",
+                    r#"{"groups":["shell"]}"#,
+                ),
+                ev_completed("gulag-ui-enable"),
+            ]),
+        }],
+        vec![StreamingSseChunk {
+            gate: None,
+            body: sse(vec![
+                ev_response_created("gulag-ui-tool"),
+                ev_function_call("gulag-ui-exec", "exec_command", &arguments.to_string()),
+                ev_completed("gulag-ui-tool"),
+            ]),
+        }],
+        reply("gulag-ui-done", "GULAG_UI_REPLY_OK"),
+    ])
+    .await;
+    let result = async {
+        let mut console = PtyConsole::start_gulag(&server, "GULAG_UI_PROMPT", launch).await?;
+        console.wait_screen("GULAG_UI_REPLY_OK").await?;
+        console.resize_and_wait(39, 101).await?;
+        if service {
+            console
+                .resume_service()
+                .await
+                .context("resume ordinary service console")?;
+        }
+        console.shutdown().await?;
+        let requests = requests(&server).await?;
+        ensure!(
+            requests.len() == 3,
+            "expected shell activation, one execution and one reply"
+        );
+        let output = requests[2]["input"]
+            .as_array()
+            .context("missing final request input")?
+            .iter()
+            .find(|item| {
+                item["type"] == "function_call_output" && item["call_id"] == "gulag-ui-exec"
+            })
+            .context("missing tool result")?["output"]
+            .as_str()
+            .context("tool output is not text")?;
+        ensure!(
+            output.contains("GULAG_UI_EXEC_OK") && output.contains("Process exited with code 0"),
+            "UI tool failed confinement checks: {output}"
+        );
+        console
+            .verify_gulag_canary(writable)
+            .context("verify UI workspace after tool exit")?;
+        Ok(())
+    }
+    .await;
+    server.shutdown().await;
+    result
+}
+
 fn reply(id: &str, text: &str) -> Vec<StreamingSseChunk> {
     vec![StreamingSseChunk {
         gate: None,

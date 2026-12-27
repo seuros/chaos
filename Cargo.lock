@@ -228,6 +228,8 @@ dependencies = [
  "chaos-ipc",
  "chaos-parole",
  "libc",
+ "serde",
+ "serde_json",
  "tempfile",
  "tokio",
  "usage-rs",

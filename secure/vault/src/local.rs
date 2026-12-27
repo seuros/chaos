@@ -287,7 +287,7 @@ impl LocalSecretsBackend {
             return Ok(file.clone());
         }
         let passphrase = self.passphrase(state, false)?;
-        let plaintext = Zeroizing::new(decrypt_with_passphrase(&ciphertext, &passphrase)?);
+        let plaintext = decrypt_with_passphrase(&ciphertext, &passphrase)?;
         let mut parsed: SecretsFile = serde_json::from_slice(&plaintext)
             .map_err(|_| anyhow::anyhow!("invalid decrypted credential vault contents"))?;
         if parsed.version == 0 {
@@ -353,11 +353,7 @@ impl LocalSecretsBackend {
             &self.secrets_path(),
             create,
             generate_passphrase,
-            |ciphertext, passphrase| {
-                decrypt_with_passphrase(ciphertext, passphrase)
-                    .map(Zeroizing::new)
-                    .is_ok()
-            },
+            |ciphertext, passphrase| decrypt_with_passphrase(ciphertext, passphrase).map(drop),
         )?;
         state.volatile = unlocked.volatile;
         state.passphrase = Some(unlocked.passphrase.clone());
@@ -436,9 +432,14 @@ fn encrypt_with_passphrase(plaintext: &[u8], passphrase: &SecretString) -> Resul
     encrypt(&recipient, plaintext).context("failed to encrypt secrets file")
 }
 
-fn decrypt_with_passphrase(ciphertext: &[u8], passphrase: &SecretString) -> Result<Vec<u8>> {
+fn decrypt_with_passphrase(
+    ciphertext: &[u8],
+    passphrase: &SecretString,
+) -> Result<Zeroizing<Vec<u8>>> {
     let identity = ScryptIdentity::new(passphrase.clone());
-    decrypt(&identity, ciphertext).context("failed to decrypt secrets file")
+    decrypt(&identity, ciphertext)
+        .map(Zeroizing::new)
+        .context("failed to decrypt secrets file")
 }
 
 fn parse_canonical_key(canonical_key: &str) -> Option<SecretListEntry> {

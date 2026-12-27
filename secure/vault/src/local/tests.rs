@@ -335,6 +335,55 @@ fn cache_ladder(durable: &MemorySource, cache: &MemorySource) -> VaultSources {
 const LADDER_LAST: usize = crate::custody::LADDER - 1;
 
 #[test]
+fn unlock_preserves_decryption_errors_when_a_source_is_unreachable() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let key = MemorySource::durable("key file");
+    key.put(b"test-only-key");
+    let cache = MemorySource::cache("keyring");
+    cache.set_unreachable(true);
+    let reader = LocalSecretsBackend::new(home.path().into(), cache_ladder(&key, &cache));
+    fs::create_dir(reader.secrets_dir())?;
+    fs::write(reader.secrets_path(), b"not an age file")?;
+
+    let error = reader.load_credential("auth").expect_err("invalid vault");
+    let message = format!("{error:#}");
+    assert!(error.is::<age::DecryptError>(), "{message}");
+    assert!(
+        message.contains("failed to decrypt secrets file"),
+        "{message}"
+    );
+    assert!(
+        !message.contains("no reachable source holds its key"),
+        "{message}"
+    );
+    assert!(!message.contains("test-only-key"));
+    Ok(())
+}
+
+#[test]
+fn a_stale_key_does_not_mask_the_result_from_an_alternate_key() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let (key, writer) = memory_vault(home.path());
+    writer.save_credential("auth", "secret")?;
+    let ciphertext = fs::read(writer.secrets_path())?;
+    fs::write(writer.secrets_path(), &ciphertext[..ciphertext.len() - 1])?;
+    let stale = MemorySource::durable("stale key file");
+    stale.put(b"stale-test-key");
+    let mut ladder = sources(&stale);
+    ladder[1] = Box::new(key);
+    let reader = LocalSecretsBackend::new(home.path().into(), ladder);
+    let error = reader.load_credential("auth").expect_err("truncated vault");
+    std::assert_matches!(
+        error.downcast_ref::<age::DecryptError>(),
+        Some(age::DecryptError::Io(_))
+    );
+
+    fs::write(writer.secrets_path(), ciphertext)?;
+    assert_eq!(reader.load_credential("auth")?.as_deref(), Some("secret"));
+    Ok(())
+}
+
+#[test]
 fn a_key_left_only_in_the_kernel_keyring_is_rescued_into_durable_storage() -> Result<()> {
     let home = tempfile::tempdir()?;
     let (old, writer) = memory_vault(home.path());

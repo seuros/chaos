@@ -101,28 +101,44 @@ pub(crate) fn unlock(
     secrets_path: &Path,
     create: bool,
     generate: impl FnOnce() -> Result<SecretString>,
-    decrypts: impl Fn(&[u8], &SecretString) -> bool,
+    verify: impl Fn(&[u8], &SecretString) -> Result<()>,
 ) -> Result<Unlocked> {
-    let sealed = if create {
-        None
-    } else {
-        Some(fs::read(secrets_path).with_context(|| {
-            format!("failed to read secrets file at {}", secrets_path.display())
-        })?)
-    };
-    let opens = |key: &[u8]| {
-        sealed.as_deref().is_some_and(|ciphertext| {
-            passphrase_of(key).is_ok_and(|passphrase| decrypts(ciphertext, &passphrase))
-        })
-    };
+    let mut key_error = None;
+    let mut vault_error = None;
     let key = if create {
         let fresh = generate()?;
         let fresh = Secret::new(fresh.expose_secret().as_bytes().to_vec());
-        custodian.open_or_mint(Vault::Unsealed, opens, move || fresh)
+        custodian.open_or_mint(Vault::Unsealed, |_| false, move || fresh)
     } else {
-        custodian.open(Vault::Sealed, opens)
+        let sealed = fs::read(secrets_path).with_context(|| {
+            format!("failed to read secrets file at {}", secrets_path.display())
+        })?;
+        custodian.open(Vault::Sealed, |key| {
+            // Custodian needs a boolean so it can try the next key. A stale
+            // key's generic failure must not hide a more specific age error.
+            match passphrase_of(key).and_then(|passphrase| verify(&sealed, &passphrase)) {
+                Ok(()) => true,
+                Err(error) => {
+                    let slot = match error.downcast_ref::<age::DecryptError>() {
+                        None | Some(age::DecryptError::DecryptionFailed) => &mut key_error,
+                        Some(_) => &mut vault_error,
+                    };
+                    slot.get_or_insert(error);
+                    false
+                }
+            }
+        })
     }
-    .map_err(|error| anyhow::anyhow!("cannot unlock the credential vault: {error}"))?;
+    .map_err(|error| match (error, vault_error.or(key_error)) {
+        (
+            CustodyError::Refused {
+                refusal: Refusal::Lost | Refusal::Unavailable,
+                ..
+            },
+            Some(cause),
+        ) => cause.context("cannot unlock the credential vault"),
+        (error, _) => anyhow::anyhow!("cannot unlock the credential vault: {error}"),
+    })?;
     Ok(Unlocked {
         passphrase: passphrase_of(key.secret())?,
         volatile: key.permit_write().err().map(|error| error.to_string()),

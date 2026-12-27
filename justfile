@@ -233,6 +233,10 @@ test *args:
     scripts/with-local-qa-tmp.sh {{cargo}} build -p chaos_journald -p chaos-test-process --bins
     CHAOS_JOURNALD_BIN="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/chaos_journald" scripts/with-local-qa-tmp.sh {{cargo}} nextest run --workspace --no-fail-fast "$@"
 
+# Test FreeBSD jails in bhyve; add `workspace` for the isolated UFS/ZFS experiment.
+gulag-test suite="smoke":
+    sh sys/arch/freebsd/smoke-bhyve.sh "$1"
+
 # Refuse alternate crypto providers in the production/default workspace graph.
 qa-dependencies:
     #!/usr/bin/env bash

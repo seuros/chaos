@@ -220,6 +220,19 @@ impl JournalClient {
         }
     }
 
+    /// Session hydration only. Fork, rollback and export require `load_journal`.
+    pub async fn load_resume(
+        &self,
+        process_id: ProcessId,
+    ) -> Result<LoadedJournal, JournalClientError> {
+        if let Self::Postgres(store) = self
+            && let Ok(Some(journal)) = store.resume(process_id).await
+        {
+            return Ok(journal);
+        }
+        self.load_journal(process_id).await
+    }
+
     pub async fn load_journal(
         &self,
         process_id: ProcessId,
@@ -229,6 +242,28 @@ impl JournalClient {
             Self::Postgres(store) => store.load_journal(&process_id).await.map_err(store_error),
             Self::Sqlite(store) => store.load_journal(&process_id).await.map_err(store_error),
         }
+    }
+
+    /// Read the durable cursor and only the entries needed to verify a pending
+    /// append. `items` is not a complete history; zero pending means cursor only.
+    pub async fn writer_window(
+        &self,
+        process_id: ProcessId,
+        first_seq: i64,
+        pending: usize,
+    ) -> Result<LoadedJournal, JournalClientError> {
+        if let Self::Postgres(store) = self {
+            return store
+                .writer_window(process_id, first_seq, pending)
+                .await
+                .map_err(store_error);
+        }
+        let mut loaded = self.load_journal(process_id).await?;
+        loaded.items.retain(|entry| entry.seq >= first_seq);
+        if loaded.items.len() > pending {
+            loaded.items.clear();
+        }
+        Ok(loaded)
     }
 
     pub async fn get_default_process(&self) -> Result<Option<ProcessId>, JournalClientError> {

@@ -168,6 +168,7 @@ impl SqliteJournalStore {
             .bind(payload_json)
             .execute(&mut *tx)
             .await?;
+            super::seal_page(&mut tx, create.process_id, entry.seq).await;
         }
 
         sqlx::query(

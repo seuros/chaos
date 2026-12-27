@@ -18,6 +18,7 @@ mod model;
 mod postgres;
 mod protocol;
 mod rama_http;
+mod resume;
 mod server;
 mod sqlite;
 mod store;

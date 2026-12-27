@@ -20,6 +20,94 @@ use crate::store::JournalStore;
 
 mod archive;
 
+async fn resume_fixture(count: usize) -> (tempfile::TempDir, SqliteJournalStore, ProcessId) {
+    let temp = tempdir().expect("tempdir");
+    let store = SqliteJournalStore::open(&temp.path().join("resume.sqlite"))
+        .await
+        .expect("open");
+    let process_id = ProcessId::new();
+    let now = jiff::Timestamp::now();
+    store
+        .initialize_process(InitializeProcessInput {
+            create: CreateProcessInput {
+                process_id,
+                parent: None,
+                source: SessionSource::Cli,
+                cwd: temp.path().to_owned(),
+                created_at: now,
+                title: None,
+                model_provider: Some("openai".into()),
+                cli_version: None,
+            },
+            owner_id: "owner".into(),
+            ttl_ms: 30_000,
+            items: (0..count)
+                .map(|n| JournalEntry {
+                    seq: n as i64,
+                    recorded_at: now,
+                    item: message("user", &n.to_string()),
+                })
+                .collect(),
+        })
+        .await
+        .expect("initialize");
+    (temp, store, process_id)
+}
+
+#[tokio::test]
+#[ignore = "manual 50k journal loading measurement"]
+async fn measure_resume_50k() {
+    let (_temp, store, id) = resume_fixture(50_000).await;
+    for mode in ["warm", "rebuild", "warm after rebuild"] {
+        if mode == "rebuild" {
+            sqlx::query("DELETE FROM journal_resume_pages")
+                .execute(store.pool())
+                .await
+                .expect("clear");
+        }
+        let start = std::time::Instant::now();
+        let loaded = store.load_journal(&id).await.expect("load");
+        eprintln!("{mode}: {:?}", start.elapsed());
+        assert_eq!(loaded.items.len(), 50_000);
+        assert_eq!(loaded.next_seq, 50_000);
+    }
+}
+
+#[tokio::test]
+async fn resume_repairs_corrupt_prefix_and_preserves_tail() {
+    let count = crate::resume::PAGE * 2 + 1;
+    let (_temp, store, process_id) = resume_fixture(count).await;
+    let pages = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM journal_resume_pages")
+        .fetch_one(store.pool())
+        .await
+        .expect("pages");
+    assert_eq!(pages, 2);
+    let expected: Vec<_> = (0..count).map(|n| n.to_string()).collect();
+    for statement in [
+        "UPDATE journal_resume_pages SET body = x'00' WHERE first_seq > 0",
+        "DELETE FROM journal_resume_pages WHERE first_seq = 0",
+        "DROP TABLE journal_resume_pages",
+    ] {
+        sqlx::query(statement)
+            .execute(store.pool())
+            .await
+            .expect("damage cache");
+        let journal = store.load_journal(&process_id).await.expect("resume");
+        assert_eq!(journal.next_seq, count as i64);
+        assert_eq!(message_texts(&journal.items), expected);
+        if !statement.starts_with("DROP") {
+            let pages = sqlx::query_as(
+                "SELECT first_seq, end_seq, body FROM journal_resume_pages ORDER BY first_seq",
+            )
+            .fetch_all(store.pool())
+            .await
+            .expect("repaired");
+            let prefix = crate::resume::prefix(process_id.to_string(), pages).await;
+            assert_eq!(message_texts(&prefix), expected[..count - 1]);
+        }
+    }
+}
+
 fn message(role: &str, text: &str) -> RolloutItem {
     let content = match role {
         "assistant" => vec![ContentItem::OutputText {

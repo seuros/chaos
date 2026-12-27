@@ -63,6 +63,7 @@ macro_rules! process_select_sql {
 
 mod codec;
 mod processes;
+mod resume;
 mod transactions;
 
 #[derive(Debug, Clone)]
@@ -77,6 +78,51 @@ impl PostgresJournalStore {
 
     pub fn pool(&self) -> &PgPool {
         &self.pool
+    }
+
+    pub(crate) async fn writer_window(
+        &self,
+        process_id: ProcessId,
+        first_seq: i64,
+        pending: usize,
+    ) -> Result<LoadedJournal, JournalError> {
+        let process = self
+            .get_process(&process_id)
+            .await?
+            .ok_or(JournalError::ProcessNotFound(process_id))?;
+        let mut tx = self.pool.begin().await?;
+        let next_seq = next_seq_in_tx(&mut tx, &process_id).await?;
+        let mut items = Vec::new();
+        // The journal is append-only. Pin the upper bound even if another writer
+        // appends between statements. An impossible prefix needs no payloads.
+        if first_seq >= 0
+            && next_seq > first_seq
+            && usize::try_from(next_seq - first_seq).is_ok_and(|n| n <= pending)
+        {
+            let rows = sqlx::query(
+                "SELECT seq, recorded_at, payload_json FROM journal_entries
+                 WHERE process_id = $1 AND seq >= $2 AND seq < $3 ORDER BY seq",
+            )
+            .bind(process_id.to_string())
+            .bind(first_seq)
+            .bind(next_seq)
+            .fetch_all(&mut *tx)
+            .await?;
+            for row in rows {
+                items.push(JournalEntry {
+                    seq: row.get("seq"),
+                    recorded_at: timestamp_from_epoch_seconds(row.get("recorded_at"))?,
+                    item: deserialize_item(row.get("payload_json"))?,
+                });
+            }
+        }
+        tx.commit().await?;
+        Ok(LoadedJournal {
+            process_id,
+            parent: process.parent,
+            items,
+            next_seq,
+        })
     }
 }
 
@@ -340,24 +386,17 @@ impl JournalStore for PostgresJournalStore {
             .get_process(process_id)
             .await?
             .ok_or(JournalError::ProcessNotFound(*process_id))?;
-        let rows = sqlx::query(
-            "SELECT seq, recorded_at, payload_json
-             FROM journal_entries
-             WHERE process_id = $1
-             ORDER BY seq ASC",
+        let id = process_id.to_string();
+        let rows = sqlx::query_as::<_, crate::resume::Row>(
+            "SELECT seq, recorded_at, payload_json::text FROM journal_entries
+             WHERE process_id = $1 ORDER BY seq",
         )
-        .bind(process_id.to_string())
+        .bind(&id)
         .fetch_all(&self.pool)
         .await?;
-
-        let mut items = Vec::with_capacity(rows.len());
-        for row in rows {
-            items.push(JournalEntry {
-                seq: row.get("seq"),
-                recorded_at: timestamp_from_epoch_seconds(row.get("recorded_at"))?,
-                item: deserialize_item(row.get("payload_json"))?,
-            });
-        }
+        let items = tokio::task::spawn_blocking(move || crate::resume::entries(&rows))
+            .await
+            .map_err(std::io::Error::other)??;
         let next_seq = items.last().map(|entry| entry.seq + 1).unwrap_or(0);
         Ok(LoadedJournal {
             process_id: *process_id,

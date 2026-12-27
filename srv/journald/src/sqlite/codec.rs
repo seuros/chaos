@@ -20,13 +20,6 @@ pub(super) fn serialize_item(item: &RolloutItem) -> Result<String, JournalError>
     })
 }
 
-pub(super) fn deserialize_item(value: String) -> Result<RolloutItem, JournalError> {
-    serde_json::from_str(&value).map_err(|source| JournalError::Deserialize {
-        field: "payload_json",
-        source,
-    })
-}
-
 fn deserialize_source(value: String) -> Result<SessionSource, JournalError> {
     serde_json::from_str(&value).map_err(|source| JournalError::Deserialize {
         field: "source_json",

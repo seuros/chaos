@@ -116,6 +116,108 @@ async fn postgres_client_supports_complete_journal_lifecycle() {
         serde_json::to_value(&second_item).expect("serialize second item")
     );
 
+    for (first, pending) in [(0, 0), (2, 0), (0, 1), (3, 1)] {
+        let window = client
+            .writer_window(process_id, first, pending)
+            .await
+            .expect("cursor");
+        assert_eq!(window.next_seq, 2);
+        assert!(window.items.is_empty());
+    }
+    let tail = client
+        .writer_window(process_id, 1, 1)
+        .await
+        .expect("pending entry");
+    assert_eq!(tail.next_seq, 2);
+    assert_eq!(tail.items.len(), 1);
+    assert_eq!(tail.items[0].seq, 1);
+
+    let end = 257;
+    client
+        .append_batch(AppendBatchInput {
+            process_id,
+            owner_id: resumed_owner.clone(),
+            lease_token: resumed_lease.lease_token.clone(),
+            expected_next_seq: 2,
+            items: (2..end)
+                .map(|seq| JournalEntry {
+                    seq,
+                    recorded_at: jiff::Timestamp::now(),
+                    item: if seq == 40 || seq == 43 {
+                        RolloutItem::ResponseItem(
+                            serde_json::from_value(serde_json::json!({
+                                "type": "function_call",
+                                "call_id": seq.to_string(),
+                                "name": if seq == 40 { "enable_tools" } else { "disable_tools" },
+                                "arguments": r#"{"groups":["web"]}"#,
+                            }))
+                            .expect("control call"),
+                        )
+                    } else if seq == 41 || seq == 44 {
+                        RolloutItem::ResponseItem(
+                            serde_json::from_value(serde_json::json!({
+                                "type": "function_call_output",
+                                "call_id": (seq - 1).to_string(),
+                                "output": serde_json::json!({
+                                    "changed_groups": ["web"],
+                                    "unchanged_groups": [],
+                                    "tools_added": [],
+                                    "tools_removed": [],
+                                }).to_string(),
+                            }))
+                            .expect("control acknowledgement"),
+                        )
+                    } else if seq == 42 {
+                        RolloutItem::ResponseItem(
+                            chaos_ipc::models::ResponseItem::FunctionCallOutput {
+                                call_id: "old-call".into(),
+                                tool_name: None,
+                                output: chaos_ipc::models::FunctionCallOutputPayload::from_text(
+                                    "old result".into(),
+                                ),
+                            },
+                        )
+                    } else {
+                        compacted(&seq.to_string())
+                    },
+                })
+                .collect(),
+        })
+        .await
+        .expect("append through checkpoint");
+    let cold = client.load_resume(process_id).await.expect("cold load");
+    let checkpoint: i64 =
+        sqlx::query_scalar("SELECT end_seq FROM journal_resume_state WHERE process_id=$1")
+            .bind(process_id.to_string())
+            .fetch_one(&pool)
+            .await
+            .expect("read PostgreSQL resume state");
+    assert_eq!(checkpoint, end - 1);
+    let warm = client.load_resume(process_id).await.expect("warm load");
+    assert_eq!(warm.next_seq, end);
+    assert_eq!(warm.items.len() as i64, end - 1);
+    assert!(!warm.items.iter().any(|entry| entry.seq == 42));
+    let split: Vec<i64> =
+        sqlx::query_scalar("SELECT seq FROM journal_resume_delta($1,41,45) ORDER BY seq")
+            .bind(process_id.to_string())
+            .fetch_all(&pool)
+            .await
+            .expect("control acknowledgement across delta boundary");
+    assert_eq!(split, [41, 43, 44]);
+    assert_eq!(
+        client
+            .load_journal(process_id)
+            .await
+            .expect("canonical")
+            .items[42]
+            .seq,
+        42
+    );
+    assert_eq!(
+        serde_json::to_value(&cold.items).expect("serialize cold"),
+        serde_json::to_value(&warm.items).expect("serialize warm")
+    );
+
     let previous_default = client
         .get_default_process()
         .await

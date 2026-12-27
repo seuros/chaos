@@ -95,7 +95,7 @@ See [setup and commands](./chaos-providers.7.md#clamp-transports).
 |----------|-------------|
 | Linux x86_64 / aarch64 | Linux **≥ 6.10** |
 | macOS aarch64 | macOS **≥ 15** |
-| FreeBSD x86_64 | FreeBSD **≥ 15** |
+| FreeBSD x86_64 | FreeBSD **≥ 15**; experimental GULAG sandbox, not production-ready. Read-only filesystem confinement requires the FreeBSD 16 jail/nullfs launcher and `mac_gulag` ABI 1. Managed proxy unsupported. |
 
 ## STORAGE AND RECALL
 

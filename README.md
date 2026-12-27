@@ -74,7 +74,7 @@ Old hardware does not mean old software. FreeChaOS expects bleeding-edge operati
 and abuses every security primitive they offer:
 
 - **Linux**: landlock, seccomp (kernel ≥ 6.10)
-- **FreeBSD**: capsicum
+- **FreeBSD**: [GULAG](./sys/arch/freebsd/README.md) (experimental; `procctl`, jails, nullfs and `mac_gulag`)
 - **macOS**: seatbelt sandbox profiles
 
 OpenBSD pledge/unveil is a design target, not an in-tree arch backend yet.

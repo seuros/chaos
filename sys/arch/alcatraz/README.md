@@ -8,7 +8,11 @@ select exactly one implementation:
 
 - Linux: Landlock and seccomp
 - macOS: Seatbelt through `/usr/bin/sandbox-exec`
-- FreeBSD: Capsicum and `procctl` hardening
+- FreeBSD: [GULAG](../freebsd/README.md) combines `procctl` hardening,
+  `mac_gulag` ABI 1 for network/process restrictions and a FreeBSD 16
+  jail/nullfs launcher for read-only filesystem confinement. Without the
+  launcher, restricted filesystem requests fail closed. Generic commands
+  do not enter Capsicum capability mode.
 
 This facade is the only package that generates the helper executable. Every
 supported target therefore produces exactly one binary named `alcatraz`, backed

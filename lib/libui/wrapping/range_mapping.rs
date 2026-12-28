@@ -152,45 +152,28 @@ pub(super) fn map_owned_wrapped_line_to_range(
     start..end
 }
 
-/// Slice a `Line` by byte ranges, preserving span styles.
-pub(super) fn slice_line_spans<'a>(
+/// Append only the spans intersecting this wrapped row, leaving indent styles alone.
+pub(super) fn append_line_spans<'a>(
     original: &'a ratatui::text::Line<'a>,
-    span_bounds: &[(Range<usize>, ratatui::style::Style)],
+    span_ends: &[usize],
     range: &Range<usize>,
-) -> ratatui::text::Line<'a> {
+    row: &mut ratatui::text::Line<'a>,
+) {
     use ratatui::text::Span;
 
-    let start_byte = range.start;
-    let end_byte = range.end;
-    let mut acc: Vec<Span<'a>> = Vec::new();
-    for (i, (range, style)) in span_bounds.iter().enumerate() {
-        let s = range.start;
-        let e = range.end;
-        if e <= start_byte {
-            continue;
+    // Seek to the first overlap instead of rescanning earlier rows' spans.
+    let first = span_ends.partition_point(|&end| end <= range.start);
+    for (span, &end) in original.spans[first..].iter().zip(&span_ends[first..]) {
+        let start = end - span.content.len();
+        let from = range.start.saturating_sub(start);
+        let to = range.end.min(end) - start;
+        if from < to {
+            let slice = &span.content[from..to];
+            row.spans
+                .push(Span::styled(slice, span.style).patch_style(original.style));
         }
-        if s >= end_byte {
+        if end >= range.end {
             break;
         }
-        let seg_start = start_byte.max(s);
-        let seg_end = end_byte.min(e);
-        if seg_end > seg_start {
-            let local_start = seg_start - s;
-            let local_end = seg_end - s;
-            let content = original.spans[i].content.as_ref();
-            let slice = &content[local_start..local_end];
-            acc.push(Span {
-                style: *style,
-                content: std::borrow::Cow::Borrowed(slice),
-            });
-        }
-        if e >= end_byte {
-            break;
-        }
-    }
-    ratatui::text::Line {
-        style: original.style,
-        alignment: original.alignment,
-        spans: acc,
     }
 }

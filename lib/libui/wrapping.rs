@@ -37,7 +37,7 @@ pub use url_detection::{
 };
 
 use crate::render::line_utils::push_owned_lines;
-use range_mapping::slice_line_spans;
+use range_mapping::append_line_spans;
 use ratatui::text::Line;
 use ratatui::text::Span;
 use std::borrow::Cow;
@@ -186,14 +186,10 @@ where
 {
     // Flatten the line and record span byte ranges.
     let mut flat = String::new();
-    let mut span_bounds = Vec::new();
-    let mut acc = 0usize;
+    let mut span_ends = Vec::with_capacity(line.spans.len());
     for s in &line.spans {
-        let text = s.content.as_ref();
-        let start = acc;
-        flat.push_str(text);
-        acc += text.len();
-        span_bounds.push((start..acc, s.style));
+        flat.push_str(&s.content);
+        span_ends.push(flat.len());
     }
 
     let rt_opts: RtOptions<'a> = width_or_options.into();
@@ -213,24 +209,13 @@ where
         .max(1);
     let initial_wrapped = wrap_ranges_trim(&flat, opts.clone().width(initial_width_available));
     let Some(first_line_range) = initial_wrapped.first() else {
-        return vec![rt_opts.initial_indent.clone()];
+        return vec![rt_opts.initial_indent];
     };
 
     // Build first wrapped line with initial indent.
-    let mut first_line = rt_opts.initial_indent.clone().style(line.style);
-    {
-        let sliced = slice_line_spans(line, &span_bounds, first_line_range);
-        let mut spans = first_line.spans;
-        spans.append(
-            &mut sliced
-                .spans
-                .into_iter()
-                .map(|s| s.patch_style(line.style))
-                .collect(),
-        );
-        first_line.spans = spans;
-        out.push(first_line);
-    }
+    let mut first_line = rt_opts.initial_indent.style(line.style);
+    append_line_spans(line, &span_ends, first_line_range, &mut first_line);
+    out.push(first_line);
 
     // Wrap the remainder using subsequent indent width and map back to original indices.
     let base = first_line_range.end;
@@ -247,16 +232,7 @@ where
         }
         let mut subsequent_line = rt_opts.subsequent_indent.clone().style(line.style);
         let offset_range = (r.start + base)..(r.end + base);
-        let sliced = slice_line_spans(line, &span_bounds, &offset_range);
-        let mut spans = subsequent_line.spans;
-        spans.append(
-            &mut sliced
-                .spans
-                .into_iter()
-                .map(|s| s.patch_style(line.style))
-                .collect(),
-        );
-        subsequent_line.spans = spans;
+        append_line_spans(line, &span_ends, &offset_range, &mut subsequent_line);
         out.push(subsequent_line);
     }
 

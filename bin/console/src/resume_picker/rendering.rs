@@ -47,15 +47,10 @@ pub(super) fn calculate_column_metrics(rows: &[Row], include_cwd: bool) -> Colum
         if max <= 1 {
             return "…".to_string();
         }
+        // Keep the last max - 1 scalars without materializing reversed strings.
         let tail_len = max - 1;
-        let tail: String = s
-            .chars()
-            .rev()
-            .take(tail_len)
-            .collect::<String>()
-            .chars()
-            .rev()
-            .collect();
+        let (start, _) = s.char_indices().nth_back(tail_len - 1).expect("tail fits");
+        let tail = &s[start..];
         format!("…{tail}")
     }
 
@@ -72,8 +67,8 @@ pub(super) fn calculate_column_metrics(rows: &[Row], include_cwd: bool) -> Colum
     for row in rows {
         let created = format_created_label(row);
         let updated = format_updated_label(row);
-        let branch_raw = row.git_branch.clone().unwrap_or_default();
-        let branch = right_elide(&branch_raw, /*max*/ 24);
+        let branch_raw = row.git_branch.as_deref().unwrap_or_default();
+        let branch = right_elide(branch_raw, /*max*/ 24);
         let cwd = if include_cwd {
             let cwd_raw = row
                 .cwd
@@ -194,7 +189,8 @@ pub(super) fn selected_details(state: &PickerState) -> [Line<'static>; 2] {
             "No retained used turn; opening keeps the current model.".to_string()
         } else {
             format!(
-                "Opening this switches back to {provider} and its last-used model/effort. Press Tab to keep the current model."
+                "Opening this switches back to {provider} and its last-used model/effort. \
+                 Press Tab to keep the current model."
             )
         };
         Line::from(message.cyan())
@@ -381,7 +377,8 @@ pub(super) fn render_list(
     }
 
     if state.pagination.loading.is_pending() && y < area.y.saturating_add(area.height) {
-        let loading_line: Line = vec!["  ".into(), "Loading older sessions…".italic().dim()].into();
+        let loading_line: Line =
+            vec!["  ".into(), "Loading older sessions…".italic().dim()].into();
         let rect = Rect::new(area.x, y, area.width, 1);
         frame.render_widget(loading_line, rect);
     }

@@ -172,7 +172,8 @@ async fn e2e_stream_nested_mixed_lists_ordered_marker_is_light_blue() {
 
 #[cfg(test)]
 async fn e2e_stream_blockquote_wrap_preserves_success_style() {
-    let long = "> This is a very long quoted line that should wrap across multiple columns to verify style preservation.";
+    let long = "> This is a very long quoted line that should wrap across multiple columns \
+                to verify style preservation.";
     let out = super::simulate_stream_markdown_for_tests(&[long, "\n"], true);
     // Wrap to a narrow width to force multiple output lines.
     let wrapped = crate::wrapping::word_wrap_lines(out.iter(), crate::wrapping::RtOptions::new(24));
@@ -353,6 +354,13 @@ async fn lists_and_fences_commit_without_duplication() {
 /// commits matches a single render of the whole source.
 #[cfg(test)]
 async fn growing_table_is_withheld_until_it_closes() {
+    // A GFM body row can omit the remaining cells and contain no pipe at all.
+    let mut pipe_free = super::MarkdownStreamCollector::new(None, &super::test_cwd());
+    pipe_free.push_delta("A | B\r\n--- | ---\r\nfirst cell only\r\n");
+    assert!(pipe_free.commit_complete_lines().is_empty());
+    pipe_free.push_delta("\r\n");
+    assert!(!pipe_free.commit_complete_lines().is_empty());
+
     let mut collector = super::MarkdownStreamCollector::new(None, &super::test_cwd());
 
     collector.push_delta("intro\n");
@@ -426,7 +434,10 @@ async fn utf8_boundary_safety_and_wide_chars() {
 
 #[cfg(test)]
 async fn e2e_stream_deep_nested_third_level_marker_is_light_blue() {
-    let md = "1. First\n   - Second level\n     1. Third level (ordered)\n        - Fourth level (bullet)\n          - Fifth level to test indent consistency\n";
+    let md = concat!(
+        "1. First\n   - Second level\n     1. Third level (ordered)\n",
+        "        - Fourth level (bullet)\n          - Fifth level to test indent consistency\n",
+    );
     let streamed = super::simulate_stream_markdown_for_tests(&[md], true);
     let streamed_strs = lines_to_plain_strings(&streamed);
 

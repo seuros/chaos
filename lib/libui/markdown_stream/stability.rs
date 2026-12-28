@@ -120,7 +120,17 @@ fn stable_block_boundary(
     events: &[(Event<'_>, Range<usize>)],
     first_unstable: usize,
 ) -> usize {
-    let table_boundary = crate::table_detect::table_holdback_boundary(source);
+    if events.is_empty() {
+        return source.len();
+    }
+    // Raw holdback only considers a trailing run of pipe-bearing lines.
+    // Avoid scanning every fence and allocating a line index for ordinary prose.
+    // Parser-confirmed tables are still handled below, even without a final pipe.
+    let table_boundary = source
+        .lines()
+        .next_back()
+        .filter(|line| line.contains('|'))
+        .and_then(|_| crate::table_detect::table_holdback_boundary(source));
     let mut boundary = source.len();
     let mut depth = 0usize;
     let mut trailing = None;

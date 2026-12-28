@@ -97,6 +97,57 @@ fn unknown_special_paths_are_ignored_by_legacy_bridge() -> std::io::Result<()> {
 }
 
 #[test]
+fn declared_root_modes_match_path_resolution_for_every_policy_kind() {
+    let temp = TempDir::new().expect("tempdir");
+    let cwd = temp.path().canonicalize().expect("canonical cwd");
+    let root = AbsolutePathBuf::from_absolute_path(&cwd).expect("absolute cwd");
+    let modes = [
+        VfsAccessMode::Read,
+        VfsAccessMode::Write,
+        VfsAccessMode::None,
+    ];
+    for kind in [
+        VfsPolicyKind::Restricted,
+        VfsPolicyKind::Unrestricted,
+        VfsPolicyKind::ExternalSandbox,
+    ] {
+        for first in modes {
+            for second in modes {
+                let policy = VfsPolicy {
+                    kind,
+                    entries: vec![
+                        VfsEntry {
+                            path: VfsPath::Special {
+                                value: VfsSpecialPath::CurrentWorkingDirectory,
+                            },
+                            access: first,
+                        },
+                        VfsEntry {
+                            path: VfsPath::Path { path: root.clone() },
+                            access: second,
+                        },
+                    ],
+                };
+                let access = policy.resolve_access_with_cwd(&cwd, &cwd);
+                let restricted = kind == VfsPolicyKind::Restricted;
+                let readable = policy.get_readable_roots_with_cwd(&cwd);
+                let writable = policy.get_writable_roots_with_cwd(&cwd);
+                let unreadable = policy.get_unreadable_roots_with_cwd(&cwd);
+                assert_eq!(readable.len(), usize::from(restricted && access.can_read()));
+                assert_eq!(
+                    writable.len(),
+                    usize::from(restricted && access.can_write())
+                );
+                assert_eq!(
+                    unreadable.len(),
+                    usize::from(restricted && !access.can_read())
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn effective_runtime_roots_canonicalize_symlinked_paths() {
     let cwd = TempDir::new().expect("tempdir");
     let real_root = cwd.path().join("real");

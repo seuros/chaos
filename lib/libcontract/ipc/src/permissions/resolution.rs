@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::io;
 use std::path::Path;
@@ -259,12 +260,14 @@ impl VfsPolicy {
             return Vec::new();
         }
 
+        let entries = self.resolved_entries_with_cwd(cwd);
+        let access = self.root_access_lookup(&entries, cwd);
         dedup_absolute_paths(
-            self.resolved_entries_with_cwd(cwd)
-                .into_iter()
+            entries
+                .iter()
                 .filter(|entry| entry.access.can_read())
-                .filter(|entry| self.can_read_path_with_cwd(entry.path.as_path(), cwd))
-                .map(|entry| entry.path)
+                .filter(|entry| access(&entry.path).can_read())
+                .map(|entry| entry.path.clone())
                 .collect(),
             /*normalize_effective_paths*/ true,
         )
@@ -278,28 +281,40 @@ impl VfsPolicy {
         }
 
         let resolved_entries = self.resolved_entries_with_cwd(cwd);
-        let writable_entries: Vec<AbsolutePathBuf> = resolved_entries
+        let access = self.root_access_lookup(&resolved_entries, cwd);
+        // Keep first-seen root order and every raw alias in declaration order.
+        let mut aliases = HashMap::<PathBuf, Vec<&AbsolutePathBuf>>::new();
+        let mut roots = Vec::new();
+        for entry in resolved_entries
             .iter()
             .filter(|entry| entry.access.can_write())
-            .filter(|entry| self.can_write_path_with_cwd(entry.path.as_path(), cwd))
-            .map(|entry| entry.path.clone())
+        {
+            if access(&entry.path).can_write() {
+                let root = normalize_effective_absolute_path(entry.path.clone());
+                let paths = aliases.entry(root.to_path_buf()).or_default();
+                if paths.is_empty() {
+                    roots.push(root);
+                }
+                paths.push(&entry.path);
+            }
+        }
+        if roots.is_empty() {
+            return Vec::new();
+        }
+        let carveouts: Vec<_> = resolved_entries
+            .iter()
+            .filter(|entry| !entry.access.can_write() && !access(&entry.path).can_write())
+            .map(|entry| (entry, normalize_effective_absolute_path(entry.path.clone())))
             .collect();
 
-        dedup_absolute_paths(
-            writable_entries.clone(),
-            /*normalize_effective_paths*/ true,
-        )
-        .into_iter()
-        .map(|root| {
+        let mut writable_roots = Vec::with_capacity(roots.len());
+        for root in roots {
             // Filesystem-root policies stay in their effective canonical form
             // so root-wide aliases do not create duplicate top-level masks.
             // Example: keep `/var/...` normalized under `/` instead of
             // materializing both `/var/...` and `/private/var/...`.
             let preserve_raw_carveout_paths = root.as_path().parent().is_some();
-            let raw_writable_roots: Vec<&AbsolutePathBuf> = writable_entries
-                .iter()
-                .filter(|path| normalize_effective_absolute_path((*path).clone()) == root)
-                .collect();
+            let raw_writable_roots = &aliases[root.as_path()];
             let mut read_only_subpaths = default_read_only_subpaths_for_writable_root(&root);
             // Narrower explicit non-write entries carve out broader writable roots.
             // More specific write entries still remain writable because they appear
@@ -308,58 +323,47 @@ impl VfsPolicy {
             // so downstream sandboxes can still mask the symlink inode itself.
             // Example: if `<root>/.chaos -> <root>/decoy`, bwrap must still see
             // `<root>/.chaos`, not only the resolved `<root>/decoy`.
-            read_only_subpaths.extend(
-                resolved_entries
-                    .iter()
-                    .filter(|entry| !entry.access.can_write())
-                    .filter(|entry| !self.can_write_path_with_cwd(entry.path.as_path(), cwd))
-                    .filter_map(|entry| {
-                        let effective_path = normalize_effective_absolute_path(entry.path.clone());
-                        // Preserve the literal in-root path whenever the
-                        // carveout itself lives under this writable root, even
-                        // if following symlinks would resolve back to the root
-                        // or escape outside it. Downstream sandboxes need that
-                        // raw path so they can mask the symlink inode itself.
-                        // Examples:
-                        // - `<root>/linked-private -> <root>/decoy-private`
-                        // - `<root>/linked-private -> /tmp/outside-private`
-                        // - `<root>/alias-root -> <root>`
-                        let raw_carveout_path = if preserve_raw_carveout_paths {
-                            if entry.path == root {
-                                None
-                            } else if entry.path.as_path().starts_with(root.as_path()) {
-                                Some(entry.path.clone())
-                            } else {
-                                raw_writable_roots.iter().find_map(|raw_root| {
-                                    let suffix = entry
-                                        .path
-                                        .as_path()
-                                        .strip_prefix(raw_root.as_path())
-                                        .ok()?;
-                                    if suffix.as_os_str().is_empty() {
-                                        return None;
-                                    }
-                                    Some(root.join(suffix))
-                                })
+            read_only_subpaths.extend(carveouts.iter().filter_map(|(entry, effective_path)| {
+                // Preserve the literal in-root path whenever the
+                // carveout itself lives under this writable root, even
+                // if following symlinks would resolve back to the root
+                // or escape outside it. Downstream sandboxes need that
+                // raw path so they can mask the symlink inode itself.
+                // Examples:
+                // - `<root>/linked-private -> <root>/decoy-private`
+                // - `<root>/linked-private -> /tmp/outside-private`
+                // - `<root>/alias-root -> <root>`
+                let raw_carveout_path = if preserve_raw_carveout_paths {
+                    if entry.path == root {
+                        None
+                    } else if entry.path.as_path().starts_with(root.as_path()) {
+                        Some(entry.path.clone())
+                    } else {
+                        raw_writable_roots.iter().find_map(|raw_root| {
+                            let suffix =
+                                entry.path.as_path().strip_prefix(raw_root.as_path()).ok()?;
+                            if suffix.as_os_str().is_empty() {
+                                return None;
                             }
-                        } else {
-                            None
-                        };
+                            Some(root.join(suffix))
+                        })
+                    }
+                } else {
+                    None
+                };
 
-                        if let Some(raw_carveout_path) = raw_carveout_path {
-                            return Some(raw_carveout_path);
-                        }
+                if let Some(raw_carveout_path) = raw_carveout_path {
+                    return Some(raw_carveout_path);
+                }
 
-                        if effective_path == root
-                            || !effective_path.as_path().starts_with(root.as_path())
-                        {
-                            return None;
-                        }
+                if effective_path == &root || !effective_path.as_path().starts_with(root.as_path())
+                {
+                    return None;
+                }
 
-                        Some(effective_path)
-                    }),
-            );
-            WritableRoot {
+                Some(effective_path.clone())
+            }));
+            writable_roots.push(WritableRoot {
                 root,
                 // Preserve literal in-root protected paths like `.git` and
                 // `.chaos` so downstream sandboxes can still detect and mask
@@ -368,9 +372,9 @@ impl VfsPolicy {
                     read_only_subpaths,
                     /*normalize_effective_paths*/ false,
                 ),
-            }
-        })
-        .collect()
+            });
+        }
+        writable_roots
     }
 
     /// Returns explicit unreadable roots resolved against the provided cwd.
@@ -383,11 +387,13 @@ impl VfsPolicy {
             .ok()
             .map(|cwd| absolute_vfs_root_path_for_cwd(&cwd));
 
+        let entries = self.resolved_entries_with_cwd(cwd);
+        let access = self.root_access_lookup(&entries, cwd);
         dedup_absolute_paths(
-            self.resolved_entries_with_cwd(cwd)
+            entries
                 .iter()
                 .filter(|entry| entry.access == VfsAccessMode::None)
-                .filter(|entry| !self.can_read_path_with_cwd(entry.path.as_path(), cwd))
+                .filter(|entry| !access(&entry.path).can_read())
                 // Restricted policies already deny reads outside explicit allow roots,
                 // so materializing the filesystem root here would erase narrower
                 // readable carveouts when downstream sandboxes apply deny masks last.
@@ -396,6 +402,33 @@ impl VfsPolicy {
                 .collect(),
             /*normalize_effective_paths*/ true,
         )
+    }
+
+    // Only for declared roots: an exact match outranks every shorter prefix.
+    // Preserve the normal resolver if candidate normalization changes the path.
+    fn root_access_lookup<'a>(
+        &'a self,
+        entries: &'a [ResolvedVfsEntry],
+        cwd: &'a Path,
+    ) -> impl Fn(&AbsolutePathBuf) -> VfsAccessMode + 'a {
+        // All three root enumerators return early for unrestricted/external policies.
+        debug_assert_eq!(self.kind, VfsPolicyKind::Restricted);
+        let mut modes = HashMap::<&Path, VfsAccessMode>::with_capacity(entries.len());
+        for entry in entries {
+            modes
+                .entry(entry.path.as_path())
+                .and_modify(|mode| *mode = (*mode).max(entry.access))
+                .or_insert(entry.access);
+        }
+        move |path| {
+            let Some(candidate) = resolve_candidate_path(path.as_path(), cwd) else {
+                return VfsAccessMode::None;
+            };
+            modes
+                .get(candidate.as_path())
+                .copied()
+                .unwrap_or_else(|| self.resolve_access_with_cwd(path.as_path(), cwd))
+        }
     }
 
     pub fn to_sandbox_policy(
@@ -542,7 +575,9 @@ impl VfsPolicy {
                 } else if !writable_roots.is_empty() || tmpdir_writable || slash_tmp_writable {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
-                        "permissions profile requests filesystem writes outside the workspace root, which is not supported until the runtime enforces VfsPolicy directly",
+                        "permissions profile requests filesystem writes outside the workspace \
+                         root, which is not supported until the runtime enforces VfsPolicy \
+                         directly",
                     ));
                 } else {
                     SandboxPolicy::ReadOnly {

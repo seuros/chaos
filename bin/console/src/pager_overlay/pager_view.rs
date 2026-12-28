@@ -10,15 +10,15 @@ use ratatui::widgets::{Clear, Widget};
 use crate::render::renderable::Renderable;
 use crate::tui;
 
+use super::transcript_overlay::CachedRenderable;
 use super::{
     KEY_CTRL_B, KEY_CTRL_D, KEY_CTRL_F, KEY_CTRL_U, KEY_DOWN, KEY_END, KEY_HOME, KEY_J, KEY_K,
     KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_SHIFT_SPACE, KEY_SPACE, KEY_UP, pager_area,
-    render_offset_content,
 };
 
 /// Generic widget for rendering a pager view.
 pub(crate) struct PagerView {
-    pub(super) renderables: Vec<Box<dyn Renderable>>,
+    pub(super) renderables: Vec<CachedRenderable>,
     pub(super) scroll_offset: usize,
     pub(super) title: String,
     pub(super) last_content_height: Option<usize>,
@@ -30,6 +30,21 @@ pub(crate) struct PagerView {
 impl PagerView {
     pub(super) fn new(
         renderables: Vec<Box<dyn Renderable>>,
+        title: String,
+        scroll_offset: usize,
+    ) -> Self {
+        Self::with_chunks(
+            renderables
+                .into_iter()
+                .map(CachedRenderable::generic)
+                .collect(),
+            title,
+            scroll_offset,
+        )
+    }
+
+    pub(super) fn with_chunks(
+        renderables: Vec<CachedRenderable>,
         title: String,
         scroll_offset: usize,
     ) -> Self {
@@ -88,10 +103,10 @@ impl PagerView {
         header.dim().render(area, buf);
     }
 
-    fn render_content(&self, area: Rect, buf: &mut Buffer) {
+    fn render_content(&mut self, area: Rect, buf: &mut Buffer) {
         let mut y = -(self.scroll_offset as isize);
         let mut drawn_bottom = area.y;
-        for renderable in &self.renderables {
+        for renderable in &mut self.renderables {
             let top = y;
             let height = renderable.desired_height(area.width) as isize;
             y += height;
@@ -102,15 +117,14 @@ impl PagerView {
             if top > area.y as isize + area.height as isize {
                 break;
             }
-            if top < 0 {
-                let drawn = render_offset_content(area, buf, &**renderable, (-top) as u16);
-                drawn_bottom = drawn_bottom.max(area.y + drawn);
-            } else {
-                let draw_height = (height as u16).min(area.height.saturating_sub(top as u16));
-                let draw_area = Rect::new(area.x, area.y + top as u16, area.width, draw_height);
-                renderable.render(draw_area, buf);
-                drawn_bottom = drawn_bottom.max(draw_area.y.saturating_add(draw_area.height));
-            }
+            let skip = (-top).max(0) as u16;
+            let start = top.max(0) as u16;
+            let draw_height = (height as u16)
+                .saturating_sub(skip)
+                .min(area.height.saturating_sub(start));
+            let draw_area = Rect::new(area.x, area.y + start, area.width, draw_height);
+            renderable.render_rows(draw_area, buf, skip);
+            drawn_bottom = drawn_bottom.max(draw_area.bottom());
         }
 
         for y in drawn_bottom..area.bottom() {

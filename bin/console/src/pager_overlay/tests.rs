@@ -61,6 +61,7 @@ pub(crate) fn pager_overlay_suite() {
     edit_next_hint_is_visible_when_highlighted();
     transcript_overlay_snapshot_basic();
     transcript_overlay_renders_live_tail();
+    transcript_scrolled_rows_match_generic_rendering();
     transcript_overlay_sync_live_tail_is_noop_for_identical_key();
     transcript_overlay_apply_patch_scroll_vt100_clears_previous_page();
     transcript_overlay_keeps_scroll_pinned_at_bottom();
@@ -146,6 +147,56 @@ fn transcript_overlay_renders_live_tail() {
     term.draw(|f| overlay.render(f.area(), f.buffer_mut()))
         .expect("draw");
     assert_snapshot!(term.backend());
+}
+
+fn transcript_scrolled_rows_match_generic_rendering() {
+    use crate::render::renderable::InsetRenderable;
+    use ratatui::widgets::{Padding, Wrap};
+
+    let lines: Vec<_> = (0..256)
+        .map(|i| Line::from(format!("row {i}")).dim())
+        .collect();
+    let mut overlay = TranscriptOverlay::new(vec![
+        Arc::new(TestCell {
+            lines: vec!["first".into()],
+        }),
+        Arc::new(TestCell {
+            lines: lines.clone(),
+        }),
+    ]);
+    let tail = vec![Line::from("abcdefghij".repeat(100)).bold()];
+    overlay.sync_live_tail(
+        20,
+        Some(ActiveCellTranscriptKey {
+            revision: 1,
+            is_stream_continuation: false,
+            animation_tick: None,
+        }),
+        |_| Some(tail.clone()),
+    );
+    let padded = |lines| {
+        let p: Box<dyn Renderable> = Box::new(Paragraph::new(lines).wrap(Wrap { trim: false }));
+        Box::new(InsetRenderable::new(p, Padding::top(1))) as Box<dyn Renderable>
+    };
+    let mut reference = pager_view::PagerView::new(
+        vec![
+            Box::new(Paragraph::new("first")),
+            padded(lines),
+            padded(tail),
+        ],
+        overlay.view.title.clone(),
+        0,
+    );
+    let area = Rect::new(0, 0, 20, 8);
+    for offset in [240, 254, 280, 258, 259, 1] {
+        let mut expected = Buffer::empty(area);
+        let mut actual = Buffer::empty(area);
+        reference.scroll_offset = offset;
+        overlay.view.scroll_offset = offset;
+        reference.render(area, &mut expected);
+        overlay.view.render(area, &mut actual);
+        assert_eq!(actual, expected, "scroll offset {offset}");
+    }
 }
 
 fn transcript_overlay_sync_live_tail_is_noop_for_identical_key() {

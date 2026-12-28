@@ -5,67 +5,93 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Text};
-use ratatui::widgets::{Padding, Paragraph, Widget, Wrap};
+use ratatui::widgets::{Paragraph, Widget, Wrap};
 
 use crate::chatwidget::ActiveCellTranscriptKey;
 use crate::history_cell::{HistoryCell, UserHistoryCell};
 use crate::key_hint::KeyBinding;
-use crate::render::renderable::{InsetRenderable, Renderable};
+use crate::render::renderable::Renderable;
 use crate::style::user_message_style;
 use crate::tui::{self, TuiEvent};
 
 use super::pager_view::PagerView;
 use super::{
     KEY_CTRL_C, KEY_CTRL_T, KEY_ENTER, KEY_ESC, KEY_LEFT, KEY_Q, KEY_RIGHT, PAGER_KEY_HINTS,
-    PagerOverlay, render_key_hints,
+    PagerOverlay, render_key_hints, render_offset_content,
 };
 
-/// A renderable that caches its desired height.
+enum Content {
+    Cell(Arc<dyn HistoryCell>, Style),
+    Paragraph(Box<Paragraph<'static>>),
+    Generic(Box<dyn Renderable>),
+}
+
+/// Keep paragraph content typed so scrolling need not rasterize skipped rows.
 pub(super) struct CachedRenderable {
-    renderable: Box<dyn Renderable>,
-    height: std::cell::Cell<Option<u16>>,
-    last_width: std::cell::Cell<Option<u16>>,
+    content: Content,
+    top_padding: u16,
+    measurement: std::cell::Cell<Option<(u16, u16)>>,
 }
 
 impl CachedRenderable {
-    pub(super) fn new(renderable: impl Into<Box<dyn Renderable>>) -> Self {
+    fn new(content: Content, top_padding: u16) -> Self {
         Self {
-            renderable: renderable.into(),
-            height: std::cell::Cell::new(None),
-            last_width: std::cell::Cell::new(None),
+            content,
+            top_padding,
+            measurement: std::cell::Cell::new(None),
         }
     }
-}
 
-impl Renderable for CachedRenderable {
-    fn render(&self, area: Rect, buf: &mut Buffer) {
-        self.renderable.render(area, buf);
+    pub(super) fn generic(renderable: Box<dyn Renderable>) -> Self {
+        Self::new(Content::Generic(renderable), 0)
     }
-    fn desired_height(&self, width: u16) -> u16 {
-        if self.last_width.get() != Some(width) {
-            let height = self.renderable.desired_height(width);
-            self.height.set(Some(height));
-            self.last_width.set(Some(width));
+
+    pub(super) fn paragraph(paragraph: Paragraph<'static>, top_padding: u16) -> Self {
+        Self::new(Content::Paragraph(Box::new(paragraph)), top_padding)
+    }
+
+    pub(super) fn desired_height(&self, width: u16) -> u16 {
+        if let Some((w, height)) = self.measurement.get()
+            && w == width
+        {
+            return height.saturating_add(self.top_padding);
         }
-        self.height.get().unwrap_or(0)
-    }
-}
-
-pub(super) struct CellRenderable {
-    pub(super) cell: Arc<dyn HistoryCell>,
-    pub(super) style: Style,
-}
-
-impl Renderable for CellRenderable {
-    fn render(&self, area: Rect, buf: &mut Buffer) {
-        let p = Paragraph::new(Text::from(self.cell.transcript_lines(area.width)))
-            .style(self.style)
-            .wrap(Wrap { trim: false });
-        p.render(area, buf);
+        let height = match &self.content {
+            Content::Generic(r) => return r.desired_height(width),
+            Content::Cell(cell, _) => cell.desired_transcript_height(width),
+            Content::Paragraph(p) => p.desired_height(width),
+        };
+        self.measurement.set(Some((width, height)));
+        height.saturating_add(self.top_padding)
     }
 
-    fn desired_height(&self, width: u16) -> u16 {
-        self.cell.desired_transcript_height(width)
+    pub(super) fn render_rows(&mut self, mut area: Rect, buf: &mut Buffer, skip: u16) {
+        let padding = self.top_padding.saturating_sub(skip).min(area.height);
+        area.y += padding;
+        area.height -= padding;
+        let offset = skip.saturating_sub(self.top_padding);
+        if area.is_empty() {
+            return;
+        }
+
+        match &mut self.content {
+            Content::Cell(cell, style) => {
+                Paragraph::new(Text::from(cell.transcript_lines(area.width)))
+                    .style(*style)
+                    .wrap(Wrap { trim: false })
+                    .scroll((offset, 0))
+                    .render(area, buf)
+            }
+            Content::Paragraph(p) => {
+                // scroll consumes the paragraph; reuse its text across frames.
+                **p = std::mem::take(&mut **p).scroll((offset, 0));
+                Widget::render(&**p, area, buf);
+            }
+            Content::Generic(r) if offset == 0 => r.render(area, buf),
+            Content::Generic(r) => {
+                render_offset_content(area, buf, &**r, offset);
+            }
+        }
     }
 }
 
@@ -99,7 +125,7 @@ impl TranscriptOverlay {
     /// Creates a transcript overlay for a fixed set of committed cells.
     pub(crate) fn new(transcript_cells: Vec<Arc<dyn HistoryCell>>) -> Self {
         Self {
-            view: PagerView::new(
+            view: PagerView::with_chunks(
                 Self::render_cells(&transcript_cells, /*highlight_cell*/ None),
                 "T R A N S C R I P T".to_string(),
                 usize::MAX,
@@ -114,33 +140,20 @@ impl TranscriptOverlay {
     fn render_cells(
         cells: &[Arc<dyn HistoryCell>],
         highlight_cell: Option<usize>,
-    ) -> Vec<Box<dyn Renderable>> {
+    ) -> Vec<CachedRenderable> {
         cells
             .iter()
             .enumerate()
-            .flat_map(|(i, c)| {
-                let mut v: Vec<Box<dyn Renderable>> = Vec::new();
-                let mut cell_renderable = if c.as_any().is::<UserHistoryCell>() {
-                    Box::new(CachedRenderable::new(CellRenderable {
-                        cell: c.clone(),
-                        style: if highlight_cell == Some(i) {
-                            user_message_style().reversed()
-                        } else {
-                            user_message_style()
-                        },
-                    })) as Box<dyn Renderable>
+            .map(|(i, c)| {
+                let style = if !c.as_any().is::<UserHistoryCell>() {
+                    Style::default()
+                } else if highlight_cell == Some(i) {
+                    user_message_style().reversed()
                 } else {
-                    Box::new(CachedRenderable::new(CellRenderable {
-                        cell: c.clone(),
-                        style: Style::default(),
-                    })) as Box<dyn Renderable>
+                    user_message_style()
                 };
-                if !c.is_stream_continuation() && i > 0 {
-                    cell_renderable =
-                        Box::new(InsetRenderable::new(cell_renderable, Padding::top(1)));
-                }
-                v.push(cell_renderable);
-                v
+                let padding = u16::from(i > 0 && !c.is_stream_continuation());
+                CachedRenderable::new(Content::Cell(c.clone(), style), padding)
             })
             .collect()
     }
@@ -152,16 +165,14 @@ impl TranscriptOverlay {
         let tail_renderable = self.take_live_tail_renderable();
         self.cells.push(cell);
         self.view.renderables = Self::render_cells(&self.cells, self.highlight_cell);
-        if let Some(tail) = tail_renderable {
-            let tail = if !had_prior_cells
+        if let Some(mut tail) = tail_renderable {
+            if !had_prior_cells
                 && self
                     .live_tail_key
                     .is_some_and(|key| !key.is_stream_continuation)
             {
-                Box::new(InsetRenderable::new(tail, Padding::top(1))) as Box<dyn Renderable>
-            } else {
-                tail
-            };
+                tail.top_padding = 1;
+            }
             self.view.renderables.push(tail);
         }
         if follow_bottom {
@@ -244,7 +255,7 @@ impl TranscriptOverlay {
     }
 
     /// Removes and returns the cached live-tail renderable, if present.
-    fn take_live_tail_renderable(&mut self) -> Option<Box<dyn Renderable>> {
+    fn take_live_tail_renderable(&mut self) -> Option<CachedRenderable> {
         (self.view.renderables.len() > self.cells.len()).then(|| self.view.renderables.pop())?
     }
 
@@ -252,13 +263,12 @@ impl TranscriptOverlay {
         lines: Vec<Line<'static>>,
         has_prior_cells: bool,
         is_stream_continuation: bool,
-    ) -> Box<dyn Renderable> {
+    ) -> CachedRenderable {
         let paragraph = Paragraph::new(Text::from(lines)).wrap(Wrap { trim: false });
-        let mut renderable: Box<dyn Renderable> = Box::new(CachedRenderable::new(paragraph));
-        if has_prior_cells && !is_stream_continuation {
-            renderable = Box::new(InsetRenderable::new(renderable, Padding::top(1)));
-        }
-        renderable
+        CachedRenderable::paragraph(
+            paragraph,
+            u16::from(has_prior_cells && !is_stream_continuation),
+        )
     }
 
     pub(crate) fn handle_event(&mut self, tui: &mut tui::Tui, event: TuiEvent) -> Result<()> {

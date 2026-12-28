@@ -468,11 +468,18 @@ ignored = [
 ]
 
 [profile.dev]
-# Keep line numbers for backtraces without full debug info.
-debug = 1
+# Keep line numbers for backtraces in workspace crates without full debug info.
+debug = "line-tables-only"
+
+# Dependencies carry no debug info: their frames keep function names only.
+[profile.dev.package."*"]
+debug = false
 
 [profile.test]
-debug = 1
+debug = "line-tables-only"
+
+[profile.test.package."*"]
+debug = false
 
 [profile.debug-install]
 inherits = "dev"

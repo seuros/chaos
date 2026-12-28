@@ -61,10 +61,7 @@ impl ChatComposer {
             .padding(Padding::new(LIVE_PREFIX_COLS, 1, 1, 1))
             .inner(composer_rect);
         let remote_images_height = self
-            .remote_images_lines(textarea_rect.width)
-            .len()
-            .try_into()
-            .unwrap_or(u16::MAX)
+            .remote_images_height()
             .min(textarea_rect.height.saturating_sub(1));
         let remote_images_separator = u16::from(remote_images_height > 0);
         let consumed = remote_images_height.saturating_add(remote_images_separator);
@@ -94,6 +91,11 @@ impl ChatComposer {
         let [_, _, textarea_rect, _] = self.layout_areas(area);
         let state = *self.textarea_state.borrow();
         self.textarea.cursor_pos_with_state(textarea_rect, state)
+    }
+
+    fn remote_images_height(&self) -> u16 {
+        // Each remote image occupies one row regardless of width.
+        u16::try_from(self.remote_image_urls.len()).unwrap_or(u16::MAX)
     }
 
     pub(super) fn remote_images_lines(&self, _width: u16) -> Vec<Line<'static>> {
@@ -464,11 +466,7 @@ impl Renderable for ChatComposer {
         let footer_total_height = footer_hint_height + footer_spacing;
         const COLS_WITH_MARGIN: u16 = LIVE_PREFIX_COLS + 1;
         let inner_width = width.saturating_sub(COLS_WITH_MARGIN);
-        let remote_images_height: u16 = self
-            .remote_images_lines(inner_width)
-            .len()
-            .try_into()
-            .unwrap_or(u16::MAX);
+        let remote_images_height = self.remote_images_height();
         let remote_images_separator = u16::from(remote_images_height > 0);
         self.textarea.desired_height(inner_width)
             + remote_images_height

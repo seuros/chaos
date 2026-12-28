@@ -52,7 +52,8 @@ pub(crate) struct McpSessionState {
 
 pub(crate) fn collaboration_modes() -> CollaborationModesConfig {
     CollaborationModesConfig {
-        default_mode_request_user_input: true,
+        // A question reaches the client as a notification it cannot answer.
+        request_user_input: false,
         ..Default::default()
     }
 }

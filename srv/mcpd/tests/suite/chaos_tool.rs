@@ -235,6 +235,22 @@ async fn chaos_tool_passes_base_instructions() -> anyhow::Result<()> {
             .any(|content| content.contains("Foreshadow upcoming tool calls.")),
         "expected developer instructions in instruction messages, got {instruction_contents:?}"
     );
+    // MCP clients have no way to answer a question asked mid-turn.
+    let tools = request["tools"]
+        .as_array()
+        .context("responses request should include tools")?;
+    assert!(!tools.is_empty());
+    assert!(
+        !tools
+            .iter()
+            .any(|tool| tool["name"] == "request_user_input")
+    );
+    assert!(
+        instruction_contents
+            .iter()
+            .any(|content| content.contains("nobody can answer while it runs")),
+        "expected unattended guidance, got {instruction_contents:?}"
+    );
 
     Ok(())
 }

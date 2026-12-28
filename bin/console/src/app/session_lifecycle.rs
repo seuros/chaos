@@ -26,7 +26,7 @@ impl App {
                 Arc::clone(&self.auth_manager),
                 self.server.session_source(),
                 CollaborationModesConfig {
-                    default_mode_request_user_input: true,
+                    request_user_input: true,
                     ..Default::default()
                 },
             ))
@@ -106,7 +106,7 @@ impl App {
                 self.auth_manager.clone(),
                 self.server.session_source(),
                 CollaborationModesConfig {
-                    default_mode_request_user_input: true,
+                    request_user_input: true,
                     ..Default::default()
                 },
             ));

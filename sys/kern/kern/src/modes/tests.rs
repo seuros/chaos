@@ -64,9 +64,9 @@ fn harness_catalog_and_execution_follow_the_debug_gate() {
         },
     };
     for harness_mode in [false, true] {
-        for default_mode_request_user_input in [false, true] {
+        for request_user_input in [false, true] {
             let registry = ModeRegistry::builtins(CollaborationModesConfig {
-                default_mode_request_user_input,
+                request_user_input,
                 harness_mode,
             })
             .unwrap();
@@ -276,4 +276,44 @@ fn reserved_mode_ids_are_rejected_at_import() {
         .to_string();
         assert!(error.contains("reserved"), "{error}");
     }
+}
+
+#[test]
+fn a_session_nobody_answers_removes_questions_from_every_mode() -> anyhow::Result<()> {
+    use crate::user_documents::{DocumentKind, StoredDocument};
+    let documents = [StoredDocument {
+        kind: DocumentKind::Mode,
+        name: "research".to_string(),
+        source: RESEARCH_MODE.to_string(),
+        revision: 1,
+        enabled: true,
+    }];
+    for request_user_input in [false, true] {
+        let mut registry = ModeRegistry::from_documents(
+            &documents,
+            CollaborationModesConfig {
+                request_user_input,
+                harness_mode: true,
+            },
+        )?;
+        // Mounting storage renders Plan again; the setting has to survive it.
+        registry.configure_planning(chaos_proc::planning::PlanningCapabilities::SQLITE);
+        assert_eq!(registry.modes.len(), 4);
+        for mode in registry.modes.values() {
+            assert_eq!(
+                mode.capabilities.request_user_input, request_user_input,
+                "{}",
+                mode.id
+            );
+        }
+        assert_eq!(
+            registry
+                .get(PLAN_MODE_ID)
+                .unwrap()
+                .instructions
+                .contains("using the `request_user_input` tool"),
+            request_user_input
+        );
+    }
+    Ok(())
 }

@@ -320,13 +320,15 @@ impl Chaos {
                 developer_instructions: None,
             },
         };
+        let mut collaboration_modes_config = models_manager.collaboration_modes_config();
+        // A sub-agent is never offered `request_user_input`, whoever watches
+        // its parent, so its modes must not recommend the tool either.
+        collaboration_modes_config.request_user_input &=
+            !matches!(session_source, SessionSource::SubAgent(_));
         let mode_registry = Arc::new(
-            crate::modes::ModeRegistry::load(
-                &config.chaos_home,
-                crate::collaboration_modes::CollaborationModesConfig::default(),
-            )
-            .await
-            .map_err(|err| ChaosErr::InvalidRequest(err.to_string()))?,
+            crate::modes::ModeRegistry::load(&config.chaos_home, collaboration_modes_config)
+                .await
+                .map_err(|err| ChaosErr::InvalidRequest(err.to_string()))?,
         );
         let mode_policy = config
             .mode_policy_override

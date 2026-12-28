@@ -327,10 +327,6 @@ impl ModeKind {
             Self::Harness => "Harness",
         }
     }
-
-    pub const fn allows_request_user_input(self) -> bool {
-        matches!(self, Self::Plan)
-    }
 }
 
 /// Collaboration mode for a Chaos session.

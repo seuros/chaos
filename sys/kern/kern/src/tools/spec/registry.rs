@@ -169,9 +169,7 @@ pub(crate) fn build_specs_with_discoverable_tools(
     let mcp_task_handler = Arc::new(McpTaskHandler);
     let shell_command_handler = Arc::new(ShellCommandHandler::new());
     let request_permissions_handler = Arc::new(RequestPermissionsHandler);
-    let request_user_input_handler = Arc::new(RequestUserInputHandler {
-        default_mode_request_user_input: config.default_mode_request_user_input,
-    });
+    let request_user_input_handler = Arc::new(RequestUserInputHandler);
     let session_history_handler = Arc::new(SessionHistoryHandler);
     let session_title_handler = Arc::new(SessionTitleHandler);
     let compaction_control_handler = Arc::new(CompactionControlHandler);
@@ -388,10 +386,7 @@ pub(crate) fn build_specs_with_discoverable_tools(
         use crate::collaboration_modes::CollaborationModesConfig;
         push_tool_spec(
             &mut builder,
-            create_request_user_input_tool(CollaborationModesConfig {
-                default_mode_request_user_input: config.default_mode_request_user_input,
-                ..Default::default()
-            }),
+            create_request_user_input_tool(CollaborationModesConfig::default()),
             /*supports_parallel_tool_calls*/ false,
         );
         builder.register_handler("request_user_input", request_user_input_handler);

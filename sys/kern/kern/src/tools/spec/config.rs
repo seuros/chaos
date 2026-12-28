@@ -35,7 +35,6 @@ pub(crate) struct ToolsConfig {
     pub collab_tools: bool,
     pub supervisor_tool: bool,
     pub request_user_input: bool,
-    pub default_mode_request_user_input: bool,
     pub dynamic_parent_effort: bool,
     pub experimental_supported_tools: Vec<String>,
     pub minion_jobs_tools: bool,
@@ -81,7 +80,6 @@ impl ToolsConfig {
             ) && !crate::minions::is_internal_process_spawn(session_source);
         let include_minion_jobs = *minion_jobs_allowed;
         let include_request_user_input = !matches!(session_source, SessionSource::SubAgent(_));
-        let include_default_mode_request_user_input = include_request_user_input;
         let include_original_image_detail = can_request_original_image_detail(model_info);
         let include_image_gen_tool = false;
         let model_tools_disabled = matches!(
@@ -124,7 +122,6 @@ impl ToolsConfig {
             collab_tools: include_collab_tools,
             supervisor_tool: include_supervisor_tool,
             request_user_input: include_request_user_input,
-            default_mode_request_user_input: include_default_mode_request_user_input,
             dynamic_parent_effort: false,
             experimental_supported_tools: model_info.experimental_supported_tools.clone(),
             minion_jobs_tools: include_minion_jobs,

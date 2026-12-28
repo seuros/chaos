@@ -11,19 +11,14 @@ element and read-only `security.mac.gulag.{abi_version,enabled}` sysctls.
 
 ## Safety status
 
-**Experimental, opt-in only.** Workspace-write passed on FreeBSD 16-CURRENT
-amd64 `ea107f1dc21b` with the matching ABI 1 module. See the tested layouts
-and host checks below. This is not a general production certification.
-Earlier pathname-policy prototypes caused NULL-label and filesystem-locking panics.
+**Experimental, opt-in only.** Workspace-write has been tested on FreeBSD
+16-CURRENT amd64 with the filesystem layouts described below. Validate your
+own kernel and mount layout before use.
 
-The sole current contract is **ABI 1**. This unreleased interface was renumbered
-from development revision 2; there is no compatibility or migration path.
-Earlier live results below predate that renumbering. Rebuild the module and
-helper together; a helper expecting ABI 1 rejects a still-loaded revision-2
-module. Do not reload `mac_gulag` repeatedly to switch builds: follow the load-cycle
-limit below and arrange a matching module after reboot.
+Build the helper and kernel module together. The helper accepts only **ABI 1**.
+Reboot to switch module builds.
 
-The selected design combines **both** FreeBSD mechanisms:
+GULAG divides enforcement between two components:
 
 - **mac_gulag ABI 1:** per-credential network/process restrictions. No vnode
   hooks, path rules, reverse-path resolution, or filesystem enforcement.
@@ -54,8 +49,6 @@ restricted reads remain unsupported.
 
 This is not Capsicum capability mode. Inherited stdio descriptors are
 intentional capabilities; extra inherited descriptors are closed before exec.
-The earlier cache-only API draft is retained for discussion, not required by
-the chosen design, and has not been applied to `/usr/src`.
 
 ## Offline checks (no module loading)
 
@@ -74,13 +67,9 @@ Kernel-dependent tests in `tests/live.rs` are ignored unless
 explicitly requested. Building does not install, load, or enable the module at
 boot. Match kernel source/build configuration to the target VM kernel.
 
-**Reboot to upgrade:** the current module refuses unload. On earlier
-development builds this kernel reported `security.mac.max_slots=4`.
-The MAC framework deliberately never reuses allocated label slots, even after
-successful policy unload. Four staged development-module loads exhausted the slots on the
-test host; a fifth load returned `ENOMEM`. A machine reboot restores the slot
-budget; restarting the harness does not. Run remaining live tests under one
-module load, not one load per case. Do not patch out this framework safeguard.
+**Reboot to upgrade:** `mac_gulag` refuses unload. FreeBSD does not reuse
+allocated MAC label slots until reboot. Run all live tests under one module
+load. Restarting the harness does not restore exhausted slots.
 
 GULAG's native tests are ignored by default. They create temporary jails
 and mounts and require root plus an existing, exactly hide-only devfs ruleset 1.
@@ -95,19 +84,15 @@ Transport tests also require the freshly built helper and
 
 The separate, explicitly ignored `tests/live.rs` gates cover real MAC label
 adoption, malformed labels, socket restrictions and relabel refusal.
-The initial production-launcher smoke exercised non-root bootstrap capture,
-the real helper, read-only jail setup, MAC adoption, output/exit status and
-cleanup. The expanded `live_gulag_readonly_with_production_launcher` test
-additionally checks exact EROFS/EPERM denials, minimal devices and fork/exec;
-it passed after reboot alongside the standalone driver gates and all 15 native
-test entries under one module load. It requires root,
+`live_gulag_readonly_with_production_launcher` exercises non-root bootstrap,
+the real helper, read-only jail setup, MAC adoption, output, exit status and
+cleanup. It checks EROFS/EPERM denials, minimal devices and fork/exec.
+It requires root,
 `CHAOS_FREEBSD_TEST_USER` (an existing non-root account), and both binary-path
 variables above. This test does not qualify writable overlays.
 
-The rebuilt main executable's `chaos sandbox` path is also live-tested through
-the production launcher. Its explicit helper-only FD inheritance fixes a
-previous EBADF bootstrap failure. The ignored
-`live_main_sandbox_cli_with_production_launcher` regression checks confinement,
+The ignored `live_main_sandbox_cli_with_production_launcher` test runs
+`chaos sandbox` through the production launcher and checks confinement,
 output, exit 37 and SIGTERM status, using `CHAOS_FREEBSD_TEST_MAIN` in addition
 to `CHAOS_FREEBSD_TEST_HELPER` and `CHAOS_FREEBSD_TEST_USER`. Separate main-CLI
 negative checks confirmed that a missing GULAG launcher and unsupported
@@ -200,11 +185,10 @@ an opted-in non-root session on a matching host: run `chaos gulag status
 run `chaos resume --last`. Verify the restored conversation, a new confined
 command and unchanged jail/mount inventories before enabling general use.
 
-On `ea107f1dc21b` the non-root host checks passed on ZFS root with separate
-ZFS `/home` and `nosuid` `/tmp`. The ordinary console fixture used isolated
-state and a loopback provider. The tool fixtures verified edits, protected
-paths, offline Rust compilation and test execution, cancellation and managed
-execution. Jail and mount inventories and the kernel log were unchanged.
+The non-root host checks used a ZFS root, a separate ZFS `/home` and a
+`nosuid` `/tmp`. The console fixture uses isolated state and a loopback
+provider. The tool fixtures check edits, protected paths, offline Rust builds
+and tests, cancellation and managed execution.
 To include compilation in the non-root `freebsd_gulag --run-live ABS_HELPER
 WORKSPACE_PARENT` fixture, set `CHAOS_FREEBSD_TEST_RUSTC` to the absolute
 compiler path (`rustup which rustc`), not the rustup shim.

@@ -352,6 +352,26 @@ impl Session {
         ))
         .await;
         let mut post_session_configured_events = Vec::<Event>::new();
+        #[cfg(target_os = "freebsd")]
+        {
+            let vfs = session_configuration.vfs_policy.clone();
+            let network = session_configuration.socket_policy;
+            let cwd = session_configuration.cwd.clone();
+            let proxy = config.managed_network_requirements_enabled()
+                || config.permissions.network.is_some();
+            if let Err(error) = tokio::task::spawn_blocking(move || {
+                alcatraz::gulag_client::preflight(&vfs, network, &cwd, proxy)
+            })
+            .await?
+            {
+                post_session_configured_events.push(Event {
+                    id: String::new(),
+                    msg: EventMsg::Warning(WarningEvent {
+                        message: format!("GULAG policy unavailable: {error}. Run `chaos gulag status` for details."),
+                    }),
+                });
+            }
+        }
 
         let auth_warning = session_configuration
             .provider

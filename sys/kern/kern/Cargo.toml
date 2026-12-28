@@ -10,6 +10,11 @@ doctest = false
 name = "chaos_kern"
 path = "src/lib.rs"
 
+[[test]]
+name = "freebsd_gulag"
+path = "tests/freebsd_gulag/main.rs"
+harness = false
+
 [lints]
 workspace = true
 
@@ -140,6 +145,9 @@ which = { workspace = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = { workspace = true }
 seccompiler = { workspace = true }
+
+[target.'cfg(target_os = "freebsd")'.dev-dependencies]
+core_test_support = { workspace = true }
 
 [dev-dependencies]
 acp-guest = { path = "../../../lib/libacp/guest" }

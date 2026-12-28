@@ -42,7 +42,7 @@ fn sandbox_type_matches_platform() {
     } else if cfg!(target_os = "linux") {
         SandboxKind::Seccomp
     } else if cfg!(target_os = "freebsd") {
-        SandboxKind::Capsicum
+        SandboxKind::Gulag
     } else {
         SandboxKind::None
     };
@@ -61,6 +61,8 @@ fn serialization_has_expected_keys() {
     let facts = platform::detect();
     let json = serde_json::to_value(&facts).expect("should serialize");
     let obj = json.as_object().expect("should be an object");
+    #[cfg(target_os = "freebsd")]
+    assert_eq!(obj["sandbox_type"], "gulag");
 
     let expected_keys = [
         "os",

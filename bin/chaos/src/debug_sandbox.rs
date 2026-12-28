@@ -85,7 +85,16 @@ pub async fn run_command_under_sandbox(
         #[cfg(target_os = "macos")]
         macos_seatbelt_profile_extensions: Default::default(),
     })?;
-
+    let mut command = Command::new(prepared.program);
+    #[cfg(target_os = "freebsd")]
+    alcatraz::gulag_client::inherit_for_helper(
+        command.as_std_mut(),
+        prepared.arg0.as_deref(),
+        prepared
+            .env
+            .get(alcatraz::gulag_client::CONTROL_ENV)
+            .map(String::as_str),
+    )?;
     if let Some(network) = network.as_ref() {
         network.apply_to_env(&mut env);
     }
@@ -97,7 +106,6 @@ pub async fn run_command_under_sandbox(
         );
     }
 
-    let mut command = Command::new(prepared.program);
     if let Some(arg0) = prepared.arg0 {
         command.arg0(arg0);
     };

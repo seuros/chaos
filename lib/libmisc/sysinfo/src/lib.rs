@@ -110,14 +110,14 @@ pub struct SystemInfo {
     pub multiplexer: Option<terminal::Multiplexer>,
 }
 
-/// Platform sandbox mechanism available at compile time.
+/// Platform sandbox backend selected at compile time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SandboxKind {
     None,
     Seatbelt,
     Seccomp,
-    Capsicum,
+    Gulag,
 }
 
 impl SandboxKind {
@@ -128,7 +128,7 @@ impl SandboxKind {
         } else if cfg!(target_os = "linux") {
             Self::Seccomp
         } else if cfg!(target_os = "freebsd") {
-            Self::Capsicum
+            Self::Gulag
         } else {
             Self::None
         }

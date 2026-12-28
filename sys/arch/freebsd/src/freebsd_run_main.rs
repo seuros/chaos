@@ -8,18 +8,19 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::Path;
 use std::path::PathBuf;
 
-use crate::capsicum::apply_sandbox_policy_to_current_thread;
+use crate::gulag_client::{LAUNCH_FLAG, take_helper_channel};
+use crate::gulag_exec::apply_sandbox_policy_to_current_thread;
 use chaos_ipc::protocol::SocketPolicy;
 use chaos_ipc::protocol::VfsPolicy;
 
 #[derive(Debug, usage_rs::Cli)]
 #[usage(bin = "alcatraz", unknown_flags = "error", args_override_self = false)]
-/// CLI surface for the FreeBSD sandbox helper.
+/// CLI surface for the GULAG sandbox helper on FreeBSD.
 ///
 /// Validates which sandbox policy combinations can be enforced safely on
 /// FreeBSD, then execs the target command. Mirrors the Linux Alcatraz
 /// interface for consistent cross-platform sandbox invocation.
-pub struct CapsicumCommand {
+pub struct HelperCommand {
     /// It is possible that the cwd used in the context of the sandbox policy
     /// is different from the cwd of the process to spawn.
     #[usage(long = "sandbox-policy-cwd")]
@@ -45,16 +46,29 @@ pub struct CapsicumCommand {
 /// Entry point for the FreeBSD sandbox helper.
 ///
 /// 1. Resolve the executable before any restrictive sandbox setup.
-/// 2. Apply supported Capsicum restrictions in-process.
+/// 2. Apply procctl hardening and supported ABI-1 network/process restrictions.
 /// 3. `fexecve` into the final command.
 pub fn run_main() -> ! {
-    let CapsicumCommand {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--gulag-service") {
+        crate::gulag_service::run(&args);
+    }
+    if args.first().is_some_and(|arg| arg == LAUNCH_FLAG) {
+        crate::gulag_launch::run_cli(args);
+    }
+    // SAFETY: the helper is single-threaded and uniquely owns the inherited
+    // descriptor. Capture it before parsing or opening other descriptors.
+    let control = unsafe { take_helper_channel() }.unwrap_or_else(|error| {
+        eprintln!("alcatraz: GULAG bootstrap: {error}");
+        std::process::exit(1);
+    });
+    let HelperCommand {
         sandbox_policy_cwd,
         vfs_policy,
         socket_policy,
         allow_network_for_proxy,
         command,
-    } = CapsicumCommand::parse();
+    } = HelperCommand::parse();
 
     if command.is_empty() {
         eprintln!("alcatraz: no command specified to execute.");
@@ -66,7 +80,27 @@ pub fn run_main() -> ! {
         std::process::exit(1);
     }
 
+    if !allow_network_for_proxy
+        && (!chaos_parole::sandbox::has_full_disk_read_access(&vfs_policy)
+            || !chaos_parole::sandbox::has_full_disk_write_access(&vfs_policy))
+    {
+        let channel = control.map_or_else(crate::gulag_service::connect, Ok).unwrap_or_else(|error| {
+                eprintln!("alcatraz: restricted filesystem writes require a root-launched GULAG connection: {error}");
+                std::process::exit(125);
+            });
+        crate::gulag_helper::run(
+            channel,
+            vfs_policy,
+            socket_policy,
+            sandbox_policy_cwd,
+            command,
+        );
+    }
+    // Unrestricted/proxy paths never retain the root control capability.
+    drop(control);
+
     let prepared_exec = prepare_exec(command);
+    let prepared_exec = prepared_exec.close_inherited_descriptors();
 
     // apply_sandbox_policy_to_current_thread applies procctl hardening and
     // then rejects unsupported restrictions to avoid fail-open behavior.
@@ -75,6 +109,7 @@ pub fn run_main() -> ! {
         socket_policy,
         allow_network_for_proxy,
         /*proxy_routed_network*/ allow_network_for_proxy,
+        &sandbox_policy_cwd,
     ) {
         eprintln!("alcatraz: {e}");
         std::process::exit(1);
@@ -90,6 +125,30 @@ struct PreparedExec {
 }
 
 impl PreparedExec {
+    /// Descriptor capabilities inherited from an unrestricted parent must not
+    /// bypass the new path rules. Keep only stdio and the exec-only fd at 3.
+    fn close_inherited_descriptors(mut self) -> Self {
+        let fd = self.executable_fd.as_raw_fd();
+        if fd != 3 {
+            // SAFETY: owned executable descriptor is valid, 3 is not stdio.
+            if unsafe { libc::dup2(fd, 3) } < 0 {
+                panic!("dup2 executable: {}", std::io::Error::last_os_error());
+            }
+            // SAFETY: dup2 gave us ownership of descriptor 3.
+            self.executable_fd = unsafe { OwnedFd::from_raw_fd(3) };
+        }
+        // dup2 clears CLOEXEC. Restore it so the target cannot inherit fd 3.
+        if unsafe { libc::fcntl(3, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+            panic!("fcntl executable: {}", std::io::Error::last_os_error());
+        }
+        unsafe extern "C" {
+            fn closefrom(lowfd: libc::c_int);
+        }
+        // SAFETY: single-threaded helper, all remaining descriptors disposable.
+        unsafe { closefrom(4) };
+        self
+    }
+
     fn exec_or_panic(self) -> ! {
         let c_args: Vec<CString> = self
             .command
@@ -140,8 +199,21 @@ fn resolve_executable_fd_with_search_path(
     program: &str,
     search_path: Option<&OsStr>,
 ) -> std::io::Result<OwnedFd> {
+    resolve_candidate(program, search_path).map(|(fd, _)| fd)
+}
+
+pub(crate) fn resolve_executable_path(program: &str) -> std::io::Result<PathBuf> {
+    let path = std::env::var_os("PATH").or_else(default_exec_path);
+    let (_, candidate) = resolve_candidate(program, path.as_deref())?;
+    std::fs::canonicalize(candidate)
+}
+
+fn resolve_candidate(
+    program: &str,
+    search_path: Option<&OsStr>,
+) -> std::io::Result<(OwnedFd, PathBuf)> {
     if program.contains('/') {
-        return open_executable_fd(Path::new(program));
+        return open_executable_fd(Path::new(program)).map(|fd| (fd, PathBuf::from(program)));
     }
 
     let search_path = search_path.unwrap_or_else(|| OsStr::new("/bin:/usr/bin"));
@@ -155,7 +227,7 @@ fn resolve_executable_fd_with_search_path(
         };
 
         match open_executable_fd(candidate.as_path()) {
-            Ok(fd) => return Ok(fd),
+            Ok(fd) => return Ok((fd, candidate)),
             Err(err) => match err.raw_os_error() {
                 Some(libc::EACCES) | Some(libc::EPERM) | Some(libc::EISDIR) => {
                     if permission_error.is_none() {

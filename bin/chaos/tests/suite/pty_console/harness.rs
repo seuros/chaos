@@ -20,6 +20,12 @@ const INITIAL_SIZE: TerminalSize = TerminalSize {
 };
 const OUTPUT_TAIL_BYTES: usize = 4 * 1024;
 
+enum Launch {
+    Direct,
+    #[cfg(target_os = "freebsd")]
+    Gulag(super::gulag::GulagLaunch),
+}
+
 #[derive(Clone, Default)]
 struct TerminalSnapshot {
     screen: String,
@@ -101,17 +107,42 @@ pub(super) struct PtyConsole {
     snapshots: watch::Receiver<TerminalSnapshot>,
     resize_tx: mpsc::Sender<ResizeRequest>,
     exit_rx: Option<oneshot::Receiver<i32>>,
-    journal: Child,
-    _root: TempDir,
+    journal: Option<Child>,
+    _root: std::sync::Arc<TempDir>,
+    #[cfg(target_os = "freebsd")]
+    invocation: (String, Vec<String>, HashMap<String, String>),
 }
 
 impl PtyConsole {
     pub(super) async fn start(server: &StreamingSseServer, prompt: Option<&str>) -> Result<Self> {
+        Self::start_inner(server, prompt, Launch::Direct).await
+    }
+
+    #[cfg(target_os = "freebsd")]
+    pub(super) async fn start_gulag(
+        server: &StreamingSseServer,
+        prompt: &str,
+        launch: super::gulag::GulagLaunch,
+    ) -> Result<Self> {
+        Self::start_inner(server, Some(prompt), Launch::Gulag(launch)).await
+    }
+
+    async fn start_inner(
+        server: &StreamingSseServer,
+        prompt: Option<&str>,
+        launch: Launch,
+    ) -> Result<Self> {
         // Short paths also fit Unix-socket limits when macOS gives TMPDIR a
         // long path. All settings, credentials, caches and scripts are isolated.
+        let parent = std::path::Path::new("/tmp");
+        #[cfg(target_os = "freebsd")]
+        let parent = match &launch {
+            Launch::Gulag(g) => g.service_parent.as_deref().unwrap_or(parent),
+            Launch::Direct => parent,
+        };
         let root = tempfile::Builder::new()
             .prefix("chaos-pty-")
-            .tempdir_in("/tmp")?;
+            .tempdir_in(parent)?;
         let home = root.path().join("home");
         let work = root.path().join("work");
         std::fs::create_dir(&home)?;
@@ -133,7 +164,21 @@ impl PtyConsole {
                 "models": [chaos_kern::test_support::test_model_info(TEST_MODEL)]
             }))?,
         )?;
+        #[cfg(target_os = "freebsd")]
+        if let Launch::Gulag(gulag) = &launch {
+            std::fs::create_dir(work.join(".agents"))?;
+            std::fs::write(work.join(".agents/gulag-readonly-canary"), "unchanged\n")?;
+            if gulag.service_parent.is_none() {
+                gulag.give_test_home_to_user(root.path())?;
+            }
+        }
 
+        // Managed commands require Bash, which FreeBSD installs from ports.
+        let path = if cfg!(target_os = "freebsd") {
+            "/usr/bin:/bin:/usr/local/bin"
+        } else {
+            "/usr/bin:/bin"
+        };
         let env = HashMap::from([
             ("HOME".into(), root.path().to_string_lossy().into_owned()),
             ("CHAOS_HOME".into(), home.to_string_lossy().into_owned()),
@@ -145,9 +190,16 @@ impl PtyConsole {
                 "XDG_CACHE_HOME".into(),
                 root.path().join("cache").to_string_lossy().into_owned(),
             ),
-            ("TMPDIR".into(), root.path().to_string_lossy().into_owned()),
+            (
+                "TMPDIR".into(),
+                if parent == std::path::Path::new("/tmp") {
+                    root.path().to_string_lossy().into_owned()
+                } else {
+                    "/tmp".into()
+                },
+            ),
             ("SHELL".into(), "/bin/sh".into()),
-            ("PATH".into(), "/usr/bin:/bin".into()),
+            ("PATH".into(), path.into()),
             ("TERM".into(), "xterm-256color".into()),
             (
                 "LANG".into(),
@@ -155,7 +207,19 @@ impl PtyConsole {
             ),
         ]);
         let socket = home.join("run/journald.sock");
-        let mut journal = Command::new(chaos_which::cargo_bin("chaos_journald")?)
+        let journal_path = match &launch {
+            Launch::Direct => chaos_which::cargo_bin("chaos_journald")?,
+            #[cfg(target_os = "freebsd")]
+            Launch::Gulag(gulag) => gulag.journal.clone(),
+        };
+        let mut journal_command = Command::new(journal_path);
+        #[cfg(target_os = "freebsd")]
+        if let Launch::Gulag(gulag) = &launch
+            && gulag.service_parent.is_none()
+        {
+            journal_command.uid(gulag.uid).gid(gulag.gid);
+        }
+        let mut journal = journal_command
             .env_clear()
             .envs(&env)
             .arg("--socket")
@@ -206,20 +270,33 @@ impl PtyConsole {
         if let Some(prompt) = prompt {
             args.push(prompt.to_string());
         }
+        // The FreeBSD smoke image moves the test and binaries off the build host.
+        let program = chaos_which::cargo_bin("chaos")?
+            .to_str()
+            .context("console executable path is not UTF-8")?
+            .to_owned();
+        let (program, args) = match launch {
+            Launch::Direct => (program, args),
+            #[cfg(target_os = "freebsd")]
+            Launch::Gulag(gulag) => gulag.console_command(&program, args, &env),
+        };
+        Self::spawn_console(program, args, env, root.into(), journal).await
+    }
+
+    async fn spawn_console(
+        program: String,
+        args: Vec<String>,
+        env: HashMap<String, String>,
+        root: std::sync::Arc<TempDir>,
+        journal: Child,
+    ) -> Result<Self> {
+        let work = root.path().join("work");
         let SpawnedProcess {
             session,
             mut stdout_rx,
             stderr_rx: _,
             exit_rx,
-        } = chaos_pty::spawn_pty_process(
-            env!("CARGO_BIN_EXE_chaos"),
-            &args,
-            &work,
-            &env,
-            &None,
-            INITIAL_SIZE,
-        )
-        .await?;
+        } = chaos_pty::spawn_pty_process(&program, &args, &work, &env, &None, INITIAL_SIZE).await?;
         let writer = session.writer_sender();
         let (snapshot_tx, snapshots) = watch::channel(TerminalSnapshot::default());
         let (resize_tx, mut resize_rx) = mpsc::channel::<ResizeRequest>(16);
@@ -237,8 +314,7 @@ impl PtyConsole {
                         for reply in terminal.process(&bytes) {
                             if writer.send(reply).await.is_err() {
                                 let mut snapshot = terminal.snapshot();
-                                snapshot.error =
-                                    Some("PTY input closed during cursor query".into());
+                                snapshot.error = Some("PTY input closed during reply".into());
                                 snapshot_tx.send_replace(snapshot);
                                 return;
                             }
@@ -262,7 +338,9 @@ impl PtyConsole {
             snapshots,
             resize_tx,
             exit_rx: Some(exit_rx),
-            journal,
+            journal: Some(journal),
+            #[cfg(target_os = "freebsd")]
+            invocation: (program, args, env),
             _root: root,
         };
         console.wait_screen(TEST_MODEL).await?;
@@ -323,6 +401,21 @@ impl PtyConsole {
         .await
     }
 
+    #[cfg(target_os = "freebsd")]
+    pub(super) fn verify_gulag_canary(&self, writable: bool) -> Result<()> {
+        let work = self._root.path().join("work");
+        if writable {
+            ensure!(std::fs::read_to_string(work.join("result"))? == "edited");
+        } else {
+            ensure!(!work.join("result").exists());
+        }
+        ensure!(
+            std::fs::read_to_string(work.join(".agents/gulag-readonly-canary"))? == "unchanged\n",
+            "read-only tool changed the host canary"
+        );
+        Ok(())
+    }
+
     async fn wait_for(
         &mut self,
         description: &str,
@@ -344,7 +437,18 @@ impl PtyConsole {
         Ok(())
     }
 
-    pub(super) async fn shutdown(&mut self) -> Result<()> {
+    #[cfg(target_os = "freebsd")]
+    pub(super) async fn resume_service(&mut self) -> Result<()> {
+        self.exit_console().await?;
+        let (program, mut args, env) = self.invocation.clone();
+        ensure!(args.pop().as_deref() == Some("GULAG_UI_PROMPT"));
+        args.extend(["resume".into(), "--last".into()]);
+        let journal = self.journal.take().context("missing journal")?;
+        *self = Self::spawn_console(program, args, env, self._root.clone(), journal).await?;
+        self.wait_screen("GULAG_UI_REPLY_OK").await
+    }
+
+    async fn exit_console(&mut self) -> Result<()> {
         self.send(vec![4]).await?; // Ctrl+D, with an empty composer.
         let exit_rx = self.exit_rx.take().context("console already shut down")?;
         let exit = tokio::time::timeout(WAIT, exit_rx).await;
@@ -369,10 +473,16 @@ impl PtyConsole {
             "console did not disable bracketed paste on exit"
         );
         drop(state);
-        if self.journal.try_wait()?.is_none() {
-            self.journal.kill().await?;
+        Ok(())
+    }
+
+    pub(super) async fn shutdown(&mut self) -> Result<()> {
+        self.exit_console().await?;
+        let mut journal = self.journal.take().context("missing journal")?;
+        if journal.try_wait()?.is_none() {
+            journal.kill().await?;
         }
-        self.journal.wait().await?;
+        journal.wait().await?;
         Ok(())
     }
 }

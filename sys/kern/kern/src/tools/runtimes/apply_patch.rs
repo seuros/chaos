@@ -107,7 +107,6 @@ impl Approvable<ApplyPatchRequest> for ApplyPatchRuntime {
         let call_id = ctx.call_id.to_string();
         let retry_reason = ctx.retry_reason.clone();
         let approval_keys = self.approval_keys(req);
-        let changes = req.changes.clone();
         Box::pin(async move {
             if req.permissions_preapproved && retry_reason.is_none() {
                 return ReviewDecision::Approved;
@@ -117,7 +116,7 @@ impl Approvable<ApplyPatchRequest> for ApplyPatchRuntime {
                     .request_patch_approval(
                         turn,
                         call_id,
-                        changes.clone(),
+                        req.changes.clone(),
                         Some(reason),
                         /*grant_root*/ None,
                     )
@@ -132,7 +131,11 @@ impl Approvable<ApplyPatchRequest> for ApplyPatchRuntime {
                 || async move {
                     let rx_approve = session
                         .request_patch_approval(
-                            turn, call_id, changes, /*reason*/ None, /*grant_root*/ None,
+                            turn,
+                            call_id,
+                            req.changes.clone(),
+                            /*reason*/ None,
+                            /*grant_root*/ None,
                         )
                         .await;
                     rx_approve.await.unwrap_or_default()

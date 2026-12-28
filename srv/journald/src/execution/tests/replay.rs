@@ -82,6 +82,10 @@ async fn count_eviction_deletes_exactly_the_evicted_range_and_reports_coverage()
     let covered = read(&store, &lease, floor - 1).await.unwrap();
     assert!(!covered.gap);
     assert_eq!(covered.events[0].sequence, floor);
+    let partial = read(&store, &lease, total - 1).await.unwrap();
+    assert!(!partial.gap);
+    assert_eq!(partial.events, &covered.events[MAX_EVENTS - 1..]);
+    assert_eq!(partial.next_cursor, total);
     let tail = read(&store, &lease, total).await.unwrap();
     assert!(!tail.gap && tail.events.is_empty());
     assert_eq!(tail.next_cursor, total);
@@ -122,10 +126,13 @@ async fn a_window_no_appends_explain_refuses_to_restore() {
         .execute(store.pool())
         .await
         .unwrap();
-    assert!(matches!(
-        read(&store, &lease, 0).await,
-        Err(JournalError::ExecutionConflict(_))
-    ));
+    // A caught-up reader must still detect a hole before its cursor.
+    for after in [0, 3] {
+        assert!(matches!(
+            read(&store, &lease, after).await,
+            Err(JournalError::ExecutionConflict(_))
+        ));
+    }
     let refused = store
         .execution(ExecutionRequest::Replay {
             request: ExecutionReplayRequest::Append {

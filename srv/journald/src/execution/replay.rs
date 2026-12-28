@@ -98,6 +98,7 @@ macro_rules! impl_replay {
             request: ExecutionReplayRequest,
         ) -> Result<ExecutionReplayResponse, JournalError> {
             use super::storage::{SessionRow, check_lease, session_select_sql};
+            // Both variants validate that `after` fits i64 before the SQL casts.
             request.validate()?;
             let session_id = match &request {
                 ExecutionReplayRequest::Append { lease, .. } => lease.session_id,
@@ -122,12 +123,16 @@ macro_rules! impl_replay {
                     let next = (after as i64).checked_add(1)
                         .ok_or_else(|| invalid("replay sequence exhausted"))?;
                     let json = serde_json::to_string(&event)
-                        .map_err(|source| JournalError::Serialize { field: "replay event", source })?;
+                        .map_err(|source| JournalError::Serialize {
+                            field: "replay event",
+                            source,
+                        })?;
                     if current != after as i64 {
                         // A lost append response may reconcile only the exact
                         // already-committed observation, with current ownership.
                         let previous: Option<String> = sqlx::query_scalar(
-                            "SELECT event_json FROM execution_replay_events WHERE session_id = $1 AND sequence = $2"
+                            "SELECT event_json FROM execution_replay_events
+                            WHERE session_id = $1 AND sequence = $2"
                         ).bind(&session_id).bind(next).fetch_optional(&mut *tx).await?;
                         if current != next || previous.as_deref() != Some(json.as_str()) {
                             return Err(conflict("replay cursor changed; reconcile observations"));
@@ -141,11 +146,13 @@ macro_rules! impl_replay {
                         let floor = window.floor();
                         let appended = window.append(json.len() as u64)
                             .map_err(|_| invalid("replay sequence exhausted"))?;
-                        sqlx::query("INSERT INTO execution_replay_events (session_id, sequence, event_json, event_bytes)
+                        sqlx::query("INSERT INTO execution_replay_events
+                            (session_id, sequence, event_json, event_bytes)
                             VALUES ($1,$2,$3,$4)")
                             .bind(&session_id).bind(next).bind(&json).bind(json.len() as i64)
                             .execute(&mut *tx).await?;
-                        sqlx::query("INSERT INTO execution_replay (session_id, sequence) VALUES ($1,$2)
+                        sqlx::query("INSERT INTO execution_replay (session_id, sequence)
+                            VALUES ($1,$2)
                             ON CONFLICT(session_id) DO UPDATE SET sequence = excluded.sequence")
                             .bind(&session_id).bind(next).execute(&mut *tx).await?;
                         if appended.floor() > floor {
@@ -159,10 +166,13 @@ macro_rules! impl_replay {
                     ExecutionReplayResponse::Appended { sequence: next as u64 }
                 }
                 ExecutionReplayRequest::Read { after, .. } => {
+                    // Restore needs every retained sequence and size, but only
+                    // events beyond the cursor need their payload transferred.
                     let rows: Vec<(i64, String, i64)> = sqlx::query_as(
-                        "SELECT sequence, event_json, event_bytes FROM execution_replay_events
+                        "SELECT sequence, CASE WHEN sequence <= $2 THEN '' ELSE event_json END,
+                            event_bytes FROM execution_replay_events
                         WHERE session_id = $1 ORDER BY sequence"
-                    ).bind(&session_id).fetch_all(&mut *tx).await?;
+                    ).bind(&session_id).bind(after as i64).fetch_all(&mut *tx).await?;
                     let retained: Vec<(i64, i64)> =
                         rows.iter().map(|row| (row.0, row.2)).collect();
                     let gap = match restore(current, &retained)?.coverage(after + 1) {
@@ -192,7 +202,8 @@ impl_replay!(
     sqlx::SqlitePool,
     "BEGIN IMMEDIATE",
     "",
-    "SELECT CAST(strftime('%s', 'now') AS INTEGER) * 1000 + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)"
+    "SELECT CAST(strftime('%s', 'now') AS INTEGER) * 1000
+        + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)"
 );
 impl_replay!(
     execute_replay_postgres,

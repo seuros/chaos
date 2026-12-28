@@ -19,7 +19,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    container: rust:1.99-bookworm
+    container: rust:1.100.1-bookworm
     timeout-minutes: 60
     defaults:
       run:

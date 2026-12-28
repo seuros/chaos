@@ -1,3 +1,4 @@
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,6 +8,34 @@ use protocol::v1::schema::{ReadTextFileRequest, WriteTextFileRequest};
 
 use crate::state::{Slot, error, invalid};
 use crate::{ClientHandle, MAX_EDITOR_TEXT_BYTES, protocol};
+
+#[cfg(test)]
+mod tests;
+
+struct ByteCount(usize);
+
+impl io::Write for ByteCount {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 = self.0.saturating_add(bytes.len());
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn frame_len(method: &str, params: serde_json::Value) -> serde_json::Result<usize> {
+    let mut frame = serde_json::json!({
+        "jsonrpc":"2.0", "id":"reserved-request-id-budget",
+        "method":method, "params":null,
+    });
+    // Move the payload instead of cloning it through json!, then count escaped bytes.
+    frame["params"] = params;
+    let mut count = ByteCount(0);
+    serde_json::to_writer(&mut count, &frame)?;
+    Ok(count.0)
+}
 
 struct UnconfirmedWrite(Option<Arc<Slot>>);
 
@@ -81,13 +110,8 @@ impl ClientHandle {
     ) -> protocol::Result<R::Response> {
         let (state, slot) = self.ready()?;
         let message = request.to_untyped_message()?;
-        let frame = serde_json::json!({
-            "jsonrpc":"2.0", "id":"reserved-request-id-budget",
-            "method":message.method, "params":message.params,
-        });
-        if serde_json::to_vec(&frame)
+        if frame_len(&message.method, message.params)
             .map_err(|_| error("editor request could not be encoded"))?
-            .len()
             .saturating_add(128)
             > state.limits.max_message_bytes
         {

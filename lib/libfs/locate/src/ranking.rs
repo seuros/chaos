@@ -116,16 +116,31 @@ impl FuzzyQuery {
         let mut score = 10_000u32
             .saturating_sub(span)
             .saturating_sub(path.len() as u32);
-        if path.to_lowercase().contains(&self.lower) {
+        let mut lower = path.to_lowercase();
+        let exact = lower.contains(&self.lower);
+        if exact {
             score += 50_000;
         }
         if !self.normalized.is_empty() {
             let name = basename(path);
-            if normalize(name).contains(&self.normalized) {
+            // A contiguous ASCII alphanumeric hit survives normalization.
+            let direct = exact && self.lower == self.normalized && path.is_ascii();
+            if (direct && basename(&lower).contains(&self.lower))
+                || normalize(name).contains(&self.normalized)
+            {
                 // A basename hit always earns both the path and basename bonuses.
                 score += 40_000 + 20_000;
-            } else if name.len() != path.len() && normalize(path).contains(&self.normalized) {
-                score += 40_000;
+            } else if name.len() != path.len() {
+                if direct {
+                    return Some(score + 40_000);
+                } else if path.is_ascii() {
+                    lower.retain(|ch| ch.is_ascii_alphanumeric());
+                } else {
+                    lower = normalize(path);
+                }
+                if lower.contains(&self.normalized) {
+                    score += 40_000;
+                }
             }
         }
         Some(score)

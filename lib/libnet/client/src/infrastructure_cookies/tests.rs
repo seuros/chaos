@@ -75,6 +75,14 @@ fn explicit_request_cookie_wins_over_stored_cookie() {
         headers.get(COOKIE).and_then(|value| value.to_str().ok()),
         Some("__cf_bm=caller; custom=value")
     );
+
+    headers.insert(COOKIE, HeaderValue::from_static("first=1; ;"));
+    headers.append(COOKIE, HeaderValue::from_static("second=2"));
+    inject_request_cookies(&mut headers, &url, &store);
+    assert_eq!(
+        headers.get(COOKIE).and_then(|value| value.to_str().ok()),
+        Some("first=1; second=2; __cf_bm=stored")
+    );
 }
 
 #[tokio::test]

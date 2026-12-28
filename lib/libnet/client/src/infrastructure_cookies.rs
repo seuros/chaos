@@ -123,7 +123,7 @@ fn inject_request_cookies(headers: &mut HeaderMap, url: &Url, store: &SharedCook
         return;
     }
 
-    let mut pairs = Vec::new();
+    let mut merged = String::new();
     let mut existing_names = HashSet::new();
     for header in headers.get_all(COOKIE).iter() {
         let Ok(value) = header.to_str() else {
@@ -136,19 +136,28 @@ fn inject_request_cookies(headers: &mut HeaderMap, url: &Url, store: &SharedCook
             .filter(|pair| !pair.is_empty())
         {
             if let Some(name) = cookie_pair_name(pair) {
-                existing_names.insert(name.to_owned());
+                existing_names.insert(name);
             }
-            pairs.push(pair.to_owned());
+            if !merged.is_empty() {
+                merged.push_str("; ");
+            }
+            merged.push_str(pair);
         }
     }
 
-    for (name, value) in stored {
-        if existing_names.insert(name.clone()) {
-            pairs.push(format!("{name}={value}"));
+    for (name, value) in &stored {
+        if existing_names.insert(name.as_str()) {
+            if !merged.is_empty() {
+                merged.push_str("; ");
+            }
+            merged.reserve(name.len() + 1 + value.len());
+            merged.push_str(name);
+            merged.push('=');
+            merged.push_str(value);
         }
     }
 
-    let Ok(mut value) = HeaderValue::from_str(&pairs.join("; ")) else {
+    let Ok(mut value) = HeaderValue::from_str(&merged) else {
         return;
     };
     value.set_sensitive(true);

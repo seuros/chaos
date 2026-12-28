@@ -502,7 +502,7 @@ fn derive_new_contents_from_text(
     }
 
     let replacements = compute_replacements(&original_lines, path, chunks)?;
-    let new_lines = apply_replacements(original_lines, &replacements);
+    let new_lines = apply_replacements(original_lines, replacements);
     let mut new_lines = new_lines;
     if !new_lines.last().is_some_and(String::is_empty) {
         new_lines.push(String::new());
@@ -611,25 +611,16 @@ fn compute_replacements(
 /// returning the modified file contents as a vector of lines.
 fn apply_replacements(
     mut lines: Vec<String>,
-    replacements: &[(usize, usize, Vec<String>)],
+    replacements: Vec<(usize, usize, Vec<String>)>,
 ) -> Vec<String> {
     // We must apply replacements in descending order so that earlier replacements
     // don't shift the positions of later ones.
-    for (start_idx, old_len, new_segment) in replacements.iter().rev() {
-        let start_idx = *start_idx;
-        let old_len = *old_len;
-
-        // Remove old lines.
-        for _ in 0..old_len {
-            if start_idx < lines.len() {
-                lines.remove(start_idx);
-            }
+    for (start_idx, old_len, new_segment) in replacements.into_iter().rev() {
+        if start_idx > lines.len() && new_segment.is_empty() {
+            continue;
         }
-
-        // Insert new lines.
-        for (offset, new_line) in new_segment.iter().enumerate() {
-            lines.insert(start_idx + offset, new_line.clone());
-        }
+        let end = start_idx.saturating_add(old_len).min(lines.len());
+        lines.splice(start_idx..end, new_segment);
     }
 
     lines

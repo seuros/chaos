@@ -9,6 +9,24 @@ should. The build identifies its source commit rather than a patch level.
 
 ## [Unreleased]
 
+## [47.20.0] - 2026-12-28
+
+### Upgrade notes
+- Install Bash before upgrading. Shell tools no longer accept shell overrides,
+  and `exec_command` rejects unknown arguments.
+- FreeBSD now uses [GULAG](sys/arch/freebsd/README.md) instead of Capsicum.
+  Restricted filesystem access requires a matching kernel module and supervisor.
+  GULAG is experimental and opt-in.
+
+### Added
+- Switch saved provider logins from `/account` or the CLI.
+- Reflex supports OpenAI Decisions and remembers the selected backend.
+- Planning tools can list workspaces and locate the current checkout binding.
+
+### Changed
+- SQLite and PostgreSQL cache journal history to speed up session resume.
+- Headless sessions no longer offer `request_user_input` when nobody can answer.
+
 ## [47.19.3] - 2026-12-25
 
 ### Added

@@ -168,6 +168,17 @@ fn test_qualify_tools_duplicated_names_skipped() {
 }
 
 #[test]
+fn test_qualify_tools_keeps_first_on_sanitized_collision() {
+    let tools = [
+        create_test_tool("server", "foo.bar"),
+        create_test_tool("server", "foo_bar"),
+    ];
+    let qualified = qualify_tools(tools);
+    assert_eq!(qualified.len(), 1);
+    assert_eq!(qualified["mcp__server__foo_bar"].tool_name, "foo.bar");
+}
+
+#[test]
 fn test_qualify_tools_long_names_same_server() {
     let server_name = "my_server";
 

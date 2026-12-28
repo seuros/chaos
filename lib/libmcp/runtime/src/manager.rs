@@ -7,7 +7,7 @@
 //! `"<server><MCP_TOOL_NAME_DELIMITER><tool>"` as the key.
 
 use std::collections::HashMap;
-use std::collections::HashSet;
+use std::collections::hash_map::Entry;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::RwLock;
@@ -263,39 +263,39 @@ fn qualify_tools<I>(tools: I) -> HashMap<String, ToolInfo>
 where
     I: IntoIterator<Item = ToolInfo>,
 {
-    let mut used_names = HashSet::new();
-    let mut seen_raw_names = HashSet::new();
+    let mut seen_raw_names = HashMap::new();
     let mut qualified_tools = HashMap::new();
     for tool in tools {
         let qualified_name_raw = format!(
             "mcp{}{}{}{}",
             MCP_TOOL_NAME_DELIMITER, tool.server_name, MCP_TOOL_NAME_DELIMITER, tool.tool_name
         );
-        if !seen_raw_names.insert(qualified_name_raw.clone()) {
-            warn!("skipping duplicated tool {}", qualified_name_raw);
-            continue;
-        }
+        let raw_entry = match seen_raw_names.entry(qualified_name_raw) {
+            Entry::Occupied(entry) => {
+                warn!("skipping duplicated tool {}", entry.key());
+                continue;
+            }
+            Entry::Vacant(entry) => entry.insert_entry(()),
+        };
+        let qualified_name_raw = raw_entry.key();
 
-        // Start from a "pretty" name (sanitized), then deterministically disambiguate on
-        // collisions by appending a hash of the *raw* (unsanitized) qualified name. This
-        // ensures tools like `foo.bar` and `foo_bar` don't collapse to the same key.
-        let mut qualified_name = sanitize_responses_api_tool_name(&qualified_name_raw);
+        let mut qualified_name = sanitize_responses_api_tool_name(qualified_name_raw);
 
         // Enforce length constraints early; use the raw name for the hash input so the
         // output remains stable even when sanitization changes.
         if qualified_name.len() > MAX_TOOL_NAME_LENGTH {
-            let sha1_str = sha1_hex(&qualified_name_raw);
+            let sha1_str = sha1_hex(qualified_name_raw);
             let prefix_len = MAX_TOOL_NAME_LENGTH - sha1_str.len();
             qualified_name = format!("{}{}", &qualified_name[..prefix_len], sha1_str);
         }
 
-        if used_names.contains(&qualified_name) {
-            warn!("skipping duplicated tool {}", qualified_name);
-            continue;
+        // Different raw names can sanitize to the same key. Keep the first tool.
+        match qualified_tools.entry(qualified_name) {
+            Entry::Occupied(entry) => warn!("skipping duplicated tool {}", entry.key()),
+            Entry::Vacant(entry) => {
+                entry.insert(tool);
+            }
         }
-
-        used_names.insert(qualified_name.clone());
-        qualified_tools.insert(qualified_name, tool);
     }
 
     qualified_tools

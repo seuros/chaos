@@ -17,6 +17,7 @@ use chaos_ipc::execution::{
 };
 use chaos_ipc::openai_models::ReasoningEffort;
 use chaos_ipc::protocol::{Event, EventMsg};
+use chaos_journald::ExecutionReplayEvent as ReplayEvent;
 use chaos_snitch::tracing::warn;
 use dedup_machines::{Claim, HashDedup, Refusal};
 use journal_machines::{Coverage, ReplayWindow};
@@ -313,12 +314,6 @@ struct SessionData {
     orphan_permit: Option<OwnedSemaphorePermit>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-struct ReplayEvent {
-    sequence: u64,
-    event: serde_json::Value,
-}
-
 type Window = ReplayWindow<MAX_EVENTS>;
 
 impl EventBatch {
@@ -332,9 +327,7 @@ impl EventBatch {
             .checked_add(1)
             .map_or(Coverage::Ahead, |cursor| window.coverage(cursor));
         if coverage == Coverage::Ahead {
-            return Err(ApiError::bad_request(
-                "event cursor is ahead of this session",
-            ));
+            return Err(ApiError::cursor_ahead());
         }
         Ok(Self {
             events: events
@@ -399,6 +392,10 @@ pub(crate) struct ApiError {
 }
 
 impl ApiError {
+    fn cursor_ahead() -> Self {
+        Self::bad_request("event cursor is ahead of this session")
+    }
+
     fn new(code: StatusCode, message: &'static str) -> Self {
         Self { code, message }
     }

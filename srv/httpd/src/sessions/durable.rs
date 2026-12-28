@@ -83,15 +83,28 @@ impl Store {
     }
 
     pub(crate) async fn call(&self, request: Request) -> Result<Response, ApiError> {
+        // Only a replay read has a caller-supplied cursor as its sole validation input.
+        let replay_read = matches!(
+            &request,
+            Request::Replay {
+                request: chaos_journald::ExecutionReplayRequest::Read { .. }
+            }
+        );
         let result = tokio::time::timeout(STORE_TIMEOUT, async {
             match &self.client {
-                Client::Journal(client) => client.execution(request).await.map_err(store_error),
+                Client::Journal(client) => client
+                    .execution(request)
+                    .await
+                    .map_err(|error| store_error(error, replay_read)),
                 #[cfg(test)]
                 Client::Sqlite(store) => {
                     use chaos_journald::JournalStore;
                     store.execution(request).await.map_err(|error| {
                         tracing::warn!(%error, "HTTP execution ledger failed");
                         match error {
+                            chaos_journald::JournalError::InvalidRequest(_) if replay_read => {
+                                ApiError::cursor_ahead()
+                            }
                             chaos_journald::JournalError::ExecutionNotFound => {
                                 ApiError::new(StatusCode::NOT_FOUND, "turn not found")
                             }
@@ -116,9 +129,14 @@ fn unavailable() -> ApiError {
     )
 }
 
-fn store_error(error: JournalClientError) -> ApiError {
+fn store_error(error: JournalClientError, replay_read: bool) -> ApiError {
     tracing::warn!(%error, "HTTP execution ledger failed");
     match error {
+        JournalClientError::Remote(error)
+            if replay_read && error.code == ErrorCode::InvalidRequest =>
+        {
+            ApiError::cursor_ahead()
+        }
         JournalClientError::Remote(error) if error.code == ErrorCode::NotFound => {
             ApiError::new(StatusCode::NOT_FOUND, "turn not found")
         }

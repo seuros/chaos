@@ -3,6 +3,56 @@ use super::*;
 use rama::http::body::util::BodyExt;
 
 #[tokio::test]
+async fn durable_reads_skip_decoding_acknowledged_events() {
+    let fixture = Fixture::new().await;
+    let session = &fixture.session;
+    for id in ["first", "second"] {
+        session
+            .observe_committed(&complete(id), true)
+            .await
+            .unwrap();
+    }
+
+    // A read from zero would fail decoding this prefix, even if filtered later.
+    let sql = "UPDATE execution_replay_events SET event_json = '{'
+               WHERE session_id = $1 AND sequence = 1";
+    match &fixture.db {
+        Database::Sqlite(db) => {
+            sqlx::query(sql)
+                .bind(&session.id)
+                .execute(db.pool())
+                .await
+                .unwrap();
+        }
+        Database::Postgres { pool, .. } => {
+            sqlx::query(sql)
+                .bind(&session.id)
+                .execute(pool)
+                .await
+                .unwrap();
+        }
+    }
+    assert_eq!(
+        session.read_events(0).await.unwrap_err().code,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    let tail = session.read_events(1).await.unwrap();
+    assert!(tail.durable && tail.observation_only && !tail.gap);
+    assert_eq!(tail.events.len(), 1);
+    assert_eq!(tail.events[0].sequence, 2);
+    assert_eq!(tail.next_cursor, 2);
+    let caught_up = session.read_events(2).await.unwrap();
+    assert!(caught_up.events.is_empty() && !caught_up.gap);
+    assert_eq!(caught_up.next_cursor, 2);
+    for cursor in [3, u64::MAX] {
+        let error = session.read_events(cursor).await.unwrap_err();
+        assert_eq!(error.code, StatusCode::BAD_REQUEST);
+        assert_eq!(error.message, "event cursor is ahead of this session");
+    }
+    fixture.db.close().await;
+}
+
+#[tokio::test]
 async fn lost_writer_cannot_publish_a_terminal_event_or_release_capacity() {
     let mut fixture = Fixture::new().await;
     let mut supervisor = fixture.start();

@@ -4,19 +4,31 @@ use crate::sessions::{EventBatch, MAX_REPLAY_BYTES, ReplayEvent, Window};
 use chaos_journald::{ExecutionReplayRequest, ExecutionReplayResponse};
 
 impl Owner {
-    async fn stored(&self) -> Result<(Window, Vec<ReplayEvent>), ApiError> {
+    async fn replay(&self, after: u64) -> Result<EventBatch, ApiError> {
         let Response::Replay(ExecutionReplayResponse::Batch(batch)) = self
             .store
             .call(Request::Replay {
                 request: ExecutionReplayRequest::Read {
                     session_id: self.id,
-                    after: 0,
+                    after,
                 },
             })
             .await?
         else {
             return Err(unavailable());
         };
+        Ok(EventBatch {
+            events: batch.events,
+            gap: batch.gap,
+            next_cursor: batch.next_cursor,
+            observation_only: true,
+            durable: true,
+        })
+    }
+
+    // Only recovery needs the complete retention window for future appends.
+    async fn stored(&self) -> Result<(Window, Vec<ReplayEvent>), ApiError> {
+        let batch = self.replay(0).await?;
         let sizes: Vec<u64> = batch
             .events
             .iter()
@@ -33,20 +45,7 @@ impl Owner {
                     .is_none_or(|event| event.sequence == window.floor())
             })
             .ok_or_else(unavailable)?;
-        let events = batch
-            .events
-            .into_iter()
-            .map(|event| ReplayEvent {
-                sequence: event.sequence,
-                event: event.event,
-            })
-            .collect();
-        Ok((window, events))
-    }
-
-    async fn replay(&self, after: u64) -> Result<EventBatch, ApiError> {
-        let (window, events) = self.stored().await?;
-        EventBatch::read(&window, &events, after, true)
+        Ok((window, batch.events))
     }
 }
 

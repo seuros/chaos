@@ -102,6 +102,7 @@ async fn run_distill_task_inner(
             &base_instructions,
         );
 
+    let mut margin_percent = 1;
     let max_retries = turn_context.provider.stream_max_retries();
     let mut retry = stream_retry(max_retries);
     let mut client_session = sess
@@ -144,7 +145,8 @@ async fn run_distill_task_inner(
                     sess.notify_background_event(
                         turn_context.as_ref(),
                         format!(
-                            "Trimmed {truncated_count} older thread item(s) before compacting so the prompt fits the model context window."
+                            "Trimmed {truncated_count} older thread item(s) \
+                             before compacting so the prompt fits the model context window."
                         ),
                     )
                     .await;
@@ -159,19 +161,24 @@ async fn run_distill_task_inner(
             {
                 warn!(
                     %message,
-                    "provider rejected encrypted reasoning; dropped it from history and retrying compaction"
+                    "provider rejected encrypted reasoning; dropped it from history \
+                     and retrying compaction"
                 );
                 sess.drop_encrypted_reasoning().await;
                 continue;
             }
             Err(e @ ChaosErr::ContextWindowExceeded) => {
-                if turn_input_len > 1 {
-                    // Trim from the beginning to preserve cache (prefix-based) and keep recent messages intact.
-                    error!(
-                        "Context window exceeded while compacting; removing oldest history item. Error: {e}"
+                if turn_input_len > 1 && history.raw_items().len() > 1 {
+                    // Estimates can undercount provider overhead. Increase headroom
+                    // after repeated rejections, even without a known window.
+                    let removed = history.trim_after_overflow(
+                        &base_instructions,
+                        turn_context.model_context_window(),
+                        margin_percent,
                     );
-                    history.remove_first_item();
-                    truncated_count += 1;
+                    error!(removed, "Context window exceeded while compacting: {e}");
+                    truncated_count += removed;
+                    margin_percent = (margin_percent * 2).min(16);
                     retry.succeeded();
                     continue;
                 }
@@ -239,7 +246,10 @@ async fn run_distill_task_inner(
     sess.emit_turn_item_completed(&turn_context, compaction_item)
         .await;
     let warning = EventMsg::Warning(WarningEvent {
-        message: "Heads up: Long threads and multiple compactions can cause the model to be less accurate. Start a new thread when possible to keep threads small and targeted.".to_string(),
+        message: "Heads up: Long threads and multiple compactions can cause the model to be \
+                  less accurate. Start a new thread when possible to keep threads small and \
+                  targeted."
+            .to_string(),
     });
     sess.send_event(&turn_context, warning).await;
     Ok(())

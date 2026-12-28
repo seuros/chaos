@@ -155,24 +155,35 @@ fn missing_output(key: CallKey<'_>, call: &ResponseItem) -> ResponseItem {
     }
 }
 
-pub(super) fn remove_corresponding_for(items: &mut Vec<ResponseItem>, item: &ResponseItem) {
-    let position = if let Some(key) = call_key(item) {
-        items.iter().position(|i| output_key(i) == Some(key))
-    } else if let Some(key) = output_key(item) {
-        // Prefer an explicit function call over a shell call with the same ID.
-        let preferred = match key {
-            CallKey::Function(id) => items.iter().position(
-                |i| matches!(i, ResponseItem::FunctionCall { call_id, .. } if call_id == id),
-            ),
-            _ => None,
-        };
-        preferred.or_else(|| items.iter().position(|i| call_key(i) == Some(key)))
-    } else {
-        None
-    };
-    if let Some(index) = position {
-        items.remove(index);
+/// Keep shared IDs if the suffix still has both sides of the pair.
+pub(super) fn remove_prefix(items: &mut Vec<ResponseItem>, count: usize) {
+    let (prefix, suffix) = items.split_at(count);
+    let mut touched = HashMap::new();
+    for item in prefix {
+        if let Some(key) = call_key(item).or_else(|| output_key(item)) {
+            touched.insert(key, Pair::default());
+        }
     }
+    if touched.is_empty() {
+        items.drain(..count);
+        return;
+    }
+    for item in suffix {
+        if let Some(pair) = call_key(item).and_then(|key| touched.get_mut(&key)) {
+            pair.has_call = true;
+        } else if let Some(pair) = output_key(item).and_then(|key| touched.get_mut(&key)) {
+            pair.has_output = true;
+        }
+    }
+    let mut keep = vec![false; count];
+    keep.extend(suffix.iter().map(|item| {
+        call_key(item)
+            .or_else(|| output_key(item))
+            .and_then(|key| touched.get(&key))
+            .is_none_or(|pair| pair.has_call && pair.has_output)
+    }));
+    let mut flags = keep.into_iter();
+    items.retain(|_| flags.next().unwrap_or(false));
 }
 
 pub(super) fn replace_tool_images(

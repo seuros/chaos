@@ -498,6 +498,66 @@ fn estimate_token_count_with_base_instructions_uses_provided_text() {
 }
 
 #[test]
+fn overflow_trims_excess_and_margin() {
+    let msg = user_input_text_msg(&"x".repeat(2000));
+    let window = estimate_item_token_count(&msg) * 160;
+    let base = BaseInstructions {
+        text: String::new(),
+    };
+    let mut h = create_history_with_items(vec![msg; 200]);
+    assert_eq!(h.trim_after_overflow(&base, Some(window), 1), 42);
+}
+
+#[test]
+#[ignore]
+fn local_compaction_timing() {
+    let msg = user_input_text_msg(&"x".repeat(2000));
+    let window = estimate_item_token_count(&msg) * 160;
+    let base = BaseInstructions {
+        text: String::new(),
+    };
+    let original = create_history_with_items(vec![msg; 200]);
+    for batch in [false, true] {
+        let mut times = vec![];
+        for _ in 0..31 {
+            let mut h = original.clone();
+            let start = std::time::Instant::now();
+            let mut requests = 0;
+            loop {
+                requests += 1;
+                let input = h.clone().for_prompt(&default_input_modalities());
+                std::hint::black_box(serde_json::to_vec(&input).expect("serialize prompt"));
+                if input.len() <= 160 {
+                    break;
+                }
+                if batch {
+                    h.trim_after_overflow(&base, Some(window), 1);
+                } else {
+                    h.items.remove(0);
+                }
+            }
+            times.push(start.elapsed());
+            assert_eq!(requests, if batch { 2 } else { 41 });
+        }
+        times.sort();
+        eprintln!("batch {batch}: {:?}", times[15]);
+    }
+}
+
+#[test]
+fn trim_oldest_tokens_preserves_compaction_request() {
+    let request = user_input_text_msg("compact");
+    let mut h = create_history_with_items(vec![
+        user_input_text_msg("old"),
+        user_input_text_msg("older"),
+        request.clone(),
+    ]);
+    assert_eq!(h.trim_oldest_tokens(i64::MAX), 2);
+    assert_eq!(h.trim_oldest_tokens(1), 0);
+    assert_eq!(h.raw_items(), &[request]);
+}
+
+#[test]
 fn remove_first_item_removes_matching_output_for_function_call() {
     let items = vec![
         ResponseItem::FunctionCall {
@@ -515,7 +575,7 @@ fn remove_first_item_removes_matching_output_for_function_call() {
         },
     ];
     let mut h = create_history_with_items(items);
-    h.remove_first_item();
+    h.trim_oldest_tokens(1);
     assert_eq!(h.raw_items(), vec![]);
 }
 
@@ -537,7 +597,7 @@ fn remove_first_item_removes_matching_call_for_output() {
         },
     ];
     let mut h = create_history_with_items(items);
-    h.remove_first_item();
+    h.trim_oldest_tokens(1);
     assert_eq!(h.raw_items(), vec![]);
 }
 
@@ -622,7 +682,7 @@ fn remove_first_item_handles_local_shell_pair() {
         },
     ];
     let mut h = create_history_with_items(items);
-    h.remove_first_item();
+    h.trim_oldest_tokens(1);
     assert_eq!(h.raw_items(), vec![]);
 }
 
@@ -702,7 +762,7 @@ fn remove_first_item_handles_custom_tool_pair() {
         },
     ];
     let mut h = create_history_with_items(items);
-    h.remove_first_item();
+    h.trim_oldest_tokens(1);
     assert_eq!(h.raw_items(), vec![]);
 }
 

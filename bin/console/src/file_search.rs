@@ -60,10 +60,9 @@ impl FileSearchManager {
         if query == st.latest_query {
             return;
         }
-        st.latest_query.clear();
-        st.latest_query.push_str(&query);
+        st.latest_query = query;
 
-        if query.is_empty() {
+        if st.latest_query.is_empty() {
             st.session.take();
             return;
         }
@@ -72,7 +71,7 @@ impl FileSearchManager {
             self.start_session_locked(&mut st);
         }
         if let Some(session) = st.session.as_ref() {
-            session.update_query(&query);
+            session.update_query(&st.latest_query);
         }
     }
 

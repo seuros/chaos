@@ -149,16 +149,33 @@ impl ContextManager {
         Some(base_tokens.saturating_add(items_tokens))
     }
 
-    pub(crate) fn remove_first_item(&mut self) {
-        if !self.items.is_empty() {
-            // Remove the oldest item (front of the list). Items are ordered from
-            // oldest → newest, so index 0 is the first entry recorded.
-            let removed = self.items.remove(0);
-            // If the removed item participates in a call/output pair, also remove
-            // its corresponding counterpart to keep the invariants intact without
-            // running a full normalization pass.
-            normalize::remove_corresponding_for(&mut self.items, &removed);
+    pub(crate) fn trim_after_overflow(
+        &mut self,
+        base: &BaseInstructions,
+        window: Option<i64>,
+        margin_percent: i64,
+    ) -> usize {
+        let estimate = self
+            .estimate_token_count_with_base_instructions(base)
+            .unwrap_or_default();
+        let excess = estimate.saturating_sub(window.unwrap_or(estimate)).max(0);
+        let margin = estimate.saturating_mul(margin_percent) / 100;
+        self.trim_oldest_tokens(excess.saturating_add(margin).max(1))
+    }
+
+    /// The final item is the compaction request itself.
+    fn trim_oldest_tokens(&mut self, mut tokens: i64) -> usize {
+        let before = self.items.len();
+        let mut count = 0;
+        for item in self.items.iter().take(before.saturating_sub(1)) {
+            count += 1;
+            tokens = tokens.saturating_sub(estimate_item_token_count(item));
+            if tokens <= 0 {
+                break;
+            }
         }
+        normalize::remove_prefix(&mut self.items, count);
+        before - self.items.len()
     }
 
     pub(crate) fn replace(&mut self, items: Vec<ResponseItem>) {

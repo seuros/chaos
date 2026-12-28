@@ -4,6 +4,23 @@ use std::fs;
 use std::string::ToString;
 use tempfile::tempdir;
 
+#[test]
+fn append_preserves_crlf_and_final_blank_line() {
+    let chunk = UpdateFileChunk {
+        change_context: None,
+        old_lines: Vec::new(),
+        new_lines: vec!["added".to_string()],
+        is_end_of_file: false,
+    };
+    let patch = derive_new_contents_from_text(
+        Path::new("example"),
+        &[chunk],
+        "first\r\nlast\n\n".to_string(),
+    )
+    .expect("append");
+    assert_eq!(patch.new_contents, "first\r\nlast\nadded\n");
+}
+
 /// Helper to construct a patch with the given body.
 fn wrap_patch(body: &str) -> String {
     format!("*** Begin Patch\n{body}\n*** End Patch")

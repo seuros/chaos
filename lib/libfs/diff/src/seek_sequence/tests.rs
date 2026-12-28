@@ -12,9 +12,11 @@ fn matches_exact_then_whitespace_fallbacks_and_rejects_overlong_patterns() {
         (&["foo   ", "bar\t\t"], &["foo", "bar"], Some(0)),
         (&["    foo   ", "   bar\t"], &["foo", "bar"], Some(0)),
         (&["just one line"], &["too", "many", "lines"], None),
+        (&["‘a’—b", "“c”"], &["'a'-b", "\"c\""], Some(0)),
+        (&["‘a’—bc"], &["'a'-b"], None),
     ] {
         assert_eq!(
-            seek_sequence(&to_vec(lines), &to_vec(pattern), 0, false),
+            seek_sequence(lines, &to_vec(pattern), 0, false),
             expected,
             "lines: {lines:?}, pattern: {pattern:?}",
         );

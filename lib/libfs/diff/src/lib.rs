@@ -494,18 +494,13 @@ fn derive_new_contents_from_text(
     chunks: &[UpdateFileChunk],
     original_contents: String,
 ) -> std::result::Result<AppliedPatch, ApplyPatchError> {
-    let mut original_lines: Vec<String> = original_contents.split('\n').map(String::from).collect();
-    // Drop the trailing empty element that results from the final newline so
-    // that line counts match the behaviour of standard `diff`.
-    if original_lines.last().is_some_and(String::is_empty) {
-        original_lines.pop();
-    }
+    // Borrow lines until the final join. Unlike `lines()`, keep CR bytes intact.
+    let original_lines: Vec<&str> = original_contents.split_terminator('\n').collect();
 
     let replacements = compute_replacements(&original_lines, path, chunks)?;
-    let new_lines = apply_replacements(original_lines, replacements);
-    let mut new_lines = new_lines;
-    if !new_lines.last().is_some_and(String::is_empty) {
-        new_lines.push(String::new());
+    let mut new_lines = apply_replacements(original_lines, replacements);
+    if new_lines.last() != Some(&"") {
+        new_lines.push("");
     }
     let new_contents = new_lines.join("\n");
     Ok(AppliedPatch {
@@ -517,12 +512,12 @@ fn derive_new_contents_from_text(
 /// Compute a list of replacements needed to transform `original_lines` into the
 /// new lines, given the patch `chunks`. Each replacement is returned as
 /// `(start_index, old_len, new_lines)`.
-fn compute_replacements(
-    original_lines: &[String],
+fn compute_replacements<'a>(
+    original_lines: &[&str],
     path: &Path,
-    chunks: &[UpdateFileChunk],
-) -> std::result::Result<Vec<(usize, usize, Vec<String>)>, ApplyPatchError> {
-    let mut replacements: Vec<(usize, usize, Vec<String>)> = Vec::new();
+    chunks: &'a [UpdateFileChunk],
+) -> std::result::Result<Vec<(usize, usize, &'a [String])>, ApplyPatchError> {
+    let mut replacements = Vec::new();
     let mut line_index: usize = 0;
 
     for chunk in chunks {
@@ -548,12 +543,12 @@ fn compute_replacements(
         if chunk.old_lines.is_empty() {
             // Pure addition (no old lines). We'll add them at the end or just
             // before the final empty line if one exists.
-            let insertion_idx = if original_lines.last().is_some_and(String::is_empty) {
+            let insertion_idx = if original_lines.last() == Some(&"") {
                 original_lines.len() - 1
             } else {
                 original_lines.len()
             };
-            replacements.push((insertion_idx, 0, chunk.new_lines.clone()));
+            replacements.push((insertion_idx, 0, chunk.new_lines.as_slice()));
             continue;
         }
 
@@ -591,7 +586,7 @@ fn compute_replacements(
         }
 
         if let Some(start_idx) = found {
-            replacements.push((start_idx, pattern.len(), new_slice.to_vec()));
+            replacements.push((start_idx, pattern.len(), new_slice));
             line_index = start_idx + pattern.len();
         } else {
             return Err(ApplyPatchError::ComputeReplacements(format!(
@@ -609,10 +604,10 @@ fn compute_replacements(
 
 /// Apply the `(start_index, old_len, new_lines)` replacements to `original_lines`,
 /// returning the modified file contents as a vector of lines.
-fn apply_replacements(
-    mut lines: Vec<String>,
-    replacements: Vec<(usize, usize, Vec<String>)>,
-) -> Vec<String> {
+fn apply_replacements<'a>(
+    mut lines: Vec<&'a str>,
+    replacements: Vec<(usize, usize, &'a [String])>,
+) -> Vec<&'a str> {
     // We must apply replacements in descending order so that earlier replacements
     // don't shift the positions of later ones.
     for (start_idx, old_len, new_segment) in replacements.into_iter().rev() {
@@ -620,7 +615,7 @@ fn apply_replacements(
             continue;
         }
         let end = start_idx.saturating_add(old_len).min(lines.len());
-        lines.splice(start_idx..end, new_segment);
+        lines.splice(start_idx..end, new_segment.iter().map(String::as_str));
     }
 
     lines

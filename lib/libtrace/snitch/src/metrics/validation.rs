@@ -14,7 +14,7 @@ pub(crate) fn validate_metric_name(name: &str) -> Result<()> {
     if name.is_empty() {
         return Err(MetricsError::EmptyMetricName);
     }
-    if !name.chars().all(is_metric_char) {
+    if !all_allowed(name, &METRIC_BYTES) {
         return Err(MetricsError::InvalidMetricName {
             name: name.to_string(),
         });
@@ -37,7 +37,7 @@ fn validate_tag_component(value: &str, label: &str) -> Result<()> {
             label: label.to_string(),
         });
     }
-    if !value.chars().all(is_tag_char) {
+    if !all_allowed(value, &TAG_BYTES) {
         return Err(MetricsError::InvalidTagComponent {
             label: label.to_string(),
             value: value.to_string(),
@@ -46,10 +46,22 @@ fn validate_tag_component(value: &str, label: &str) -> Result<()> {
     Ok(())
 }
 
-fn is_metric_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')
+const METRIC_BYTES: [bool; 256] = allowed_bytes(false);
+const TAG_BYTES: [bool; 256] = allowed_bytes(true);
+
+fn all_allowed(text: &str, allowed: &[bool; 256]) -> bool {
+    text.bytes().all(|b| allowed[usize::from(b)])
 }
 
-fn is_tag_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/')
+// Both grammars are ASCII-only, so every non-ASCII UTF-8 byte stays invalid.
+const fn allowed_bytes(allow_slash: bool) -> [bool; 256] {
+    let mut allowed = [false; 256];
+    let mut byte = 0u8;
+    while byte.is_ascii() {
+        allowed[byte as usize] = byte.is_ascii_alphanumeric()
+            || matches!(byte, b'.' | b'_' | b'-')
+            || (allow_slash && byte == b'/');
+        byte += 1;
+    }
+    allowed
 }

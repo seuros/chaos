@@ -116,7 +116,7 @@ macro_rules! impl_replay {
                 ExecutionReplayRequest::Append { lease, after, event } => {
                     let now: i64 = sqlx::query_scalar($clock).fetch_one(&mut *tx).await?;
                     check_lease(&row, &lease, now)?;
-                    if row.3 == "closed" {
+                    if row.data.state == "closed" {
                         return Err(conflict("closed sessions cannot append observations"));
                     }
                     let next = (after as i64).checked_add(1)

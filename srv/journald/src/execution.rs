@@ -433,8 +433,11 @@ pub(crate) fn ledger_state(state: SessionLifecycleState) -> Result<&'static str,
         .ok_or_else(|| invalid("session state has no ledger form"))
 }
 
-pub(crate) fn parse_uuid(value: String) -> Result<Uuid, JournalError> {
-    Uuid::parse_str(&value).map_err(|source| JournalError::InvalidProcessId { value, source })
+pub(crate) fn parse_uuid(value: &str) -> Result<Uuid, JournalError> {
+    Uuid::parse_str(value).map_err(|source| JournalError::InvalidProcessId {
+        value: value.to_owned(),
+        source,
+    })
 }
 
 // Both backends run the same state machine and parameterized SQL. Only writer

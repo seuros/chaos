@@ -299,9 +299,9 @@ fn refused(refusal: Refusal) -> JournalError {
 
 fn status(row: &DeliveryRow) -> Result<ExecutionDeliveryStatus, JournalError> {
     Ok(ExecutionDeliveryStatus {
-        event_id: parse_uuid(row.event_id.clone())?,
-        session_id: parse_uuid(row.session_id.clone())?,
-        turn_id: row.turn_id.clone().map(parse_uuid).transpose()?,
+        event_id: parse_uuid(&row.event_id)?,
+        session_id: parse_uuid(&row.session_id)?,
+        turn_id: row.turn_id.as_deref().map(parse_uuid).transpose()?,
         kind: row.kind.clone(),
         created_at_ms: row.created_at_ms,
         attempts: u64::try_from(row.attempts).map_err(|_| invalid("negative delivery attempts"))?,

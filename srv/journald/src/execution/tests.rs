@@ -13,6 +13,44 @@ mod isolation;
 mod recovery;
 mod replay;
 
+#[tokio::test]
+async fn heartbeat_preserves_active_session_listing() {
+    let home = tempfile::tempdir().unwrap();
+    let store = SqliteJournalStore::open(&home.path().join("journal.sqlite"))
+        .await
+        .unwrap();
+    let lease = bound(&store).await;
+    let turn_id = Uuid::new_v4();
+    store.execution(accept(&lease, turn_id)).await.unwrap();
+    let response = store
+        .execution(ExecutionRequest::Heartbeat {
+            lease: lease.clone(),
+            ttl_ms: 30_000,
+        })
+        .await
+        .unwrap();
+    let ExecutionResponse::Lease(renewed) = response else {
+        panic!("expected renewed lease");
+    };
+    assert_eq!(renewed.token, lease.token);
+    assert_eq!(renewed.owner_id, lease.owner_id);
+    let response = store
+        .execution(ExecutionRequest::ListSessions {
+            scope: "test".into(),
+            after: None,
+            limit: 1,
+        })
+        .await
+        .unwrap();
+    let ExecutionResponse::Sessions(rows) = response else {
+        panic!("expected sessions");
+    };
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].session_id, lease.session_id);
+    assert_eq!(rows[0].active_turn_id, Some(turn_id));
+    assert_eq!(rows[0].turn_count, 1);
+}
+
 fn claim_request(id: Uuid, owner: &str) -> ExecutionRequest {
     ExecutionRequest::Claim {
         session_id: id,

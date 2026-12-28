@@ -13,30 +13,44 @@ use super::{
 use crate::JournalError;
 use crate::lease_policy::{LeaseRow, ResourceLease, column, epoch_millis, signed};
 
-pub(super) type SessionRow = (
-    String,
-    String,
-    Option<String>,
-    String,
-    Option<String>,
-    String,
-    Option<i64>,
-    i64,
-    i64,
-    i64,
-    i64,
-);
+#[derive(sqlx::FromRow)]
+pub(super) struct SessionRow {
+    #[sqlx(flatten)]
+    pub(super) data: SessionData,
+    #[sqlx(flatten)]
+    lease: StoredLease,
+}
+
+#[derive(sqlx::FromRow)]
+pub(super) struct SessionData {
+    session_id: String,
+    scope: String,
+    process_id: Option<String>,
+    pub(super) state: String,
+    active_turn_id: Option<String>,
+    turn_count: i64,
+    recovery_epoch: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct StoredLease {
+    owner_id: String,
+    lease_token: Option<i64>,
+    expires_at_ms: i64,
+    last_issued: i64,
+}
 type TurnRow = (String, String, String, Option<String>);
 
 macro_rules! session_select_sql {
     ($predicate:literal, $lock:literal) => {
+        session_select_sql!($predicate, $lock, ", owner_id, lease_token, expires_at_ms, last_issued")
+    };
+    ($predicate:literal, $lock:literal, $extra:literal) => {
         concat!(
             "SELECT session_id, scope, process_id, state, active_turn_id,
-             owner_id, lease_token, expires_at_ms,
              (SELECT COUNT(*) FROM execution_turns t
-              WHERE t.session_id = execution_sessions.session_id), recovery_epoch,
-             last_issued
-             FROM execution_sessions ",
+              WHERE t.session_id = execution_sessions.session_id) AS turn_count, recovery_epoch",
+            $extra, " FROM execution_sessions ",
             $predicate,
             $lock
         )
@@ -57,11 +71,20 @@ fn resolution(row: (String, i64)) -> Result<ExecutionResolutionRecord, JournalEr
 }
 
 pub(super) fn session(row: &SessionRow) -> Result<ExecutionSession, JournalError> {
+    let row = &row.data;
+    decode_session(row, row.scope.clone(), row.state.clone())
+}
+
+fn decode_session(
+    row: &SessionData,
+    scope: String,
+    state: String,
+) -> Result<ExecutionSession, JournalError> {
     Ok(ExecutionSession {
-        session_id: parse_uuid(row.0.clone())?,
-        scope: row.1.clone(),
+        session_id: parse_uuid(&row.session_id)?,
+        scope,
         process_id: row
-            .2
+            .process_id
             .as_ref()
             .map(|id| {
                 chaos_ipc::ProcessId::from_string(id).map_err(|source| {
@@ -72,42 +95,47 @@ pub(super) fn session(row: &SessionRow) -> Result<ExecutionSession, JournalError
                 })
             })
             .transpose()?,
-        state: decode_session_state(row.3.clone())?,
-        active_turn_id: row.4.clone().map(parse_uuid).transpose()?,
-        turn_count: u64::try_from(row.8).map_err(|_| invalid("negative execution turn count"))?,
-        recovery_epoch: u64::try_from(row.9)
+        state: decode_session_state(state)?,
+        active_turn_id: row.active_turn_id.as_deref().map(parse_uuid).transpose()?,
+        turn_count: u64::try_from(row.turn_count)
+            .map_err(|_| invalid("negative execution turn count"))?,
+        recovery_epoch: u64::try_from(row.recovery_epoch)
             .map_err(|_| invalid("negative execution recovery epoch"))?,
     })
 }
 
 fn next_epoch(row: &SessionRow) -> Result<i64, JournalError> {
-    row.9
+    row.data
+        .recovery_epoch
         .checked_add(1)
         .ok_or_else(|| invalid("execution recovery epoch exhausted"))
 }
 
 fn lease(row: &SessionRow) -> Result<ExecutionLease, JournalError> {
-    let token = row.6.ok_or_else(|| JournalError::LeaseHistory {
-        resource: row.0.clone(),
-        message: "no lease is held".to_owned(),
-    })?;
+    let token = row
+        .lease
+        .lease_token
+        .ok_or_else(|| JournalError::LeaseHistory {
+            resource: row.data.session_id.clone(),
+            message: "no lease is held".to_owned(),
+        })?;
     Ok(ExecutionLease {
-        session_id: parse_uuid(row.0.clone())?,
-        owner_id: row.5.clone(),
+        session_id: parse_uuid(&row.data.session_id)?,
+        owner_id: row.lease.owner_id.clone(),
         token: token.to_string(),
-        expires_at_ms: row.7,
+        expires_at_ms: row.lease.expires_at_ms,
     })
 }
 
-fn lease_row(row: &SessionRow) -> Result<LeaseRow, JournalError> {
+fn lease_row(id: &str, row: &StoredLease) -> Result<LeaseRow, JournalError> {
     Ok(LeaseRow {
-        owner_id: row.5.clone(),
+        owner_id: row.owner_id.clone(),
         token: row
-            .6
-            .map(|token| column(&row.0, "lease_token", token))
+            .lease_token
+            .map(|token| column(id, "lease_token", token))
             .transpose()?,
-        last_issued: column(&row.0, "last_issued", row.10)?,
-        expires_at: Duration::from_millis(column(&row.0, "expires_at_ms", row.7)?),
+        last_issued: column(id, "last_issued", row.last_issued)?,
+        expires_at: Duration::from_millis(column(id, "expires_at_ms", row.expires_at_ms)?),
     })
 }
 
@@ -126,7 +154,7 @@ fn fenced() -> JournalError {
 
 fn turn(row: TurnRow) -> Result<ExecutionTurn, JournalError> {
     Ok(ExecutionTurn {
-        turn_id: parse_uuid(row.0)?,
+        turn_id: parse_uuid(&row.0)?,
         fingerprint: row.1,
         state: decode_state(row.2)?,
         outcome: row.3.as_deref().map(decode).transpose()?,
@@ -139,7 +167,8 @@ pub(super) fn check_lease(
     now: i64,
 ) -> Result<(), JournalError> {
     // Caller-provided expires_at_ms is informational, never an authority.
-    let authority = ResourceLease::restore(&row.0, Some(&lease_row(row)?))?;
+    let id = &row.data.session_id;
+    let authority = ResourceLease::restore(id, Some(&lease_row(id, &row.lease)?))?;
     authority
         .verify(&expected.owner_id, &expected.token, clock(now)?)
         .map_err(|_| fenced())
@@ -289,17 +318,22 @@ macro_rules! impl_storage {
                         return Ok(ExecutionResponse::Turn(turn(row)?));
                     }
                     ExecutionRequest::ListSessions { scope, after, limit } => {
-                        let rows = sqlx::query_as::<_, SessionRow>(session_select_sql!(
-                            "WHERE scope = $1 AND session_id > $2 ORDER BY session_id LIMIT $3", ""
+                        use rama::futures::StreamExt;
+                        let mut rows = sqlx::query_as::<_, SessionData>(session_select_sql!(
+                            "WHERE scope = $1 AND session_id > $2 ORDER BY session_id LIMIT $3", "", ""
                         ))
                         .bind(scope)
                         .bind(after.map(|id| id.to_string()).unwrap_or_default())
                         .bind(i64::from(*limit))
-                        .fetch_all(self.pool())
-                        .await?;
-                        return Ok(ExecutionResponse::Sessions(
-                            rows.iter().map(session).collect::<Result<_, _>>()?,
-                        ));
+                        .fetch(self.pool());
+                        let mut sessions = Vec::new();
+                        while let Some(row) = rows.next().await {
+                            let mut row = row?;
+                            let scope = std::mem::take(&mut row.scope);
+                            let state = std::mem::take(&mut row.state);
+                            sessions.push(decode_session(&row, scope, state)?);
+                        }
+                        return Ok(ExecutionResponse::Sessions(sessions));
                     }
                     _ => {}
                 }
@@ -308,6 +342,23 @@ macro_rules! impl_storage {
                     .ok_or_else(|| invalid("execution mutation requires a session id"))?
                     .to_string();
                 let mut tx = self.pool().begin_with($begin).await?;
+                if let ExecutionRequest::Heartbeat { lease: expected, ttl_ms } = request {
+                    let row = sqlx::query_as::<_, StoredLease>(concat!(
+                        "SELECT owner_id, lease_token, expires_at_ms, last_issued
+                         FROM execution_sessions WHERE session_id = $1", $lock
+                    )).bind(&id).fetch_optional(&mut *tx).await?.ok_or_else(not_found)?;
+                    // Sample the storage clock only after locking the lease.
+                    let now: i64 = sqlx::query_scalar($clock).fetch_one(&mut *tx).await?;
+                    let mut authority = ResourceLease::restore(&id, Some(&lease_row(&id, &row)?))?;
+                    let renewed = authority.renew(
+                        &expected.owner_id, &expected.token, clock(now)?, Duration::from_millis(ttl_ms),
+                    ).map_err(|_| fenced())?;
+                    let expires_at_ms = epoch_millis(renewed.expires_at())?;
+                    sqlx::query("UPDATE execution_sessions SET expires_at_ms = $1 WHERE session_id = $2")
+                        .bind(expires_at_ms).bind(&id).execute(&mut *tx).await?;
+                    tx.commit().await?;
+                    return Ok(ExecutionResponse::Lease(ExecutionLease { expires_at_ms, ..expected }));
+                }
                 if let ExecutionRequest::Claim { scope, .. } = &request {
                     // Serialize policy bootstrap with ALL claims, including
                     // legacy clients. No claim can bypass a bound namespace.
@@ -354,7 +405,7 @@ macro_rules! impl_storage {
                         if current.scope != scope {
                             return Err(conflict("execution session belongs to another scope"));
                         }
-                        let mut authority = ResourceLease::restore(&id, Some(&lease_row(&row)?))?;
+                        let mut authority = ResourceLease::restore(&id, Some(&lease_row(&id, &row.lease)?))?;
                         let ttl = Duration::from_millis(ttl_ms);
                         match authority.acquire(&owner_id, clock(now)?, ttl) {
                             Err(Refusal::Held) => {
@@ -376,7 +427,7 @@ macro_rules! impl_storage {
                                 // work even without an HTTP turn. Only an orderly
                                 // release (deadline 0), or no bound process, makes
                                 // idle handoff safe without explicit containment.
-                                if row.7 != 0
+                                if row.lease.expires_at_ms != 0
                                     && current.process_id.is_some()
                                     && state == SessionLifecycleState::Idle
                                 {
@@ -386,7 +437,7 @@ macro_rules! impl_storage {
                                         })?;
                                 }
                                 if state == SessionLifecycleState::Unknown {
-                                    row.9 = next_epoch(&row)?;
+                                    row.data.recovery_epoch = next_epoch(&row)?;
                                 }
                                 let token = signed(&id, "lease_token", granted.token().raw())?;
                                 guarded!(sqlx::query(
@@ -399,38 +450,20 @@ macro_rules! impl_storage {
                                 .bind(token)
                                 .bind(expires)
                                 .bind(ledger_state(state)?)
-                                .bind(row.9)
+                                .bind(row.data.recovery_epoch)
                                 .bind(&id)
                                 .bind(ledger_state(current.state)?), tx);
-                                row.3 = ledger_state(state)?.into();
-                                row.5 = owner_id;
-                                row.6 = Some(token);
-                                row.7 = expires;
-                                row.10 = token;
+                                row.data.state = ledger_state(state)?.into();
+                                row.lease.owner_id = owner_id;
+                                row.lease.lease_token = Some(token);
+                                row.lease.expires_at_ms = expires;
+                                row.lease.last_issued = token;
                                 ExecutionResponse::Claimed { session: session(&row)?, lease: lease(&row)? }
                             }
                             Err(other) => {
                                 return Err(conflict(&format!("execution claim produced no grant: {other:?}")));
                             }
                         }
-                    }
-                    ExecutionRequest::Heartbeat { lease: expected, ttl_ms } => {
-                        let mut authority = ResourceLease::restore(&id, Some(&lease_row(&row)?))?;
-                        let Ok(renewed) = authority.renew(
-                            &expected.owner_id,
-                            &expected.token,
-                            clock(now)?,
-                            Duration::from_millis(ttl_ms),
-                        ) else {
-                            return Err(fenced());
-                        };
-                        row.7 = epoch_millis(renewed.expires_at())?;
-                        sqlx::query("UPDATE execution_sessions SET expires_at_ms = $1 WHERE session_id = $2")
-                            .bind(row.7)
-                            .bind(&id)
-                            .execute(&mut *tx)
-                            .await?;
-                        ExecutionResponse::Lease(lease(&row)?)
                     }
                     ExecutionRequest::BindProcess { lease: expected, process_id } => {
                         check_lease(&row, &expected, now)?;
@@ -469,9 +502,9 @@ macro_rules! impl_storage {
                             {
                                 return Err(conflict("only an idle or quarantined startup can bind a process"));
                             }
-                            row.2 = Some(process_id.to_string());
+                            row.data.process_id = Some(process_id.to_string());
                             sqlx::query("UPDATE execution_sessions SET process_id = $1 WHERE session_id = $2")
-                                .bind(&row.2)
+                                .bind(&row.data.process_id)
                                 .bind(&id)
                                 .execute(&mut *tx)
                                 .await
@@ -622,7 +655,7 @@ macro_rules! impl_storage {
                             .bind(if state == TurnLifecycleState::Unknown {
                                 next_epoch(&row)?
                             } else {
-                                row.9
+                                row.data.recovery_epoch
                             })
                             .bind(&id)
                             .bind(ledger_state(current.state)?), tx);
@@ -643,16 +676,16 @@ macro_rules! impl_storage {
                             super::invocations::fence_invocations!(tx, &id, turn_id.to_string(), now);
                             lose_active_turn!(tx, &id, turn_id);
                         }
-                        row.9 = next_epoch(&row)?;
+                        row.data.recovery_epoch = next_epoch(&row)?;
                         guarded!(sqlx::query(
                             "UPDATE execution_sessions SET state = $1, recovery_epoch = $2
                              WHERE session_id = $3 AND state = $4",
                         )
                         .bind(ledger_state(state)?)
-                        .bind(row.9)
+                        .bind(row.data.recovery_epoch)
                         .bind(&id)
                         .bind(ledger_state(current.state)?), tx);
-                        row.3 = ledger_state(state)?.into();
+                        row.data.state = ledger_state(state)?.into();
                         ExecutionResponse::Session(session(&row)?)
                     }
                     ExecutionRequest::ReconcileIdle { lease: expected } => {
@@ -674,7 +707,7 @@ macro_rules! impl_storage {
                         .bind(ledger_state(state)?)
                         .bind(&id)
                         .bind(ledger_state(current.state)?), tx);
-                        row.3 = ledger_state(state)?.into();
+                        row.data.state = ledger_state(state)?.into();
                         ExecutionResponse::Session(session(&row)?)
                     }
                     ExecutionRequest::Close { lease: expected } => {
@@ -693,12 +726,12 @@ macro_rules! impl_storage {
                             .bind(ledger_state(state)?)
                             .bind(&id)
                             .bind(ledger_state(current.state)?), tx);
-                            row.3 = ledger_state(state)?.into();
+                            row.data.state = ledger_state(state)?.into();
                         }
                         ExecutionResponse::Session(session(&row)?)
                     }
                     ExecutionRequest::Release { lease: expected } => {
-                        let mut authority = ResourceLease::restore(&id, Some(&lease_row(&row)?))?;
+                        let mut authority = ResourceLease::restore(&id, Some(&lease_row(&id, &row.lease)?))?;
                         let released =
                             authority.release(&expected.owner_id, &expected.token, clock(now)?);
                         if released.is_err() {

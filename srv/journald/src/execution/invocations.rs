@@ -283,12 +283,12 @@ pub(super) const SELECT_INVOCATIONS: &str =
 pub(super) fn invocation(row: InvocationRow) -> Result<ExecutionInvocation, JournalError> {
     Ok(ExecutionInvocation {
         request: decode(&row.0)?,
-        source_turn_id: row.6.map(parse_uuid).transpose()?,
+        source_turn_id: row.6.as_deref().map(parse_uuid).transpose()?,
         state: decode_state(row.1)?,
         started_at_ms: row.2,
         finished_at_ms: row.3,
         receipt: row.4.as_deref().map(decode).transpose()?,
-        duplicate_receipt_of: row.5.map(parse_uuid).transpose()?,
+        duplicate_receipt_of: row.5.as_deref().map(parse_uuid).transpose()?,
     })
 }
 
@@ -528,7 +528,7 @@ macro_rules! impl_invocations {
                                     .bind(&key).bind(invocation_id.to_string()).execute(&mut *tx).await?;
                                 let owner: String = sqlx::query_scalar("SELECT invocation_id FROM execution_provider_receipts WHERE receipt_key = $1")
                                     .bind(key).fetch_one(&mut *tx).await?;
-                                let owner = parse_uuid(owner)?;
+                                let owner = parse_uuid(&owner)?;
                                 previous.duplicate_receipt_of = (owner != invocation_id).then_some(owner);
                             }
                             let changed = sqlx::query(

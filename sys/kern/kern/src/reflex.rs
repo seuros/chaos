@@ -231,7 +231,10 @@ fn bounded_conversation(mut conversation: Vec<Value>, budget: usize) -> Vec<Valu
         .rev()
         .enumerate()
         .take_while(|(index, message)| {
-            let size = message.to_string().len() + usize::from(*index > 0);
+            let Ok(bytes) = crate::json_size::serialized_len(*message) else {
+                return false;
+            };
+            let size = bytes.saturating_add(usize::from(*index > 0));
             if size > remaining {
                 return false;
             }

@@ -53,6 +53,7 @@ pub mod hooks;
 mod human_approval;
 pub mod import_admin;
 pub mod inference;
+mod json_size;
 pub mod trust_admin;
 pub mod user_documents;
 pub mod user_settings;

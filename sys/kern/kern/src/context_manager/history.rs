@@ -489,8 +489,8 @@ pub(crate) fn estimate_response_item_model_visible_bytes(item: &ResponseItem) ->
             encrypted_content: content,
         } => i64::try_from(estimate_reasoning_length(content.len())).unwrap_or(i64::MAX),
         item => {
-            let raw = serde_json::to_string(item)
-                .map(|serialized| i64::try_from(serialized.len()).unwrap_or(i64::MAX))
+            let raw = crate::json_size::serialized_len(item)
+                .map(|bytes| i64::try_from(bytes).unwrap_or(i64::MAX))
                 .unwrap_or_default();
             let (payload_bytes, replacement_bytes) = image_data_url_estimate_adjustment(item);
             if payload_bytes == 0 || replacement_bytes == 0 {

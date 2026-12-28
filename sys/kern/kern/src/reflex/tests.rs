@@ -226,11 +226,19 @@ fn bounded_conversation_drops_oldest_messages_first() {
 
 #[test]
 fn bounded_conversation_counts_utf8_and_json_delimiters() {
-    let messages = vec![json!("old"), json!("é\n"), json!("new")];
-    for budget in 0..64 {
+    let messages = vec![
+        json!("old"),
+        json!({"content": ["é\n\"\\", null, true, 3.5]}),
+        json!("new"),
+    ];
+    for budget in 0..=serde_json::to_vec(&messages).unwrap().len() {
         let bounded = bounded_conversation(messages.clone(), budget);
         assert!(serde_json::to_vec(&bounded).unwrap().len() <= budget.max(2));
         assert_eq!(bounded, messages[messages.len() - bounded.len()..]);
+        if bounded.len() < messages.len() {
+            let longer = &messages[messages.len() - bounded.len() - 1..];
+            assert!(serde_json::to_vec(longer).unwrap().len() > budget);
+        }
     }
 }
 

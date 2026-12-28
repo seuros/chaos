@@ -558,6 +558,12 @@ impl ModelsManager {
             })
     }
 
+    /// The mode settings the front end started with. A session's own mode
+    /// registry must be loaded with these, not with the defaults.
+    pub(crate) fn collaboration_modes_config(&self) -> CollaborationModesConfig {
+        self.collaboration_modes_config
+    }
+
     /// List collaboration mode presets.
     ///
     /// Returns a static set of presets seeded with the configured model.

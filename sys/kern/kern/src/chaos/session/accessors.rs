@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use async_channel::Sender;
 use chaos_dtrace::Hooks;
-use chaos_ipc::config_types::CollaborationMode;
 use chaos_ipc::protocol::Event;
 
 use super::Session;
@@ -32,11 +31,6 @@ impl Session {
 
     pub(crate) fn runtime_db(&self) -> Option<crate::runtime_db::RuntimeDbHandle> {
         self.services.runtime_db.clone()
-    }
-
-    pub(crate) async fn collaboration_mode(&self) -> CollaborationMode {
-        let state = self.state.lock().await;
-        state.session_configuration.collaboration_mode.clone()
     }
 
     pub(crate) fn hooks(&self) -> &Hooks {

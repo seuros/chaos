@@ -56,7 +56,9 @@ impl Backend {
             auth.clone(),
             SessionSource::Acp,
             CollaborationModesConfig {
-                default_mode_request_user_input: false,
+                // `elicitation::user_input` answers every request, with an empty
+                // response when the editor has no forms.
+                request_user_input: true,
                 ..Default::default()
             },
         ));

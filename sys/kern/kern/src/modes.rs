@@ -104,6 +104,11 @@ impl ModeRegistry {
             }
             registry.modes.insert(definition.id.clone(), definition);
         }
+        if !collaboration_modes_config.request_user_input {
+            for mode in registry.modes.values_mut() {
+                mode.capabilities.request_user_input = false;
+            }
+        }
         Ok(registry)
     }
 
@@ -132,8 +137,7 @@ impl ModeRegistry {
                         "General-purpose execution mode."
                     },
                     ModeCapabilities {
-                        request_user_input: collaboration_modes_config
-                            .default_mode_request_user_input,
+                        request_user_input: collaboration_modes_config.request_user_input,
                         ..ModeCapabilities::default()
                     },
                 ),
@@ -141,7 +145,7 @@ impl ModeRegistry {
                     "Conversational planning mode with repository mutation disabled.",
                     ModeCapabilities {
                         mutation: false,
-                        request_user_input: true,
+                        request_user_input: collaboration_modes_config.request_user_input,
                         planning_records: true,
                     },
                 ),
@@ -173,7 +177,10 @@ impl ModeRegistry {
         capabilities: chaos_proc::planning::PlanningCapabilities,
     ) {
         if let Some(plan) = self.modes.get_mut(PLAN_MODE_ID) {
-            plan.instructions = crate::collaboration_modes::plan_mode_instructions(capabilities);
+            plan.instructions = crate::collaboration_modes::plan_mode_instructions(
+                capabilities,
+                plan.capabilities.request_user_input,
+            );
         }
     }
 

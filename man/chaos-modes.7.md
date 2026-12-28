@@ -120,6 +120,9 @@ to narrow its model-visible surface:
 | `request_user_input` | Permit the structured question tool |
 | `planning_records` | Permit database planning operations, independently of repository mutation |
 
+Sessions nobody can answer (`chaos exec`, the HTTP and MCP servers, background
+recovery and sub-agents) never offer the question tool, whatever their mode permits.
+
 A mode can remove capabilities but cannot grant filesystem, network, sandbox,
 approval, delegation, or other security authority.
 

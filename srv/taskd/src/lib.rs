@@ -67,7 +67,7 @@ pub async fn run_main(
                 &config,
                 SessionSource::Api,
                 CollaborationModesConfig {
-                    default_mode_request_user_input: false,
+                    request_user_input: false,
                     ..Default::default()
                 },
             );

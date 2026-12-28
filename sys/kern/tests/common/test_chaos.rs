@@ -52,9 +52,16 @@ pub struct TestChaosBuilder {
     auth: ChaosAuth,
     pre_build_hooks: Vec<Box<PreBuildHook>>,
     home: Option<Arc<TempDir>>,
+    collaboration_modes: CollaborationModesConfig,
 }
 
 impl TestChaosBuilder {
+    /// The mode settings the front end under test starts its sessions with.
+    pub fn with_collaboration_modes(mut self, modes: CollaborationModesConfig) -> Self {
+        self.collaboration_modes = modes;
+        self
+    }
+
     pub fn with_config<T>(mut self, mutator: T) -> Self
     where
         T: FnOnce(&mut Config) + Send + 'static,
@@ -162,7 +169,7 @@ impl TestChaosBuilder {
             &config,
             chaos_kern::test_support::auth_manager_from_auth(auth.clone()),
             SessionSource::Exec,
-            CollaborationModesConfig::default(),
+            self.collaboration_modes,
         );
         let process_table = Arc::new(process_table);
 
@@ -512,6 +519,7 @@ pub fn test_chaos() -> TestChaosBuilder {
         auth: ChaosAuth::from_api_key("dummy"),
         pre_build_hooks: vec![],
         home: None,
+        collaboration_modes: CollaborationModesConfig::default(),
     }
 }
 

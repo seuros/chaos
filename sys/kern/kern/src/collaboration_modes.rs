@@ -17,8 +17,10 @@ const ASKING_QUESTIONS_GUIDANCE_PLACEHOLDER: &str = "{{ASKING_QUESTIONS_GUIDANCE
 /// signatures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CollaborationModesConfig {
-    /// Enables `request_user_input` availability in Default and Harness modes.
-    pub default_mode_request_user_input: bool,
+    /// Whether anyone can answer `request_user_input` in this session. When
+    /// `false`, no mode offers the tool or recommends it, stored custom modes
+    /// included.
+    pub request_user_input: bool,
     /// Exposes Harness mode in debug builds or when launched with `--debug`.
     pub harness_mode: bool,
 }
@@ -26,7 +28,7 @@ pub struct CollaborationModesConfig {
 impl Default for CollaborationModesConfig {
     fn default() -> Self {
         Self {
-            default_mode_request_user_input: true,
+            request_user_input: true,
             harness_mode: cfg!(debug_assertions)
                 || std::env::var_os("CHAOS_DEBUG_LOG_PATH").is_some(),
         }
@@ -48,7 +50,7 @@ pub(crate) fn builtin_collaboration_mode_presets(
         .visible_modes()
         .map(|mode| {
             if mode == ModeKind::Plan {
-                plan_preset()
+                plan_preset(collaboration_modes_config)
             } else {
                 execution_preset(mode, collaboration_modes_config)
             }
@@ -56,22 +58,29 @@ pub(crate) fn builtin_collaboration_mode_presets(
         .collect()
 }
 
-fn plan_preset() -> CollaborationModeMask {
+fn plan_preset(collaboration_modes_config: CollaborationModesConfig) -> CollaborationModeMask {
     CollaborationModeMask {
         name: ModeKind::Plan.display_name().to_string(),
         mode: Some(ModeKind::Plan),
         model: None,
         reasoning_effort: Some(Some(ReasoningEffort::Medium)),
-        developer_instructions: Some(Some(plan_mode_instructions(Default::default()))),
+        developer_instructions: Some(Some(plan_mode_instructions(
+            Default::default(),
+            collaboration_modes_config.request_user_input,
+        ))),
     }
 }
 
 pub(crate) fn plan_mode_instructions(
     planning: chaos_proc::planning::PlanningCapabilities,
+    request_user_input: bool,
 ) -> String {
     crate::prompt_template::render_template(
         "collaboration_mode/plan.md",
-        minijinja::context!(planning => minijinja::value::Serde(planning)),
+        minijinja::context!(
+            planning => minijinja::value::Serde(planning),
+            request_user_input,
+        ),
     )
 }
 
@@ -99,12 +108,10 @@ fn execution_mode_instructions(
     let known_mode_names = format_mode_names(&modes);
     let request_user_input_availability = request_user_input_availability_message(
         mode,
-        collaboration_modes_config.default_mode_request_user_input,
+        collaboration_modes_config.request_user_input,
     );
-    let asking_questions_guidance = asking_questions_guidance_message(
-        mode,
-        collaboration_modes_config.default_mode_request_user_input,
-    );
+    let asking_questions_guidance =
+        asking_questions_guidance_message(mode, collaboration_modes_config.request_user_input);
     let mut instructions = COLLABORATION_MODE_DEFAULT
         .replace(MODE_NAME_PLACEHOLDER, mode.display_name())
         .replace(KNOWN_MODE_NAMES_PLACEHOLDER, &known_mode_names)
@@ -132,15 +139,9 @@ fn format_mode_names(modes: &[ModeKind]) -> String {
     }
 }
 
-fn request_user_input_availability_message(
-    mode: ModeKind,
-    default_mode_request_user_input: bool,
-) -> String {
+fn request_user_input_availability_message(mode: ModeKind, request_user_input: bool) -> String {
     let mode_name = mode.display_name();
-    if mode.allows_request_user_input()
-        || (default_mode_request_user_input
-            && matches!(mode, ModeKind::Default | ModeKind::Harness))
-    {
+    if request_user_input {
         format!("The `request_user_input` tool is available in {mode_name} mode.")
     } else {
         format!(
@@ -150,16 +151,13 @@ fn request_user_input_availability_message(
     }
 }
 
-fn asking_questions_guidance_message(
-    mode: ModeKind,
-    default_mode_request_user_input: bool,
-) -> String {
+fn asking_questions_guidance_message(mode: ModeKind, request_user_input: bool) -> String {
     let mode_name = mode.display_name();
-    let question_guidance = if default_mode_request_user_input {
+    let question_guidance = if request_user_input {
         "prefer using the `request_user_input` tool rather than writing a multiple choice \
          question as a textual assistant message."
     } else {
-        "ask the user directly with a concise plain-text question."
+        "end the turn with a concise plain-text question; nobody can answer while it runs."
     };
     format!(
         "In {mode_name} mode, strongly prefer making reasonable assumptions and executing \

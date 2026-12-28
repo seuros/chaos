@@ -191,11 +191,10 @@ fn exec_config_overrides(inputs: ExecConfigOverrideInputs) -> ConfigOverrides {
 /// `chaos exec` has no human on the other end of `request_user_input`: its
 /// event processors drop the event and nothing ever sends the answer, so a
 /// model that calls the tool waits for the whole outer timeout. Like the
-/// other unattended front ends (httpd, taskd, acpd), exec does not offer the
-/// tool in Default mode.
+/// other unattended front ends (httpd, taskd), exec does not offer the tool.
 fn exec_collaboration_modes_config() -> CollaborationModesConfig {
     CollaborationModesConfig {
-        default_mode_request_user_input: false,
+        request_user_input: false,
         ..Default::default()
     }
 }

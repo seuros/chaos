@@ -138,7 +138,7 @@ fn boot_core(config: &Config) -> CoreBoot {
         config,
         chaos_ipc::protocol::SessionSource::Cli,
         CollaborationModesConfig {
-            default_mode_request_user_input: true,
+            request_user_input: true,
             ..Default::default()
         },
     )

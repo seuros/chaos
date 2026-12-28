@@ -9,18 +9,10 @@ use crate::tools::registry::ToolKind;
 use chaos_ipc::config_types::ModeKind;
 use chaos_ipc::request_user_input::RequestUserInputArgs;
 
-fn request_user_input_is_available(mode: ModeKind, default_mode_request_user_input: bool) -> bool {
-    mode.allows_request_user_input()
-        || (default_mode_request_user_input
-            && matches!(mode, ModeKind::Default | ModeKind::Harness))
-}
-
 fn format_allowed_modes(config: CollaborationModesConfig) -> String {
     let mode_names: Vec<&str> = config
         .visible_modes()
-        .filter(|mode| {
-            request_user_input_is_available(*mode, config.default_mode_request_user_input)
-        })
+        .filter(|_| config.request_user_input)
         .map(ModeKind::display_name)
         .collect();
 
@@ -32,20 +24,6 @@ fn format_allowed_modes(config: CollaborationModesConfig) -> String {
     }
 }
 
-pub(crate) fn request_user_input_unavailable_message(
-    mode: ModeKind,
-    default_mode_request_user_input: bool,
-) -> Option<String> {
-    if request_user_input_is_available(mode, default_mode_request_user_input) {
-        None
-    } else {
-        let mode_name = mode.display_name();
-        Some(format!(
-            "request_user_input is unavailable in {mode_name} mode"
-        ))
-    }
-}
-
 pub(crate) fn request_user_input_tool_description(config: CollaborationModesConfig) -> String {
     let allowed_modes = format_allowed_modes(config);
     format!(
@@ -53,9 +31,9 @@ pub(crate) fn request_user_input_tool_description(config: CollaborationModesConf
     )
 }
 
-pub struct RequestUserInputHandler {
-    pub default_mode_request_user_input: bool,
-}
+/// Registered only when the session's active mode permits the tool, so a call
+/// from any other session fails at once as an unsupported call.
+pub struct RequestUserInputHandler;
 
 impl ToolHandler for RequestUserInputHandler {
     type Output = FunctionToolOutput;
@@ -74,13 +52,6 @@ impl ToolHandler for RequestUserInputHandler {
         } = invocation;
 
         let arguments = extract_function_arguments(payload, "request_user_input handler")?;
-
-        let mode = session.collaboration_mode().await.mode;
-        if let Some(message) =
-            request_user_input_unavailable_message(mode, self.default_mode_request_user_input)
-        {
-            return Err(FunctionCallError::RespondToModel(message));
-        }
 
         let mut args: RequestUserInputArgs = parse_arguments(&arguments)?;
         let missing_options = args

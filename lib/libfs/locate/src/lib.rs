@@ -104,7 +104,7 @@ impl Default for FileSearchOptions {
 
 pub trait SessionReporter: Send + Sync + 'static {
     /// Called when the debounced top-N changes.
-    fn on_update(&self, snapshot: &FileSearchSnapshot);
+    fn on_update(&self, snapshot: FileSearchSnapshot);
 
     /// Called when the session becomes idle or is cancelled, at least once per
     /// `update_query` even when several edits share a single result.

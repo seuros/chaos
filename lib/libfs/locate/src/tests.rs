@@ -200,8 +200,8 @@ fn run_filters_exclusions_and_nested_ignore_rules_before_counting() {
 struct RecordingReporter(Sender<Option<FileSearchSnapshot>>);
 
 impl SessionReporter for RecordingReporter {
-    fn on_update(&self, snapshot: &FileSearchSnapshot) {
-        let _ = self.0.send(Some(snapshot.clone()));
+    fn on_update(&self, snapshot: FileSearchSnapshot) {
+        let _ = self.0.send(Some(snapshot));
     }
 
     fn on_complete(&self) {
@@ -269,6 +269,8 @@ fn session_scanned_file_count_is_monotonic_across_queries() {
         }
     }
 }
+
+mod reopen;
 
 #[test]
 fn session_streams_updates_before_walk_complete() {

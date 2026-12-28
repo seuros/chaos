@@ -13,17 +13,23 @@ use ignore::overrides::OverrideBuilder;
 use ignore::{WalkBuilder, WalkState};
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 const FILE_QUEUE_SIZE: usize = 1024;
 const INDEX_BATCH: usize = 256;
-const PROGRESS_INTERVAL: Duration = Duration::from_millis(10);
+const CANCEL_INTERVAL: Duration = Duration::from_millis(10);
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(33);
+
+struct Query {
+    text: String,
+    validate: bool,
+}
 
 pub struct FileSearchSession {
-    queries: Sender<String>,
+    queries: Sender<Query>,
     shutdown: Arc<AtomicBool>,
 }
 
@@ -31,7 +37,19 @@ impl FileSearchSession {
     /// Change the query without restarting the walk.
     pub fn update_query(&self, pattern_text: &str) {
         // A disconnected worker has already stopped.
-        let _ = self.queries.send(pattern_text.to_owned());
+        let _ = self.queries.send(Query {
+            text: pattern_text.to_owned(),
+            validate: false,
+        });
+    }
+
+    /// Recheck the completed index after an idle period before scoring again.
+    pub fn resume_query(&self, pattern_text: &str) {
+        // A disconnected worker has already stopped.
+        let _ = self.queries.send(Query {
+            text: pattern_text.to_owned(),
+            validate: true,
+        });
     }
 }
 
@@ -70,11 +88,19 @@ pub fn run(
     options: FileSearchOptions,
     cancel_flag: Option<Arc<AtomicBool>>,
 ) -> anyhow::Result<FileSearchResults> {
-    let mut walk = start_walk(roots, &options, cancel_flag)?;
+    let mut walk = start_walk(
+        roots,
+        &options,
+        Stop {
+            cancelled: cancel_flag,
+            ..Stop::default()
+        },
+        false,
+    )?;
     let mut search = Search::new(pattern_text, options.limit);
     // An external cancellation flag must also interrupt a walk stalled on I/O.
     while !walk.stop.requested() {
-        match walk.incoming.recv_timeout(PROGRESS_INTERVAL) {
+        match walk.incoming.recv_timeout(CANCEL_INTERVAL) {
             Ok(file) => search.add(&file),
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break,
@@ -93,7 +119,15 @@ pub fn create_session(
     reporter: Arc<dyn SessionReporter>,
     cancel_flag: Option<Arc<AtomicBool>>,
 ) -> anyhow::Result<FileSearchSession> {
-    let walk = start_walk(search_directories, &options, cancel_flag)?;
+    let walk = start_walk(
+        search_directories,
+        &options,
+        Stop {
+            cancelled: cancel_flag,
+            ..Stop::default()
+        },
+        true,
+    )?;
     let (queries, query_rx) = unbounded();
     let session = FileSearchSession {
         queries,
@@ -108,13 +142,18 @@ struct FileWalk {
     incoming: Receiver<IndexedFile>,
     walkers: Vec<thread::JoinHandle<()>>,
     stop: Stop,
+    started: SystemTime,
+    watched: Arc<Mutex<Vec<PathBuf>>>,
 }
 
 fn start_walk(
     mut roots: Vec<PathBuf>,
     options: &FileSearchOptions,
-    cancel_flag: Option<Arc<AtomicBool>>,
+    stop: Stop,
+    reusable: bool,
 ) -> anyhow::Result<FileWalk> {
+    let started = SystemTime::now();
+    let watched = Arc::new(Mutex::new(Vec::new()));
     if roots.is_empty() {
         anyhow::bail!("at least one search directory is required");
     }
@@ -126,24 +165,31 @@ fn start_walk(
         .map(|root| walker(root, options))
         .collect::<anyhow::Result<Vec<_>>>()?;
 
-    let stop = Stop {
-        cancelled: cancel_flag,
-        ..Stop::default()
-    };
     let (files, incoming) = bounded(FILE_QUEUE_SIZE);
     let mut walkers = Vec::with_capacity(builders.len());
     for (id, builder) in builders.into_iter().enumerate() {
         let root = roots[id].clone();
         let stop = stop.clone();
         let files = files.clone();
+        let watched = watched.clone();
         walkers.push(thread::Builder::new().spawn(move || {
             builder.build_parallel().run(|| {
                 Box::new(|entry| {
                     if stop.requested() {
                         return WalkState::Quit;
                     }
-                    if let Ok(entry) = entry
-                        && entry.file_type().is_some_and(|ft| ft.is_file())
+                    let Ok(entry) = entry else {
+                        return WalkState::Continue;
+                    };
+                    if reusable
+                        && (entry.file_type().is_some_and(|ft| ft.is_dir())
+                            || entry.file_name() == ".gitignore"
+                            || entry.file_name() == ".ignore")
+                        && let Ok(mut paths) = watched.lock()
+                    {
+                        paths.push(entry.path().to_owned());
+                    }
+                    if entry.file_type().is_some_and(|ft| ft.is_file())
                         && let Ok(path) = entry.path().strip_prefix(&root)
                         && path.to_str().is_some()
                         && files.send((path.to_owned(), id)).is_err()
@@ -160,6 +206,8 @@ fn start_walk(
         incoming,
         walkers,
         stop,
+        started,
+        watched,
     })
 }
 
@@ -254,24 +302,51 @@ impl FileWalk {
 
     fn serve(
         mut self,
-        queries: Receiver<String>,
+        queries: Receiver<Query>,
         options: &FileSearchOptions,
         reporter: &dyn SessionReporter,
     ) {
         let mut files = Vec::new();
         let mut active: Option<(String, Search)> = None;
         let mut pending = 0;
-        let mut progress = tick(PROGRESS_INTERVAL);
+        let interval = if self.stop.cancelled.is_some() {
+            CANCEL_INTERVAL
+        } else {
+            PROGRESS_INTERVAL
+        };
+        let mut progress = tick(interval);
+        let mut validate = false;
         'session: while !self.stop.requested() {
             select_biased! {
                 recv(queries) -> query => {
-                    let Ok(text) = query else { break };
+                    let Ok(query) = query else { break };
+                    validate |= query.validate;
                     // Superseded queries still get their completion callback, but
                     // only the most recent one needs to score the index.
                     pending += 1;
                     if !queries.is_empty() {
                         continue;
                     }
+                    if std::mem::take(&mut validate)
+                        && self.walkers.is_empty()
+                        && !self.index_current()
+                    {
+                        files.clear();
+                        let Ok(walk) =
+                            start_walk(self.roots.clone(), options, self.stop.clone(), true)
+                        else {
+                            reporter.on_update(FileSearchSnapshot {
+                                query: query.text,
+                                walk_complete: true,
+                                ..Default::default()
+                            });
+                            for _ in 0..std::mem::take(&mut pending) { reporter.on_complete(); }
+                            continue;
+                        };
+                        self = walk;
+                        progress = tick(interval);
+                    }
+                    let text = query.text;
                     let search = Search::new(&text, options.limit);
                     active = Some((text, search));
                 }
@@ -284,15 +359,21 @@ impl FileWalk {
                     if let Ok(file) = file {
                         files.push(file);
                         files.extend(self.incoming.try_iter().take(INDEX_BATCH - 1));
-                        continue;
-                    }
-                    // All walkers have dropped their senders and the queue is drained.
-                    if self.join().is_err() || self.stop.requested() {
-                        break;
-                    }
-                    self.incoming = never();
-                    if self.stop.cancelled.is_none() {
-                        progress = never();
+                        // Show the first batch promptly, then throttle partial updates.
+                        if files.len() < INDEX_BATCH
+                            || active.as_ref().is_none_or(|(_, s)| s.scanned != 0)
+                        {
+                            continue;
+                        }
+                    } else {
+                        // All walkers have dropped their senders and the queue is drained.
+                        if self.join().is_err() || self.stop.requested() {
+                            break;
+                        }
+                        self.incoming = never();
+                        if self.stop.cancelled.is_none() {
+                            progress = never();
+                        }
                     }
                 }
             }
@@ -313,7 +394,7 @@ impl FileWalk {
             }
             let walk_complete = self.walkers.is_empty();
             let results = search.results(&self, options);
-            reporter.on_update(&FileSearchSnapshot {
+            reporter.on_update(FileSearchSnapshot {
                 query: text.clone(),
                 matches: results.matches,
                 total_match_count: results.total_match_count,
@@ -330,5 +411,20 @@ impl FileWalk {
         for _ in 0..(pending + queries.len()).max(1) {
             reporter.on_complete();
         }
+    }
+
+    // Directory timestamps cover additions, removals and renames, even in
+    // previously empty directories. Ignore files can also change in place.
+    fn index_current(&self) -> bool {
+        self.watched.lock().is_ok_and(|paths| {
+            !paths.is_empty()
+                && paths.iter().all(|path| {
+                    !self.stop.requested()
+                        && path
+                            .metadata()
+                            .and_then(|m| m.modified())
+                            .is_ok_and(|t| t < self.started)
+                })
+        })
     }
 }

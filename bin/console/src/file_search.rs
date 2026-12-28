@@ -2,13 +2,14 @@
 //!
 //! `ChatComposer` publishes every change of the `@token` as
 //! `AppEvent::StartFileSearch(query)`. This manager owns a single
-//! `chaos-file-search` session for the current search root, updates the query
-//! on every keystroke, and drops the session when the query becomes empty.
+//! `chaos-locate` session, retaining a completed index briefly between searches.
 
 use chaos_locate as file_search;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::Weak;
+use std::time::Duration;
 
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
@@ -23,6 +24,8 @@ struct SearchState {
     latest_query: String,
     session: Option<file_search::FileSearchSession>,
     session_token: usize,
+    complete: bool,
+    expiry: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl FileSearchManager {
@@ -32,6 +35,8 @@ impl FileSearchManager {
                 latest_query: String::new(),
                 session: None,
                 session_token: 0,
+                complete: false,
+                expiry: None,
             })),
             search_dir,
             app_tx: tx,
@@ -48,6 +53,9 @@ impl FileSearchManager {
             return;
         };
         st.session.take();
+        if let Some(task) = st.expiry.take() {
+            task.abort();
+        }
         st.latest_query.clear();
     }
 
@@ -60,13 +68,42 @@ impl FileSearchManager {
         if query == st.latest_query {
             return;
         }
+        let reopening = st.expiry.take();
         st.latest_query = query;
 
         if st.latest_query.is_empty() {
-            st.session.take();
+            if st.complete && st.session.is_some() {
+                let state = Arc::downgrade(&self.state);
+                let token = st.session_token;
+                st.expiry = Some(tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(15)).await;
+                    if let Some(state) = state.upgrade()
+                        && let Ok(mut st) = state.lock()
+                        && st.session_token == token
+                        && st.latest_query.is_empty()
+                        && st
+                            .expiry
+                            .as_ref()
+                            .is_some_and(|task| task.id() == tokio::task::id())
+                    {
+                        st.session.take();
+                        st.expiry.take();
+                    }
+                }));
+            } else {
+                st.session.take();
+            }
             return;
         }
 
+        st.complete = false;
+        if let Some(task) = reopening {
+            task.abort();
+            if let Some(session) = &st.session {
+                session.resume_query(&st.latest_query);
+                return;
+            }
+        }
         if st.session.is_none() {
             self.start_session_locked(&mut st);
         }
@@ -79,7 +116,7 @@ impl FileSearchManager {
         st.session_token = st.session_token.wrapping_add(1);
         let session_token = st.session_token;
         let reporter = Arc::new(TuiSessionReporter {
-            state: self.state.clone(),
+            state: Arc::downgrade(&self.state),
             app_tx: self.app_tx.clone(),
             session_token,
         });
@@ -103,36 +140,42 @@ impl FileSearchManager {
 }
 
 struct TuiSessionReporter {
-    state: Arc<Mutex<SearchState>>,
+    state: Weak<Mutex<SearchState>>,
     app_tx: AppEventSender,
     session_token: usize,
 }
 
 impl TuiSessionReporter {
-    fn send_snapshot(&self, snapshot: &file_search::FileSearchSnapshot) {
-        let Ok(st) = self.state.lock() else {
+    fn send_snapshot(&self, snapshot: file_search::FileSearchSnapshot) {
+        let Some(state) = self.state.upgrade() else {
+            return;
+        };
+        let Ok(mut st) = state.lock() else {
             tracing::warn!("file search state is poisoned; snapshot skipped");
             return;
         };
         if st.session_token != self.session_token
             || st.latest_query.is_empty()
-            || snapshot.query.is_empty()
+            || snapshot.query != st.latest_query
         {
             return;
         }
-        let query = snapshot.query.clone();
+        st.complete = snapshot.walk_complete;
         drop(st);
         self.app_tx.send(AppEvent::FileSearchResult {
-            query,
-            matches: snapshot.matches.clone(),
+            query: snapshot.query,
+            matches: snapshot.matches,
         });
     }
 }
 
 impl file_search::SessionReporter for TuiSessionReporter {
-    fn on_update(&self, snapshot: &file_search::FileSearchSnapshot) {
+    fn on_update(&self, snapshot: file_search::FileSearchSnapshot) {
         self.send_snapshot(snapshot);
     }
 
     fn on_complete(&self) {}
 }
+
+#[cfg(test)]
+mod tests;

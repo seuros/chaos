@@ -325,6 +325,30 @@ fn bindings_are_explicit_atomic_and_escape_json_pointer_keys() -> TestResult {
 }
 
 #[test]
+fn binding_overlap_respects_token_boundaries_and_input_order() -> TestResult {
+    let binding = |target: &str| Binding {
+        target: target.into(),
+        source: "/input".into(),
+    };
+    let board = json!({"input":7});
+    let siblings = ["/é", "/é~1child", "/éx", "/∂"].map(binding);
+    assert_eq!(
+        resolve_arguments(&json!({}), &siblings, &board)?,
+        json!({"é":7, "é/child":7, "éx":7, "∂":7})
+    );
+    for [first, second] in [["/é/child", "/é"], ["/é", "/é"], ["/é", ""]] {
+        assert_eq!(
+            resolve_arguments(&json!({}), &[binding(first), binding(second)], &board),
+            Err(BindingError::OverlappingTargets {
+                first: first.into(),
+                second: second.into(),
+            })
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn malformed_overlapping_and_unwritable_bindings_fail() {
     let board = json!({"input":7});
     for target in [

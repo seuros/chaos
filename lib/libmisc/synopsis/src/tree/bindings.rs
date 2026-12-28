@@ -83,12 +83,16 @@ pub(super) fn validate_bindings(bindings: &[Binding]) -> Result<(), BindingError
         for previous in &bindings[..index] {
             let left = &previous.target;
             let right = &binding.target;
-            let nested = |parent: &str, child: &str| {
-                child
-                    .strip_prefix(parent)
-                    .is_some_and(|tail| tail.starts_with('/'))
+            // Only the shorter pointer can be an ancestor. Check the token
+            // boundary before comparing potentially long common prefixes.
+            let (parent, child) = if left.len() <= right.len() {
+                (left, right)
+            } else {
+                (right, left)
             };
-            if left == right || nested(left, right) || nested(right, left) {
+            if matches!(child.as_bytes().get(parent.len()), None | Some(b'/'))
+                && child.starts_with(parent)
+            {
                 return Err(BindingError::OverlappingTargets {
                     first: left.clone(),
                     second: right.clone(),
@@ -105,9 +109,9 @@ pub(super) fn validate_pointer(pointer: &str) -> Result<(), BindingError> {
             pointer: pointer.to_owned(),
         });
     }
-    let mut chars = pointer.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '~' && !matches!(chars.next(), Some('0' | '1')) {
+    let mut bytes = pointer.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte == b'~' && !matches!(bytes.next(), Some(b'0' | b'1')) {
             return Err(BindingError::InvalidPointer {
                 pointer: pointer.to_owned(),
             });

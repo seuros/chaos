@@ -45,37 +45,31 @@ where
 
     pub(crate) fn parse(&mut self, delta: &str) -> Vec<TaggedLineSegment<T>> {
         let mut segments = Vec::new();
-        let mut run = String::new();
+        for line in delta.split_inclusive('\n') {
+            if !self.detect_tag {
+                self.push_text(line.to_owned(), &mut segments);
+                self.detect_tag = line.ends_with('\n');
+                continue;
+            }
 
-        for ch in delta.chars() {
-            if self.detect_tag {
-                if !run.is_empty() {
-                    self.push_text(std::mem::take(&mut run), &mut segments);
-                }
+            let mut chars = line.chars();
+            while let Some(ch) = chars.next() {
                 self.line_buffer.push(ch);
                 if ch == '\n' {
                     self.finish_line(&mut segments);
-                    continue;
+                    break;
                 }
                 let slug = self.line_buffer.trim_start();
                 if slug.is_empty() || self.is_tag_prefix(slug) {
                     continue;
                 }
-                let buffered = std::mem::take(&mut self.line_buffer);
-                self.detect_tag = false;
+                // Once the prefix rules out a tag, the rest of this line is literal.
+                let mut buffered = std::mem::take(&mut self.line_buffer);
+                buffered.push_str(chars.as_str());
+                self.detect_tag = line.ends_with('\n');
                 self.push_text(buffered, &mut segments);
-                continue;
+                break;
             }
-
-            run.push(ch);
-            if ch == '\n' {
-                self.push_text(std::mem::take(&mut run), &mut segments);
-                self.detect_tag = true;
-            }
-        }
-
-        if !run.is_empty() {
-            self.push_text(run, &mut segments);
         }
 
         segments

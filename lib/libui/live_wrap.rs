@@ -111,11 +111,7 @@ impl RowBuilder {
         }
         let to_commit = display_count - max_keep;
         let commit_count = to_commit.min(self.rows.len());
-        let mut drained = Vec::with_capacity(commit_count);
-        for _ in 0..commit_count {
-            drained.push(self.rows.remove(0));
-        }
-        drained
+        self.rows.drain(..commit_count).collect()
     }
 
     fn flush_current_line(&mut self, explicit_break: bool) {
@@ -145,38 +141,24 @@ impl RowBuilder {
     }
 
     fn wrap_current_line(&mut self) {
-        // While the current_line exceeds width, cut a prefix.
-        loop {
-            if self.current_line.is_empty() {
+        let mut rest = self.current_line.as_str();
+        while let Some(first) = rest.chars().next() {
+            let (mut end, cols) = prefix_extent(rest, self.target_width);
+            if cols == 0 {
+                // Consume one scalar even when it cannot fit.
+                end = first.len_utf8();
+            } else if end == rest.len() {
+                // Keep the last row open for the next fragment.
                 break;
             }
-            let (prefix, suffix, taken) =
-                take_prefix_by_width(&self.current_line, self.target_width);
-            if taken == 0 {
-                // Avoid infinite loop on pathological inputs; take one scalar and continue.
-                if let Some((i, ch)) = self.current_line.char_indices().next() {
-                    let len = i + ch.len_utf8();
-                    let p = self.current_line[..len].to_string();
-                    self.rows.push(Row {
-                        text: p,
-                        explicit_break: false,
-                    });
-                    self.current_line = self.current_line[len..].to_string();
-                    continue;
-                }
-                break;
-            }
-            if suffix.is_empty() {
-                // Fits entirely; keep in buffer (do not push yet) so we can append more later.
-                break;
-            } else {
-                // Emit wrapped prefix as a non-explicit row and continue with the remainder.
-                self.rows.push(Row {
-                    text: prefix,
-                    explicit_break: false,
-                });
-                self.current_line = suffix.to_string();
-            }
+            self.rows.push(Row {
+                text: rest[..end].to_owned(),
+                explicit_break: false,
+            });
+            rest = &rest[end..];
+        }
+        if rest.len() != self.current_line.len() {
+            self.current_line = rest.to_owned();
         }
     }
 }
@@ -184,8 +166,13 @@ impl RowBuilder {
 /// Take a prefix of `text` whose visible width is at most `max_cols`.
 /// Returns (prefix, suffix, prefix_width).
 pub fn take_prefix_by_width(text: &str, max_cols: usize) -> (String, &str, usize) {
+    let (end, cols) = prefix_extent(text, max_cols);
+    (text[..end].to_owned(), &text[end..], cols)
+}
+
+fn prefix_extent(text: &str, max_cols: usize) -> (usize, usize) {
     if max_cols == 0 || text.is_empty() {
-        return (String::new(), text, 0);
+        return (0, 0);
     }
     let mut cols = 0usize;
     let mut end_idx = 0usize;
@@ -200,9 +187,7 @@ pub fn take_prefix_by_width(text: &str, max_cols: usize) -> (String, &str, usize
             break;
         }
     }
-    let prefix = text[..end_idx].to_string();
-    let suffix = &text[end_idx..];
-    (prefix, suffix, cols)
+    (end_idx, cols)
 }
 
 #[cfg(test)]

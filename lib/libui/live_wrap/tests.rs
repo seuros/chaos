@@ -26,7 +26,19 @@ pub(crate) fn live_wrap_suite() {
     fragmentation_invariance_long_token();
     newline_splits_rows();
     rewrap_on_width_change();
+    drain_preserves_partial_row();
 }
+
+fn drain_preserves_partial_row() {
+    let mut rb = RowBuilder::new(1);
+    rb.push_fragment("界ab\ncd");
+    let rows = rb.display_rows();
+    assert_eq!(rb.drain_commit_ready(2), rows[..3]);
+    assert_eq!(rb.drain_commit_ready(0), rows[3..4]);
+    assert_eq!(rb.display_rows(), rows[4..]);
+    assert_eq!(rows[4].text, "d");
+}
+
 #[cfg(test)]
 fn rows_do_not_exceed_width_emoji_cjk() {
     // 😀 is width 2; 你/好 are width 2.

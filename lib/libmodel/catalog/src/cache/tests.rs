@@ -129,7 +129,7 @@ async fn shared_decoder_accepts_envelopes_and_rejects_legacy_shapes() -> TestRes
     for (label, input, expected) in cases {
         let sqlite_json = serde_json::to_string(&input)?;
         assert_eq!(
-            decode_models_json_string(sqlite_json),
+            decode_models_json_string(&sqlite_json),
             expected.clone(),
             "{label} should decode from SQLite string semantics",
         );

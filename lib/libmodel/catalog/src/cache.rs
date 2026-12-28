@@ -145,7 +145,8 @@ impl ModelsCacheManager {
         let caches = match pool {
             Vfs::Sqlite(pool) => {
                 let rows = sqlx::query(
-                    "SELECT provider_name, wire_api, base_url, fetched_at, etag, client_version, models_json \
+                    "SELECT provider_name, wire_api, base_url, fetched_at, etag, \
+                            client_version, models_json \
                      FROM model_catalog_cache \
                      ORDER BY provider_name, wire_api, base_url",
                 )
@@ -158,7 +159,8 @@ impl ModelsCacheManager {
             }
             Vfs::Postgres(pool) => {
                 let rows = sqlx::query(
-                    "SELECT provider_name, wire_api, base_url, fetched_at, etag, client_version, models_json \
+                    "SELECT provider_name, wire_api, base_url, fetched_at, etag, \
+                            client_version, models_json \
                      FROM model_catalog_cache \
                      ORDER BY provider_name, wire_api, base_url",
                 )
@@ -249,7 +251,8 @@ impl ModelsCacheManager {
                 .map_err(|err| io::Error::new(ErrorKind::InvalidData, err.to_string()))?;
                 sqlx::query(
                     "INSERT INTO model_catalog_cache \
-                        (provider_name, wire_api, base_url, fetched_at, etag, client_version, models_json) \
+                        (provider_name, wire_api, base_url, fetched_at, etag, \
+                         client_version, models_json) \
                      VALUES (?, ?, ?, ?, ?, ?, ?) \
                      ON CONFLICT(provider_name, wire_api, base_url) DO UPDATE SET \
                         fetched_at = excluded.fetched_at, \
@@ -273,7 +276,8 @@ impl ModelsCacheManager {
                 let models_json = encode_models_json(models);
                 sqlx::query(
                     "INSERT INTO model_catalog_cache \
-                        (provider_name, wire_api, base_url, fetched_at, etag, client_version, models_json) \
+                        (provider_name, wire_api, base_url, fetched_at, etag, \
+                         client_version, models_json) \
                      VALUES ($1, $2, $3, $4, $5, $6, $7) \
                      ON CONFLICT(provider_name, wire_api, base_url) DO UPDATE SET \
                         fetched_at = excluded.fetched_at, \
@@ -308,7 +312,8 @@ impl ModelsCacheManager {
         match pool {
             Vfs::Sqlite(pool) => {
                 let rows = sqlx::query(
-                    "SELECT provider_name, wire_api, base_url, fetched_at, etag, client_version, models_json \
+                    "SELECT provider_name, wire_api, base_url, fetched_at, etag, \
+                            client_version, models_json \
                      FROM model_catalog_cache \
                      WHERE provider_name = ? \
                      ORDER BY fetched_at DESC",
@@ -328,7 +333,8 @@ impl ModelsCacheManager {
             }
             Vfs::Postgres(pool) => {
                 let rows = sqlx::query(
-                    "SELECT provider_name, wire_api, base_url, fetched_at, etag, client_version, models_json \
+                    "SELECT provider_name, wire_api, base_url, fetched_at, etag, \
+                            client_version, models_json \
                      FROM model_catalog_cache \
                      WHERE provider_name = $1 \
                      ORDER BY fetched_at DESC",
@@ -409,8 +415,8 @@ fn decode_models_json_value(models_json: serde_json::Value) -> Option<Vec<ModelI
     serde_json::from_value(models).ok()
 }
 
-fn decode_models_json_string(models_json: String) -> Option<Vec<ModelInfo>> {
-    serde_json::from_str::<serde_json::Value>(&models_json)
+fn decode_models_json_string(models_json: &str) -> Option<Vec<ModelInfo>> {
+    serde_json::from_str::<serde_json::Value>(models_json)
         .ok()
         .and_then(decode_models_json_value)
 }
@@ -438,7 +444,7 @@ fn decode_models_cache_row_sqlite(
     });
     let fetched_at =
         Timestamp::from_second(row.get::<i64, _>("fetched_at")).map_err(io::Error::other)?;
-    let Some(models) = decode_models_json_string(row.get::<String, _>("models_json")) else {
+    let Some(models) = decode_models_json_string(row.get::<&str, _>("models_json")) else {
         return Ok(None);
     };
 

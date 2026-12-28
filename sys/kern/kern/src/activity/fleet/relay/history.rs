@@ -4,6 +4,7 @@
 use chaos_ipc::{ProcessId, protocol::EventMsg};
 use serde::Serialize;
 use std::{
+    borrow::Cow,
     collections::{HashMap, VecDeque},
     sync::{LazyLock, Mutex},
 };
@@ -16,8 +17,19 @@ pub(crate) struct Entry {
 static HISTORY: LazyLock<Mutex<HashMap<ProcessId, VecDeque<Entry>>>> =
     LazyLock::new(Default::default);
 
+const MAX_CHARS: usize = 4096;
+
+fn prefix(raw: &str) -> &str {
+    if raw.len() <= MAX_CHARS {
+        return raw;
+    }
+    let mut chars = raw.chars();
+    // Only the remaining slice matters; exhaustion means the entire text fits.
+    let _ = chars.nth(MAX_CHARS - 1);
+    &raw[..raw.len() - chars.as_str().len()]
+}
+
 pub(crate) fn record(id: ProcessId, event: &EventMsg) {
-    let extracted;
     let (kind, text) = match event {
         EventMsg::ItemCompleted(e) => {
             if std::env::var("CHAOS_MOBILE_OWNER").as_deref() != Ok("1") {
@@ -25,6 +37,7 @@ pub(crate) fn record(id: ProcessId, event: &EventMsg) {
             }
             use chaos_ipc::items::{AgentMessageContent, TurnItem};
             use chaos_ipc::user_input::UserInput;
+            let extracted: String;
             let kind = match &e.item {
                 TurnItem::UserMessage(m) => {
                     extracted = m
@@ -38,7 +51,7 @@ pub(crate) fn record(id: ProcessId, event: &EventMsg) {
                             }
                         })
                         .flat_map(str::chars)
-                        .take(4096)
+                        .take(MAX_CHARS)
                         .collect();
                     "user"
                 }
@@ -48,17 +61,17 @@ pub(crate) fn record(id: ProcessId, event: &EventMsg) {
                         .iter()
                         .map(|AgentMessageContent::Text { text }| text.as_str())
                         .flat_map(str::chars)
-                        .take(4096)
+                        .take(MAX_CHARS)
                         .collect();
                     "assistant"
                 }
                 _ => return,
             };
-            (kind, &extracted)
+            (kind, Cow::Owned(extracted))
         }
-        EventMsg::UserMessage(e) => ("user", &e.message),
-        EventMsg::AgentMessage(e) => ("assistant", &e.message),
-        EventMsg::TurnDiff(e) => ("diff", &e.unified_diff),
+        EventMsg::UserMessage(e) => ("user", Cow::Borrowed(e.message.as_str())),
+        EventMsg::AgentMessage(e) => ("assistant", Cow::Borrowed(e.message.as_str())),
+        EventMsg::TurnDiff(e) => ("diff", Cow::Borrowed(e.unified_diff.as_str())),
         EventMsg::ShutdownComplete => {
             HISTORY
                 .lock()
@@ -81,11 +94,13 @@ pub(crate) fn record(id: ProcessId, event: &EventMsg) {
     if recent.len() == 16 {
         recent.pop_front();
     }
-    recent.push_back(Entry {
-        kind,
-        text: text.chars().take(4096).collect(),
-    });
+    let text = match text {
+        Cow::Owned(extracted) => extracted,
+        Cow::Borrowed(raw) => prefix(raw).to_owned(),
+    };
+    recent.push_back(Entry { kind, text });
 }
+
 pub(super) fn snapshot(id: ProcessId) -> VecDeque<Entry> {
     HISTORY
         .lock()
@@ -94,3 +109,6 @@ pub(super) fn snapshot(id: ProcessId) -> VecDeque<Entry> {
         .cloned()
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+mod tests;

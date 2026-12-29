@@ -74,12 +74,6 @@ async fn handle(state: Arc<ServerState>, request: Request) -> Response {
         return mcp.handle(request).await;
     }
 
-    // The monitor page is a static login shell; only authenticated callers may
-    // subscribe to live state. Authenticate before touching either request body.
-    // The pane is read-only and redacted: open unless a viewer token is set.
-    if path == MONITOR_EVENTS_PATH && method == Method::GET {
-        return monitor::events(state, &request);
-    }
     if path == lsd_protocol::INFERENCE_PATH {
         return inference_gate(state, request).await;
     }
@@ -137,17 +131,15 @@ async fn handle(state: Arc<ServerState>, request: Request) -> Response {
     }
 
     match (method.clone(), path) {
-        (Method::GET, "/monitor") => monitor::page_response(
-            monitor::admission(&state, &request) == monitor::Admission::Open,
-            monitor::host_param(&request),
-            state.mobile.is_some(),
-        ),
+        (Method::GET, "/monitor") => monitor::page_response(&state, &request),
+        (Method::GET, MONITOR_EVENTS_PATH) => monitor::events(state, &request),
+        (Method::GET, "/monitor/settings") => monitor::settings_response(&state, &request),
         (Method::GET, monitor::STYLESHEET_PATH) => monitor::stylesheet_response(if_none_match),
         (Method::GET, "/assets/datastar.js") => monitor::datastar_script_response(),
         (Method::GET, "/api/health") => handle_health(),
         (Method::POST, TRIGGER_PATH) => handle_trigger(state, request).await,
         // Known routes, wrong method.
-        (_, "/monitor") | (_, MONITOR_EVENTS_PATH) => method_not_allowed("GET"),
+        (_, "/monitor" | MONITOR_EVENTS_PATH | "/monitor/settings") => method_not_allowed("GET"),
         (_, "/assets/datastar.js") | (_, monitor::STYLESHEET_PATH) => method_not_allowed("GET"),
         (_, "/api/health") => method_not_allowed("GET"),
         (_, TRIGGER_PATH) => method_not_allowed("POST"),

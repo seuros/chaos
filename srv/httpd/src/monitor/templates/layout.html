@@ -14,7 +14,12 @@
 <a class="skip-link" href="#dashboard">Skip to content</a>
 <header class="masthead">
   <a class="brand" href="/monitor"><span class="brand__mark" aria-hidden="true">◈</span><span>CHAOS<span class="brand__dim"> / MONITOR</span></span></a>
-  <nav class="masthead__nav" aria-label="Monitor">{% block nav %}{% endblock %}</nav>
+  <nav class="masthead__nav" aria-label="Monitor">
+    <a href="/monitor"{% if current == "dashboard" %} aria-current="page"{% endif %}>Dashboard</a>
+    <a href="/monitor/settings"{% if current == "settings" %} aria-current="page"{% endif %}>Settings</a>
+    {% if mobile %}<a href="/monitor/phone"{% if current == "phone" %} aria-current="page"{% endif %}>Pair phone</a>{% endif %}
+    {% block nav %}{% endblock %}
+  </nav>
   <div class="masthead__right">
     <button class="btn btn--small" data-mode-reset type="button" title="Use system theme" aria-label="Use system theme">System</button>
     <button class="mode-toggle" data-mode-toggle type="button"></button>

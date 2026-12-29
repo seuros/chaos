@@ -15,6 +15,8 @@ use rama::utils::str::NonEmptyStr;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+mod settings;
+
 macro_rules! sources {
     ($($name:literal),* $(,)?) => {
         &[$(($name, include_str!(concat!("templates/", $name)))),*]
@@ -24,10 +26,13 @@ macro_rules! sources {
 const TEMPLATES: &[(&str, &str)] = sources![
     "layout.html",
     "page.html",
+    "settings.html",
     "phone.html",
+    "partials/connect.html",
     "partials/ui.html",
     "partials/icons.html",
     "widgets/dashboard.html",
+    "widgets/settings.html",
     "widgets/machines.html",
     "widgets/summary.html",
     "widgets/machine.html",
@@ -104,18 +109,45 @@ pub(super) fn page(
     mobile: bool,
 ) -> Result<String, minijinja::Error> {
     ENV.get_template("page.html")?.render(minijinja::context! {
+        current => "dashboard",
         open,
         mobile,
-        events => match host {
+        endpoint => match host {
             Some(host) => format!("/monitor/events?host={host}"),
             None => "/monitor/events".to_string(),
         },
     })
 }
 
+pub(super) fn settings_login(mobile: bool) -> Result<String, minijinja::Error> {
+    ENV.get_template("settings.html")?
+        .render(minijinja::context! {
+            current => "settings",
+            mobile,
+            settings => None::<Value>,
+            endpoint => "/monitor/settings",
+        })
+}
+
+pub(super) fn settings_page(
+    state: &crate::ServerState,
+    fragment: bool,
+) -> Result<String, minijinja::Error> {
+    let template = if fragment {
+        "widgets/settings.html"
+    } else {
+        "settings.html"
+    };
+    ENV.get_template(template)?.render(minijinja::context! {
+        current => "settings",
+        mobile => state.mobile.is_some(),
+        settings => settings::snapshot(state),
+    })
+}
+
 pub(crate) fn phone_page() -> Result<String, minijinja::Error> {
     ENV.get_template("phone.html")?
-        .render(minijinja::context! {})
+        .render(minijinja::context! { current => "phone", mobile => true })
 }
 
 pub(super) type Patch = Result<Event<PatchElements>, BoxError>;

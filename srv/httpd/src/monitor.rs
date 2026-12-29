@@ -7,11 +7,14 @@ use rama::http::HeaderValue;
 use rama::http::Response;
 use rama::http::StatusCode;
 use rama::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
+use rama::http::headers::{DatastarRequest, HeaderMapExt};
 use rama::http::service::web::response::{DatastarScript, IntoResponse, Sse};
 use serde::Serialize;
 use tokio::sync::broadcast;
 
 use crate::ServerState;
+use crate::api::json_response;
+use crate::protocol::ApiErrorResponse;
 use board::{Board, Change};
 use stream::{dashboard, patch, summary_from, tick, view};
 pub(crate) use view::phone_page;
@@ -148,30 +151,32 @@ pub(crate) fn viewer_token(
 
 /// The event stream, for whoever `admission` lets in.
 pub(crate) fn events(state: Arc<ServerState>, request: &rama::http::Request) -> Response {
-    let refuse = |status, message: &'static str| {
-        let mut response = Response::new(Body::from(
-            serde_json::json!({ "status": "error", "error": message }).to_string(),
-        ));
-        *response.status_mut() = status;
-        response
-            .headers_mut()
-            .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        response
-    };
     match admission(&state, request) {
         Admission::Open => events_response(state, host_param(request)),
-        Admission::NeedsToken => {
-            let mut response = refuse(StatusCode::UNAUTHORIZED, "monitor token required");
-            response
-                .headers_mut()
-                .insert("www-authenticate", HeaderValue::from_static("Bearer"));
-            response
-        }
-        Admission::WrongHost => refuse(
-            StatusCode::FORBIDDEN,
-            "a loopback resident serves its monitor to loopback names only",
-        ),
+        Admission::NeedsToken => challenge(json_response(
+            StatusCode::UNAUTHORIZED,
+            &ApiErrorResponse::error("monitor token required"),
+        )),
+        Admission::WrongHost => wrong_host(),
     }
+}
+
+fn wrong_host() -> Response {
+    json_response(
+        StatusCode::FORBIDDEN,
+        &ApiErrorResponse::error("a loopback resident serves its monitor to loopback names only"),
+    )
+}
+
+fn challenge(mut response: Response) -> Response {
+    if response.status().is_server_error() {
+        return response;
+    }
+    *response.status_mut() = StatusCode::UNAUTHORIZED;
+    response
+        .headers_mut()
+        .insert("www-authenticate", HeaderValue::from_static("Bearer"));
+    response
 }
 
 /// Whether this request may watch the pane.
@@ -211,8 +216,32 @@ fn loopback_host(host: &str) -> bool {
     matches!(name, "127.0.0.1" | "localhost" | "::1")
 }
 
-pub(crate) fn page_response(open: bool, host: Option<String>, mobile: bool) -> Response {
-    match view::page(open, host.as_deref(), mobile) {
+pub(crate) fn page_response(state: &ServerState, request: &rama::http::Request) -> Response {
+    let open = admission(state, request) == Admission::Open;
+    render_page(view::page(
+        open,
+        host_param(request).as_deref(),
+        state.mobile.is_some(),
+    ))
+}
+
+/// Unlike the dashboard shell, the settings page contains resident data.
+pub(crate) fn settings_response(state: &ServerState, request: &rama::http::Request) -> Response {
+    match admission(state, request) {
+        Admission::Open => {
+            // After sign-in only replace <main>, preserving Atlas's live theme controls.
+            let fragment = request.headers().typed_get::<DatastarRequest>().is_some();
+            render_page(view::settings_page(state, fragment))
+        }
+        Admission::NeedsToken => {
+            challenge(render_page(view::settings_login(state.mobile.is_some())))
+        }
+        Admission::WrongHost => wrong_host(),
+    }
+}
+
+fn render_page(result: Result<String, minijinja::Error>) -> Response {
+    match result {
         Ok(html) => html_response(html),
         Err(error) => {
             chaos_snitch::tracing::error!(%error, "monitor page does not render");
@@ -336,7 +365,7 @@ pub(crate) fn events_response(state: Arc<ServerState>, host: Option<String>) -> 
 
 /// `?host=` from a request, when it names a machine plainly enough to put in
 /// a page: letters, digits, `.`, `-` and `_`, at most 64 of them.
-pub(crate) fn host_param(request: &rama::http::Request) -> Option<String> {
+fn host_param(request: &rama::http::Request) -> Option<String> {
     let query = request.uri().query()?.as_encoded_str();
     let value = query
         .split('&')

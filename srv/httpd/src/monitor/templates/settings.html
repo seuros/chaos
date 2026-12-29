@@ -1,0 +1,14 @@
+{% extends "layout.html" %}
+{% block title %}Settings · Chaos monitor{% endblock %}
+{% block scripts %}
+{% if not settings %}<script type="module" src="/assets/datastar.js"></script>{% endif %}
+{% endblock %}
+{% block body %}
+{% if settings %}
+  {% include "widgets/settings.html" %}
+{% else %}
+  <main id="dashboard" tabindex="-1">
+    {% include "partials/connect.html" %}
+  </main>
+{% endif %}
+{% endblock %}

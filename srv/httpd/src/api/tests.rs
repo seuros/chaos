@@ -58,6 +58,12 @@ async fn routes_authenticate_and_bound_ingress_before_starting_processes() {
         ),
         // Read-only and redacted: open unless a viewer token is set.
         ("GET", "/monitor/events", None, StatusCode::OK),
+        (
+            "POST",
+            "/monitor/settings",
+            None,
+            StatusCode::METHOD_NOT_ALLOWED,
+        ),
         ("POST", "/api/trigger", None, StatusCode::UNAUTHORIZED),
         (
             "POST",
@@ -278,8 +284,13 @@ async fn the_monitor_is_open_unless_a_viewer_token_is_set() {
         ),
         (&shared, "10.0.0.7:4000", Some("test-token"), StatusCode::OK),
     ] {
-        let response = handle(state.clone(), viewer("/monitor/events", host, bearer)).await;
-        assert_eq!(response.status(), expected, "{host} {bearer:?}");
+        for path in ["/monitor/events", "/monitor/settings"] {
+            let response = handle(state.clone(), viewer(path, host, bearer)).await;
+            assert_eq!(response.status(), expected, "{path} {host} {bearer:?}");
+            if expected == StatusCode::UNAUTHORIZED {
+                assert_eq!(response.headers()["www-authenticate"], "Bearer");
+            }
+        }
     }
 
     let mut post = viewer("/api/trigger", "10.0.0.7:4000", Some("viewer-token"));
@@ -298,4 +309,74 @@ async fn the_monitor_is_open_unless_a_viewer_token_is_set() {
     );
     assert!(!page(&loopback, "evil.example").await.contains("data-init="));
     assert!(!page(&shared, "10.0.0.7:4000").await.contains("data-init="));
+}
+
+#[tokio::test]
+async fn settings_show_only_resident_defaults_even_when_filtering_the_dashboard() {
+    let (_home, mut state) = server_state(8192, true).await;
+    let config = Arc::make_mut(&mut Arc::get_mut(&mut state).unwrap().config);
+    config.model = Some("vendor/model:tag".into());
+    config.model_context_window = Some(42_000);
+    config.review_model = Some("/private/hidden-fixture.gguf".into());
+    config.storage_url = "postgresql://db:hidden-fixture@db.example/chaos".into();
+    config.egress_url = Some("https://hidden-fixture.example".into());
+    config.developer_instructions = Some("hidden-fixture".into());
+    let request = viewer("/monitor/settings?host=not-the-resident", "localhost", None);
+    let response = handle(state, request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let html = str::from_utf8(&body).unwrap();
+    for expected in [
+        r#"href="/monitor/settings" aria-current="page""#,
+        "vendor&#x2f;model:tag",
+        "42000 tokens",
+        "PostgreSQL",
+        "In memory",
+        "60 s",
+        "8 KiB",
+    ] {
+        assert!(html.contains(expected), "missing {expected}");
+    }
+    for private in [
+        "not-the-resident",
+        "hidden-fixture",
+        "db.example",
+        "test-token",
+    ] {
+        assert!(!html.contains(private), "exposed {private}");
+    }
+    assert!(!html.contains("<form") && !html.contains("datastar.js"));
+}
+
+#[tokio::test]
+async fn settings_login_only_patches_the_content_after_admission() {
+    let access = monitor::Access {
+        token: Some(Arc::from("viewer-token")),
+        loopback_bind: true,
+    };
+    let (_home, state) = crate::test_support::server_state_with(512, false, access).await;
+    for (token, patch) in [
+        (None, false),
+        (Some("wrong"), true),
+        (Some("viewer-token"), true),
+    ] {
+        let mut request = viewer("/monitor/settings", "localhost", token);
+        if patch {
+            request
+                .headers_mut()
+                .insert("datastar-request", HeaderValue::from_static("true"));
+        }
+        let response = handle(state.clone(), request).await;
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let html = str::from_utf8(&body).unwrap();
+        let admitted = token == Some("viewer-token");
+        assert_eq!(html.contains("512 B"), admitted);
+        assert_eq!(html.contains("Token required"), admitted);
+        assert_eq!(html.contains("monitor-token"), !admitted);
+        assert_eq!(html.contains("<html"), !admitted);
+        assert!(!html.contains("viewer-token") && !html.contains("test-token"));
+        assert!(html.contains(r#"<main id="dashboard""#));
+    }
 }

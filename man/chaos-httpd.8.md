@@ -161,6 +161,14 @@ started.
   nothing else.
 - On a loopback bind, only loopback `Host` names are served (`403` otherwise).
 
+### `GET /monitor/settings`
+
+Read-only startup settings for the resident serving the monitor, not the
+machine selected on the dashboard. Shows the activity scope, model defaults,
+permissions, HTTP limits, context budgets and agent settings. Individual sessions
+can override defaults. The page uses the same viewer and loopback checks as the
+event stream and omits credentials, connection URLs, instructions and file paths.
+
 ### Experimental retained sessions (`--sessions`)
 
 **Experimental, not a production execution service.** Health does not prove

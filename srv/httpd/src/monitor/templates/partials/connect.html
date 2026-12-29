@@ -1,0 +1,15 @@
+<section class="card stack connect intro--compact" aria-labelledby="connect-title">
+  <h1 id="connect-title">Connect to the resident</h1>
+  <form class="form" data-on:submit__prevent="@get('{{ endpoint }}', {
+    headers: {Authorization: 'Bearer ' + el.elements.namedItem('monitor-token').value},
+    filterSignals: {include: /^$/}, retry: 'never'
+  })">
+    <div class="field">
+      <label for="monitor-token">Monitor token</label>
+      <input type="password" id="monitor-token" autocomplete="off" required>
+    </div>
+    <span class="hint">The token stays in this page, never in URLs or browser storage.</span>
+    <span role="status" data-on:datastar-fetch="if (evt.detail.type === 'error') el.textContent = 'Connection failed. Check the monitor token.'"></span>
+    <button class="btn btn--accent" type="submit">Connect</button>
+  </form>
+</section>

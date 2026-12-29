@@ -158,15 +158,18 @@ fn the_page_links_the_stylesheet_of_this_build() {
     );
     let one = page(true, Some("silica"), true).unwrap();
     let phone = phone_page().unwrap();
+    let settings = settings_login(false).unwrap();
     assert!(phone.contains("Pair a phone") && phone.contains("no-referrer"));
     assert!(!phone.contains("datastar.js") && !phone.contains("monitor/events"));
-    for page in [&html, &one, &phone] {
+    for page in [&html, &one, &phone, &settings] {
         let (head, body) = page.split_once("</head>").unwrap();
         let script = atlas_monkey::assets::THEME_TOGGLE.url("/monitor");
         assert!(head.contains(&script), "{head}");
         assert!(body.contains(r#"class="atlas-dashboard""#));
         assert!(body.contains("data-mode-toggle"));
         assert!(body.contains("data-mode-reset"));
+        assert!(body.contains(r#"href="/monitor/settings""#));
+        assert_eq!(body.matches(r#"aria-current="page""#).count(), 1);
     }
     assert!(one.contains("/monitor/phone"));
     assert!(

@@ -2,26 +2,10 @@
 {% block scripts %}<script type="module" src="/assets/datastar.js"></script>{% endblock %}
 {% block nav %}
   <span class="muted">READ-ONLY{% if open %} · OPEN{% endif %}</span>
-  {% if mobile %}<a href="/monitor/phone">Pair phone</a>{% endif %}
 {% endblock %}
 {% block body %}
-{% if not open %}
-<section class="card stack connect intro--compact" aria-labelledby="connect-title">
-  <h1 id="connect-title">Connect to the resident</h1>
-  <form class="form" data-on:submit__prevent="@get('{{ events }}', {
-    headers: {Authorization: 'Bearer ' + el.elements.namedItem('monitor-token').value},
-    filterSignals: {include: /^$/}, retry: 'never'
-  })">
-    <div class="field">
-      <label for="monitor-token">Monitor token</label>
-      <input type="password" id="monitor-token" autocomplete="off" required>
-    </div>
-    <span class="hint">The token stays in this page, never in URLs or browser storage.</span>
-    <button class="btn btn--accent" type="submit">Connect</button>
-  </form>
-</section>
-{% endif %}
-<main id="dashboard" tabindex="-1"{% if open %} data-init="@get('{{ events }}', {filterSignals: {include: /^$/}, retry: 'never'})"{% endif %}>
+{% if not open %}{% include "partials/connect.html" %}{% endif %}
+<main id="dashboard" tabindex="-1"{% if open %} data-init="@get('{{ endpoint }}', {filterSignals: {include: /^$/}, retry: 'never'})"{% endif %}>
 {% if open %}
   <div class="empty" role="status">Connecting…</div>
 {% endif %}

@@ -1,0 +1,84 @@
+{% import "partials/ui.html" as ui %}
+{% import "partials/icons.html" as icons %}
+
+{% macro panel(title, icon) -%}
+<section class="widget">
+  <header class="widget__head">
+    <h2>{{ title }}</h2>
+    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">{{ icons.station(icon, 9, 9) }}</svg>
+  </header>
+  <dl class="kv widget__body nums">{{ caller() }}</dl>
+</section>
+{%- endmacro %}
+
+{% macro row(label, value, unit="") -%}
+<dt>{{ label }}</dt>
+<dd>
+  {%- if value is none -%}<span class="muted">Default</span>
+  {%- elif value is boolean -%}{{ ui.badge("on", "accent") if value else ui.badge("off", "unknown") }}
+  {%- else -%}{{ value }}{{ unit }}
+  {%- endif -%}
+</dd>
+{%- endmacro %}
+
+<main id="dashboard" tabindex="-1">
+  <header class="intro intro--compact">
+    <div>
+      <h1>Settings</h1>
+      <p class="intro__sub">Startup defaults for <strong class="mono">{{ settings.host }}</strong> (v{{ settings.version }}). Individual sessions can override them.</p>
+    </div>
+    {{ ui.badge("read-only", "accent") }}
+  </header>
+  <div class="split settings">
+    {% call panel("Monitor", "web") %}
+      {{ row("Listener", "Local only" if settings.loopback else "Network") }}
+      {{ row("Viewer access", "Token required" if settings.token_required else "Open") }}
+      {{ row("Activity", "Home + shared database" if settings.shared else "This Chaos home") }}
+      {{ row("Storage", "PostgreSQL" if settings.shared else "SQLite") }}
+      {{ row("Session history", "Ephemeral" if settings.ephemeral else "Persistent") }}
+      {{ row("Phone pairing", mobile) }}
+    {% endcall %}
+    {% call panel("Model", "kernel") %}
+      {{ row("Provider", settings.provider) }}
+      {{ row("Model", settings.model) }}
+      {{ row("Review model", settings.review_model or "Session model") }}
+      {{ row("Reasoning effort", settings.effort) }}
+      {{ row("Verbosity", settings.verbosity) }}
+      {{ row("Service tier", settings.service_tier) }}
+    {% endcall %}
+    {% call panel("Permissions", "shell") %}
+      {{ row("Approval policy", settings.approval) }}
+      {{ row("Sandbox", settings.sandbox) }}
+      {{ row("Network", settings.network) }}
+      {{ row("Login shell", settings.login_shell) }}
+      {{ row("Web search", settings.web_search) }}
+      {{ row("Hook approval", settings.hook_approval) }}
+    {% endcall %}
+    {% call panel("HTTP server", "network") %}
+      {{ row("Concurrency", settings.max_concurrent) }}
+      {{ row("Timeout", settings.timeout, " s") }}
+      {{ row("Body limit", settings.body_limit) }}
+      {{ row("Retained sessions", settings.sessions) }}
+      {% if settings.session_ttl is not none %}{{ row("Session lifetime", settings.session_ttl, " s") }}{% endif %}
+      {{ row("MCP endpoint", settings.mcp_endpoint) }}
+      {{ row("Configured MCP servers", settings.mcp_servers) }}
+    {% endcall %}
+    {% call panel("Context", "files") %}
+      {{ row("Context window", settings.context_window, " tokens") }}
+      {{ row("Auto-compact", settings.auto_compact, " tokens") }}
+      {{ row("Compact scope", settings.compact_scope) }}
+      {{ row("Tool output", settings.tool_output, " tokens") }}
+      {{ row("Protected files", settings.protected_files) }}
+      {{ row("Automatic recall", settings.recall) }}
+    {% endcall %}
+    {% call panel("Agents", "agents") %}
+      {{ row("Collaboration", settings.collaboration) }}
+      {{ row("Max threads", settings.threads) }}
+      {{ row("Max depth", settings.depth) }}
+      {{ row("Custom roles", settings.roles) }}
+      {{ row("Minion jobs", settings.minion_jobs) }}
+      {{ row("Job timeout", settings.job_timeout, " s") }}
+    {% endcall %}
+  </div>
+  <footer>Credentials, URLs and file paths are hidden.<span>·</span>Restart the server to pick up configuration changes.</footer>
+</main>

@@ -24,6 +24,7 @@ macro_rules! sources {
 const TEMPLATES: &[(&str, &str)] = sources![
     "layout.html",
     "page.html",
+    "phone.html",
     "partials/ui.html",
     "partials/icons.html",
     "widgets/dashboard.html",
@@ -40,24 +41,24 @@ const TEMPLATES: &[(&str, &str)] = sources![
     "widgets/entry.html",
 ];
 
-/// Shared tokens and layout first, then one file per widget.
+/// Generated Atlas components first, then only the monitor-specific rules.
 const STYLES: &[&str] = &[
     include_str!("assets/atlas-monkey.css"),
-    include_str!("assets/base.css"),
-    include_str!("assets/widgets/summary.css"),
-    include_str!("assets/widgets/machines.css"),
-    include_str!("assets/widgets/machine.css"),
-    include_str!("assets/widgets/mcp_servers.css"),
-    include_str!("assets/widgets/instruments.css"),
+    include_str!("assets/monitor.css"),
     include_str!("assets/widgets/map.css"),
-    include_str!("assets/widgets/attention.css"),
-    include_str!("assets/widgets/session.css"),
-    include_str!("assets/widgets/feed.css"),
 ];
 
 static ENV: LazyLock<Environment<'static>> = LazyLock::new(|| {
     let mut env = Environment::new();
     env.set_undefined_behavior(UndefinedBehavior::Strict);
+    env.add_global("css_version", STYLESHEET.version.as_str());
+    env.add_global(
+        "theme_toggle",
+        Value::from_safe_string(atlas_monkey::assets::head_of(
+            "/monitor",
+            &[&atlas_monkey::assets::THEME_TOGGLE],
+        )),
+    );
     // Booleans display as `True`; data attributes and CSS selectors want `true`.
     env.add_filter("flag", |value: bool| if value { "true" } else { "false" });
     for (name, source) in TEMPLATES {
@@ -103,7 +104,6 @@ pub(super) fn page(
     mobile: bool,
 ) -> Result<String, minijinja::Error> {
     ENV.get_template("page.html")?.render(minijinja::context! {
-        css_version => STYLESHEET.version.as_str(),
         open,
         mobile,
         events => match host {
@@ -111,6 +111,11 @@ pub(super) fn page(
             None => "/monitor/events".to_string(),
         },
     })
+}
+
+pub(crate) fn phone_page() -> Result<String, minijinja::Error> {
+    ENV.get_template("phone.html")?
+        .render(minijinja::context! {})
 }
 
 pub(super) type Patch = Result<Event<PatchElements>, BoxError>;

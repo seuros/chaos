@@ -72,6 +72,7 @@ fn the_dashboard_composes_every_widget_under_its_id() {
     .unwrap();
     for anchor in [
         r#"id="dashboard""#,
+        r#"id="w-machines""#,
         r#"id="w-summary""#,
         r#"id="w-machine""#,
         r#"id="w-mcp-servers""#,
@@ -80,6 +81,7 @@ fn the_dashboard_composes_every_widget_under_its_id() {
         r#"id="w-attention""#,
         r#"id="w-sessions""#,
         r#"id="w-feed""#,
+        r#"id="w-feed-list""#,
         &format!(r#"id="s-{id}""#),
     ] {
         assert!(html.contains(anchor), "{anchor} missing:\n{html}");
@@ -125,7 +127,8 @@ fn a_minion_card_names_its_parent_and_orbits_the_core() {
     let child_card = html.find(&format!(r#"id="s-{child}""#)).unwrap();
     assert!(parent_card < child_card, "a minion follows its parent");
     assert!(html.contains("reviewer minion of"), "{html}");
-    assert!(html.contains(r#"class="minion-chip""#), "{html}");
+    assert!(html[..child_card].contains("Ada · reviewer"), "{html}");
+    assert!(html[..child_card].contains("data-run="), "{html}");
     let map = Map::from(&board, 2_000).render().unwrap();
     assert!(map.contains(r#"class="orbit""#), "{map}");
 }
@@ -154,6 +157,17 @@ fn the_page_links_the_stylesheet_of_this_build() {
         "{html}"
     );
     let one = page(true, Some("silica"), true).unwrap();
+    let phone = phone_page().unwrap();
+    assert!(phone.contains("Pair a phone") && phone.contains("no-referrer"));
+    assert!(!phone.contains("datastar.js") && !phone.contains("monitor/events"));
+    for page in [&html, &one, &phone] {
+        let (head, body) = page.split_once("</head>").unwrap();
+        let script = atlas_monkey::assets::THEME_TOGGLE.url("/monitor");
+        assert!(head.contains(&script), "{head}");
+        assert!(body.contains(r#"class="atlas-dashboard""#));
+        assert!(body.contains("data-mode-toggle"));
+        assert!(body.contains("data-mode-reset"));
+    }
     assert!(one.contains("/monitor/phone"));
     assert!(
         one.contains("&#x2f;monitor&#x2f;events?host=silica"),
@@ -166,9 +180,77 @@ fn the_page_links_the_stylesheet_of_this_build() {
 fn the_stylesheet_carries_tokens_before_widgets() {
     let css = &STYLESHEET.css;
     let tokens = css.find("--accent:").unwrap();
-    let session = css.find(".session-grid").unwrap();
-    assert!(tokens < session);
+    let map = css.find(".map-svg").unwrap();
+    for component in [
+        ".tabs",
+        ".widget__head",
+        ".attention__item",
+        ".gauge__value",
+        ".feed--scroll",
+        ".mode-toggle",
+    ] {
+        let position = css
+            .find(component)
+            .unwrap_or_else(|| panic!("missing {component}"));
+        assert!(tokens < position && position < map);
+    }
     assert_eq!(STYLESHEET.version.len(), 12);
+}
+
+#[test]
+fn the_selected_machine_is_the_only_current_tab() {
+    use crate::monitor::widgets::Machines;
+    let hosts = ["silica".into(), "graphite".into()];
+    for (active, href) in [(None, "/monitor"), (Some("silica"), "/monitor?host=silica")] {
+        let html = Machines::from(&hosts, active).render().unwrap();
+        assert_eq!(html.matches("aria-current").count(), 1);
+        assert!(
+            html.contains(&format!(r#"href="{href}" aria-current="page""#)),
+            "{html}"
+        );
+    }
+}
+
+#[test]
+fn instruments_distinguish_zero_from_missing_and_retain_rate_limit_pace() {
+    use chaos_kern::activity::LimitWindow;
+    let (mut board, id) = busy_board();
+    for activity in [
+        Activity::Context {
+            used_tokens: 83,
+            window: Some(100),
+        },
+        Activity::Limits {
+            windows: vec![LimitWindow {
+                used_percent: 72,
+                window_minutes: Some(60),
+                resets_at: Some(1_800),
+            }],
+        },
+    ] {
+        board.apply(&ActivityEvent {
+            process_id: id,
+            at_ms: 0,
+            activity,
+        });
+    }
+    let html = Instruments::from(&board, 0).render().unwrap();
+    assert!(
+        html.contains(r#"class="gauge__value" data-tone="bad""#),
+        "{html}"
+    );
+    assert!(html.contains(r#"stroke-dasharray="83 100""#), "{html}");
+    assert!(html.contains("<strong>—</strong>"), "{html}");
+    assert!(
+        html.contains("72% ahead") && html.contains("50% of the window"),
+        "{html}"
+    );
+    board.sessions.get_mut(&id).unwrap().usage.input = 100;
+    let html = Instruments::from(&board, 0).render().unwrap();
+    assert!(
+        html.contains("<strong>0<small>%</small></strong>"),
+        "{html}"
+    );
 }
 
 #[test]

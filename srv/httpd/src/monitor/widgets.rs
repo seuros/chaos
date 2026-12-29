@@ -1,7 +1,7 @@
 //! One view model per widget, built from the board.
 
 use chaos_ipc::ProcessId;
-use chaos_kern::activity::{CheckKind, MachinePhase};
+use chaos_kern::activity::{AgentRun, CheckKind, MachinePhase};
 use serde::Serialize;
 
 use super::board::{self, Board, Entry as BoardEntry, Session as BoardSession, Tone};
@@ -111,7 +111,7 @@ impl Machine {
             .map(|(host, (phase, causes))| Health {
                 host: (!one).then(|| host.clone()),
                 phase: name(phase),
-                tone: if pausing(phase) { "bad" } else { "good" },
+                tone: if pausing(phase) { "bad" } else { "ok" },
                 causes: causes.iter().map(name).collect(),
             })
             .collect();
@@ -220,6 +220,7 @@ pub(super) struct MinionChip {
     pub role: Option<String>,
     pub hue: usize,
     pub state: String,
+    pub tone: &'static str,
 }
 
 #[derive(Serialize)]
@@ -246,19 +247,19 @@ impl Session {
     pub(super) fn from(board: &Board, process_id: ProcessId, session: &BoardSession) -> Self {
         let id = process_id.to_string();
         let (state, tone, rank) = if !session.asks.is_empty() {
-            ("waiting", "ask", 0)
+            ("waiting", "warn", 0)
         } else if !session.waiting_on.is_empty() {
-            ("delegating", "busy", 1)
+            ("delegating", "accent", 1)
         } else if session.exited_at_ms.is_some() {
-            ("exited", "quiet", 5)
+            ("exited", "unknown", 5)
         } else if session.closed {
-            ("closed", "quiet", 4)
+            ("closed", "unknown", 4)
         } else if session.working {
-            ("working", "busy", 1)
+            ("working", "accent", 1)
         } else if session.failed {
             ("failed", "bad", 2)
         } else {
-            ("idle", "quiet", 3)
+            ("idle", "unknown", 3)
         };
         let usage = &session.usage;
         let fed = usage.input.max(0);
@@ -324,6 +325,12 @@ impl Session {
                     role: minion.role.clone().filter(|role| role != "default"),
                     hue: map::hue(&minion.id),
                     state: name(&minion.state),
+                    tone: match minion.state {
+                        AgentRun::Starting | AgentRun::Running => "accent",
+                        AgentRun::Done => "ok",
+                        AgentRun::Failed => "bad",
+                        AgentRun::Stopped => "unknown",
+                    },
                 })
                 .collect(),
             origin: session.origin.as_ref().map(origin_label),
@@ -388,10 +395,10 @@ impl Entry {
             station: entry.station.as_ref().map(name),
             text: entry.text.clone(),
             tone: match entry.tone {
-                Tone::Quiet => "quiet",
-                Tone::Good => "good",
+                Tone::Quiet => "unknown",
+                Tone::Good => "ok",
                 Tone::Bad => "bad",
-                Tone::Ask => "ask",
+                Tone::Ask => "warn",
             },
         }
     }

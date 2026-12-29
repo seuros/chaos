@@ -1,0 +1,50 @@
+{% extends "layout.html" %}
+{% block title %}Pair a FreeChaOS phone{% endblock %}
+{% block nav %}<a href="/monitor">Dashboard</a><a href="/monitor/phone" aria-current="page">Pair phone</a>{% endblock %}
+{% block body %}
+<main id="dashboard" tabindex="-1">
+  <section class="intro intro--compact">
+    <div>
+      <h1>Pair a phone</h1>
+      <p class="intro__sub">On the same Wi-Fi, scan the QR code or enter the pairing code in FreeChaOS. Each invitation works once.</p>
+    </div>
+  </section>
+  <div class="split">
+    <form class="card stack">
+      <div class="field">
+        <label for="operator-key">Operator key</label>
+        <input id="operator-key" type="password" required autocomplete="off" aria-describedby="key-hint">
+        <span class="hint" id="key-hint">Use the mobile operator key, not the monitor viewer token.</span>
+      </div>
+      <div class="row">
+        <button type="submit" class="btn btn--accent">Create invitation</button>
+        <button type="button" class="btn" id="devices">List paired devices</button>
+        <button type="button" class="btn btn--danger" id="revoke">Revoke all phones and invitations</button>
+      </div>
+    </form>
+    <div class="stack">
+      <div role="status" id="msg"></div>
+      <img hidden alt="Single-use FreeChaOS pairing invitation">
+      <div class="field" id="manual" hidden>
+        <label for="code">Pairing code</label>
+        <input readonly spellcheck="false" autocomplete="off" size="56" id="code">
+      </div>
+      <ul class="stack" id="list"></ul>
+    </div>
+  </div>
+</main>
+{% raw %}
+<script>
+const form=document.querySelector('form'), image=document.querySelector('img'), msg=document.querySelector('#msg');let url,timer;
+const manual=document.querySelector('#manual'),code=document.querySelector('#code');code.onclick=()=>code.select();
+function clear(){manual.hidden=true;code.value='';image.hidden=true; image.removeAttribute('src');if(url)URL.revokeObjectURL(url);clearTimeout(timer)}
+async function action(which){clear();const key=form.querySelector('input');const headers={Authorization:'Bearer '+key.value,Accept:'application/json'};key.value='';
+try{const r=await fetch('/monitor/phone/'+which,{method:'POST',headers,cache:'no-store'});if(!r.ok)throw Error();
+if(which==='invite'){const data=await r.json();url=URL.createObjectURL(new Blob([data.qr],{type:'image/svg+xml'}));image.src=url;image.hidden=false;code.value=data.code;manual.hidden=false;msg.textContent='Scan or enter the code within two minutes.';timer=setTimeout(()=>{clear();msg.textContent='Invitation expired.'},120000)}
+else if(which==='devices'){const list=document.querySelector('#list');list.replaceChildren();for(const id of await r.json()){const li=document.createElement('li'),btn=document.createElement('button');li.className='row';btn.className='btn btn--small btn--danger';li.append(document.createTextNode(id+' '));btn.textContent='Revoke';btn.onclick=()=>{if(confirm('Revoke this device? Enter the operator key first.'))action('revoke/'+id)};li.append(btn);list.append(li)}msg.textContent='Enter the key again to revoke a device.'}
+else {document.querySelector('#list').replaceChildren();msg.textContent='Revoked.'}}catch{msg.textContent='Request refused or server unavailable.'}}
+document.querySelector('#devices').onclick=()=>action('devices');
+form.onsubmit=e=>{e.preventDefault();action('invite')};document.querySelector('#revoke').onclick=()=>{if(confirm('Disconnect every paired phone?'))action('revoke')};
+</script>
+{% endraw %}
+{% endblock %}

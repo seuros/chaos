@@ -6,27 +6,21 @@ use super::super::board::Board;
 use super::super::view::Widget;
 use super::{compact, short};
 
-/// Arc length of the dial's track, as a fraction of the full circle.
-const DIAL_SWEEP: f64 = 0.75;
-const DIAL_R: f64 = 34.0;
-
 #[derive(Serialize)]
 pub(in crate::monitor) struct Instruments {
     pub context: Dial,
     pub cache: Dial,
     pub tokens_in: String,
     pub tokens_out: String,
-    pub in_share: u8,
+    pub in_share: Option<u8>,
     pub limits: Vec<Gauge>,
 }
 
 #[derive(Serialize)]
 pub(in crate::monitor) struct Dial {
-    pub label: String,
+    pub label: &'static str,
     pub value: Option<u8>,
-    pub level: &'static str,
-    pub track: String,
-    pub fill: String,
+    pub tone: &'static str,
     pub note: Option<String>,
 }
 
@@ -43,28 +37,6 @@ impl Widget for Instruments {
     const NAME: &'static str = "instruments";
 }
 
-fn dial(label: &str, value: Option<u8>, level: &'static str, note: Option<String>) -> Dial {
-    let circumference = std::f64::consts::TAU * DIAL_R;
-    let track = circumference * DIAL_SWEEP;
-    let filled = track * f64::from(value.unwrap_or(0)) / 100.0;
-    Dial {
-        label: label.into(),
-        value,
-        level,
-        track: format!("{track:.1} {circumference:.1}"),
-        fill: format!("{filled:.1} {circumference:.1}"),
-        note,
-    }
-}
-
-fn context_level(percent: u8) -> &'static str {
-    match percent {
-        80.. => "high",
-        60.. => "mid",
-        _ => "low",
-    }
-}
-
 impl Instruments {
     pub(in crate::monitor) fn from(board: &Board, now_ms: i64) -> Self {
         let fullest = board
@@ -76,14 +48,15 @@ impl Instruments {
                 Some((((used.max(0) * 100) / window).min(100) as u8, id))
             })
             .max_by_key(|(percent, _)| *percent);
-        let context = match fullest {
-            Some((percent, id)) => dial(
-                "context",
-                Some(percent),
-                context_level(percent),
-                Some(format!("fullest: …{}", short(&id.to_string()))),
-            ),
-            None => dial("context", None, "low", None),
+        let context = Dial {
+            label: "context",
+            value: fullest.map(|(percent, _)| percent),
+            tone: match fullest {
+                Some((80.., _)) => "bad",
+                Some((60.., _)) => "warn",
+                _ => "ok",
+            },
+            note: fullest.map(|(_, id)| format!("fullest: …{}", short(&id.to_string()))),
         };
         let (input, cached, output) = board.sessions.values().fold((0, 0, 0), |acc, s| {
             (
@@ -93,15 +66,15 @@ impl Instruments {
             )
         });
         let hit = (input > 0).then(|| ((cached * 100) / input).min(100) as u8);
-        let cache = dial(
-            "cache hit",
-            hit,
-            match hit {
-                Some(hit) if hit < 40 && input >= 30_000 => "high",
-                _ => "low",
+        let cache = Dial {
+            label: "cache hit",
+            value: hit,
+            tone: match hit {
+                Some(hit) if hit < 40 && input >= 30_000 => "bad",
+                _ => "ok",
             },
-            (input > 0).then(|| format!("{} of {}", compact(cached), compact(input))),
-        );
+            note: hit.map(|_| format!("{} of {}", compact(cached), compact(input))),
+        };
         let now_s = now_ms / 1_000;
         // Each machine reports its own account's limits; name the machine
         // when the pane shows more than one.
@@ -143,11 +116,7 @@ impl Instruments {
             cache,
             tokens_in: compact(input),
             tokens_out: compact(output),
-            in_share: if total > 0 {
-                ((input * 100) / total) as u8
-            } else {
-                50
-            },
+            in_share: (total > 0).then(|| ((input * 100) / total) as u8),
             limits,
         }
     }

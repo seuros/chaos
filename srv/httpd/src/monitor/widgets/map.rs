@@ -338,7 +338,7 @@ impl Map {
                     one_shot(now_ms, at, SHOCK_S).map(|delay| Phase {
                         delay,
                         tone: match outcome {
-                            TurnOutcome::Completed => "good",
+                            TurnOutcome::Completed => "ok",
                             TurnOutcome::Aborted => "bad",
                         },
                     })

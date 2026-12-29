@@ -14,6 +14,7 @@ use tokio::sync::broadcast;
 use crate::ServerState;
 use board::{Board, Change};
 use stream::{dashboard, patch, summary_from, tick, view};
+pub(crate) use view::phone_page;
 use view::replace;
 
 mod board;
@@ -261,19 +262,34 @@ pub(crate) fn stylesheet_response(if_none_match: Option<&HeaderValue>) -> Respon
 }
 
 pub(crate) const STYLESHEET_PATH: &str = "/monitor/app.css";
-pub(crate) const THEME_TOGGLE_PATH: &str = "/monitor/theme-toggle.js";
 
-/// The light/dark switch: it has to run in `<head>`, so the stored mode applies before first paint.
-pub(crate) fn theme_toggle_response() -> Response {
-    let mut response = Response::new(Body::from(atlas_monkey::assets::THEME_TOGGLE.text));
-    let headers = response.headers_mut();
-    headers.insert(
-        CONTENT_TYPE,
-        HeaderValue::from_static("text/javascript; charset=utf-8"),
-    );
-    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    response
+/// The switch in `<head>` and the fonts referenced relative to app.css, with their OFL notices.
+pub(crate) fn theme_asset_response(
+    path: &str,
+    if_none_match: Option<&HeaderValue>,
+) -> Option<Response> {
+    use atlas_monkey::assets;
+
+    let filename = path.strip_prefix("/monitor/")?;
+    let asset = [
+        &assets::THEME_TOGGLE,
+        &assets::GEIST,
+        &assets::GEIST_LICENSE,
+        &assets::GEIST_MONO,
+        &assets::GEIST_MONO_LICENSE,
+        &assets::INTER,
+        &assets::INTER_LICENSE,
+    ]
+    .into_iter()
+    .find(|asset| asset.filename == filename)?;
+    let mut response = asset.response();
+    if if_none_match.is_some_and(|tag| response.headers().get(ETAG) == Some(tag)) {
+        *response.status_mut() = StatusCode::NOT_MODIFIED;
+        *response.body_mut() = Body::empty();
+    }
+    Some(response)
 }
+
 pub(crate) const IF_NONE_MATCH_HEADER: rama::http::HeaderName = IF_NONE_MATCH;
 
 pub(crate) fn events_response(state: Arc<ServerState>, host: Option<String>) -> Response {

@@ -1,16 +1,23 @@
 {% import "partials/ui.html" as ui %}
-<section id="w-instruments" class="widget instruments">
-  <h2 class="widget-title">Instruments</h2>
-  <div class="instruments-row">
+<section id="w-instruments" class="stack nums" aria-label="Instruments">
+  <div class="gauges">
     {{ ui.dial(instruments.context) }}
     {{ ui.dial(instruments.cache) }}
-    <div class="split">
-      <span class="split-label">tokens</span>
-      <span class="split-bar"><span class="split-in" style="width: {{ instruments.in_share }}%"></span></span>
-      <span class="split-legend"><span>in {{ instruments.tokens_in }}</span><span>out {{ instruments.tokens_out }}</span></span>
-    </div>
+    <article class="gauge">
+      <div class="token-usage">
+        <span>TOKENS</span>
+        <strong>{{ instruments.tokens_in }}<small>in</small> {{ instruments.tokens_out }}<small>out</small></strong>
+        {% if instruments.in_share is not none %}
+        <span class="meter" aria-hidden="true" style="--v: {{ instruments.in_share }}%"><i class="meter__fill"></i></span>
+        {% endif %}
+      </div>
+    </article>
   </div>
-  <div class="gauges">
-    {% for gauge in instruments.limits %}{{ ui.gauge(gauge) }}{% else %}{{ ui.empty("No limits reported yet.") }}{% endfor %}
+  {% if instruments.limits %}
+  <div class="split limits" aria-label="Rate limits" role="group">
+    {% for limit in instruments.limits %}
+    {{ ui.meter(limit.label, limit.used, "warn" if limit.ahead else "ok", limit.pace, limit.ahead) }}
+    {% endfor %}
   </div>
+  {% else %}<span class="hint">No limits reported yet.</span>{% endif %}
 </section>

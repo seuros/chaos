@@ -4,20 +4,19 @@ use std::sync::Arc;
 use chaos_snitch::tracing;
 use chaos_snitch::tracing::{Instrument, error, info_span, warn};
 use rama::Service;
-use rama::http::Body;
-use rama::http::HeaderValue;
-use rama::http::Method;
-use rama::http::Request;
-use rama::http::Response;
-use rama::http::StatusCode;
+use rama::http::{HeaderValue, Method, Request, Response, StatusCode};
 use rama::service::service_fn;
 
 use crate::ServerState;
 use crate::auth;
-use crate::ingress::{self, BodyError};
+use crate::ingress;
 use crate::monitor;
-use crate::protocol::{ApiErrorResponse, HealthResponse, TriggerRequest, TriggerResponse};
+use crate::protocol::{ApiErrorResponse, TriggerRequest, TriggerResponse};
 use crate::runner;
+pub(crate) use response::json_response;
+use response::{body_error_response, execution_error_response, handle_health, method_not_allowed};
+
+mod response;
 
 const TRIGGER_PATH: &str = "/api/trigger";
 const MONITOR_EVENTS_PATH: &str = "/monitor/events";
@@ -129,24 +128,27 @@ async fn handle(state: Arc<ServerState>, request: Request) -> Response {
         return crate::sessions::http::handle(state, request).await;
     }
 
+    let if_none_match = request.headers().get(monitor::IF_NONE_MATCH_HEADER);
+    if let Some(response) = monitor::theme_asset_response(path, if_none_match) {
+        return match method {
+            Method::GET => response,
+            _ => method_not_allowed("GET"),
+        };
+    }
+
     match (method.clone(), path) {
         (Method::GET, "/monitor") => monitor::page_response(
             monitor::admission(&state, &request) == monitor::Admission::Open,
             monitor::host_param(&request),
             state.mobile.is_some(),
         ),
-        (Method::GET, monitor::STYLESHEET_PATH) => {
-            monitor::stylesheet_response(request.headers().get(monitor::IF_NONE_MATCH_HEADER))
-        }
-        (Method::GET, monitor::THEME_TOGGLE_PATH) => monitor::theme_toggle_response(),
+        (Method::GET, monitor::STYLESHEET_PATH) => monitor::stylesheet_response(if_none_match),
         (Method::GET, "/assets/datastar.js") => monitor::datastar_script_response(),
         (Method::GET, "/api/health") => handle_health(),
         (Method::POST, TRIGGER_PATH) => handle_trigger(state, request).await,
         // Known routes, wrong method.
         (_, "/monitor") | (_, MONITOR_EVENTS_PATH) => method_not_allowed("GET"),
-        (_, "/assets/datastar.js")
-        | (_, monitor::STYLESHEET_PATH)
-        | (_, monitor::THEME_TOGGLE_PATH) => method_not_allowed("GET"),
+        (_, "/assets/datastar.js") | (_, monitor::STYLESHEET_PATH) => method_not_allowed("GET"),
         (_, "/api/health") => method_not_allowed("GET"),
         (_, TRIGGER_PATH) => method_not_allowed("POST"),
         // Unknown route.
@@ -189,16 +191,6 @@ async fn inference_gate(state: Arc<ServerState>, request: Request) -> Response {
         );
     }
     crate::inference::handle(state, request).await
-}
-
-fn handle_health() -> Response {
-    json_response(
-        StatusCode::OK,
-        &HealthResponse {
-            status: "ok",
-            version: chaos_ipc::product::CHAOS_VERSION,
-        },
-    )
 }
 
 async fn handle_trigger(state: Arc<ServerState>, request: Request) -> Response {
@@ -454,52 +446,6 @@ async fn handle_trigger(state: Arc<ServerState>, request: Request) -> Response {
     }
     .instrument(span)
     .await
-}
-
-/// Return the same sanitized execution failure with caller correlation.
-fn execution_error_response(
-    process_id: chaos_ipc::ProcessId,
-    caller_session_id: Option<String>,
-    conversation_id: String,
-) -> Response {
-    json_response(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        &ApiErrorResponse::error(INTERNAL_SERVER_ERROR)
-            .with_process_id(process_id)
-            .with_caller_fields(caller_session_id, Some(conversation_id)),
-    )
-}
-
-/// Preserve the legacy timeout status for body-read deadlines.
-fn body_error_response(error: BodyError) -> Response {
-    let body = if matches!(error, BodyError::Deadline) {
-        ApiErrorResponse::timeout(error.message())
-    } else {
-        ApiErrorResponse::error(error.message())
-    };
-    json_response(error.status(), &body)
-}
-
-/// 405 response with the correct `Allow` header.
-fn method_not_allowed(allowed: &'static str) -> Response {
-    let mut response = json_response(
-        StatusCode::METHOD_NOT_ALLOWED,
-        &ApiErrorResponse::error("method not allowed"),
-    );
-    response
-        .headers_mut()
-        .insert("allow", HeaderValue::from_static(allowed));
-    response
-}
-
-pub(crate) fn json_response<T: serde::Serialize>(status: StatusCode, body: &T) -> Response {
-    let json = serde_json::to_vec(body).unwrap_or_else(|_| b"{}".to_vec());
-    let mut response = Response::new(Body::from(json));
-    *response.status_mut() = status;
-    response
-        .headers_mut()
-        .insert("content-type", HeaderValue::from_static("application/json"));
-    response
 }
 
 #[cfg(test)]

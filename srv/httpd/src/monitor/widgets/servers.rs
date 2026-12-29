@@ -77,17 +77,17 @@ impl ServerRow {
     /// `index`: the row's place in the list, so neighbours never share a colour.
     fn from(server: &ServerEntry, index: usize) -> Self {
         let (auth, tone) = match server.auth {
-            McpAuthStatus::OAuth => (Some("oauth"), "good"),
-            McpAuthStatus::BearerToken => (Some("token"), "good"),
-            McpAuthStatus::NotLoggedIn => (Some("not logged in"), "ask"),
-            McpAuthStatus::Unsupported => (None, "quiet"),
+            McpAuthStatus::OAuth => (Some("oauth"), "ok"),
+            McpAuthStatus::BearerToken => (Some("token"), "ok"),
+            McpAuthStatus::NotLoggedIn => (Some("not logged in"), "warn"),
+            McpAuthStatus::Unsupported => (None, "unknown"),
         };
         Self {
             name: server.name.clone(),
             transport: server.transport,
             enabled: server.enabled,
             auth,
-            tone: if server.enabled { tone } else { "quiet" },
+            tone: if server.enabled { tone } else { "unknown" },
             hue: index % super::map::HUES,
         }
     }
@@ -96,11 +96,11 @@ impl ServerRow {
 impl LoginRow {
     fn from(login: &LoginStatus, now_s: i64) -> Self {
         let (state, tone) = match login.state {
-            LoginState::Pending => ("waiting for approval", "ask"),
-            LoginState::Succeeded => ("logged in", "good"),
+            LoginState::Pending => ("waiting for approval", "warn"),
+            LoginState::Succeeded => ("logged in", "ok"),
             LoginState::Failed => ("failed", "bad"),
-            LoginState::Cancelled => ("cancelled", "quiet"),
-            LoginState::Expired => ("expired", "quiet"),
+            LoginState::Cancelled => ("cancelled", "unknown"),
+            LoginState::Expired => ("expired", "unknown"),
         };
         let left = (login.state == LoginState::Pending).then(|| {
             let seconds = u64::try_from(login.expires_at.saturating_sub(now_s)).unwrap_or(0);

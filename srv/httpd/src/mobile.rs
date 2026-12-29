@@ -86,14 +86,27 @@ pub(crate) async fn prepare(
     let tls = TlsServerConfig::new().with_single_cert(ServerAuthData::new(vec![cert], key));
     let pool = PgPool::connect(storage).await?;
     relay::initialize(&pool).await?;
-    sqlx::query("CREATE TABLE IF NOT EXISTS chaos_mobile_keys (pin text NOT NULL, hash text PRIMARY KEY, invite boolean NOT NULL, expires timestamptz NOT NULL)").execute(&pool).await?;
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS chaos_mobile_keys (pin text NOT NULL, hash text PRIMARY KEY, \
+         invite boolean NOT NULL, expires timestamptz NOT NULL)",
+    )
+    .execute(&pool)
+    .await?;
     sqlx::query("ALTER TABLE chaos_mobile_keys ADD COLUMN IF NOT EXISTS device_id uuid")
         .execute(&pool)
         .await?;
-    sqlx::query("ALTER TABLE chaos_mobile_keys ADD COLUMN IF NOT EXISTS pair_lookup text, ADD COLUMN IF NOT EXISTS pair_proof text")
-        .execute(&pool).await?;
-    sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS chaos_mobile_invite_lookup ON chaos_mobile_keys(pair_lookup) WHERE pair_lookup IS NOT NULL")
-        .execute(&pool).await?;
+    sqlx::query(
+        "ALTER TABLE chaos_mobile_keys ADD COLUMN IF NOT EXISTS pair_lookup text, \
+         ADD COLUMN IF NOT EXISTS pair_proof text",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "CREATE UNIQUE INDEX IF NOT EXISTS chaos_mobile_invite_lookup \
+         ON chaos_mobile_keys(pair_lookup) WHERE pair_lookup IS NOT NULL",
+    )
+    .execute(&pool)
+    .await?;
     sqlx::query("DELETE FROM chaos_mobile_keys WHERE expires <= now()")
         .execute(&pool)
         .await?;
@@ -150,10 +163,13 @@ pub(crate) async fn admin(relay: &Relay, req: Request) -> Response {
         .map(|p| p.as_encoded_str())
         .unwrap_or_default();
     if path == "/monitor/phone" && req.method() == Method::GET {
-        return text(
-            include_str!("mobile/operator.html"),
-            "text/html; charset=utf-8",
-        );
+        return match crate::monitor::phone_page() {
+            Ok(html) => text(html, "text/html; charset=utf-8"),
+            Err(error) => {
+                chaos_snitch::tracing::error!(%error, "phone pairing page does not render");
+                status(StatusCode::INTERNAL_SERVER_ERROR)
+            }
+        };
     }
     if req.method() != Method::POST
         || auth::validate_bearer(
@@ -167,14 +183,29 @@ pub(crate) async fn admin(relay: &Relay, req: Request) -> Response {
         return status(StatusCode::UNAUTHORIZED);
     }
     match path.as_ref() {
-        "/monitor/phone/devices" => match sqlx::query_scalar::<_,Uuid>("SELECT device_id FROM chaos_mobile_keys WHERE pin=$1 AND device_id IS NOT NULL AND expires>now() ORDER BY expires DESC").bind(&relay.pin).fetch_all(&relay.pool).await {
+        "/monitor/phone/devices" => match sqlx::query_scalar::<_, Uuid>(
+            "SELECT device_id FROM chaos_mobile_keys WHERE pin=$1 \
+             AND device_id IS NOT NULL AND expires>now() ORDER BY expires DESC",
+        )
+        .bind(&relay.pin)
+        .fetch_all(&relay.pool)
+        .await
+        {
             Ok(devices) => json_response(StatusCode::OK, &devices),
             Err(_) => status(StatusCode::SERVICE_UNAVAILABLE),
         },
         p if p.starts_with("/monitor/phone/revoke/") => {
-            let Ok(id) = Uuid::parse_str(&p["/monitor/phone/revoke/".len()..]) else {return status(StatusCode::BAD_REQUEST)};
-            match sqlx::query("DELETE FROM chaos_mobile_keys WHERE pin=$1 AND device_id=$2").bind(&relay.pin).bind(id).execute(&relay.pool).await {
-                Ok(_) => status(StatusCode::OK),Err(_) => status(StatusCode::SERVICE_UNAVAILABLE)
+            let Ok(id) = Uuid::parse_str(&p["/monitor/phone/revoke/".len()..]) else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            match sqlx::query("DELETE FROM chaos_mobile_keys WHERE pin=$1 AND device_id=$2")
+                .bind(&relay.pin)
+                .bind(id)
+                .execute(&relay.pool)
+                .await
+            {
+                Ok(_) => status(StatusCode::OK),
+                Err(_) => status(StatusCode::SERVICE_UNAVAILABLE),
             }
         }
         "/monitor/phone/revoke" => match sqlx::query("DELETE FROM chaos_mobile_keys WHERE pin=$1")
@@ -194,7 +225,8 @@ pub(crate) async fn admin(relay: &Relay, req: Request) -> Response {
                 return status(StatusCode::INTERNAL_SERVER_ERROR);
             };
             if sqlx::query(
-                "INSERT INTO chaos_mobile_keys(pin,hash,pair_lookup,pair_proof,invite,expires) VALUES ($1,$2,$3,$4,true,now()+interval '2 minutes')",
+                "INSERT INTO chaos_mobile_keys(pin,hash,pair_lookup,pair_proof,invite,expires) \
+                 VALUES ($1,$2,$3,$4,true,now()+interval '2 minutes')",
             )
             .bind(&relay.pin)
             .bind(digest(token.as_bytes()))
@@ -208,10 +240,16 @@ pub(crate) async fn admin(relay: &Relay, req: Request) -> Response {
             }
             let svg = qr.render::<svg::Color>().min_dimensions(320, 320).build();
             let address = relay.endpoint.trim_start_matches("https://");
-            let groups = (0..5).map(|i| &code[i*4..i*4+4]).collect::<Vec<_>>().join("-");
+            let groups = (0..5)
+                .map(|i| &code[i * 4..i * 4 + 4])
+                .collect::<Vec<_>>()
+                .join("-");
             let manual = format!("{address}/{groups}");
             match req.headers().get("accept").and_then(|h| h.to_str().ok()) {
-                Some("application/json") => text(json!({"code":manual,"qr":svg}).to_string(), "application/json"),
+                Some("application/json") => text(
+                    json!({"code":manual,"qr":svg}).to_string(),
+                    "application/json",
+                ),
                 Some("text/plain") => text(manual, "text/plain; charset=utf-8"),
                 _ => text(svg, "image/svg+xml"),
             }
@@ -266,8 +304,14 @@ async fn phone(relay: &Relay, req: Request) -> Result<Response> {
         else {
             return Ok(status(StatusCode::NOT_FOUND));
         };
-        let proof: Option<String> = sqlx::query_scalar("SELECT pair_proof FROM chaos_mobile_keys WHERE pin=$1 AND pair_lookup=$2 AND invite AND expires>now()")
-            .bind(&relay.pin).bind(lookup).fetch_optional(&relay.pool).await?;
+        let proof: Option<String> = sqlx::query_scalar(
+            "SELECT pair_proof FROM chaos_mobile_keys WHERE pin=$1 \
+             AND pair_lookup=$2 AND invite AND expires>now()",
+        )
+        .bind(&relay.pin)
+        .bind(lookup)
+        .fetch_optional(&relay.pool)
+        .await?;
         return Ok(match proof {
             Some(proof) => {
                 json_response(StatusCode::OK, &json!({"sha256":relay.pin, "proof":proof}))
@@ -293,20 +337,29 @@ async fn phone(relay: &Relay, req: Request) -> Result<Response> {
         }
         let device = random();
         let id = Uuid::new_v4();
-        sqlx::query("INSERT INTO chaos_mobile_keys(pin,hash,invite,expires,device_id) VALUES($1,$2,false,now()+interval '90 days',$3)")
-            .bind(&relay.pin)
-            .bind(digest(device.as_bytes()))
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO chaos_mobile_keys(pin,hash,invite,expires,device_id) \
+             VALUES($1,$2,false,now()+interval '90 days',$3)",
+        )
+        .bind(&relay.pin)
+        .bind(digest(device.as_bytes()))
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         return Ok(json_response(
             StatusCode::OK,
             &json!({"device":device,"id":id}),
         ));
     }
-    let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM chaos_mobile_keys WHERE pin=$1 AND hash=$2 AND NOT invite AND expires>now())")
-        .bind(&relay.pin).bind(hashed).fetch_one(&relay.pool).await?;
+    let allowed: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM chaos_mobile_keys WHERE pin=$1 \
+         AND hash=$2 AND NOT invite AND expires>now())",
+    )
+    .bind(&relay.pin)
+    .bind(hashed)
+    .fetch_one(&relay.pool)
+    .await?;
     if !allowed {
         return Ok(status(StatusCode::UNAUTHORIZED));
     }

@@ -62,7 +62,7 @@ impl Attention {
             for reason in session.asks.values() {
                 push(
                     1,
-                    "ask",
+                    "warn",
                     "waiting on you".into(),
                     board::attention(*reason).into(),
                     who.clone(),
@@ -93,7 +93,7 @@ impl Attention {
             {
                 push(
                     3,
-                    "ask",
+                    "warn",
                     "long wait on minions".into(),
                     format!(
                         "{} minion{} for {}",
@@ -122,7 +122,7 @@ impl Attention {
                 if running >= SLOW_CALL_MS {
                     push(
                         3,
-                        "ask",
+                        "warn",
                         "slow call".into(),
                         format!(
                             "{} {} running {}",
@@ -140,7 +140,7 @@ impl Attention {
             {
                 push(
                     3,
-                    "ask",
+                    "warn",
                     "context nearly full".into(),
                     format!("{}% used", used * 100 / window),
                     who.clone(),
@@ -150,7 +150,7 @@ impl Attention {
             if input >= CACHE_MIN_INPUT && session.usage.cache_read * 100 / input < CACHE_LOW {
                 push(
                     4,
-                    "quiet",
+                    "info",
                     "low cache hit".into(),
                     format!(
                         "{}% of input from cache",

@@ -1,12 +1,12 @@
 {% import "partials/ui.html" as ui %}
-<section id="w-sessions" class="widget sessions">
-  <h2 class="widget-title">Sessions</h2>
-  <div class="session-grid">
+<section id="w-sessions" class="widget">
+  <header class="widget__head"><h2>Sessions</h2></header>
+  <div class="widget__body stack">
     {% for group in sessions.groups %}
-    <div class="session-group">
+    <div class="stack">
       {% with session = group.root %}{% include "widgets/session.html" %}{% endwith %}
       {% if group.minions %}
-      <div class="session-minion-list">
+      <div class="split session-minion-list">
         {% for session in group.minions %}{% include "widgets/session.html" %}{% endfor %}
       </div>
       {% endif %}

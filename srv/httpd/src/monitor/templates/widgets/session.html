@@ -1,44 +1,54 @@
 {% import "partials/ui.html" as ui %}
-<article id="s-{{ session.id }}" class="session{% if session.minion_of %} is-minion{% endif %}" data-state="{{ session.state }}" data-hue="{{ session.hue }}">
-  <header class="session-head">
-    <span class="session-id" title="{{ session.id }}">{% if session.minion_of and session.minion_of.name %}{{ session.minion_of.name }}{% else %}…{{ session.short }}{% endif %}</span>
+<article id="s-{{ session.id }}" class="card stack session" data-state="{{ session.state }}" data-hue="{{ session.hue }}"{% if session.tone != "unknown" %} data-tone="{{ session.tone }}"{% endif %}>
+  <header class="row">
+    <span class="identity mono strong" title="{{ session.id }}">{% if session.minion_of and session.minion_of.name %}{{ session.minion_of.name }}{% else %}…{{ session.short }}{% endif %}</span>
     {{ ui.badge(session.state, session.tone) }}
-    {% if session.origin %}<span class="session-origin">{{ session.origin }}</span>{% endif %}
-    {% if session.model %}<span class="session-model" data-thinking="{{ session.thinking | flag }}">{{ session.model }}</span>{% endif %}
+    {% if session.origin %}<span class="hint">{{ session.origin }}</span>{% endif %}
+    {% if session.model %}<span class="session-model hint">{% if session.thinking %}<i class="live-dot"></i><span class="sr-only">Thinking: </span> {% endif %}{{ session.model }}</span>{% endif %}
   </header>
   {% if session.minion_of %}
-  <p class="session-lineage"><span class="lineage-arrow">↳</span>{% if session.minion_of.role %}{{ session.minion_of.role }} {% endif %}minion of <span class="lineage-parent" data-hue="{{ session.minion_of.parent_hue }}">{{ session.minion_of.parent }}</span></p>
+  <div class="hint">↳ {% if session.minion_of.role %}{{ session.minion_of.role }} {% endif %}minion of <span class="identity" data-hue="{{ session.minion_of.parent_hue }}">{{ session.minion_of.parent }}</span></div>
   {% endif %}
-  {% if session.context_percent is not none %}{{ ui.meter("context", session.context_percent) }}{% endif %}
+  {% if session.context_percent is not none %}
+  {{ ui.meter("context", session.context_percent, "bad" if session.context_percent >= 85 else "warn" if session.context_percent >= 60 else "ok") }}
+  {% endif %}
   {% if session.asks %}
-  <p class="session-asks">Needs you: {{ session.asks | join(", ") }}</p>
+  <div class="alert" data-tone="warn">Needs you: {{ session.asks | join(", ") }}</div>
   {% endif %}
   {% if session.minions %}
-  <div class="session-minions">
-    {% if session.waiting_on %}<span class="minions-wait">waiting on {{ session.waiting_on }}{% if session.waiting_for %} · {{ session.waiting_for }}{% endif %}</span>{% endif %}
-    {% for minion in session.minions %}<span class="minion-chip" data-hue="{{ minion.hue }}" data-run="{{ minion.state }}">{{ minion.name }}{% if minion.role %} <em>{{ minion.role }}</em>{% endif %}</span>{% endfor %}
+  <div class="row">
+    {% if session.waiting_on %}<span class="tone" data-tone="accent">waiting on {{ session.waiting_on }}{% if session.waiting_for %} · {{ session.waiting_for }}{% endif %}</span>{% endif %}
+    {% for minion in session.minions %}
+    <span class="badge identity" data-hue="{{ minion.hue }}" data-run="{{ minion.state }}" title="{{ minion.state }}" data-tone="{{ minion.tone }}">
+      {{ minion.name }}{% if minion.role %} · {{ minion.role }}{% endif %}
+    </span>
+    {% endfor %}
   </div>
   {% endif %}
   {% if session.mcp %}
-  <div class="session-mcp">
-    {% for server in session.mcp %}<span class="mcp-chip" data-state="{{ server.state }}" data-busy="{{ server.busy | flag }}" title="{{ server.state }}">{{ server.name }}</span>{% endfor %}
+  <div class="row">
+    {% for server in session.mcp %}
+    <span class="badge" data-state="{{ server.state }}" data-busy="{{ server.busy | flag }}" title="{{ server.state }}" data-tone="{{ server.tone }}">
+      {% if server.busy %}<i class="live-dot"></i>{% endif %}{{ server.name }}
+    </span>
+    {% endfor %}
   </div>
   {% endif %}
   {% if session.calls %}
-  <div class="session-calls">
-    {% for call in session.calls %}{{ ui.chip(call.station, call.label, call.check) }}{% endfor %}
+  <div class="row">
+    {% for call in session.calls %}{{ ui.call(call.station, call.label, call.check) }}{% endfor %}
   </div>
   {% endif %}
   {% if session.check %}
-  <p class="session-check" data-ok="{{ session.check.ok | flag }}">
+  <div class="tone" data-tone="{{ 'ok' if session.check.ok else 'bad' }}">
     last {{ session.check.kind }}
     {% if session.check.passed is not none %}· {{ session.check.passed }} passed · {{ session.check.failed }} failed{% if session.check.skipped %} · {{ session.check.skipped }} skipped{% endif %}{% endif %}
-  </p>
+  </div>
   {% endif %}
-  <footer class="session-foot">
+  <div class="row hint nums">
     <span>{{ session.turns }} turn{{ "" if session.turns == 1 else "s" }}</span>
     <span>in {{ session.tokens_in }}{% if session.cache_percent is not none %} ({{ session.cache_percent }}% cached){% endif %}</span>
     <span>out {{ session.tokens_out }}</span>
     {% if session.agents %}<span>{{ session.agents }} agent{{ "" if session.agents == 1 else "s" }}</span>{% endif %}
-  </footer>
+  </div>
 </article>

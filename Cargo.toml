@@ -294,7 +294,7 @@ log = "0.4"
 lsd-protocol = "113"
 lru = "0.19"
 mime_guess = "2"
-mimalloc = { version = "0.1", default-features = false }
+mimalloc = { version = "3.7", default-features = false }
 minijinja = { version = "3", features = ["serde"] }
 mlua = { version = "0.12", features = ["lua54", "vendored", "async", "serialize", "send"] }
 model2vec-rs = { version = "0.6", default-features = false, features = ["local-only", "fancy-regex"] }
@@ -315,7 +315,7 @@ predicates = "3"
 pretty_assertions = "1"
 pulldown-cmark = { version = "0.13", default-features = false }
 quick-xml = "0.43"
-atlas-monkey = { version = "0.6.0", default-features = false }
+atlas-monkey = { version = "0.7.0", default-features = false }
 rama = { version = "0.5", features = ["http-backend", "dns", "tcp", "ws", "idna", "compression", "rustls", "ring", "socks5", "opentelemetry", "unix"] }
 rama-http-hyperium = { version = "0.5" }
 rama-http-types = { version = "0.5" }

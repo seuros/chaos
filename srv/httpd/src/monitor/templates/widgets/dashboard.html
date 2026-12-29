@@ -1,17 +1,17 @@
-<main id="dashboard" class="dashboard">
+<main id="dashboard" class="stack" tabindex="-1">
   {% with machines = dashboard.machines %}{% include "widgets/machines.html" %}{% endwith %}
-  <div class="band">
-    {% with summary = dashboard.summary %}{% include "widgets/summary.html" %}{% endwith %}
-    {% with instruments = dashboard.instruments %}{% include "widgets/instruments.html" %}{% endwith %}
-    {% with machine = dashboard.machine %}{% include "widgets/machine.html" %}{% endwith %}
-    {% with mcp_servers = dashboard.mcp_servers %}{% include "widgets/mcp_servers.html" %}{% endwith %}
-  </div>
-  <div class="stage">
-    {% with map = dashboard.map %}{% include "widgets/map.html" %}{% endwith %}
-    {% with attention = dashboard.attention %}{% include "widgets/attention.html" %}{% endwith %}
-  </div>
-  <div class="dashboard-body">
-    {% with sessions = dashboard.sessions %}{% include "widgets/sessions.html" %}{% endwith %}
-    {% with feed = dashboard.feed %}{% include "widgets/feed.html" %}{% endwith %}
+  {% with summary = dashboard.summary %}{% include "widgets/summary.html" %}{% endwith %}
+  {% with instruments = dashboard.instruments %}{% include "widgets/instruments.html" %}{% endwith %}
+  <div class="split monitor-panels">
+    <div class="stack">
+      {% with map = dashboard.map %}{% include "widgets/map.html" %}{% endwith %}
+      {% with sessions = dashboard.sessions %}{% include "widgets/sessions.html" %}{% endwith %}
+    </div>
+    <div class="stack">
+      {% with attention = dashboard.attention %}{% include "widgets/attention.html" %}{% endwith %}
+      {% with machine = dashboard.machine %}{% include "widgets/machine.html" %}{% endwith %}
+      {% with mcp_servers = dashboard.mcp_servers %}{% include "widgets/mcp_servers.html" %}{% endwith %}
+      {% with feed = dashboard.feed %}{% include "widgets/feed.html" %}{% endwith %}
+    </div>
   </div>
 </main>

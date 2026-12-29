@@ -1,8 +1,8 @@
 {% import "partials/ui.html" as ui %}
-<section id="w-feed" class="widget feed">
-  <h2 class="widget-title">Activity</h2>
-  <ol id="w-feed-list" class="feed-list" reversed>
+<section id="w-feed" class="widget">
+  <header class="widget__head"><h2>Activity</h2></header>
+  <ol id="w-feed-list" class="feed feed--scroll" reversed>
     {% for entry in feed.entries %}{% include "widgets/entry.html" %}{% endfor %}
   </ol>
-  {% if not feed.entries %}{{ ui.empty("Nothing has happened yet.") }}{% endif %}
+  {% if not feed.entries %}<div class="widget__body">{{ ui.empty("Nothing has happened yet.") }}</div>{% endif %}
 </section>

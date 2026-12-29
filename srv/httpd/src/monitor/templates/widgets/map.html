@@ -1,8 +1,8 @@
 {% import "partials/icons.html" as icons %}
-<section id="w-map" class="widget map" style="--breath: {{ map.breath }}">
-  <header class="widget-head">
-    <h2 class="widget-title">Topology</h2>
-    <span class="widget-meta">{{ map.nodes | length }} stations · {{ map.core.working }} active</span>
+<section id="w-map" class="widget" style="--breath: {{ map.breath }}">
+  <header class="widget__head">
+    <h2>Topology</h2>
+    <span>{{ map.nodes | length }} stations · {{ map.core.working }} active</span>
   </header>
   <svg class="map-svg" viewBox="0 0 {{ map.width }} {{ map.height }}" role="img" aria-label="Where the resident's tool calls are running">
     <defs>
@@ -55,5 +55,8 @@
     </g>
     {% endfor %}
   </svg>
-  <p class="route"><span class="route-label">route</span>{% for stop in map.route %}<span class="route-stop">{{ stop }}</span>{% if not loop.last %}<span class="route-arrow">→</span>{% endif %}{% else %}<span class="route-stop is-empty">no calls yet</span>{% endfor %}</p>
+  <div class="widget__body row route">
+    <span class="eyebrow">ROUTE</span>
+    {% for stop in map.route %}<span{% if loop.last %} class="tone" data-tone="accent"{% endif %}>{{ stop }}</span>{% if not loop.last %}<span class="muted">→</span>{% endif %}{% else %}<span class="muted">no calls yet</span>{% endfor %}
+  </div>
 </section>

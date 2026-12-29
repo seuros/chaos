@@ -1,17 +1,19 @@
 {% import "partials/ui.html" as ui %}
-<section id="w-summary" class="widget summary">
-  <header class="widget-head">
-    <h2 class="widget-title">Resident</h2>
-    {{ ui.badge("online", "good") }}
+<section id="w-summary">
+  <header class="intro intro--compact">
+    <div>
+      <h1>Resident overview</h1>
+      <p class="intro__sub">v{{ summary.version }} · up {{ summary.uptime }}</p>
+    </div>
+    {% if summary.connected %}{{ ui.badge("online", "ok") }}{% else %}{{ ui.badge("offline", "bad") }}{% endif %}
   </header>
-  <div class="stats">
-    {{ ui.stat("sessions", summary.sessions) }}
-    {{ ui.stat("working", summary.working) }}
-    {{ ui.stat("waiting on you", summary.waiting) }}
-    {{ ui.stat("triggers", summary.triggers ~ "/" ~ summary.max_triggers) }}
+  <div class="metrics nums">
+    <article><span>SESSIONS</span><strong>{{ summary.sessions }}</strong></article>
+    <article{% if summary.working %} data-tone="ok"{% endif %}><span>WORKING</span><strong>{{ summary.working }}</strong></article>
+    <article{% if summary.waiting %} data-tone="warn"{% endif %}><span>WAITING ON YOU</span><strong>{{ summary.waiting }}</strong></article>
+    <article><span>TRIGGERS</span><strong>{{ summary.triggers }}<em>/ {{ summary.max_triggers }}</em></strong></article>
   </div>
-  <p class="widget-foot">v{{ summary.version }} · up {{ summary.uptime }}</p>
   {% if summary.elsewhere %}
-  <p class="summary-elsewhere"><span>{{ summary.elsewhere_heading }}</span>{% for origin in summary.elsewhere %}<span class="origin">{{ origin }}</span>{% endfor %}</p>
+  <p class="row hint">{{ summary.elsewhere_heading }}{% for origin in summary.elsewhere %}<span class="mono">{{ origin }}</span>{% endfor %}</p>
   {% endif %}
 </section>

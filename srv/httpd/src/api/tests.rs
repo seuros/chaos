@@ -1,6 +1,7 @@
 use super::*;
 use crate::test_support::{counting_body, server_state};
 use rama::futures::stream;
+use rama::http::Body;
 use rama::http::body::util::BodyExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -41,6 +42,14 @@ async fn routes_authenticate_and_bound_ingress_before_starting_processes() {
         ("GET", "/api/health", None, StatusCode::OK),
         ("GET", "/monitor", None, StatusCode::OK),
         ("GET", "/monitor/app.css", None, StatusCode::OK),
+        ("GET", "/monitor/theme-toggle.js", None, StatusCode::OK),
+        ("GET", "/monitor/unknown.woff2", None, StatusCode::NOT_FOUND),
+        (
+            "POST",
+            "/monitor/geist.woff2",
+            None,
+            StatusCode::METHOD_NOT_ALLOWED,
+        ),
         (
             "POST",
             "/monitor/app.css",
@@ -175,6 +184,48 @@ async fn page(state: &Arc<ServerState>, host: &str) -> String {
     let response = handle(state.clone(), viewer("/monitor", host, None)).await;
     let body = response.into_body().collect().await.unwrap();
     String::from_utf8(body.to_bytes().to_vec()).unwrap()
+}
+
+#[tokio::test]
+async fn monitor_serves_the_stylesheet_fonts_and_their_licenses() {
+    let (_home, state) = server_state(8, false).await;
+    let get = |name: &str| {
+        let request = viewer(&format!("/monitor/{name}"), "localhost", None);
+        handle(state.clone(), request)
+    };
+    for (file, license) in [
+        ("geist.woff2", "atlas-geist-OFL.txt"),
+        ("geist-mono.woff2", "atlas-geistmono-OFL.txt"),
+        ("inter.woff2", "atlas-inter-OFL.txt"),
+    ] {
+        let response = get(file).await;
+        assert_eq!(response.status(), StatusCode::OK, "{file}");
+        assert_eq!(response.headers()["content-type"], "font/woff2");
+        assert_eq!(response.headers()["cache-control"], "no-cache");
+        let mut cached = viewer(&format!("/monitor/{file}"), "localhost", None);
+        cached
+            .headers_mut()
+            .insert("if-none-match", response.headers()["etag"].clone());
+        let cached = handle(state.clone(), cached).await;
+        assert_eq!(cached.status(), StatusCode::NOT_MODIFIED);
+        assert!(
+            cached
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .is_empty()
+        );
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert!(body.starts_with(b"wOF2"), "{file}");
+
+        let response = get(license).await;
+        assert_eq!(response.status(), StatusCode::OK, "{license}");
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let text = str::from_utf8(&body).unwrap();
+        assert!(text.contains("SIL OPEN FONT LICENSE"), "{license}");
+    }
 }
 
 #[tokio::test]

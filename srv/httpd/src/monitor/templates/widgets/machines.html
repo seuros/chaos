@@ -1,6 +1,6 @@
-<nav id="w-machines" class="machines" aria-label="Machines">
-  <a class="tab" href="/monitor" data-active="{{ machines.all | flag }}">all</a>
+<nav id="w-machines" class="tabs" aria-label="Machines">
+  <a href="/monitor"{% if machines.all %} aria-current="page"{% endif %}>All machines</a>
   {% for host in machines.hosts %}
-  <a class="tab" href="/monitor?host={{ host.name }}" data-active="{{ host.active | flag }}">{{ host.name }}{% if host.here %}<span class="tab-here">this machine</span>{% endif %}</a>
+  <a href="/monitor?host={{ host.name }}"{% if host.active %} aria-current="page"{% endif %}>{{ host.name }}{% if host.here %} · this machine{% endif %}</a>
   {% endfor %}
 </nav>

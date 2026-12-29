@@ -127,9 +127,12 @@ mod mcp_servers {
         .unwrap();
 
         assert!(!html.contains(" hidden"), "{html}");
-        assert!(html.contains(r#"data-tone="ask">not logged in<"#), "{html}");
-        assert!(html.contains(r#"data-tone="good">oauth<"#), "{html}");
-        assert!(html.contains(r#"data-tone="quiet">off<"#), "{html}");
+        assert!(
+            html.contains(r#"data-tone="warn">not logged in<"#),
+            "{html}"
+        );
+        assert!(html.contains(r#"data-tone="ok">oauth<"#), "{html}");
+        assert!(html.contains(r#"data-tone="unknown">off<"#), "{html}");
         assert!(html.contains("waiting for approval"), "{html}");
         assert!(html.contains("2m30s left"), "{html}");
         assert!(

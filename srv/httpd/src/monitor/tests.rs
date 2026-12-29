@@ -85,8 +85,21 @@ fn only_plain_machine_names_reach_the_page() {
 /// The theme is generated once and kept in the tree. `ATLAS_MONKEY_UPDATE=1 cargo test` rewrites it.
 #[test]
 fn theme_is_current() {
-    atlas_monkey::bundle::bundle(&["base", "feedback", "theme-toggle"])
-        .unwrap()
+    let theme = atlas_monkey::bundle::bundle(&[
+        "base",
+        "panels",
+        "gauges",
+        "controls",
+        "forms",
+        "feedback",
+        "layout",
+        "feed",
+        "nav",
+        "text",
+        "theme-toggle",
+    ])
+    .unwrap();
+    theme
         .sync_css("src/monitor/assets/atlas-monkey.css")
         .unwrap();
 }

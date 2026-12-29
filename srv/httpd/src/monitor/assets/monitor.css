@@ -1,0 +1,35 @@
+/* Keep the submitting form mounted for the lifetime of its Datastar stream. */
+.connect { max-inline-size: min(29rem, 100% - 2rem); margin: var(--space-6) auto; }
+.connect:has(+ #dashboard #w-summary) { display: none; }
+:root:not([data-mode]) [data-mode-reset] { display: none; }
+
+#dashboard { padding-block-start: var(--space-4); overflow-wrap: anywhere; }
+#dashboard, #dashboard .stack { grid-template-columns: minmax(0, 1fr); }
+#w-summary .intro { padding-block: 0 var(--space-5); align-items: center; flex-direction: row; gap: var(--space-2); }
+#dashboard .widget__head { flex-wrap: wrap; }
+#dashboard .badge { max-inline-size: 100%; white-space: normal; }
+.monitor-panels { grid-template-columns: minmax(0, 1.65fr) minmax(22rem, 1fr); }
+@media (width <= 960px) {
+  .monitor-panels { grid-template-columns: minmax(0, 1fr); }
+  .monitor-panels > .stack { display: contents; }
+  #w-attention, #w-machine { order: -1; }
+}
+
+/* The input/output split and the rate window's elapsed-time marker. */
+.token-usage { flex: 1; }
+.token-usage .meter { background: var(--accent); }
+.limits .meter-row { grid-template-columns: minmax(4ch, auto) minmax(4rem, 1fr) max-content; }
+.limits .meter { position: relative; }
+.limit-pace { position: absolute; inset-block: 0; inline-size: 2px; background: var(--text); transform: translateX(-50%); }
+
+/* A session keeps the same dot on the map, its card and every feed entry. */
+[data-hue="0"] { --hue: var(--hue-0); } [data-hue="1"] { --hue: var(--hue-1); }
+[data-hue="2"] { --hue: var(--hue-2); } [data-hue="3"] { --hue: var(--hue-3); }
+[data-hue="4"] { --hue: var(--hue-4); } [data-hue="5"] { --hue: var(--hue-5); }
+[data-hue="6"] { --hue: var(--hue-6); } [data-hue="7"] { --hue: var(--hue-7); }
+.identity::before { content: ""; display: inline-block; flex: none; inline-size: 7px; block-size: 7px; margin-inline-end: var(--space-1); border-radius: 50%; background: var(--hue); vertical-align: middle; }
+.session-minion-list { margin-inline-start: var(--space-3); padding-inline-start: var(--space-3); border-inline-start: 1px dashed var(--line-2); }
+.session { --gap: var(--space-2); }
+.session-model { margin-inline-start: auto; }
+#w-feed-list { --cols: max-content minmax(0, 1fr) minmax(0, 2fr); }
+#list { margin: 0; padding: 0; }

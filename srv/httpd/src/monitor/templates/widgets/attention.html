@@ -1,20 +1,20 @@
 {% import "partials/ui.html" as ui %}
-<section id="w-attention" class="widget attention">
-  <header class="widget-head">
-    <h2 class="widget-title">Needs attention</h2>
-    {% if attention.items %}<span class="widget-meta">{{ attention.items | length }} open</span>{% endif %}
+<section id="w-attention" class="widget">
+  <header class="widget__head">
+    <h2>Needs attention</h2>
+    {% if attention.items %}{{ ui.badge(attention.items | length ~ " open", "warn") }}{% else %}{{ ui.badge("All clear", "ok") }}{% endif %}
   </header>
   {% if attention.items %}
-  <ul class="attention-list">
+  <div class="widget__body attention">
     {% for item in attention.items %}
-    <li class="attention-item" data-tone="{{ item.tone }}">
-      <span class="attention-title">{{ item.title }}</span>
-      {% if item.session %}<span class="attention-session">…{{ item.session }}</span>{% endif %}
-      <span class="attention-detail">{{ item.detail }}</span>
-    </li>
+    <div class="attention__item" data-tone="{{ item.tone }}">
+      <div>
+        <div class="attention__title">{{ item.title }}</div>
+        <div class="attention__detail">{{ item.detail }}</div>
+      </div>
+      {% if item.session %}<span class="mono hint">…{{ item.session }}</span>{% endif %}
+    </div>
     {% endfor %}
-  </ul>
-  {% else %}
-  <p class="attention-clear">All clear.</p>
+  </div>
   {% endif %}
 </section>

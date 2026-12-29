@@ -2,48 +2,39 @@
 <span class="badge" data-tone="{{ tone }}">{{ text }}</span>
 {%- endmacro %}
 
-{% macro meter(label, percent) -%}
+{% macro meter(label, percent, tone, pace=none, ahead=false) -%}
 <div class="meter-row">
   <span class="meter-row__label">{{ label }}</span>
-  <span class="meter" data-tone="{{ 'bad' if percent >= 85 else 'ask' if percent >= 60 else 'good' }}"><span class="meter__fill" style="--v: {{ percent }}%"></span></span>
-  <span class="meter-row__value">{{ percent }}%</span>
+  <div class="meter" data-tone="{{ tone }}" style="--v: {{ percent }}%" role="meter" aria-label="{{ label }}" aria-valuenow="{{ percent }}" aria-valuemin="0" aria-valuemax="100">
+    <i class="meter__fill"></i>
+    {% if pace is not none %}<span class="limit-pace" style="inset-inline-start: {{ pace }}%" title="Pace: {{ pace }}% of the window has passed"></span>{% endif %}
+  </div>
+  <span class="meter-row__value">{{ percent }}%{% if ahead %} ahead{% endif %}</span>
 </div>
 {%- endmacro %}
 
-{% macro chip(station, label, check=none) -%}
-<span class="chip" data-station="{{ station }}">
-  <span class="chip-station">{{ station }}</span>
-  <span class="chip-label">{{ label }}</span>
-  {%- if check %}<span class="chip-check">{{ check }}</span>{% endif %}
+{% macro call(station, label, check=none) -%}
+<span class="row" data-station="{{ station }}">
+  <span class="badge" data-tone="accent"><i class="live-dot"></i>{{ station }}</span>
+  <span class="mono">{{ label }}</span>
+  {%- if check %}<span class="muted">{{ check }}</span>{% endif %}
 </span>
 {%- endmacro %}
 
-{% macro stat(label, value) -%}
-<div class="stat"><span class="stat-value">{{ value }}</span><span class="stat-label">{{ label }}</span></div>
-{%- endmacro %}
-
 {% macro empty(text) -%}
-<p class="empty">{{ text }}</p>
+<div class="empty"><span class="hint">{{ text }}</span></div>
 {%- endmacro %}
 
 {% macro dial(d) -%}
-<figure class="dial" data-level="{{ d.level }}">
-  <svg viewBox="0 0 90 90" aria-hidden="true">
-    <circle class="dial-track" cx="45" cy="45" r="34" stroke-dasharray="{{ d.track }}"/>
-    {% if d.value %}<circle class="dial-fill" cx="45" cy="45" r="34" stroke-dasharray="{{ d.fill }}"/>{% endif %}
+<article class="gauge">
+  <svg viewBox="0 0 100 100" aria-hidden="true">
+    <circle class="gauge__track" cx="50" cy="50" r="40" pathLength="100"/>
+    {% if d.value %}<circle class="gauge__value" data-tone="{{ d.tone }}" cx="50" cy="50" r="40" pathLength="100" stroke-dasharray="{{ d.value }} 100"/>{% endif %}
   </svg>
-  <span class="dial-value">{% if d.value is not none %}{{ d.value }}%{% else %}—{% endif %}</span>
-  <figcaption><span class="dial-label">{{ d.label }}</span>{% if d.note %}<span class="dial-note">{{ d.note }}</span>{% endif %}</figcaption>
-</figure>
-{%- endmacro %}
-
-{% macro gauge(g) -%}
-<div class="gauge" data-ahead="{{ g.ahead | flag }}">
-  <span class="gauge-label">{{ g.label }}</span>
-  <span class="gauge-track">
-    <span class="gauge-fill" style="width: {{ g.used }}%"></span>
-    {% if g.pace is not none %}<span class="gauge-pace" style="left: {{ g.pace }}%" title="pace: {{ g.pace }}% of the window has passed"></span>{% endif %}
-  </span>
-  <span class="gauge-value">{{ g.used }}%{% if g.ahead %} ahead{% endif %}</span>
-</div>
+  <div>
+    <span>{{ d.label | upper }}</span>
+    <strong>{% if d.value is not none %}{{ d.value }}<small>%</small>{% else %}—{% endif %}</strong>
+    {% if d.note %}<span>{{ d.note }}</span>{% endif %}
+  </div>
+</article>
 {%- endmacro %}

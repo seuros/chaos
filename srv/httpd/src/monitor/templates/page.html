@@ -1,35 +1,34 @@
 {% extends "layout.html" %}
-{% block body %}
-<header class="masthead">
-  <h1>Chaos monitor</h1>
+{% block scripts %}<script type="module" src="/assets/datastar.js"></script>{% endblock %}
+{% block nav %}
+  <span class="muted">READ-ONLY{% if open %} · OPEN{% endif %}</span>
   {% if mobile %}<a href="/monitor/phone">Pair phone</a>{% endif %}
-  <div class="masthead-end">
-  {% if open %}
-  <span class="local-open">read-only · open</span>
-  {% else %}
-  <form class="connect" data-on:submit__prevent="@get('{{ events }}', {
+{% endblock %}
+{% block body %}
+{% if not open %}
+<section class="card stack connect intro--compact" aria-labelledby="connect-title">
+  <h1 id="connect-title">Connect to the resident</h1>
+  <form class="form" data-on:submit__prevent="@get('{{ events }}', {
     headers: {Authorization: 'Bearer ' + el.elements.namedItem('monitor-token').value},
     filterSignals: {include: /^$/}, retry: 'never'
   })">
-    <label class="connect-field">
-      <span>Monitor token</span>
+    <div class="field">
+      <label for="monitor-token">Monitor token</label>
       <input type="password" id="monitor-token" autocomplete="off" required>
-    </label>
-    <button type="submit">Connect</button>
+    </div>
+    <span class="hint">The token stays in this page, never in URLs or browser storage.</span>
+    <button class="btn btn--accent" type="submit">Connect</button>
   </form>
-  {% endif %}
-  <button class="mode-toggle" data-mode-toggle type="button"></button>
-  </div>
-</header>
+</section>
+{% endif %}
+<main id="dashboard" tabindex="-1"{% if open %} data-init="@get('{{ events }}', {filterSignals: {include: /^$/}, retry: 'never'})"{% endif %}>
 {% if open %}
-<p class="hint">A read-only view of this resident. Set <code>--monitor-token</code> to require a token. Reload to reconnect.</p>
-<main id="dashboard" class="dashboard is-offline" data-init="@get('{{ events }}', {filterSignals: {include: /^$/}, retry: 'never'})">
-  <p class="empty">Connecting…</p>
+  <div class="empty" role="status">Connecting…</div>
+{% endif %}
 </main>
+{% if open %}
+<footer>Set <code>--monitor-token</code> to require a viewer token.<span>·</span>Reload to reconnect.</footer>
 {% else %}
-<p class="hint">This resident asks for its monitor token. It stays in this page, never in URLs or browser storage. Reload to disconnect.</p>
-<main id="dashboard" class="dashboard is-offline">
-  <p class="empty">Enter the monitor token to watch this resident.</p>
-</main>
+<footer>Reload to disconnect.</footer>
 {% endif %}
 {% endblock %}

@@ -134,12 +134,15 @@ async fn handle(state: Arc<ServerState>, request: Request) -> Response {
         (Method::GET, "/monitor") => monitor::page_response(&state, &request),
         (Method::GET, MONITOR_EVENTS_PATH) => monitor::events(state, &request),
         (Method::GET, "/monitor/settings") => monitor::settings_response(&state, &request),
+        (Method::GET, "/monitor/instructions") => monitor::instructions_response(&state, &request),
         (Method::GET, monitor::STYLESHEET_PATH) => monitor::stylesheet_response(if_none_match),
         (Method::GET, "/assets/datastar.js") => monitor::datastar_script_response(),
         (Method::GET, "/api/health") => handle_health(),
         (Method::POST, TRIGGER_PATH) => handle_trigger(state, request).await,
         // Known routes, wrong method.
-        (_, "/monitor" | MONITOR_EVENTS_PATH | "/monitor/settings") => method_not_allowed("GET"),
+        (_, "/monitor" | MONITOR_EVENTS_PATH | "/monitor/settings" | "/monitor/instructions") => {
+            method_not_allowed("GET")
+        }
         (_, "/assets/datastar.js") | (_, monitor::STYLESHEET_PATH) => method_not_allowed("GET"),
         (_, "/api/health") => method_not_allowed("GET"),
         (_, TRIGGER_PATH) => method_not_allowed("POST"),

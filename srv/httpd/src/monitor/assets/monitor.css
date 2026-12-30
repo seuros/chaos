@@ -13,6 +13,13 @@
 .settings .icon { fill: none; stroke: var(--accent-text); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .settings .kv { align-items: baseline; font-size: .875rem; }
 .settings dd { text-align: end; }
+.instructions summary { cursor: pointer; }
+.instructions > summary::after { content: "+"; }
+.instructions[open] > summary::after { content: "−"; }
+.instructions:not([open]) > summary { border-bottom: 0; }
+.instructions .row { --gap: var(--space-2); margin-block: var(--space-2); }
+.instructions pre { margin: 0; padding: var(--space-3); max-block-size: 24rem; overflow: auto; white-space: pre-wrap; background: var(--bg); border-radius: var(--radius); font: .875rem/1.55 var(--mono); }
+#w-mcp-instructions:empty { display: none; }
 .monitor-panels { grid-template-columns: minmax(0, 1.65fr) minmax(22rem, 1fr); }
 @media (width <= 960px) {
   .monitor-panels { grid-template-columns: minmax(0, 1fr); }

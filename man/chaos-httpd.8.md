@@ -169,6 +169,23 @@ permissions, HTTP limits, context budgets and agent settings. Individual session
 can override defaults. The page uses the same viewer and loopback checks as the
 event stream and omits credentials, connection URLs, instructions and file paths.
 
+### `GET /monitor/instructions`
+
+Expand **MCP server instructions** on the dashboard to load a snapshot.
+It uses the same access rules as the monitor: open by default, or the
+existing viewer sign-in if `--monitor-token` is set. No separate token
+is needed.
+
+The panel shows the name, version and instructions supplied at initialization
+by MCP servers in this resident's open sessions. Identical entries link to
+each session that uses them. Loading the panel never starts a server. Sessions
+in other processes or on other machines are not included.
+
+Server text can contain private information. Set `--monitor-token` before
+sharing the monitor on an untrusted network. Instructions are returned as escaped text
+in a `no-store` HTML fragment, never in the activity stream. Close the panel
+to clear it and reopen it to refresh.
+
 ### Experimental retained sessions (`--sessions`)
 
 **Experimental, not a production execution service.** Health does not prove

@@ -18,7 +18,7 @@ use crate::protocol::ApiErrorResponse;
 use board::{Board, Change};
 use stream::{dashboard, patch, summary_from, tick, view};
 pub(crate) use view::phone_page;
-use view::replace;
+use view::{Widget, replace};
 
 mod board;
 mod follow;
@@ -109,8 +109,8 @@ impl MonitorState {
     }
 }
 
-/// Who may watch. The pane is read-only and redacted, so it is open unless
-/// the operator sets a viewer token to share it over an untrusted network.
+/// Who may watch. The read-only monitor is open unless the operator sets
+/// a viewer token. This includes the on-demand MCP instructions panel.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Access {
     pub token: Option<Arc<str>>,
@@ -153,12 +153,16 @@ pub(crate) fn viewer_token(
 pub(crate) fn events(state: Arc<ServerState>, request: &rama::http::Request) -> Response {
     match admission(&state, request) {
         Admission::Open => events_response(state, host_param(request)),
-        Admission::NeedsToken => challenge(json_response(
-            StatusCode::UNAUTHORIZED,
-            &ApiErrorResponse::error("monitor token required"),
-        )),
+        Admission::NeedsToken => token_required(),
         Admission::WrongHost => wrong_host(),
     }
+}
+
+fn token_required() -> Response {
+    challenge(json_response(
+        StatusCode::UNAUTHORIZED,
+        &ApiErrorResponse::error("monitor token required"),
+    ))
 }
 
 fn wrong_host() -> Response {
@@ -236,6 +240,21 @@ pub(crate) fn settings_response(state: &ServerState, request: &rama::http::Reque
         Admission::NeedsToken => {
             challenge(render_page(view::settings_login(state.mobile.is_some())))
         }
+        Admission::WrongHost => wrong_host(),
+    }
+}
+
+/// Fetch server text only when a viewer expands the panel, not on every tick.
+pub(crate) fn instructions_response(
+    state: &ServerState,
+    request: &rama::http::Request,
+) -> Response {
+    match admission(state, request) {
+        Admission::Open => {
+            let instructions = chaos_kern::mcp_admin::server_instructions(&state.config.chaos_home);
+            render_page(widgets::McpInstructions::from(instructions).render())
+        }
+        Admission::NeedsToken => token_required(),
         Admission::WrongHost => wrong_host(),
     }
 }

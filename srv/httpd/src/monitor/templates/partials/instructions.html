@@ -1,0 +1,20 @@
+<details class="widget instructions" id="mcp-instructions"
+  data-init="if (location.hash === '#mcp-instructions') { el.open = true; el.scrollIntoView() }"
+  data-on:toggle="if (el.open) {
+    const token = document.getElementById('monitor-token')?.value;
+    @get('/monitor/instructions', {
+      headers: token ? {Authorization: 'Bearer ' + token} : {},
+      filterSignals: {include: /^$/}, retry: 'never'
+    })
+  } else { el.querySelector('#w-mcp-instructions').replaceChildren() }"
+  data-on:datastar-fetch="if (evt.detail.el === el) {
+    const result = el.querySelector('#w-mcp-instructions');
+    if (!el.open) result.replaceChildren();
+    else if (evt.detail.type === 'started') result.textContent = 'Loading…';
+    else if (evt.detail.type === 'error') result.textContent = 'Could not load instructions. Reopen the panel to retry.'
+  }">
+  <summary class="widget__head"><h2>MCP server instructions</h2></summary>
+  <div class="widget__body stack">
+    <div id="w-mcp-instructions" class="stack" aria-live="polite"></div>
+  </div>
+</details>

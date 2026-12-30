@@ -8,12 +8,14 @@ use super::board::{self, Board, Entry as BoardEntry, Session as BoardSession, To
 use super::view::{Widget, name};
 
 mod attention;
+mod instructions;
 mod instruments;
 mod map;
 mod mcp;
 mod servers;
 
 pub(super) use attention::Attention;
+pub(super) use instructions::McpInstructions;
 pub(super) use instruments::Instruments;
 pub(super) use map::Map;
 use mcp::McpChip;

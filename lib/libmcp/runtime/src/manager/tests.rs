@@ -714,6 +714,7 @@ async fn server_startup_statuses_report_pending_and_failed_without_blocking() {
         .await
         .expect("version snapshot should not wait for pending clients");
     assert!(versions.is_empty());
+    assert!(manager.ready_server_instructions().is_empty());
 }
 
 #[test]

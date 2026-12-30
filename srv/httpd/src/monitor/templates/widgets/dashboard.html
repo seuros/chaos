@@ -11,6 +11,7 @@
       {% with attention = dashboard.attention %}{% include "widgets/attention.html" %}{% endwith %}
       {% with machine = dashboard.machine %}{% include "widgets/machine.html" %}{% endwith %}
       {% with mcp_servers = dashboard.mcp_servers %}{% include "widgets/mcp_servers.html" %}{% endwith %}
+      {% if dashboard.mcp_servers.shown %}{% include "partials/instructions.html" %}{% endif %}
       {% with feed = dashboard.feed %}{% include "widgets/feed.html" %}{% endwith %}
     </div>
   </div>

@@ -858,6 +858,22 @@ impl McpConnectionManager {
         instructions
     }
 
+    /// Like `server_instructions`, but for observers: never drive a startup
+    /// future or wait for a server that is still connecting.
+    pub fn ready_server_instructions(&self) -> Vec<McpServerInstructions> {
+        let mut instructions: Vec<_> = self
+            .clients_snapshot()
+            .into_iter()
+            .filter(|(_, client)| !client.cancel_token.is_cancelled())
+            .filter_map(|(name, client)| {
+                let ready = client.client.peek()?.as_ref().ok()?;
+                McpServerInstructions::from_server_info(name, ready.session.server_info())
+            })
+            .collect();
+        instructions.sort_unstable_by(|a, b| a.server_name.cmp(&b.server_name));
+        instructions
+    }
+
     /// Returns a single map that contains all resources. Each key is the
     /// server name and the value is a vector of resources.
     pub async fn list_all_resources(&self) -> HashMap<String, Vec<ResourceInfo>> {

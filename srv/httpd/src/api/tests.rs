@@ -38,32 +38,19 @@ async fn mcp_routes_are_absent_without_the_daemon_feature() {
 #[tokio::test]
 async fn routes_authenticate_and_bound_ingress_before_starting_processes() {
     let (_home, state) = server_state(8, false).await;
+    let not_allowed = StatusCode::METHOD_NOT_ALLOWED;
     for (method, path, bearer, expected) in [
         ("GET", "/api/health", None, StatusCode::OK),
         ("GET", "/monitor", None, StatusCode::OK),
         ("GET", "/monitor/app.css", None, StatusCode::OK),
         ("GET", "/monitor/theme-toggle.js", None, StatusCode::OK),
         ("GET", "/monitor/unknown.woff2", None, StatusCode::NOT_FOUND),
-        (
-            "POST",
-            "/monitor/geist.woff2",
-            None,
-            StatusCode::METHOD_NOT_ALLOWED,
-        ),
-        (
-            "POST",
-            "/monitor/app.css",
-            None,
-            StatusCode::METHOD_NOT_ALLOWED,
-        ),
+        ("POST", "/monitor/geist.woff2", None, not_allowed),
+        ("POST", "/monitor/app.css", None, not_allowed),
         // Read-only and redacted: open unless a viewer token is set.
         ("GET", "/monitor/events", None, StatusCode::OK),
-        (
-            "POST",
-            "/monitor/settings",
-            None,
-            StatusCode::METHOD_NOT_ALLOWED,
-        ),
+        ("POST", "/monitor/settings", None, not_allowed),
+        ("POST", "/monitor/instructions", None, not_allowed),
         ("POST", "/api/trigger", None, StatusCode::UNAUTHORIZED),
         (
             "POST",
@@ -75,7 +62,7 @@ async fn routes_authenticate_and_bound_ingress_before_starting_processes() {
             "GET",
             "/api/trigger",
             Some("Bearer test-token"),
-            StatusCode::METHOD_NOT_ALLOWED,
+            not_allowed,
         ),
     ] {
         let mut request = Request::builder().method(method).uri(path);
@@ -284,7 +271,11 @@ async fn the_monitor_is_open_unless_a_viewer_token_is_set() {
         ),
         (&shared, "10.0.0.7:4000", Some("test-token"), StatusCode::OK),
     ] {
-        for path in ["/monitor/events", "/monitor/settings"] {
+        for path in [
+            "/monitor/events",
+            "/monitor/settings",
+            "/monitor/instructions",
+        ] {
             let response = handle(state.clone(), viewer(path, host, bearer)).await;
             assert_eq!(response.status(), expected, "{path} {host} {bearer:?}");
             if expected == StatusCode::UNAUTHORIZED {
@@ -309,6 +300,38 @@ async fn the_monitor_is_open_unless_a_viewer_token_is_set() {
     );
     assert!(!page(&loopback, "evil.example").await.contains("data-init="));
     assert!(!page(&shared, "10.0.0.7:4000").await.contains("data-init="));
+}
+
+#[tokio::test]
+async fn monitor_instructions_are_local_and_never_include_configured_prompts() {
+    let (_home, mut state) = server_state(8192, false).await;
+    let config = Arc::make_mut(&mut Arc::get_mut(&mut state).unwrap().config);
+    config.base_instructions = Some("hidden-fixture".into());
+    config.developer_instructions = Some("hidden-fixture".into());
+    config.user_instructions = Some("hidden-fixture".into());
+
+    for (path, local) in [
+        ("/monitor/events", true),
+        ("/monitor/events?host=not-the-resident", false),
+    ] {
+        let response = handle(state.clone(), viewer(path, "localhost", None)).await;
+        let frame = response.into_body().frame().await.unwrap().unwrap();
+        let html = str::from_utf8(frame.data_ref().unwrap()).unwrap();
+        assert_eq!(html.contains("MCP server instructions"), local);
+        assert_eq!(html.contains("/monitor/instructions"), local);
+        assert_eq!(html.contains("data-on:toggle="), local);
+        assert!(!html.contains("instructions-token") && !html.contains("Server bearer token"));
+        assert!(!html.contains("hidden-fixture") && !html.contains("test-token"));
+    }
+    let request = viewer("/monitor/instructions", "localhost", None);
+    let response = handle(state, request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let html = str::from_utf8(&bytes).unwrap();
+    assert!(html.contains(r#"id="w-mcp-instructions""#));
+    assert!(html.contains("No MCP servers have supplied instructions"));
+    assert!(!html.contains("hidden-fixture") && !html.contains("test-token"));
 }
 
 #[tokio::test]

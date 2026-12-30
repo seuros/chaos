@@ -1,0 +1,22 @@
+{% import "partials/ui.html" as ui %}
+<div id="w-mcp-instructions" class="stack" aria-live="polite">
+  {% if mcp_instructions.truncated %}
+  <div class="alert" data-tone="warn">Snapshot truncated at 1 MiB. Some instructions are incomplete or omitted.</div>
+  {% endif %}
+  {% for row in mcp_instructions.rows %}
+  <details{% if mcp_instructions.rows | length == 1 %} open{% endif %}>
+    <summary>
+      <strong>{{ row.name }}</strong>
+      {% if row.version %}<span class="hint mono">{{ row.version }}</span>{% endif %}
+    </summary>
+    <div class="row hint">Sessions
+      {% for id in row.sessions %}
+      <a class="mono" href="#s-{{ id }}" title="{{ id }}">…{{ id[-4:] }}</a>
+      {% endfor %}
+    </div>
+    <pre tabindex="0">{{ row.text }}</pre>
+  </details>
+  {% else %}
+    {% if not mcp_instructions.truncated %}{{ ui.empty("No MCP servers have supplied instructions for open sessions on this resident.") }}{% endif %}
+  {% endfor %}
+</div>

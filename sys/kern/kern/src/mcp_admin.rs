@@ -6,11 +6,15 @@
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::LazyLock;
+use std::sync::Mutex;
+use std::sync::PoisonError;
 use std::sync::Weak;
 
 use anyhow::Context;
 use anyhow::bail;
+use chaos_ipc::ProcessId;
 use chaos_ipc::protocol::McpAuthStatus;
+pub use chaos_mcp_runtime::McpServerInstructions;
 use chaos_proc::McpServerEvent;
 use serde::Serialize;
 use tokio::sync::broadcast;
@@ -45,6 +49,10 @@ struct ChangeEvent {
 static CHANGES: LazyLock<broadcast::Sender<ChangeEvent>> =
     LazyLock::new(|| broadcast::channel(64).0);
 
+// A resident has several process tables. Keep only weak handles to their
+// sessions, never instruction text on the redacted activity or fleet buses.
+static SESSIONS: Mutex<Vec<(PathBuf, Weak<Session>)>> = Mutex::new(Vec::new());
+
 fn publish(home: &Path, change: McpChange) {
     let _ = CHANGES.send(ChangeEvent {
         home: home.to_path_buf(),
@@ -54,6 +62,11 @@ fn publish(home: &Path, change: McpChange) {
 
 /// Keep `session` in step with administration of its home until it ends.
 pub(crate) fn follow(session: Weak<Session>, home: PathBuf) {
+    {
+        let mut sessions = SESSIONS.lock().unwrap_or_else(PoisonError::into_inner);
+        sessions.retain(|(_, session)| session.strong_count() != 0);
+        sessions.push((home.clone(), session.clone()));
+    }
     let mut changes = CHANGES.subscribe();
     tokio::spawn(async move {
         loop {
@@ -69,6 +82,30 @@ pub(crate) fn follow(session: Weak<Session>, home: PathBuf) {
             session.apply_mcp_change(&change).await;
         }
     });
+}
+
+/// Snapshot the current MCP connections of this home's in-process sessions.
+/// Server-provided text is unredacted; only expose it to authorized callers.
+pub fn server_instructions(
+    home: &Path,
+) -> impl Iterator<Item = (ProcessId, McpServerInstructions)> {
+    let sessions: Vec<_> = SESSIONS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter(|(path, _)| path == home)
+        .filter_map(|(_, session)| session.upgrade())
+        .collect();
+    sessions.into_iter().flat_map(|session| {
+        let id = session.conversation_id;
+        session
+            .services
+            .mcp_registry
+            .current_manager()
+            .ready_server_instructions()
+            .into_iter()
+            .map(move |server| (id, server))
+    })
 }
 
 /// One global server as the operator sees it.

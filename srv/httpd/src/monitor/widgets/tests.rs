@@ -156,3 +156,60 @@ mod mcp_servers {
         assert!(empty.contains(" hidden"));
     }
 }
+
+mod instructions {
+    use chaos_ipc::ProcessId;
+    use chaos_kern::mcp_admin::McpServerInstructions;
+
+    use crate::monitor::view::Widget;
+    use crate::monitor::widgets::McpInstructions;
+
+    fn server(name: &str, text: &str) -> McpServerInstructions {
+        McpServerInstructions {
+            server_name: name.into(),
+            server_version: "1.0 <beta>".into(),
+            capabilities: serde_json::json!({"other": "private-metadata"}),
+            instructions: text.into(),
+        }
+    }
+
+    #[test]
+    fn groups_identical_instructions_but_keeps_session_variants_and_escapes_text() {
+        let a = ProcessId::new();
+        let b = ProcessId::new();
+        let shared = server("docs", "Read <help> first.\n  Then search & cite.");
+        let html = McpInstructions::from(
+            [
+                (a, server("other", "<script>bad()</script>")),
+                (b, shared.clone()),
+                (a, shared),
+                (b, server("other", "Different project.")),
+            ]
+            .into_iter(),
+        )
+        .render()
+        .unwrap();
+        let escaped = "Read &lt;help&gt; first.\n  Then search &amp; cite.";
+        assert_eq!(html.matches(escaped).count(), 1);
+        assert!(html.contains("1.0 &lt;beta&gt;"));
+        assert_eq!(html.matches("<strong>other</strong>").count(), 2);
+        assert!(html.contains("Different project."));
+        assert!(html.contains("&lt;script&gt;") && !html.contains("<script>"));
+        assert!(!html.contains("private-metadata"));
+        let (docs, _) = html.split_once("<strong>other</strong>").unwrap();
+        for id in [a, b] {
+            assert!(docs.contains(&format!(r##"href="#s-{id}""##)));
+        }
+    }
+
+    #[test]
+    fn oversized_instructions_are_marked_and_cut_at_a_character_boundary() {
+        let server = server("docs", &"🪐".repeat(300_000));
+        let html = McpInstructions::from(std::iter::once((ProcessId::new(), server)))
+            .render()
+            .unwrap();
+        assert!(html.contains("Snapshot truncated"));
+        assert!(html.contains("🪐</pre>"));
+        assert!(html.matches('🪐').count() < 300_000);
+    }
+}

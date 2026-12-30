@@ -18,6 +18,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+#[cfg(test)]
+mod tests;
+
 const FILE_QUEUE_SIZE: usize = 1024;
 const INDEX_BATCH: usize = 256;
 const CANCEL_INTERVAL: Duration = Duration::from_millis(10);
@@ -416,6 +419,10 @@ impl FileWalk {
     // Directory timestamps cover additions, removals and renames, even in
     // previously empty directories. Ignore files can also change in place.
     fn index_current(&self) -> bool {
+        // Filesystem mtimes can round down to a coarser tick than SystemTime.
+        // A change during or after the walk can therefore appear to predate
+        // it. Only reuse timestamps more than a full second older than the scan.
+        let cutoff = self.started - Duration::from_secs(1);
         self.watched.lock().is_ok_and(|paths| {
             !paths.is_empty()
                 && paths.iter().all(|path| {
@@ -423,7 +430,7 @@ impl FileWalk {
                         && path
                             .metadata()
                             .and_then(|m| m.modified())
-                            .is_ok_and(|t| t < self.started)
+                            .is_ok_and(|t| t < cutoff)
                 })
         })
     }

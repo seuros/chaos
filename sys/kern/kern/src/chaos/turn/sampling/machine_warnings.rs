@@ -15,10 +15,7 @@ pub(super) async fn append(
         input,
         turn.config.machine_warnings.enabled,
         cancellation,
-        async {
-            let observation = session.refresh_machine_recovery().await?;
-            Ok(observation.warning_instruction)
-        },
+        session.machine_warning(),
     )
     .await?;
     if turn.config.machine_warnings.enabled

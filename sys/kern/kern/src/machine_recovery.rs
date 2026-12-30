@@ -20,8 +20,10 @@ const HOUR: Duration = Duration::from_secs(3600);
 
 mod identity;
 mod lifecycle;
+mod startup;
 use identity::same_condition;
 use lifecycle::Wait;
+pub(crate) use startup::StartupProbe;
 
 pub(crate) use vitals_machines::Phase;
 
@@ -130,13 +132,22 @@ impl Outstanding {
     }
 }
 
+/// Only the request-local guidance is reusable, never the evidence for recovery.
+#[derive(Clone)]
+pub(crate) struct WarningSnapshot {
+    pub instruction: Option<String>,
+    observed_at: Duration,
+}
+
 pub(crate) struct Recovery {
-    pub probe: Arc<tokio::sync::Mutex<()>>,
+    /// Serializes observations. The first caller also consumes any startup work.
+    pub probe: Arc<tokio::sync::Mutex<Option<StartupProbe>>>,
     pub checkpoint_writer: Arc<tokio::sync::Mutex<()>>,
     pub owner_revision: u64,
     pub sample_revision: u64,
     pub context: Option<ObservationRequest>,
     pub clock: Clock,
+    warning_snapshot: Option<WarningSnapshot>,
     episodes: vitals_machines::Recovery,
     /// The latest observation vitals refused. Until one is honoured again
     /// the episode cannot be trusted, so it reads as unavailable, and the
@@ -158,6 +169,7 @@ impl Default for Recovery {
             sample_revision: 0,
             context: None,
             clock: Clock::default(),
+            warning_snapshot: None,
             episodes: vitals_machines::Recovery::new(MAX_GAP),
             refused: None,
             recovery_id: None,
@@ -182,6 +194,7 @@ impl Recovery {
             sample_revision: _,
             context: current,
             clock: _,
+            warning_snapshot,
             episodes,
             refused,
             recovery_id,
@@ -191,6 +204,7 @@ impl Recovery {
             interruptions,
         } = self;
         *current = Some(context);
+        *warning_snapshot = None;
         episodes.reset();
         *refused = None;
         *recovery_id = None;
@@ -202,6 +216,12 @@ impl Recovery {
 
     pub fn now(&self) -> Duration {
         self.clock.now()
+    }
+
+    pub fn recent_warning(&self, request: &ObservationRequest) -> Option<&WarningSnapshot> {
+        let snapshot = self.warning_snapshot.as_ref()?;
+        let age = self.now().checked_sub(snapshot.observed_at)?;
+        (age < POLL_INTERVAL && self.context.as_ref() == Some(request)).then_some(snapshot)
     }
 
     pub fn phase(&self) -> Phase {
@@ -340,6 +360,8 @@ impl Recovery {
         config: &MachineWarningsConfig,
         now: Duration,
     ) {
+        // A failed, timed-out or refused sample supersedes the last good one.
+        self.warning_snapshot = None;
         self.interruptions
             .retain(|(at, _)| now.saturating_sub(*at) < HOUR);
         self.unproven = None;
@@ -390,6 +412,12 @@ impl Recovery {
         let Ok(status) = observation else {
             return;
         };
+        if self.phase() != Phase::Unavailable {
+            self.warning_snapshot = Some(WarningSnapshot {
+                observed_at: now,
+                instruction: status.warning_instruction.clone(),
+            });
+        }
         for warning in &status.warnings {
             if !self
                 .outstanding

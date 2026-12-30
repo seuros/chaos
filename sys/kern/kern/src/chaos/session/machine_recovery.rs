@@ -1,47 +1,23 @@
 //! Observation producers never spawn model turns; the runner owns wake admission.
-use std::sync::Arc;
-
 use chaos_ipc::background_tasks::{BackgroundTask, TaskSource, TaskState};
 use chaos_ipc::models::DeveloperInstructions;
 use chaos_ipc::protocol::{Event, EventMsg, WarningEvent};
 
 use super::Session;
-use crate::chaos::TurnContext;
-use crate::machine_recovery::{Capacity, POLL_INTERVAL, Phase, RecoveryStatus};
+use crate::chaos::{SessionConfiguration, TurnContext};
+use crate::machine_recovery::{Capacity, Phase, RecoveryStatus, StartupProbe};
 use crate::machine_status::{MachineStatus, ObservationRequest};
 
 mod checkpoints;
+mod monitor;
+
+impl SessionConfiguration {
+    fn machine_observation_request(&self) -> ObservationRequest {
+        ObservationRequest::new(&self.original_config_do_not_use, &self.cwd)
+    }
+}
 
 impl Session {
-    pub(crate) fn start_machine_recovery_monitor(self: &Arc<Self>) {
-        let weak = Arc::downgrade(self);
-        let cancel = self.services.internal_task_store.observer_cancel.clone();
-        tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => break,
-                    _ = async {
-                        if let Some(session) = weak.upgrade() {
-                            if session.get_config().await.machine_warnings.enabled {
-                                let _ = session.refresh_machine_recovery().await;
-                            } else {
-                                session.cancel_machine_recovery_wait().await;
-                            }
-                        }
-                    } => {}
-                }
-                if weak.strong_count() == 0 {
-                    break;
-                }
-                tokio::select! {
-                    _ = cancel.cancelled() => break,
-                    _ = tokio::time::sleep(POLL_INTERVAL) => {}
-                }
-            }
-        });
-    }
-
     pub(crate) async fn cancel_machine_recovery_wait(&self) {
         let id = self.state.lock().await.machine_recovery.cancel_wait();
         if let Some(id) = id {
@@ -85,7 +61,7 @@ impl Session {
         recovery.instruction(&config.machine_warnings, recovery.now())
     }
 
-    pub(crate) async fn refresh_machine_recovery(&self) -> Result<MachineStatus, String> {
+    async fn refresh_machine_recovery(&self) -> Result<MachineStatus, String> {
         self.refresh_machine_recovery_with_observer(
             |request| async move { request.observe().await },
         )
@@ -122,10 +98,26 @@ impl Session {
         F: FnOnce(ObservationRequest) -> Fut,
         Fut: Future<Output = Result<MachineStatus, String>>,
     {
+        self.with_machine_probe(|_| self.observe_machine_recovery(None, observe))
+            .await
+    }
+
+    /// Bound the queue and the probe together. Never hold session state during I/O.
+    async fn with_machine_probe<T, Fut>(
+        &self,
+        probe: impl FnOnce(Option<StartupProbe>) -> Fut,
+    ) -> Result<T, String>
+    where
+        Fut: Future<Output = Result<T, String>>,
+    {
         let config = self.get_config().await;
         match tokio::time::timeout(
             std::time::Duration::from_millis(config.machine_warnings.probe_timeout_ms),
-            self.observe_machine_recovery(observe),
+            async {
+                let serial = self.state.lock().await.machine_recovery.probe.clone();
+                let mut guard = serial.lock().await;
+                probe(guard.take()).await
+            },
         )
         .await
         {
@@ -167,21 +159,22 @@ impl Session {
         }
     }
 
-    async fn observe_machine_recovery<F, Fut>(&self, observe: F) -> Result<MachineStatus, String>
+    async fn observe_machine_recovery<F, Fut>(
+        &self,
+        startup: Option<StartupProbe>,
+        observe: F,
+    ) -> Result<MachineStatus, String>
     where
         F: FnOnce(ObservationRequest) -> Fut,
         Fut: Future<Output = Result<MachineStatus, String>>,
     {
-        // Serialize UI/monitor/model observations, without locking session state during probes.
-        let serial = self.state.lock().await.machine_recovery.probe.clone();
-        let _probe = serial.lock().await;
-        let config = self.get_config().await;
-        let cwd = self.state.lock().await.session_configuration.cwd.clone();
-        let request = ObservationRequest::new(&config, &cwd);
-        let old_wait = {
+        let (config, request, old_wait) = {
             let mut state = self.state.lock().await;
+            let settings = &state.session_configuration;
+            let config = settings.original_config_do_not_use.clone();
+            let request = settings.machine_observation_request();
             let recovery = &mut state.machine_recovery;
-            if recovery.context.as_ref() != Some(&request) {
+            let old_wait = if recovery.context.as_ref() != Some(&request) {
                 let old = if recovery.wait_id().is_some() {
                     recovery.cancel_wait()
                 } else {
@@ -191,7 +184,8 @@ impl Session {
                 old
             } else {
                 None
-            }
+            };
+            (config, request, old_wait)
         };
         if let Some(id) = old_wait {
             self.services
@@ -204,17 +198,22 @@ impl Session {
             // warnings/monitoring are disabled.
             return observe(request).await;
         }
-        let observation = observe(request.clone()).await;
-        let current_config = self.get_config().await;
+        let (observed_at, observation) = if let Some(probe) = startup
+            && let Some((at, reading)) = probe.finish(&request).await
+        {
+            // Initialization may have taken most of the freshness window.
+            (Some(at), reading)
+        } else {
+            (None, observe(request.clone()).await)
+        };
         let (notice, wake) = {
             let mut state = self.state.lock().await;
-            if ObservationRequest::new(&current_config, &state.session_configuration.cwd) != request
-            {
+            if state.session_configuration.machine_observation_request() != request {
                 return Err("machine observation context changed".into());
             }
             let recovery = &mut state.machine_recovery;
             let previous = recovery.phase();
-            let now = recovery.now();
+            let now = observed_at.unwrap_or_else(|| recovery.now());
             recovery.observe(&observation, &config.machine_warnings, now);
             let notice = (previous != recovery.phase()).then_some(match recovery.phase() {
                 Phase::Recovered => {
@@ -269,24 +268,45 @@ impl Session {
                 if state.machine_recovery.phase() == Phase::Recovered {
                     let recovery = &state.machine_recovery;
                     let recovery_status = recovery.status(&config.machine_warnings, recovery.now());
-                    let warnings = observation.iter().flat_map(|status| &status.warnings).map(|warning| {
-                        use crate::machine_warnings::MachineWarning;
+                    let warnings = observation
+                        .iter()
+                        .flat_map(|status| &status.warnings)
+                        .map(|warning| {
+                            use crate::machine_warnings::MachineWarning;
 
-                        match warning {
-                            MachineWarning::LowBattery { charge_percent, .. } => {
-                                serde_json::json!({"kind": "low_battery", "charge_percent": charge_percent})
+                            match warning {
+                                MachineWarning::LowBattery { charge_percent, .. } => {
+                                    serde_json::json!({
+                                        "kind": "low_battery",
+                                        "charge_percent": charge_percent
+                                    })
+                                }
+                                MachineWarning::LowDiskSpace {
+                                    available_bytes,
+                                    available_percent,
+                                    ..
+                                } => {
+                                    serde_json::json!({
+                                        "kind": "low_disk_space",
+                                        "available_bytes": available_bytes,
+                                        "available_percent": available_percent
+                                    })
+                                }
+                                MachineWarning::Thermal { state } => {
+                                    serde_json::json!({"kind": "thermal", "state": state})
+                                }
+                                MachineWarning::CpuTemperature {
+                                    value, threshold, ..
+                                } => {
+                                    serde_json::json!({
+                                        "kind": "cpu_temperature",
+                                        "value": value,
+                                        "threshold": threshold
+                                    })
+                                }
                             }
-                            MachineWarning::LowDiskSpace { available_bytes, available_percent, .. } => {
-                                serde_json::json!({"kind": "low_disk_space", "available_bytes": available_bytes, "available_percent": available_percent})
-                            }
-                            MachineWarning::Thermal { state } => {
-                                serde_json::json!({"kind": "thermal", "state": state})
-                            }
-                            MachineWarning::CpuTemperature { value, threshold, .. } => {
-                                serde_json::json!({"kind": "cpu_temperature", "value": value, "threshold": threshold})
-                            }
-                        }
-                    }).collect::<Vec<_>>();
+                        })
+                        .collect::<Vec<_>>();
                     self.services
                         .internal_task_store
                         .complete(

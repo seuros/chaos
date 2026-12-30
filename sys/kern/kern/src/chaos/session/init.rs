@@ -240,6 +240,8 @@ impl Session {
             InitialHistory::New | InitialHistory::Forked(_) => None,
         };
 
+        let startup_probe =
+            crate::machine_recovery::StartupProbe::start(&config, &session_configuration.cwd);
         let rollout_fut = async {
             if config.ephemeral {
                 Ok::<_, anyhow::Error>((None, None))
@@ -367,7 +369,10 @@ impl Session {
                 post_session_configured_events.push(Event {
                     id: String::new(),
                     msg: EventMsg::Warning(WarningEvent {
-                        message: format!("GULAG policy unavailable: {error}. Run `chaos gulag status` for details."),
+                        message: format!(
+                            "GULAG policy unavailable: {error}. \
+                             Run `chaos gulag status` for details."
+                        ),
                     }),
                 });
             }
@@ -482,7 +487,10 @@ impl Session {
                 }
             };
         session_configuration.process_name = process_name.clone();
-        let state = SessionState::new(session_configuration.clone());
+        let mut state = SessionState::new(session_configuration.clone());
+        if let Some(probe) = startup_probe {
+            state.machine_recovery.attach_startup_probe(probe);
+        }
         let managed_network_requirements_enabled = config.managed_network_requirements_enabled();
         let network_approval = Arc::new(NetworkApprovalService::default());
         let network_policy_decider_session = if managed_network_requirements_enabled {

@@ -267,6 +267,11 @@ Live host warnings provide recovery instructions. For checkpoint storage, see
 Manage global `machine_warnings` with `chaos config set` / `chaos config unset`.
 Restart to apply changes. Project configuration cannot override this host policy.
 
+Model requests reuse the session's latest successful warning check for less than
+30 seconds, only for the same storage targets and policy. Missing or stale
+readings trigger a check. Reuse does not advance recovery. `chaos://machine`
+reads and recovery wake checks always probe again.
+
 | Setting | Default | Meaning |
 |---|---|---|
 | `machine_warnings.enabled` | `true` | Enable warning evaluation and automatic model-request checks |

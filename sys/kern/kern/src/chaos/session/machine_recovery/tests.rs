@@ -1,10 +1,12 @@
 use super::*;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
-use crate::machine_recovery::Clock;
+use crate::machine_recovery::{Clock, POLL_INTERVAL};
 
 mod checkpoints;
+mod snapshots;
 
 fn observation(thermal: vitals_machines::probe::ThermalState) -> MachineStatus {
     use vitals_machines::probe::*;
@@ -20,6 +22,11 @@ fn observation(thermal: vitals_machines::probe::ThermalState) -> MachineStatus {
             ..Default::default()
         },
     };
+    let warnings = if thermal == ThermalState::Critical {
+        vec![crate::machine_warnings::MachineWarning::Thermal { state: thermal }]
+    } else {
+        vec![]
+    };
     MachineStatus {
         indexing: None,
         machine,
@@ -28,12 +35,8 @@ fn observation(thermal: vitals_machines::probe::ThermalState) -> MachineStatus {
             filesystems: vec![],
             unavailable: vec![],
         },
-        warnings: if thermal == ThermalState::Critical {
-            vec![crate::machine_warnings::MachineWarning::Thermal { state: thermal }]
-        } else {
-            vec![]
-        },
-        warning_instruction: None,
+        warning_instruction: crate::machine_warnings::instructions(&warnings),
+        warnings,
     }
 }
 
@@ -328,6 +331,10 @@ async fn machine_recovery_probe_timeout_resets_the_window() {
     let status = session.machine_recovery_status().await;
     assert_eq!(status.phase, Phase::Unavailable);
     assert_eq!(status.stable_seconds, 0);
+    let retry = session
+        .machine_warning_with_observer(|_| async { Err("retry failed".into()) })
+        .await;
+    assert_eq!(retry, Err("retry failed".into()));
 }
 
 #[tokio::test]

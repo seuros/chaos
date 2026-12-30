@@ -46,7 +46,8 @@ pub fn cargo_bin(name: &str) -> Result<PathBuf, CargoBinError> {
         }
     }
 
-    let expected = target_dir_bin_path(name)?;
+    let exe = std::env::current_exe().map_err(|source| CargoBinError::CurrentExe { source })?;
+    let expected = target_dir_bin_path(exe, name);
     if expected.exists() {
         return Ok(expected);
     }
@@ -61,7 +62,7 @@ fn cargo_bin_env_keys(name: &str) -> Vec<String> {
     let mut keys = Vec::with_capacity(2);
     keys.push(format!("CARGO_BIN_EXE_{name}"));
 
-    // Cargo replaces dashes in target names when exporting env vars.
+    // Also accept the shell-friendly spelling for targets with dashes.
     let underscore_name = name.replace('-', "_");
     if underscore_name != name {
         keys.push(format!("CARGO_BIN_EXE_{underscore_name}"));
@@ -71,14 +72,21 @@ fn cargo_bin_env_keys(name: &str) -> Vec<String> {
 }
 
 /// `<target>/<profile>/<name>` for the running test's profile and target.
-fn target_dir_bin_path(name: &str) -> Result<PathBuf, CargoBinError> {
+fn target_dir_bin_path(mut dir: PathBuf, name: &str) -> PathBuf {
     let bin_name = format!("{}{}", name, std::env::consts::EXE_SUFFIX);
-    let mut dir = std::env::current_exe().map_err(|source| CargoBinError::CurrentExe { source })?;
     dir.pop();
+    // Cargo 1.100 moved test executables from deps/ to
+    // build/<package>/<unit-hash>/out/. Helpers still live in the profile root.
     if dir.ends_with("deps") {
         dir.pop();
+    } else if dir.ends_with("out")
+        && let Some(build) = dir.ancestors().nth(3)
+        && build.ends_with("build")
+        && let Some(profile) = build.parent()
+    {
+        return profile.join(bin_name);
     }
-    Ok(dir.join(bin_name))
+    dir.join(bin_name)
 }
 
 /// Macro that derives the path to a test resource at compile time using

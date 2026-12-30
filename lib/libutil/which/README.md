@@ -4,9 +4,9 @@
 
 Function behavior:
 - `cargo_bin`: checks `CARGO_BIN_EXE_*` environment variables first (absolute
-  paths; nextest exports them for the test's own package, CI exports them for
-  cross-package binaries). Otherwise it uses `<target>/<profile>/<name>` beside
-  the running test executable. It never builds: a missing binary fails at once
+  paths). Otherwise it looks in the running test's target and profile directory,
+  recognizing both `deps/` and Cargo 1.100's `build/<package>/<hash>/out/`
+  test layout. It never builds: a missing binary fails at once
   with the `cargo build --bin <name>` command and the variable to export.
   `cargo nextest run --workspace` builds every binary the suite spawns.
 - `find_resource!`: resolves fixture paths relative to `CARGO_MANIFEST_DIR`.

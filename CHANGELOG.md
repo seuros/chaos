@@ -9,6 +9,22 @@ should. The build identifies its source commit rather than a patch level.
 
 ## [Unreleased]
 
+## [47.20.1] - 2026-12-30
+
+### Added
+- The HTTP monitor shows startup settings and MCP server instructions.
+
+### Changed
+- `chaos://man` now returns a sorted array of page URIs instead of an
+  object with a `pages` field. Read a URI to get the page.
+- File searches reuse the index, and the console skips offscreen rows when
+  scrolling through long transcripts.
+
+### Fixed
+- On FreeBSD without `mac_gulag`, you can now approve individual shell
+  commands that would otherwise need the sandbox. They run with your
+  filesystem and network access. Headless sessions still block them. (#255)
+
 ## [47.20.0] - 2026-12-28
 
 ### Upgrade notes

@@ -196,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "alcatraz"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "alcatraz-base",
  "alcatraz-freebsd",
@@ -216,7 +216,7 @@ dependencies = [
 
 [[package]]
 name = "alcatraz-base"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "chaos-ipc",
  "chaos-pf",
@@ -228,7 +228,7 @@ dependencies = [
 
 [[package]]
 name = "alcatraz-freebsd"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "alcatraz-base",
  "chaos-ipc",
@@ -243,7 +243,7 @@ dependencies = [
 
 [[package]]
 name = "alcatraz-linux"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "alcatraz-base",
  "chaos-ipc",
@@ -259,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "alcatraz-macos"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "alcatraz-base",
  "chaos-ipc",
@@ -1026,7 +1026,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-abi"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "chaos-ipc",
  "futures",
@@ -1039,7 +1039,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-acpd"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "acp-guest",
  "acp-host",
@@ -1062,11 +1062,11 @@ dependencies = [
 
 [[package]]
 name = "chaos-age-verification"
-version = "47.20.0"
+version = "47.20.1"
 
 [[package]]
 name = "chaos-amphetamine"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "chaos-ipc",
  "core-foundation",
@@ -1077,11 +1077,11 @@ dependencies = [
 
 [[package]]
 name = "chaos-apropos"
-version = "47.20.0"
+version = "47.20.1"
 
 [[package]]
 name = "chaos-argv"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "alcatraz",
  "anyhow",
@@ -1095,7 +1095,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-arsenal"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "chaos-locate",
  "chaos-traits",
@@ -1115,7 +1115,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-audio"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "base64 0.23.1",
  "libc",
@@ -1125,7 +1125,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-auth-test-fixtures"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "base64 0.23.1",
  "chaos-ipc",
@@ -1136,7 +1136,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-chassis"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "chaos-ipc",
  "pretty_assertions",
@@ -1149,7 +1149,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-check"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1158,7 +1158,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-clamp"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "acp-guest",
  "alcatraz",
@@ -1186,7 +1186,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-cli"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "alcatraz",
  "anyhow",
@@ -1242,7 +1242,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-client"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "chaos-abi",
  "chaos-ipc",
@@ -1267,7 +1267,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-concierge"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-ipc",
@@ -1287,7 +1287,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-console"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -1344,7 +1344,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-context"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "chaos-ipc",
  "pretty_assertions",
@@ -1356,7 +1356,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-conv"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "serde_json",
  "toml 1.2.3+spec-1.1.0",
@@ -1364,7 +1364,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-coreboot"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "chaos-ipc",
  "chaos-kern",
@@ -1372,7 +1372,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-cron"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-abi",
@@ -1397,7 +1397,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-diff"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -1412,11 +1412,11 @@ dependencies = [
 
 [[package]]
 name = "chaos-dispatch"
-version = "47.20.0"
+version = "47.20.1"
 
 [[package]]
 name = "chaos-doas"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-ipc",
@@ -1436,7 +1436,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-dtrace"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-ipc",
@@ -1454,7 +1454,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-epoll"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "pretty_assertions",
  "tokio",
@@ -1464,7 +1464,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-fork"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "alcatraz",
  "anyhow",
@@ -1501,7 +1501,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-getopt"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "chaos-ipc",
  "serde",
@@ -1511,7 +1511,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-git"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "gix",
  "serde",
@@ -1522,11 +1522,11 @@ dependencies = [
 
 [[package]]
 name = "chaos-glob"
-version = "47.20.0"
+version = "47.20.1"
 
 [[package]]
 name = "chaos-halluacinate"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-snitch",
@@ -1538,7 +1538,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-highlight"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "insta",
  "pretty_assertions",
@@ -1550,7 +1550,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-httpd"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "atlas-monkey",
@@ -1590,7 +1590,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-ipc"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -1615,7 +1615,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-jail-report"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "chaos-ipc",
  "chaos-kern",
@@ -1623,7 +1623,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-kern"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "acp-guest",
  "alcatraz",
@@ -1741,7 +1741,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-kern-tests"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "alcatraz",
  "anyhow",
@@ -1798,14 +1798,14 @@ dependencies = [
 
 [[package]]
 name = "chaos-lex"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "pretty_assertions",
 ]
 
 [[package]]
 name = "chaos-libration"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-proc",
@@ -1821,7 +1821,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-locate"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -1835,11 +1835,11 @@ dependencies = [
 
 [[package]]
 name = "chaos-lsd"
-version = "47.20.0"
+version = "47.20.1"
 
 [[package]]
 name = "chaos-mcp-protocol"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "mcp-goals",
  "serde",
@@ -1848,7 +1848,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-mcp-runtime"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1876,7 +1876,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-mcpd"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-argv",
@@ -1908,11 +1908,11 @@ dependencies = [
 
 [[package]]
 name = "chaos-minions"
-version = "47.20.0"
+version = "47.20.1"
 
 [[package]]
 name = "chaos-model-catalog"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "chaos-abi",
  "chaos-ipc",
@@ -1927,7 +1927,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-pam"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -1958,7 +1958,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-parole"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "chaos-ipc",
  "chaos-realpath",
@@ -1969,7 +1969,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-parrot"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "base64 0.23.1",
  "chaos-abi",
@@ -1998,7 +1998,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-pf"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-pwd",
@@ -2018,7 +2018,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-pixbuf"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "base64 0.23.1",
  "chaos-tmpfs",
@@ -2030,7 +2030,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-proc"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-dispatch",
@@ -2056,7 +2056,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-pty"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-test-process",
@@ -2069,7 +2069,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-pwd"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "pretty_assertions",
  "tempfile",
@@ -2077,7 +2077,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-ration"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "rama-http-types",
  "serde",
@@ -2086,7 +2086,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-realpath"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "path-absolutize",
  "schemars 1.2.3",
@@ -2095,7 +2095,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-recall"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-proc",
@@ -2118,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-reflex"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "chaos-client",
  "chaos-snitch",
@@ -2133,7 +2133,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-regress"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-amphetamine",
@@ -2163,7 +2163,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-scm"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "regex",
  "tempfile",
@@ -2172,7 +2172,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-selinux"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-realpath",
@@ -2189,11 +2189,11 @@ dependencies = [
 
 [[package]]
 name = "chaos-services"
-version = "47.20.0"
+version = "47.20.1"
 
 [[package]]
 name = "chaos-session"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "chaos-ipc",
  "chaos-kern",
@@ -2205,7 +2205,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-sh"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-ipc",
@@ -2217,7 +2217,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-snitch"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "batch-machines",
  "chaos-ipc",
@@ -2248,14 +2248,14 @@ dependencies = [
 
 [[package]]
 name = "chaos-sudoers"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "chaos-ipc",
 ]
 
 [[package]]
 name = "chaos-synopsis"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "futures",
  "mcp-host",
@@ -2270,7 +2270,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-sysctl"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-chassis",
@@ -2300,7 +2300,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-sysinfo"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "jiff 1.1.1",
  "libc",
@@ -2312,7 +2312,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-taskd"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-argv",
@@ -2328,7 +2328,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-termcap"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "ansi-to-tui",
  "ratatui-core",
@@ -2337,11 +2337,11 @@ dependencies = [
 
 [[package]]
 name = "chaos-test-fixtures"
-version = "47.20.0"
+version = "47.20.1"
 
 [[package]]
 name = "chaos-test-process"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "chaos-which",
  "libc",
@@ -2354,7 +2354,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-test-support"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2369,7 +2369,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-tmpfs"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "lru 0.19.3",
  "sha1",
@@ -2378,7 +2378,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-traits"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -2392,11 +2392,11 @@ dependencies = [
 
 [[package]]
 name = "chaos-uptime"
-version = "47.20.0"
+version = "47.20.1"
 
 [[package]]
 name = "chaos-vault"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "age",
  "anyhow",
@@ -2416,7 +2416,7 @@ dependencies = [
 
 [[package]]
 name = "chaos-vfs"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-dispatch",
@@ -2429,21 +2429,21 @@ dependencies = [
 
 [[package]]
 name = "chaos-wchar"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "regex-lite",
 ]
 
 [[package]]
 name = "chaos-which"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "thiserror 2.0.27",
 ]
 
 [[package]]
 name = "chaos_journald"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-ipc",
@@ -2794,7 +2794,7 @@ dependencies = [
 
 [[package]]
 name = "core_test_support"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-auth-test-fixtures",
@@ -6431,7 +6431,7 @@ dependencies = [
 
 [[package]]
 name = "libui"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "arboard",
  "base64 0.23.1",
@@ -6813,7 +6813,7 @@ dependencies = [
 
 [[package]]
 name = "mcp_test_support"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "anyhow",
  "chaos-mcpd",
@@ -11634,7 +11634,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "toolchain-access"
-version = "47.20.0"
+version = "47.20.1"
 dependencies = [
  "serde",
  "serde_json",

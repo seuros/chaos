@@ -5,14 +5,8 @@ summary = "Protected independent review orchestration."
 
 # chaos-attested-review(7)
 
-## NAME
-
-chaos-attested-review - host-managed independent review with protected model provenance
-
-## DESCRIPTION
-
-Use attested review when an MCP review service requires independently verified
-account and model-family provenance. Do not fabricate provenance or submit it
+Use for MCP reviews requiring verified account and model-family provenance.
+Do not fabricate provenance or submit it
 through ordinary MCP calls.
 
 The review gates appear only when:

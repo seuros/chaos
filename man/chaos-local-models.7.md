@@ -5,14 +5,7 @@ summary = "Connect FreeChaOS to self-hosted OpenAI-compatible servers: vLLM, Oll
 
 # chaos-local-models(7)
 
-## NAME
-
-chaos-local-models - use a self-hosted or LAN model server as a FreeChaOS provider
-
-## DESCRIPTION
-
-Use a local or LAN OpenAI-compatible server through a custom provider entry.
-No API key is needed unless the server requires one.
+Local/LAN OpenAI-compatible endpoint: custom provider. API key only if required by server.
 
 ## REQUIREMENTS
 

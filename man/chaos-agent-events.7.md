@@ -5,21 +5,13 @@ summary = "Consume payload-free direct-child status updates from the exec JSONL 
 
 # Sub-agent lifecycle events
 
-`chaos exec --json` emits `agent.status_changed` events independently of
-collaboration tool-call items. A completed `spawn_agent` tool call means that
-spawning finished, not that the child's work finished. Consumers do not need to
-ask the parent model to call `wait_agent` to observe child completion.
-
-```json
-{"type":"agent.status_changed","parent_process_id":"67e55044-10b1-426f-9247-bb680e5fe0c8","child_process_id":"9e107d9d-372b-4b8c-a2a4-1d9bb3fce0c1","agent_nickname":"Ada","agent_role":"default","model":"example-model","status":"running"}
-```
+`chaos exec --json`: track direct children via `agent.status_changed`, not
+`spawn_agent` completion. No `wait_agent` required.
 
 ## Payload
 
-Each event identifies the direct parent and child processes. Optional
-`agent_nickname`, `agent_role` and `model` describe the child when available;
-consumers should key their state by process ID, not nickname. The model identifier
-does not attest to the provider's routing.
+Key by `parent_process_id` and `child_process_id`, not nickname.
+Optional: `agent_nickname`, `agent_role`, `model` (not routing attestation).
 
 `status` is one of:
 

@@ -5,17 +5,11 @@ summary = "Import another agent's sessions and memories as the operator over cha
 
 # chaos-import(7)
 
-## NAME
-
-chaos-import - bring another agent's history into chaos
-
-## DESCRIPTION
-
 An importer (for Claude Code: `privateer`) reads another agent's files and
 sends them in one neutral format, `chaos-import/v1`. Chaos maps that onto the
 journal and Recall itself, so importers never touch storage. The tools are
 served by `chaos serve --mcp` at `/mcp`, only when serve has an operator
-token, like chaos-trust(7).
+token.
 
 | Tool                    | Does                                                        |
 |-------------------------|-------------------------------------------------------------|
@@ -34,7 +28,7 @@ token, like chaos-trust(7).
   session, and takes up to `max_memory_bytes` (64 KiB). A memory goes to the
   project bound to exactly its `cwd`, never an enclosing one. An unbound
   directory is registered in `workspace` and bound to this installation
-  (chaos-planning(7)); without `workspace` it is refused, and the home
+  (chaos://man/chaos-planning.7); without `workspace` it is refused, and the home
   directory or anything above it is never registered. Storing the same `id`
   again replaces the memory.
 - Refusals are invalid-argument errors, so they never trip the tool's
@@ -42,4 +36,5 @@ token, like chaos-trust(7).
 
 ## SEE ALSO
 
-chaos-httpd(8), chaos-trust(7), chaos-planning(7)
+chaos://man/chaos-httpd.8
+chaos://man/chaos-trust.7

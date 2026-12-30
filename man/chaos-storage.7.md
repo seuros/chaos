@@ -5,14 +5,7 @@ summary = "Runtime storage, persisted history, and agent history access."
 
 # chaos-storage(7)
 
-## NAME
-
-chaos-storage - select and provision the FreeChaOS runtime storage backend
-
-## DESCRIPTION
-
-Select storage before using FreeChaOS. PostgreSQL supports shared multi-machine
-history and semantic recall; SQLite is for one machine. Interactive startup
+PostgreSQL: shared history and semantic recall. SQLite: single host. Interactive startup
 offers first-run setup; other commands require `storage_url` in advance.
 Changing storage requires a restart. Settings, history, jobs, and global MCP
 servers use the selected database.
@@ -212,7 +205,7 @@ There is no cross-backend export of history. A fresh database starts with empty 
 the old database remains untouched. To return to it, explicitly select its URL.
 After upgrading, refresh provider catalogs online before relying on offline use.
 Project trust decisions can be carried across with a reviewed manifest; see
-chaos-trust(7).
+chaos://man/chaos-trust.7
 
 ## NOTES
 

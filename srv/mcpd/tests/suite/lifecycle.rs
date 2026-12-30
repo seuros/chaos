@@ -290,36 +290,30 @@ async fn manual_resources_can_be_read_after_initialize() -> Result<()> {
     let index_content = &index_response.result.as_ref().unwrap()["contents"][0];
     assert_eq!(index_content["uri"], json!("chaos://man"));
     assert_eq!(index_content["mimeType"], json!("application/json"));
-    let index: serde_json::Value =
+    let pages: Vec<String> =
         serde_json::from_str(index_content["text"].as_str().expect("manual index text"))?;
-    let pages = index["pages"].as_array().expect("manual pages array");
-    assert!(
-        pages
-            .iter()
-            .any(|page| page["uri"] == json!("chaos://man/chaos-appearance.7"))
-    );
-    assert!(
-        pages
-            .iter()
-            .any(|page| page["uri"] == json!("chaos://man/chaos-httpd.8"))
-    );
-    assert!(!pages.iter().any(|page| page["id"] == json!("README")));
-    assert!(
-        pages
-            .iter()
-            .any(|page| page["uri"] == json!("chaos://man/chaos-mcp.7"))
-    );
+    assert!(pages.iter().all(|uri| uri.starts_with("chaos://man/")));
+    assert!(!pages.iter().any(|uri| uri.ends_with("/README")));
 
     for (id, heading, expected_body) in [
-        ("chaos-mcp.7", "## NAME", "## SEE ALSO"),
+        (
+            "chaos-mcp.7",
+            "## CLIENT USAGE",
+            "chaos://man/chaos-modes.7",
+        ),
         (
             "chaos-appearance.7",
             "## Configuration",
             "chaos config set appearance.user.bold true",
         ),
-        ("chaos-httpd.8", "## NAME", "## SEE ALSO"),
+        (
+            "chaos-httpd.8",
+            "## SYNOPSIS",
+            "chaos://man/chaos-install.7",
+        ),
     ] {
         let uri = format!("chaos://man/{id}");
+        assert!(pages.contains(&uri));
         let page_request_id = mcp
             .send_custom_request("resources/read", Some(json!({ "uri": uri })))
             .await?;
@@ -345,10 +339,8 @@ async fn manual_resources_can_be_read_after_initialize() -> Result<()> {
         let page = page_content["text"].as_str().expect("manual page text");
         assert!(page.starts_with(heading));
         assert!(page.contains(expected_body));
-        let (_, footer) = page
-            .rsplit_once("\n\n---\n\n")
-            .expect("manual navigation footer");
-        assert_eq!(footer, "Index: `chaos://man`\n");
+        assert!(page.ends_with("\n\nchaos://man\n"));
+        assert!(!page.contains("](chaos://man/"));
         assert!(!page.contains("+++"));
         assert!(!page.contains("](./"));
     }

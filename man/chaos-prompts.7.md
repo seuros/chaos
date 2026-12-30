@@ -5,14 +5,7 @@ summary = "Custom slash prompts stored in the runtime database."
 
 # chaos-prompts(7)
 
-## NAME
-
-chaos-prompts - reusable prompts available as `/prompts:<name>`
-
-## DESCRIPTION
-
-A custom prompt is a Markdown document. In the console, typing
-`/prompts:<name>` inserts its body as the message; `$1`, `$2`, and
+Console: `/prompts:<name>` inserts the Markdown body as the message; `$1`, `$2`, and
 `$UPPER_SNAKE` placeholders are filled from the arguments you type after it.
 
 Prompts live in the runtime database and are managed with `chaos prompts`:

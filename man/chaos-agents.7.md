@@ -5,16 +5,11 @@ summary = "Standalone agent role definitions."
 
 # chaos-agents(7)
 
-## NAME
-
-chaos-agents - standalone agent role definitions
-
 ## ROLE DOCUMENTS
 
-A role is a `.toml` document or a Markdown document with TOML front matter.
-Your own roles live in the runtime database and are managed with
-`chaos agents`; a trusted project ships shared roles as files under
-`.chaos/agents/` (scanned recursively).
+Format: TOML or Markdown with TOML frontmatter.
+User roles: runtime DB via `chaos agents`. Trusted project roles:
+`.chaos/agents/` (recursive).
 
 ```sh
 chaos agents import ~/roles/researcher.toml   # name comes from the document

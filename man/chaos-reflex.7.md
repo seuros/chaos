@@ -5,14 +5,7 @@ summary = "Reflex setup, secure credentials, and live checks."
 
 # chaos-reflex(7)
 
-## NAME
-
-chaos-reflex - typed judgments before tool execution
-
-## DESCRIPTION
-
-Reflex optionally checks action risk before MCP execution. It complements, not
-replaces, ordinary approvals and sandbox rules. Grounding and content-policy
+Optional pre-MCP risk check. Approvals and sandbox still apply. Grounding and content-policy
 backends are not automatic session checks.
 
 ## CONFIGURATION

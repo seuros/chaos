@@ -5,41 +5,17 @@ summary = "Provider configuration and model selection."
 
 # chaos-providers(7)
 
-## NAME
-
-chaos-providers - configure and select LLM providers for FreeChaOS
-
-## DESCRIPTION
-
-Each session selects a provider ID and model. Provider settings control the
-endpoint, credentials, wire format, and transport. Additional providers are
-persisted user settings under `model_providers.<id>`, written with
-`chaos config set` and read back with `chaos config get`. Do not put them in
-`config.toml`; that file holds bootstrap settings only.
-
-See [chaos-support(7)](./chaos-support.7.md) for available providers and formats,
-and [chaos-storage(7)](./chaos-storage.7.md) for configuration storage.
+Per session: provider ID + model. Custom providers: `model_providers.<id>`
+via `chaos config set` / `chaos config get`, not bootstrap `config.toml`.
 
 ## GLOBAL EGRESS
 
-Route all model providers through LLM Service Daemon (LSD):
-
-```sh
-export CHAOS_EGRESS_URL="http://localhost:8847/egress/chaos"
-```
-
-This overrides the `egress_url` bootstrap key
-(`chaos config bootstrap set egress_url <url>`).
-Keep provider URLs and credentials unchanged. Invalid or empty values fail
-configuration loading. LSD rejects local/private providers; gateway failures
-are reported as errors. Leave both settings unset for direct access.
-
-Use a trusted gateway: it receives credentials and prompts. See LSD's
-documentation for gateway setup and policy.
+Precedence: `CHAOS_EGRESS_URL` > `chaos config bootstrap set egress_url <url>`
+> direct. Empty/invalid URL fails config load. Example: `http://localhost:8847/egress/chaos`.
+Keep provider URLs and credentials unchanged. The gateway receives credentials
+and prompts; use a trusted one. LSD rejects local/private providers. No fallback on errors.
 
 ## BUILT-IN PROVIDERS
-
-FreeChaOS ships with these providers preconfigured:
 
 | Provider | Wire format | Notes |
 |----------|-------------|-------|
@@ -51,8 +27,6 @@ FreeChaOS ships with these providers preconfigured:
 | `zai` | Chat Completions | Z.ai pay-per-token (GLM-5 / GLM-5.1) |
 | `zai-coding` | Chat Completions | Z.ai GLM Coding Plan subscription |
 | `charm` | Chat Completions | Charm API |
-
-Add other providers with a custom configuration entry.
 
 ### Multiple accounts
 
@@ -74,7 +48,7 @@ explicit label replaces that slot. `chaos accounts disconnect --label work`
 removes just that account; without `--label` it removes all accounts for that provider.
 
 To keep ChatGPT active and use an independent key just for OpenAI Decisions,
-configure the key in `/reflex`, not `/accounts`. See [chaos-reflex(7)](./chaos-reflex.7.md).
+configure the key in `/reflex`, not `/accounts`.
 
 ### API-key validation
 
@@ -570,7 +544,6 @@ chaos config set model_providers.slow.stream_idle_timeout_ms 600000
 
 - [chaos-install.7](./chaos-install.7.md)
 - [chaos-storage.7](./chaos-storage.7.md)
-- [chaos-reflex.7](./chaos-reflex.7.md)
+- [chaos-support.7](./chaos-support.7.md)
 - [chaos-mcp.7](./chaos-mcp.7.md)
 - [chaos-halluacinate.7](./chaos-halluacinate.7.md)
-- [chaos-local-models.7](./chaos-local-models.7.md)

@@ -5,23 +5,9 @@ summary = "Terminal UI keyboard shortcuts."
 
 # chaos-keyboard(7)
 
-## NAME
-
-chaos-keyboard - keyboard shortcuts for the FreeChaOS terminal UI
-
-## DESCRIPTION
-
-Press `?` with an empty composer (message input) to toggle the in-app shortcut
-help. This page is the fuller reference, including editing, navigation, and
-terminal-specific bindings.
-
-Shortcuts are context-sensitive. Full-screen overlays handle their own keys.
-Composer shortcuts apply when the chat pane is focused; popups and dialogs may
-handle them differently. Unless noted otherwise, the global shortcuts below work
-from any focused pane when no full-screen overlay is open.
-
-On macOS, `Alt` is usually the Option key, displayed as `⌥` in the UI. Your
-terminal must send it as Alt/Meta rather than inserting special characters.
+`?` in empty composer toggles help. Full-screen overlays own their keys;
+otherwise global bindings span panes. Composer bindings require chat focus;
+popups and dialogs may override them. macOS: configure `⌥` to send Alt/Meta.
 
 ## GLOBAL SHORTCUTS
 
@@ -225,5 +211,5 @@ is omitted.
 
 ## SEE ALSO
 
-- [chaos-install.7](./chaos-install.7.md) — logging and terminal troubleshooting
-- [chaos-modes.7](./chaos-modes.7.md) — mode discovery and switching
+- [chaos-install.7](./chaos-install.7.md)
+- [chaos-modes.7](./chaos-modes.7.md)

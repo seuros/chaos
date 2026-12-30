@@ -5,14 +5,7 @@ summary = "Database-backed lifecycle hooks, authorization, and execution."
 
 # chaos-hooks(7)
 
-## NAME
-
-chaos-hooks - manage database-backed lifecycle hooks
-
-## DESCRIPTION
-
-Hooks run shell commands on `session_start`, `before_turn`, or `stop`.
-Manage them with `chaos hooks` or the native hook tools.
+Shell hooks: `session_start`, `before_turn`, `stop`. Manage via `chaos hooks` or native hook tools.
 For hooks around individual tool calls, use Lua: see
 [chaos-halluacinate.7](./chaos-halluacinate.7.md).
 Neither global, system, nor project `hooks.json` files are loaded at runtime.

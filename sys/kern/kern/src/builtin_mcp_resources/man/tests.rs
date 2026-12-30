@@ -36,15 +36,11 @@ fn rejects_unknown_manual_page() {
 fn index_lists_discovered_pages_with_resource_uris() {
     let text = index_json().expect("manual index");
     assert!(!text.contains('\n'), "model-facing JSON must be compact");
-    let value: serde_json::Value = serde_json::from_str(&text).expect("parse index");
-    let pages = value["pages"].as_array().expect("pages array");
+    let pages: Vec<String> = serde_json::from_str(&text).expect("URI array");
     assert_eq!(pages.len(), MANUAL_PAGES.len());
     assert!(MANUAL_PAGES.windows(2).all(|pair| pair[0].id < pair[1].id));
-    for page in MANUAL_PAGES {
-        assert!(pages.iter().any(|entry| entry["id"] == page.id
-            && entry["uri"] == page_uri(page.id)
-            && entry["title"] == page.title
-            && entry["summary"] == page.summary));
+    for (uri, page) in pages.iter().zip(MANUAL_PAGES) {
+        assert_eq!(uri, &page_uri(page.id));
     }
     for id in [
         "chaos-appearance.7",
@@ -52,7 +48,7 @@ fn index_lists_discovered_pages_with_resource_uris() {
         "chaos-httpd.8",
         "chaos-install.7",
     ] {
-        assert!(pages.iter().any(|page| page["id"] == id));
+        assert!(pages.contains(&page_uri(id)));
     }
 }
 
@@ -63,11 +59,10 @@ fn rendered_page_preserves_see_also_links() {
         .find(|page| page.id == "chaos-mcp.7")
         .expect("embedded page");
     let rendered = render_page(page);
-    assert!(rendered.starts_with("## NAME"));
-    assert!(rendered.contains("[chaos-modes.7](chaos://man/chaos-modes.7)"));
+    assert!(rendered.starts_with("## CLIENT USAGE"));
     assert_eq!(rendered.matches("chaos://man/chaos-modes.7").count(), 1);
-    assert!(rendered.contains("[chaos-install.7](chaos://man/chaos-install.7)"));
-    assert!(rendered.contains("[chaos-hooks.7](chaos://man/chaos-hooks.7)"));
+    assert!(rendered.contains("chaos://man/chaos-install.7"));
+    assert!(rendered.contains("chaos://man/chaos-hooks.7"));
     assert!(rendered.contains("## SEE ALSO"));
     assert!(!rendered.contains("+++"));
     assert!(!rendered.contains("](./"));
@@ -77,10 +72,10 @@ fn rendered_page_preserves_see_also_links() {
 fn rendered_pages_append_only_index_navigation() {
     for page in MANUAL_PAGES {
         let rendered = render_page(page);
-        let (_, footer) = rendered
-            .rsplit_once("\n\n---\n\n")
-            .expect("manual navigation footer");
-        assert_eq!(footer, "Index: `chaos://man`\n", "{}", page.id);
+        assert!(rendered.ends_with("\n\nchaos://man\n"), "{}", page.id);
+        assert!(!rendered.contains("](chaos://man/"), "{}", page.id);
+        assert!(!rendered.contains("](./"), "{}", page.id);
+        assert!(!rendered.starts_with("## NAME"), "{}", page.id);
     }
 }
 
@@ -88,7 +83,7 @@ fn rendered_pages_append_only_index_navigation() {
 fn rewrites_relative_manual_markdown_links() {
     assert_eq!(
         rewrite_manual_links("[Modes](./chaos-modes.7.md#switching)"),
-        "[Modes](chaos://man/chaos-modes.7#switching)"
+        "chaos://man/chaos-modes.7#switching"
     );
 }
 

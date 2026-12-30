@@ -5,14 +5,7 @@ summary = "Lua scripting engine and extension APIs."
 
 # chaos-halluacinate(7)
 
-## NAME
-
-chaos-halluacinate - extend FreeChaOS with Lua tools, hooks, and statusline scripts
-
-## DESCRIPTION
-
-Use Lua scripts to add tools, event hooks, or a custom TUI status line.
-Import user scripts; project scripts require project trust.
+Lua: tools, hooks, TUI status line. Import user scripts; project scripts require trust.
 
 ## QUICK START
 

@@ -1,4 +1,5 @@
-use serde::Serialize;
+use regex_lite::Regex;
+use std::sync::LazyLock;
 
 pub const MANUAL_INDEX_URI: &str = "chaos://man";
 pub const MANUAL_PAGE_URI_TEMPLATE: &str = "chaos://man/{page}";
@@ -18,21 +19,6 @@ const MANUAL_PAGES: &[ManualPageSpec] = include!(concat!(env!("OUT_DIR"), "/manu
 pub enum ResolvedManualResource {
     Index,
     Page(&'static ManualPageSpec),
-}
-
-#[derive(Serialize)]
-struct ManualIndex<'a> {
-    index_uri: &'static str,
-    page_uri_template: &'static str,
-    pages: Vec<ManualIndexEntry<'a>>,
-}
-
-#[derive(Serialize)]
-struct ManualIndexEntry<'a> {
-    id: &'a str,
-    title: &'a str,
-    summary: &'a str,
-    uri: String,
 }
 
 pub fn page_uri(page_id: &str) -> String {
@@ -62,30 +48,18 @@ pub fn resolve_resource_uri(uri: &str) -> Result<Option<ResolvedManualResource>,
 }
 
 pub fn index_json() -> Result<String, String> {
-    let index = ManualIndex {
-        index_uri: MANUAL_INDEX_URI,
-        page_uri_template: MANUAL_PAGE_URI_TEMPLATE,
-        pages: MANUAL_PAGES
-            .iter()
-            .map(|page| ManualIndexEntry {
-                id: page.id,
-                title: page.title,
-                summary: page.summary,
-                uri: page_uri(page.id),
-            })
-            .collect(),
-    };
-    serde_json::to_string(&index)
+    let uris: Vec<_> = MANUAL_PAGES.iter().map(|page| page_uri(page.id)).collect();
+    serde_json::to_string(&uris)
         .map_err(|err| format!("failed to serialize manual index resource: {err}"))
 }
 
 pub fn render_page(page: &ManualPageSpec) -> String {
     let mut rendered = rewrite_manual_links(without_document_title(page.source).trim_end());
-    rendered.push_str("\n\n---\n\nIndex: `chaos://man`\n");
+    rendered.push_str("\n\nchaos://man\n");
     rendered
 }
 
-/// The catalog supplies the title; keep the resource body focused on content.
+/// The resource URI identifies the page.
 /// Only omit a leading H1, not section headings or headings later in the body.
 fn without_document_title(source: &str) -> &str {
     let (heading, body) = source.split_once('\n').unwrap_or((source, ""));
@@ -98,14 +72,11 @@ fn without_document_title(source: &str) -> &str {
 }
 
 fn rewrite_manual_links(source: &str) -> String {
-    let mut rendered = source.to_string();
-    for page in MANUAL_PAGES {
-        rendered = rendered.replace(
-            &format!("](./{}.md", page.id),
-            &format!("]({}", page_uri(page.id)),
-        );
-    }
-    rendered
+    static LINK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\[[^\]\n]*\]\(\./([a-zA-Z0-9_-]+\.[1-9])\.md(#[^)\s]*)?\)")
+            .expect("manual link pattern")
+    });
+    LINK.replace_all(source, "chaos://man/$1$2").into_owned()
 }
 
 #[cfg(test)]

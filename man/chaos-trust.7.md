@@ -5,45 +5,21 @@ summary = "Inspect and provision project trust decisions as the operator over ch
 
 # chaos-trust(7)
 
-## NAME
+Trust enables project `.mcp.json`, rules, agents and hooks. Console prompts
+once per directory. Headless provisioning: `/mcp` with operator token only.
 
-chaos-trust - inspect and manage project trust decisions
-
-## DESCRIPTION
-
-A trusted project loads its `.mcp.json`, rules, agents and project hooks. The
-console asks once per directory. The operator trust tools make the same
-decision where no console runs: hosted residents, fleet provisioning, and
-moving an installation from SQLite to PostgreSQL. Decisions live in the
-database the home's `storage_url` names, keyed as described under CHANGING ONE
-DECISION.
-
-The trust table has no installation column. Every home that points at the
-same database shares its decisions: a grant made through one home is a grant
-for all of them. Give each Chaos home its own database (a home per OAuth
-account is a separate home). A manifest's installation identity is checked
-against the home applying it, which keeps a manifest from crossing homes; it
-does not isolate homes that share a database.
-
-The tools are served by `chaos serve --mcp` at `/mcp`, only there, and only
-when serve has an operator token:
+Scope: database selected by `storage_url`, not installation. Homes sharing
+a DB share grants, even across OAuth accounts. Use separate DBs for isolation.
+Manifest identity checks prevent cross-home imports, not shared grants.
 
 ```sh
 CHAOS_BEARER_TOKEN=… CHAOS_OPERATOR_TOKEN=… chaos serve --mcp --bind 127.0.0.1 --port 4000
 ```
 
-| Tool           | Does                                                        |
-|----------------|-------------------------------------------------------------|
-| `trust_list`   | every stored decision, with installation and storage kind   |
-| `trust_show`   | the key a directory is decided under, and what is stored    |
-| `trust_set`    | grant (`trusted`) or revoke (`untrusted`) one decision      |
-| `trust_export` | every decision as a manifest, with its digest               |
-| `trust_plan`   | what a reviewed manifest would change, without writing      |
-| `trust_apply`  | apply a reviewed manifest                                   |
-
-`trust_list`, `trust_show`, `trust_export` and `trust_plan` change nothing.
-A decision is `trusted`, `untrusted` (an explicit refusal), or `none` (never
-decided). `none` can be read and expected but never written.
+Read-only: `trust_list`, `trust_show`, `trust_export`, `trust_plan`.
+Writes: `trust_set` (one decision), `trust_apply` (reviewed manifest).
+`trusted` grants; `untrusted` explicitly refuses. `none` means undecided;
+valid as an expectation, never a write.
 
 ## CHANGING ONE DECISION
 
@@ -132,7 +108,7 @@ grants are never exported or imported here.
 A fleet job writes one manifest per Chaos home (separate homes, such as one
 per OAuth account, are separate installations), has each reviewed, and runs
 `trust_apply` once per home with that home's reviewed digest. Hook approval is a
-separate step (chaos-hooks(7)).
+separate step (chaos://man/chaos-hooks.7).
 
 ## AUTHORITY
 
@@ -153,4 +129,5 @@ separation.
 
 ## SEE ALSO
 
-chaos-hooks(7), chaos-storage(7), chaos-httpd(8)
+chaos://man/chaos-storage.7
+chaos://man/chaos-httpd.8

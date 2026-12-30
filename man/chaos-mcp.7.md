@@ -5,25 +5,11 @@ summary = "MCP client and server usage."
 
 # chaos-mcp(7)
 
-## NAME
-
-chaos-mcp - connect FreeChaOS to MCP servers and expose FreeChaOS over MCP
-
-## DESCRIPTION
-
-Connect external tools through MCP servers, or expose FreeChaOS to another MCP
-client with `chaos mcp serve`.
-
 ## CLIENT USAGE
 
-### Adding a server
-
 ```bash
-# Stdio transport (local process)
-chaos mcp add my-server -- bunx my-mcp-server
-
-# Streamable HTTP transport (remote)
-chaos mcp add my-api --url https://api.example.com/mcp
+chaos mcp add my-server -- bunx my-mcp-server       # stdio
+chaos mcp add my-api --url https://api.example.com/mcp  # Streamable HTTP
 ```
 
 ### Managing servers
@@ -154,40 +140,14 @@ chaos mcp add remote --url https://api.example.com/mcp \
 
 ## SERVER USAGE
 
-Serving requires a build with `mcpd` enabled (the default).
-See [build options](./chaos-install.7.md#build-without-the-tui-acp-or-mcp-daemon).
-
-Start the server:
-
-```bash
-chaos mcp serve
-```
-
-For inspection:
-
-```bash
-bunx @mcpjam/inspector@latest chaos mcp serve
-```
+Stdio: `chaos mcp serve` requires `mcpd` (default).
+Inspect: `bunx @mcpjam/inspector@latest chaos mcp serve`.
+Client config: `{"mcpServers":{"chaos":{"command":"chaos","args":["mcp","serve"]}}}`.
 
 ### Refreshing provider models
 
 Use `refresh_models` when a provider's catalog is empty or stale.
 Reading `chaos://models` does not refresh it; refreshing does not switch providers.
-
-## INTEGRATION
-
-Add FreeChaOS to another MCP client's config:
-
-```json
-{
-  "mcpServers": {
-    "chaos": {
-      "command": "chaos",
-      "args": ["mcp", "serve"]
-    }
-  }
-}
-```
 
 ## EXPOSED INTERFACE
 
@@ -195,24 +155,15 @@ Add FreeChaOS to another MCP client's config:
 
 Shell jobs run with `bash -c` (non-login), sandboxing, and a 60-second deadline.
 
-Creation requires unattended command authorization under both current session
-rules and config-file rules. A command needing approval must have an
-operator-managed durable execpolicy allow rule; one-shot approvals, temporary
-filesystem/network grants, and allow-rule sandbox bypass are not persisted.
-The base filesystem/network policy and shell environment must match the
-config-file configuration. Managed proxies and external-sandbox profiles are
-not supported for shell cron.
+Both session and config rules must allow unattended execution. If approval
+is required, obtain a durable operator execpolicy allow rule. Base filesystem,
+network and shell environment must match config. No managed proxy or external
+sandbox. Jobs retain no temporary grants, sandbox bypass, credentials or shell snapshots.
 
-After policy changes, recreate the job and restart the scheduler under matching
-configuration. Jobs do not save shell snapshots or credentials.
-
-Legacy shell jobs without a policy must be recreated, not merely re-enabled.
-Use `cron_toggle` to disable/delete future runs or change config-file rules to
-revoke authorization; changing a turn's temporary grant is not a durable job
-revocation. Disabling does not interrupt an already-running command.
-
-Do not run multiple schedulers against the same store when duplicate shell
-effects are unacceptable.
+Policy change: recreate job, restart scheduler with matching config. Recreate
+legacy jobs lacking policy. Revoke via config rules or `cron_toggle` for future
+runs only; disabling does not stop active commands. Multiple schedulers on
+one store can duplicate execution.
 
 ### Resources
 
@@ -231,8 +182,8 @@ effects are unacceptable.
 | `chaos://machine` | Read host, power, thermal, storage, and indexing status |
 | `chaos://recovery` | Read attached-session recovery status, latest note, and retained note URIs |
 | `chaos://recovery/{id}` | Read one retained session checkpoint |
-| `chaos://man` | List embedded manual pages and their resource URIs |
-| `chaos://man/{page}` | Read an embedded manual page without its frontmatter |
+| `chaos://man` | Sorted JSON array of page URIs |
+| `chaos://man/{page}` | Markdown reference; not live state |
 
 For hook management and approval requirements, see
 [chaos-hooks(7)](./chaos-hooks.7.md).
@@ -369,7 +320,6 @@ restarted if they crash.
 ## SEE ALSO
 
 - [chaos-install.7](./chaos-install.7.md)
-- [chaos-hooks.7](./chaos-hooks.7.md)
 - [chaos-modes.7](./chaos-modes.7.md)
 - [chaos-providers.7](./chaos-providers.7.md)
 - [chaos-httpd.8](./chaos-httpd.8.md)

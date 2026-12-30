@@ -5,12 +5,6 @@ summary = "Sub-agent orchestration gate."
 
 # chaos-synopsis(7)
 
-## NAME
-
-chaos-synopsis - FreeChaOS gate for coordinated sub-agent work
-
-## DESCRIPTION
-
 Use synopsis for a bounded batch whose jobs and coordination can be decided
 before starting. Use ordinary agent tools when children need interactive
 steering or continued work across turns.

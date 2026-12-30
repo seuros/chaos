@@ -7,7 +7,7 @@ summary = "Configure terminal colors and user/assistant text styles."
 
 ## Configuration
 
-Set optional overrides using the existing user-settings commands (values are JSON):
+User overrides (JSON values):
 
 ```sh
 chaos config set appearance.colors.accent '"#88c0d0"'
@@ -16,8 +16,7 @@ chaos config set appearance.user.bold true
 chaos config set appearance.assistant.italic false
 ```
 
-To edit several settings at once, export your settings as JSON, edit the
-exported file, and import it:
+Bulk edits: export JSON, edit, import.
 
 ```sh
 chaos config export > settings.json

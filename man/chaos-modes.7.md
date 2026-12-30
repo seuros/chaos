@@ -5,13 +5,7 @@ summary = "Collaboration mode discovery and switching."
 
 # chaos-modes(7)
 
-## NAME
-
-chaos-modes - define and switch session-scoped FreeChaOS collaboration modes
-
-## DESCRIPTION
-
-Modes select instructions, reasoning effort, and available tools for a session.
+Session mode sets instructions, reasoning effort and available tools.
 
 Every installation includes the `default` and `plan` modes. Debug builds also
 expose `harness`; release builds expose it when launched with `chaos --debug`.

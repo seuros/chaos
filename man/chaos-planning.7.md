@@ -5,15 +5,7 @@ summary = "Durable workspaces, plans, tasks, and session attachments."
 
 # chaos-planning(7)
 
-## NAME
-
-chaos-planning - organize work across projects and sessions
-
-## DESCRIPTION
-
-Plans are saved independently of the conversation and remain available when you
-resume work. A workspace groups projects; each plan contains tasks that can
-target one or more of those projects.
+Plans persist independently of sessions. Tasks can span projects in one workspace.
 
 PostgreSQL supports sharing plans across machines, nested tasks, and task
 dependencies. SQLite supports local plans with nested tasks.

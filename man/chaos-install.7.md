@@ -5,14 +5,6 @@ summary = "Build, installation, and logging."
 
 # chaos-install(7)
 
-## NAME
-
-chaos-install - build, install, and debug FreeChaOS from source
-
-## DESCRIPTION
-
-Build, install, and diagnose FreeChaOS.
-
 ## REQUIREMENTS
 
 | Requirement                 | Details                                                         |
@@ -204,9 +196,8 @@ The TUI defaults to `RUST_LOG=chaos_kern=info,chaos_console=info,mcp_guest=info`
 tail -F ~/.chaos/log/chaos-console.log
 ```
 
-Press `ctrl+o` inside the TUI to open the log viewer as a full-screen overlay. Navigate with arrow keys / PageUp / PageDown, dismiss with `q` or `Ctrl+C`.
-See [chaos-keyboard.7](./chaos-keyboard.7.md) for the full shortcut reference, or
-press `?` with an empty input for in-app help.
+TUI logs: `Ctrl+O`, arrows/PgUp/PgDn, `q` or `Ctrl+C` to close.
+Shortcut help: `?` in empty composer.
 
 The non-interactive mode (`chaos exec`) defaults to `RUST_LOG=error`, printed inline.
 
@@ -232,6 +223,4 @@ See the Rust docs on [`RUST_LOG`](https://docs.rs/env_logger/latest/env_logger/#
 
 - [chaos-keyboard.7](./chaos-keyboard.7.md)
 - [chaos-providers.7](./chaos-providers.7.md)
-- [chaos-mcp.7](./chaos-mcp.7.md)
 - [chaos-halluacinate.7](./chaos-halluacinate.7.md)
-- [chaos-httpd.8](./chaos-httpd.8.md)

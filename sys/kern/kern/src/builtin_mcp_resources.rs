@@ -125,7 +125,7 @@ const RESOURCE_SPECS: [ChaosBuiltinResourceSpec; 11] = [
         kind: ChaosBuiltinResourceKind::Manual,
         uri: CHAOS_MANUAL_URI,
         name: "manual",
-        description: "List embedded ChaOS manual pages and their resource URIs",
+        description: "List manual URIs",
         mime_type: JSON_MIME_TYPE,
     },
     ChaosBuiltinResourceSpec {

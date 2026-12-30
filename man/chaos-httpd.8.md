@@ -5,38 +5,18 @@ summary = "HTTP daemon configuration and operation."
 
 # chaos-httpd(8)
 
-## NAME
-
-chaos-httpd - run FreeChaOS as an HTTP trigger server
-
 ## SYNOPSIS
 
 ```text
 chaos serve --bearer-token <TOKEN> [OPTIONS]
 ```
 
-## DESCRIPTION
+Default: one request → one process → one response.
+`--sessions`: experimental persistent sessions, async turns, steering, authenticated replay/SSE.
+Required: `--bearer-token` or `CHAOS_BEARER_TOKEN`.
 
-HTTP trigger server. Turns Chaos into a webhook target.
-
-By default, one request -> one process -> one response.
-`--sessions` additionally enables an experimental daemon-owned session API,
-with asynchronous turns, live steering and authenticated event replay/SSE.
-
-Requires a bearer token. Set via `--bearer-token` or `CHAOS_BEARER_TOKEN` env var.
-
-Serve's sessions never clamp; `-c clamp=…` on its command line refuses to
-start.
-
-Builds with `mcpd` (the default) support authenticated MCP at `/mcp` through
-`--mcp`. Set permitted browser origins with `--mcp-allowed-origin`. The HTTP
-endpoint also carries the operator's project trust tools (`trust_list`,
-`trust_show`, `trust_set`, `trust_export`, `trust_plan`, `trust_apply`) and MCP
-server administration tools (`mcp_list`, `mcp_login`, `mcp_logout`,
-`mcp_set_enabled`, `mcp_remove` and friends) and history import tools
-(`import_capabilities`, `import_session_append` and friends) and
-`recall_reindex`, which re-embeds Recall after a model change. The stdio server
-never lists them; see chaos-trust(7), chaos-mcp(7) and chaos-import(7).
+No clamp; `-c clamp=…` prevents startup.
+`--mcp` requires `mcpd` (default build). Operator tools are HTTP-only, never stdio.
 
 ## OPTIONS
 
@@ -52,7 +32,7 @@ never lists them; see chaos-trust(7), chaos-mcp(7) and chaos-import(7).
 | `--sessions` | `false` | Enable the experimental retained-session endpoints. |
 | `--session-scope` | unset | Durable IDs/outcomes in journald under a stable server namespace. Requires `--sessions`, forbids `--ephemeral`. |
 | `--monitor-token` | env `CHAOS_MONITOR_TOKEN` | Viewer-only token for `/monitor`; unset, the monitor is open. Must differ from the other tokens. |
-| `--operator-token` | env `CHAOS_OPERATOR_TOKEN` | Serve the project trust, MCP administration, import and Recall reindex tools on `/mcp` (chaos-trust(7), chaos-mcp(7), chaos-import(7)). Requires `--mcp` and a nonempty token different from the bearer and recovery tokens; without it the tools are absent. |
+| `--operator-token` | env `CHAOS_OPERATOR_TOKEN` | Enables trust, MCP admin, import and `recall_reindex` on `/mcp`. Requires `--mcp` and a nonempty token distinct from bearer and recovery tokens. |
 | `--recovery-token` | env `CHAOS_RECOVERY_TOKEN` | Enable operator recovery mutations. Requires `--session-scope` and a nonempty token different from the ordinary bearer. |
 | `--session-recovery-only` | `false` | Drain legacy/changed-policy history without execution. Requires `--session-scope` and `--recovery-token`; every protected route also requires the operator header. |
 | `--session-webhook-url` | unset | Deliver durable terminal events to a trusted server-owned HTTPS URL (literal loopback HTTP allowed for development). Requires `--session-scope`. |
@@ -79,48 +59,15 @@ No auth. Returns `200` after startup validation completes.
 
 ### `POST /api/trigger`
 
-```
-Authorization: Bearer <token>
-Content-Type: application/json
-```
+`Authorization: Bearer <token>`, `Content-Type: application/json`.
+Required: nonempty `request`. Optional: `caller_session_id` (echoed),
+`conversation_id` (UUID generated if omitted), `requested_by` and opaque
+`metadata` (both traced). `model` → 400.
 
-#### Request
-
-```json
-{
-  "request": "Review the latest PR and post feedback",
-  "caller_session_id": "optional",
-  "conversation_id": "optional",
-  "requested_by": "user@example.com",
-  "metadata": {}
-}
-```
-
-- `request` — required, non-empty.
-- `caller_session_id` — correlation field, echoed back.
-- `conversation_id` — auto-generated UUID if omitted. Always returned.
-- `requested_by` — recorded in tracing spans.
-- `metadata` — opaque JSON, recorded in spans.
-- `model` — rejected with `400` if present.
-
-#### Response (200)
-
-```json
-{
-  "status": "ok",
-  "caller_session_id": "...",
-  "conversation_id": "...",
-  "process_id": "uuid",
-  "result": "Agent output text",
-  "usage": {
-    "total_token_usage": { "input_tokens": 1200, "cache_read_input_tokens": 300, "output_tokens": 450, "reasoning_output_tokens": 0, "total_tokens": 1650 },
-    "last_token_usage": { "input_tokens": 1200, "cache_read_input_tokens": 300, "output_tokens": 450, "reasoning_output_tokens": 0, "total_tokens": 1650 },
-    "model_context_window": 200000
-  }
-}
-```
-
-`usage` is `null` when the provider doesn't report token counts.
+200: `status:"ok"`, `caller_session_id`, `conversation_id`, `process_id`,
+`result` (text), `usage` (null if unreported). Usage: `model_context_window`,
+`total_token_usage`, `last_token_usage`. Counts: `input_tokens`,
+`cache_read_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`.
 
 #### Errors
 
@@ -507,5 +454,7 @@ environments. No model credentials or infrastructure cookies accompany callbacks
 
 ## SEE ALSO
 
+chaos://man/chaos-trust.7
+chaos://man/chaos-import.7
 - [chaos-mcp.7](./chaos-mcp.7.md)
 - [chaos-install.7](./chaos-install.7.md)

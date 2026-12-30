@@ -5,22 +5,7 @@ summary = "Available providers, platforms, transports, and storage."
 
 # chaos-support(7)
 
-## NAME
-
-chaos-support - FreeChaOS support matrix (providers, platforms, storage, clamp)
-
-## DESCRIPTION
-
-This page lists available providers, platforms, transports, and storage
-backends. See the linked manuals for configuration and runtime behavior.
-
-Support levels used below:
-
-| Level | Meaning |
-|-------|---------|
-| **Supported** | Implemented and intended for normal use |
-| **Experimental** | Implemented, fail-closed where possible, may change |
-| **Config-only** | Selected through a custom provider entry |
+Config-only: requires a custom provider entry.
 
 ## PROVIDERS (BUNDLED)
 
@@ -117,8 +102,5 @@ See [chaos-storage(7)](./chaos-storage.7.md).
 
 ## SEE ALSO
 
-- [chaos-providers(7)](./chaos-providers.7.md)
-- [chaos-local-models(7)](./chaos-local-models.7.md)
-- [chaos-storage(7)](./chaos-storage.7.md)
 - [chaos-mcp(7)](./chaos-mcp.7.md)
 - [chaos-install(7)](./chaos-install.7.md)

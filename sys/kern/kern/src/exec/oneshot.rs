@@ -153,6 +153,9 @@ pub enum SandboxType {
 
     /// Only available on FreeBSD.
     FreeBSDGulag,
+
+    /// Legacy FreeBSD helper: process hardening, no filesystem or network isolation.
+    FreeBSDCapsicum,
 }
 
 impl SandboxType {
@@ -162,6 +165,7 @@ impl SandboxType {
             SandboxType::MacosSeatbelt => "seatbelt",
             SandboxType::LinuxSeccomp => "seccomp",
             SandboxType::FreeBSDGulag => "gulag",
+            SandboxType::FreeBSDCapsicum => "capsicum",
         }
     }
 }
@@ -403,7 +407,13 @@ pub(crate) fn is_likely_sandbox_denied(
     sandbox_type: SandboxType,
     exec_output: &ExecToolCallOutput,
 ) -> bool {
-    if sandbox_type == SandboxType::None || exec_output.exit_code == 0 {
+    // A procctl-only command already ran without filesystem/network isolation.
+    // Never replay it on the strength of a permission error in its output.
+    if matches!(
+        sandbox_type,
+        SandboxType::None | SandboxType::FreeBSDCapsicum
+    ) || exec_output.exit_code == 0
+    {
         return false;
     }
 

@@ -131,3 +131,44 @@ fn interactive_policy_does_not_prompt_for_no_sandbox_retry_after_denial() {
 
     assert!(!tool.wants_no_sandbox_approval(ApprovalPolicy::Interactive));
 }
+
+#[cfg(target_os = "freebsd")]
+#[test]
+fn procctl_only_requires_sandbox_approval_even_for_otherwise_safe_commands() {
+    use std::assert_matches;
+    let granular = |sandbox_approval| {
+        ApprovalPolicy::Granular(GranularApprovalConfig {
+            sandbox_approval,
+            rules: true,
+            request_permissions: true,
+            mcp_elicitations: true,
+        })
+    };
+    let safe = ExecApprovalRequirement::Skip {
+        bypass_sandbox: false,
+        proposed_execpolicy_amendment: None,
+    };
+    for policy in [ApprovalPolicy::Headless, granular(false)] {
+        assert_matches!(
+            safe.clone().for_procctl_only(policy),
+            ExecApprovalRequirement::Forbidden { .. }
+        );
+    }
+    let forbidden = ExecApprovalRequirement::Forbidden {
+        reason: "rule".into(),
+    };
+    for policy in [
+        ApprovalPolicy::Interactive,
+        ApprovalPolicy::Supervised,
+        granular(true),
+    ] {
+        assert_matches!(
+            safe.clone().for_procctl_only(policy),
+            ExecApprovalRequirement::NeedsApproval {
+                reason: Some(_),
+                ..
+            }
+        );
+        assert_eq!(forbidden.clone().for_procctl_only(policy), forbidden);
+    }
+}

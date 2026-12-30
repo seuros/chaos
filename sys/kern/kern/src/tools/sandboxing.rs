@@ -116,6 +116,24 @@ pub(crate) struct ApprovalCtx<'a> {
     pub call_id: &'a str,
     pub retry_reason: Option<String>,
     pub network_approval_context: Option<NetworkApprovalContext>,
+    #[cfg(target_os = "freebsd")]
+    pub procctl_only: bool,
+}
+
+impl ApprovalCtx<'_> {
+    pub fn command_approval_options<K>(
+        &self,
+        keys: Vec<K>,
+        requirement: &ExecApprovalRequirement,
+    ) -> (Vec<K>, Option<ExecPolicyAmendment>) {
+        // Consent to run without confinement is for this command only. Don't
+        // reuse a sandboxed approval or offer a persistent prefix rule.
+        #[cfg(target_os = "freebsd")]
+        if self.procctl_only {
+            return (Vec::new(), None);
+        }
+        (keys, requirement.proposed_execpolicy_amendment().cloned())
+    }
 }
 
 // Specifies what tool orchestrator should do with a given tool call.
@@ -142,6 +160,38 @@ pub(crate) enum ExecApprovalRequirement {
 }
 
 impl ExecApprovalRequirement {
+    /// Process hardening is not confinement. Even an otherwise safe command
+    /// needs explicit consent; a rule forbidding the command still wins.
+    #[cfg(target_os = "freebsd")]
+    pub fn for_procctl_only(self, policy: ApprovalPolicy) -> Self {
+        if matches!(self, Self::Forbidden { .. }) {
+            return self;
+        }
+        if !matches!(policy, ApprovalPolicy::Supervised) && !policy.allows_escalation() {
+            return Self::Forbidden {
+                reason: "FreeBSD sandbox unavailable: mac_gulag is absent and policy \
+                         disallows approval to run without confinement"
+                    .into(),
+            };
+        }
+        let mut message = String::from(
+            "mac_gulag is absent. Run with FreeBSD process hardening only, \
+             without filesystem or network restrictions?",
+        );
+        if let Self::NeedsApproval {
+            reason: Some(reason),
+            ..
+        } = self
+        {
+            message.push('\n');
+            message.push_str(&reason);
+        }
+        Self::NeedsApproval {
+            reason: Some(message),
+            proposed_execpolicy_amendment: None,
+        }
+    }
+
     pub fn proposed_execpolicy_amendment(&self) -> Option<&ExecPolicyAmendment> {
         match self {
             Self::NeedsApproval {
@@ -305,6 +355,13 @@ pub(crate) enum ToolError {
 }
 
 pub(crate) trait ToolRuntime<Req, Out>: Approvable<Req> + Sandboxable {
+    /// Only ordinary shell commands may request this fallback. Never turn a
+    /// scoped permission grant or a different tool's approval into full access.
+    #[cfg(target_os = "freebsd")]
+    fn can_request_procctl_only(&self, _req: &Req) -> bool {
+        false
+    }
+
     fn network_approval_spec(&self, _req: &Req, _ctx: &ToolCtx) -> Option<NetworkApprovalSpec> {
         None
     }

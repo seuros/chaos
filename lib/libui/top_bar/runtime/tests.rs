@@ -169,6 +169,7 @@ async fn sandbox_color_tracks_policy_without_changing_label() {
     for kind in [
         SandboxKind::Seatbelt,
         SandboxKind::Seccomp,
+        SandboxKind::Capsicum,
         SandboxKind::Gulag,
     ] {
         let (tx, _) = broadcast::channel(16);

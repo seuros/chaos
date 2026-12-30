@@ -92,7 +92,13 @@ pub fn get_platform_sandbox() -> SandboxType {
     }
     #[cfg(target_os = "freebsd")]
     {
-        SandboxType::FreeBSDGulag
+        use chaos_sysinfo::SandboxKind;
+
+        if SandboxKind::for_platform() == SandboxKind::Capsicum {
+            SandboxType::FreeBSDCapsicum
+        } else {
+            SandboxType::FreeBSDGulag
+        }
     }
 }
 

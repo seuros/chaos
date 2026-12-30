@@ -245,6 +245,12 @@ fn static_widgets_preserve_labels_styles_and_optional_visibility() {
             palette.top_bar_fg,
         ),
         (
+            sandbox::new(SandboxKind::Capsicum),
+            "capsicum",
+            160,
+            palette.top_bar_fg,
+        ),
+        (
             sandbox::new(SandboxKind::Gulag),
             "gulag",
             160,

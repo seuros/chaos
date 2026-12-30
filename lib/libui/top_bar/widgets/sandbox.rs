@@ -20,6 +20,7 @@ pub(in crate::top_bar) fn new(kind: SandboxKind) -> BarWidget {
         SandboxKind::None => "",
         SandboxKind::Seatbelt => "seatbelt",
         SandboxKind::Seccomp => "seccomp",
+        SandboxKind::Capsicum => "capsicum",
         SandboxKind::Gulag => "gulag",
     };
     BarWidget::text("sandbox", Side::Left, 160, Content::new(label))

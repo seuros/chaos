@@ -97,7 +97,8 @@ impl Approvable<ShellRequest> for ShellRuntime {
         req: &'a ShellRequest,
         ctx: ApprovalCtx<'a>,
     ) -> BoxFuture<'a, ReviewDecision> {
-        let keys = self.approval_keys(req);
+        let (keys, amendment) =
+            ctx.command_approval_options(self.approval_keys(req), &req.exec_approval_requirement);
         let command = req.command.clone();
         let cwd = req.cwd.clone();
         let retry_reason = ctx.retry_reason.clone();
@@ -117,9 +118,7 @@ impl Approvable<ShellRequest> for ShellRuntime {
                         cwd,
                         reason,
                         ctx.network_approval_context.clone(),
-                        req.exec_approval_requirement
-                            .proposed_execpolicy_amendment()
-                            .cloned(),
+                        amendment,
                         req.additional_permissions.clone(),
                         available_decisions,
                     )
@@ -139,6 +138,13 @@ impl Approvable<ShellRequest> for ShellRuntime {
 }
 
 impl ToolRuntime<ShellRequest, ExecToolCallOutput> for ShellRuntime {
+    #[cfg(target_os = "freebsd")]
+    fn can_request_procctl_only(&self, req: &ShellRequest) -> bool {
+        req.sandbox_permissions == SandboxPermissions::UseDefault
+            && req.additional_permissions.is_none()
+            && req.network.is_none()
+    }
+
     fn allows_no_sandbox_retry(&self, req: &ShellRequest) -> bool {
         !req.sandbox_permissions.uses_additional_permissions()
     }

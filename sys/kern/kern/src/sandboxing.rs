@@ -394,8 +394,9 @@ impl SandboxManager {
         pref: SandboxablePreference,
         has_managed_network_requirements: bool,
     ) -> SandboxType {
-        // On FreeBSD, GULAG validates the requested policy in the Alcatraz
-        // helper and rejects restrictions it cannot enforce.
+        // A missing optional backend never means SandboxType::None. The helper
+        // must reject restrictions it cannot enforce unless the caller obtains
+        // separate approval for a less restrictive attempt.
         match pref {
             SandboxablePreference::Forbid => SandboxType::None,
             SandboxablePreference::Require => crate::safety::get_platform_sandbox(),

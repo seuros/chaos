@@ -361,10 +361,11 @@ impl Session {
             let cwd = session_configuration.cwd.clone();
             let proxy = config.managed_network_requirements_enabled()
                 || config.permissions.network.is_some();
-            if let Err(error) = tokio::task::spawn_blocking(move || {
-                alcatraz::gulag_client::preflight(&vfs, network, &cwd, proxy)
-            })
-            .await?
+            if (proxy || crate::get_platform_sandbox() == crate::exec::SandboxType::FreeBSDGulag)
+                && let Err(error) = tokio::task::spawn_blocking(move || {
+                    alcatraz::gulag_client::preflight(&vfs, network, &cwd, proxy)
+                })
+                .await?
             {
                 post_session_configured_events.push(Event {
                     id: String::new(),

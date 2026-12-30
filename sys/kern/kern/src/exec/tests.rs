@@ -59,6 +59,73 @@ async fn exec_command(
         .await
 }
 
+#[cfg(target_os = "freebsd")]
+#[tokio::test]
+async fn freebsd_sandbox_without_gulag_asks_before_using_procctl_only() -> anyhow::Result<()> {
+    use chaos_ipc::protocol::{EventMsg, ReviewDecision, SocketPolicy, VfsPolicy};
+
+    if chaos_sysinfo::SandboxKind::for_platform() == chaos_sysinfo::SandboxKind::Gulag {
+        return Ok(());
+    }
+    assert_eq!(crate::get_platform_sandbox(), SandboxType::FreeBSDCapsicum);
+    let workspace = tempfile::tempdir()?;
+    let marker = workspace.path().join("outcome");
+    let (session, mut turn, events) = crate::chaos::make_session_and_context_with_rx().await;
+    let context = Arc::get_mut(&mut turn).expect("unique test turn");
+    context.approval_policy.set(ApprovalPolicy::Headless)?;
+    context.cwd = workspace.path().to_path_buf();
+    context.vfs_policy = VfsPolicy::default();
+    context.socket_policy = SocketPolicy::Restricted;
+    session.permission_actor.register_turn(&turn).await?;
+    *session.active_turn.lock().await = Some(crate::state::ActiveTurn::default());
+
+    let command = "printf ran >> outcome";
+    let blocked = exec_command(&session, &turn, command, 1000).await;
+    assert!(blocked.is_err());
+    assert!(!marker.exists());
+    Arc::get_mut(&mut turn)
+        .expect("unique test turn")
+        .approval_policy
+        .set(ApprovalPolicy::Interactive)?;
+    session.permission_actor.register_turn(&turn).await?;
+    for decision in [ReviewDecision::Denied, ReviewDecision::Approved] {
+        let respond = async {
+            loop {
+                if let EventMsg::ExecApprovalRequest(event) =
+                    events.recv().await.expect("event").msg
+                {
+                    assert!(!marker.exists());
+                    assert_eq!(event.call_id, "call");
+                    assert!(event.proposed_execpolicy_amendment.is_none());
+                    assert!(event.reason.as_deref().is_some_and(|reason| {
+                        reason.contains("without filesystem or network restrictions")
+                    }));
+                    session
+                        .notify_exec_approval(&event.call_id, decision.clone())
+                        .await;
+                    break;
+                }
+            }
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(exec_command(&session, &turn, command, 1000), respond)
+        })
+        .await?;
+        if decision == ReviewDecision::Denied {
+            assert!(result.is_err());
+            assert!(!marker.exists());
+        } else {
+            let output = result?;
+            assert_eq!(output.exit_code, Some(0), "{output:?}");
+            assert_eq!(std::fs::read_to_string(&marker)?, "ran");
+        }
+    }
+    let snapshot = session.permission_snapshot(&turn).await;
+    assert_eq!(snapshot.vfs_policy, VfsPolicy::default());
+    assert_eq!(snapshot.socket_policy, SocketPolicy::Restricted);
+    Ok(())
+}
+
 async fn write_stdin(
     session: &Arc<Session>,
     process_id: i32,

@@ -110,25 +110,30 @@ pub struct SystemInfo {
     pub multiplexer: Option<terminal::Multiplexer>,
 }
 
-/// Platform sandbox backend selected at compile time.
+/// Host sandbox backend. FreeBSD can run without the optional GULAG module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SandboxKind {
     None,
     Seatbelt,
     Seccomp,
+    /// FreeBSD's legacy process hardening, not `cap_enter()` for shell commands.
+    Capsicum,
     Gulag,
 }
 
 impl SandboxKind {
-    /// Compile-time detection based on `target_os`.
+    #[cfg(target_os = "freebsd")]
+    pub fn for_platform() -> Self {
+        platform::sandbox_kind()
+    }
+
+    #[cfg(not(target_os = "freebsd"))]
     pub const fn for_platform() -> Self {
         if cfg!(target_os = "macos") {
             Self::Seatbelt
         } else if cfg!(target_os = "linux") {
             Self::Seccomp
-        } else if cfg!(target_os = "freebsd") {
-            Self::Gulag
         } else {
             Self::None
         }

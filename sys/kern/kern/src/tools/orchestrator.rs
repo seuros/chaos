@@ -131,12 +131,39 @@ impl ToolOrchestrator {
         let initial_vfs_policy = initial_permissions.effective_vfs_policy();
         let initial_socket_policy = initial_permissions.effective_socket_policy();
 
+        // Select before approval so a missing confinement backend can be
+        // disclosed in the original prompt, before any attempt to run.
+        let has_managed_network_requirements =
+            turn_ctx.config.managed_network_requirements_enabled();
+        let initial_sandbox = match tool.sandbox_mode_for_first_attempt(req) {
+            SandboxOverride::BypassSandboxFirstAttempt => crate::exec::SandboxType::None,
+            SandboxOverride::NoOverride => self.sandbox.select_initial(
+                &initial_vfs_policy,
+                initial_socket_policy,
+                tool.sandbox_preference(),
+                has_managed_network_requirements,
+            ),
+        };
+
         // 1) Approval
         let mut already_approved = false;
 
         let requirement = tool.exec_approval_requirement(req).unwrap_or_else(|| {
             default_exec_approval_requirement(approval_policy, &initial_vfs_policy)
         });
+        #[cfg(target_os = "freebsd")]
+        let procctl_only = initial_sandbox == crate::exec::SandboxType::FreeBSDCapsicum
+            && tool.sandbox_preference() == crate::tools::sandboxing::SandboxablePreference::Auto
+            && !has_managed_network_requirements
+            && turn_ctx.config.permissions.network.is_none()
+            && initial_permissions.granted_permissions.is_none()
+            && tool.can_request_procctl_only(req);
+        #[cfg(target_os = "freebsd")]
+        let requirement = if procctl_only {
+            requirement.for_procctl_only(approval_policy)
+        } else {
+            requirement
+        };
         match requirement {
             ExecApprovalRequirement::Skip { .. } => {
                 otel.tool_decision(otel_tn, otel_ci, &ReviewDecision::Approved, otel_cfg);
@@ -151,35 +178,35 @@ impl ToolOrchestrator {
                     call_id: &tool_ctx.call_id,
                     retry_reason: reason,
                     network_approval_context: None,
+                    #[cfg(target_os = "freebsd")]
+                    procctl_only,
                 };
                 let decision = tool.start_approval_async(req, approval_ctx).await;
 
                 otel.tool_decision(otel_tn, otel_ci, &decision, otel_user.clone());
 
+                // A network-only decision or a rule amendment is not consent
+                // to this one-off change of confinement.
+                #[cfg(target_os = "freebsd")]
+                if procctl_only && decision != ReviewDecision::Approved {
+                    return Err(ToolError::Rejected("rejected by user".to_string()));
+                }
                 require_approved(decision)?;
                 already_approved = true;
             }
         }
 
-        // 2) First attempt under the selected sandbox.
-        let has_managed_network_requirements = turn_ctx
-            .config
-            .config_layer_stack
-            .requirements_toml()
-            .network
-            .is_some();
-        let initial_sandbox = match tool.sandbox_mode_for_first_attempt(req) {
-            SandboxOverride::BypassSandboxFirstAttempt => crate::exec::SandboxType::None,
-            SandboxOverride::NoOverride => self.sandbox.select_initial(
-                &initial_vfs_policy,
-                initial_socket_policy,
-                tool.sandbox_preference(),
-                has_managed_network_requirements,
-            ),
+        // 2) Keep Alcatraz's descriptor cleanup and mandatory procctl hardening.
+        // Only this approved attempt changes scope, never the session policy.
+        #[cfg(target_os = "freebsd")]
+        let (initial_vfs_policy, initial_socket_policy) = if procctl_only && already_approved {
+            (
+                chaos_ipc::permissions::VfsPolicy::unrestricted(),
+                chaos_ipc::permissions::SocketPolicy::Enabled,
+            )
+        } else {
+            (initial_vfs_policy, initial_socket_policy)
         };
-
-        // Platform-specific flag gating is handled by SandboxManager::select_initial
-        // via crate::safety::get_platform_sandbox(..).
         let initial_attempt = SandboxAttempt {
             sandbox: initial_sandbox,
             file_system_policy: &initial_vfs_policy,
@@ -281,6 +308,8 @@ impl ToolOrchestrator {
                         call_id: &tool_ctx.call_id,
                         retry_reason: Some(retry_reason),
                         network_approval_context: network_approval_context.clone(),
+                        #[cfg(target_os = "freebsd")]
+                        procctl_only: false,
                     };
 
                     let decision = tool.start_approval_async(req, approval_ctx).await;

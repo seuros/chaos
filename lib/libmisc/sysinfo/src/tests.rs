@@ -42,11 +42,28 @@ fn sandbox_type_matches_platform() {
     } else if cfg!(target_os = "linux") {
         SandboxKind::Seccomp
     } else if cfg!(target_os = "freebsd") {
-        SandboxKind::Gulag
+        SandboxKind::for_platform()
     } else {
         SandboxKind::None
     };
     assert_eq!(facts.sandbox_type, expected);
+}
+
+#[cfg(target_os = "freebsd")]
+#[test]
+fn only_an_absent_gulag_interface_selects_capsicum() {
+    assert_eq!(platform::detect_sandbox(|_| true), SandboxKind::Capsicum);
+    assert_eq!(platform::detect_sandbox(|_| false), SandboxKind::Gulag);
+    for present in [
+        c"security.mac.gulag.abi_version",
+        c"security.mac.gulag.enabled",
+        c"security.mac.gulag.build_id",
+    ] {
+        assert_eq!(
+            platform::detect_sandbox(|name| name != present),
+            SandboxKind::Gulag
+        );
+    }
 }
 
 #[test]
@@ -61,8 +78,8 @@ fn serialization_has_expected_keys() {
     let facts = platform::detect();
     let json = serde_json::to_value(&facts).expect("should serialize");
     let obj = json.as_object().expect("should be an object");
-    #[cfg(target_os = "freebsd")]
-    assert_eq!(obj["sandbox_type"], "gulag");
+    assert_eq!(serde_json::json!(SandboxKind::Capsicum), "capsicum");
+    assert_eq!(serde_json::json!(SandboxKind::Gulag), "gulag");
 
     let expected_keys = [
         "os",

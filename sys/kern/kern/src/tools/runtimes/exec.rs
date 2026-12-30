@@ -97,7 +97,8 @@ impl Approvable<ExecRequest> for ExecRuntime<'_> {
         req: &'b ExecRequest,
         ctx: ApprovalCtx<'b>,
     ) -> BoxFuture<'b, ReviewDecision> {
-        let keys = self.approval_keys(req);
+        let (keys, amendment) =
+            ctx.command_approval_options(self.approval_keys(req), &req.exec_approval_requirement);
         let session = ctx.session;
         let turn = ctx.turn;
         let call_id = ctx.call_id.to_string();
@@ -117,9 +118,7 @@ impl Approvable<ExecRequest> for ExecRuntime<'_> {
                         cwd,
                         reason,
                         ctx.network_approval_context.clone(),
-                        req.exec_approval_requirement
-                            .proposed_execpolicy_amendment()
-                            .cloned(),
+                        amendment,
                         req.additional_permissions.clone(),
                         available_decisions,
                     )
@@ -139,6 +138,13 @@ impl Approvable<ExecRequest> for ExecRuntime<'_> {
 }
 
 impl<'a> ToolRuntime<ExecRequest, ExecProcess> for ExecRuntime<'a> {
+    #[cfg(target_os = "freebsd")]
+    fn can_request_procctl_only(&self, req: &ExecRequest) -> bool {
+        req.sandbox_permissions == SandboxPermissions::UseDefault
+            && req.additional_permissions.is_none()
+            && req.network.is_none()
+    }
+
     fn allows_no_sandbox_retry(&self, req: &ExecRequest) -> bool {
         !req.sandbox_permissions.uses_additional_permissions()
     }

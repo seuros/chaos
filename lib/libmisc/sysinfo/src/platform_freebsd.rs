@@ -9,6 +9,37 @@ use super::{
 };
 use std::mem;
 
+/// Only a missing module selects the legacy backend. Leave partial installs,
+/// permission errors, disabled modules and ABI/build mismatches to GULAG's
+/// strict preflight. This probe is not authorization to execute a command.
+pub(super) fn sandbox_kind() -> SandboxKind {
+    detect_sandbox(|name| {
+        let mut size = 0;
+        // SAFETY: the name is terminated; a null output requests only the size.
+        let status = unsafe {
+            libc::sysctlbyname(
+                name.as_ptr(),
+                std::ptr::null_mut(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        status != 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::NotFound
+    })
+}
+
+pub(super) fn detect_sandbox(missing: impl Fn(&std::ffi::CStr) -> bool) -> SandboxKind {
+    if missing(c"security.mac.gulag.abi_version")
+        && missing(c"security.mac.gulag.enabled")
+        && missing(c"security.mac.gulag.build_id")
+    {
+        SandboxKind::Capsicum
+    } else {
+        SandboxKind::Gulag
+    }
+}
+
 /// Construct a fully-populated [`SystemInfo`] for this FreeBSD host.
 pub(super) fn detect() -> SystemInfo {
     let (in_container, container_type) = detect_jail();

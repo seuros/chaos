@@ -126,6 +126,18 @@ fn sandbox_detection_distinguishes_failures_from_unrelated_output() {
             false,
         ),
         (
+            "approved procctl-only command must not be retried",
+            SandboxType::FreeBSDCapsicum,
+            make_exec_output(1, "", "Permission denied", ""),
+            false,
+        ),
+        (
+            "GULAG still enforces filesystem restrictions",
+            SandboxType::FreeBSDGulag,
+            make_exec_output(1, "", "Read-only file system", ""),
+            true,
+        ),
+        (
             "no sandbox with network decision",
             SandboxType::None,
             make_exec_output(

@@ -195,6 +195,14 @@ impl Session {
         .await
     }
 
+    /// Record whether updates to a subscribed resource wake an idle session. Call after a
+    /// successful `subscribe_resource`; `unsubscribe_resource` clears it on its own.
+    pub fn set_resource_wake(&self, server: &str, uri: &str, wake: bool) {
+        self.services
+            .mcp_registry
+            .record_resource_wake(server, uri, wake);
+    }
+
     pub async fn unsubscribe_resource(&self, server: &str, uri: String) -> anyhow::Result<()> {
         let registry = self.services.mcp_registry.clone();
         let dispatch_registry = registry.clone();

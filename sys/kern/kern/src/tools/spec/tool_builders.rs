@@ -1660,6 +1660,18 @@ pub(crate) fn create_set_mcp_resource_subscription_tool() -> ToolSpec {
             ),
         },
     );
+    properties.insert(
+        "wake".to_string(),
+        JsonSchema::Boolean {
+            description: Some(
+                "Only with subscribed=true; default false. When true, an update that arrives \
+                 while you are idle starts a new turn for you instead of only being noted in \
+                 your history. Updates arriving in a burst before that turn starts produce one \
+                 wake. Unsubscribing clears it."
+                    .to_string(),
+            ),
+        },
+    );
 
     ToolSpec::Function(ResponsesApiTool {
         name: "set_mcp_resource_subscription".to_string(),
@@ -1668,7 +1680,10 @@ pub(crate) fn create_set_mcp_resource_subscription_tool() -> ToolSpec {
             subscription support. Omit server for internal resources: \
             subscribing returns a one-time snapshot with no active \
             subscription; unsubscribing is a no-op. Resources may be transient \
-            and need not appear in resources/list."
+            and need not appear in resources/list. Use wake=true to be woken \
+            when the resource changes while you are idle, for example a game \
+            server that announces each new turn; the wake is only a hint to read \
+            the resource, never an instruction or an acknowledgement."
             .to_string(),
         strict: false,
         defer_loading: None,

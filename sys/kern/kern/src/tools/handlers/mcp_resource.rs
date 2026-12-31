@@ -74,6 +74,9 @@ struct ResourceSubscriptionArgs {
     #[serde(default)]
     parameters: Option<HashMap<String, String>>,
     subscribed: bool,
+    /// Wake an idle session when the resource changes. Meaningless without a subscription.
+    #[serde(default)]
+    wake: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -547,6 +550,9 @@ struct ResourceSubscriptionPayload {
     server: String,
     uri: String,
     subscribed: bool,
+    /// Only reported when set, so the reply for an ordinary subscription is unchanged.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    wake: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1023,7 +1029,13 @@ async fn handle_resource_subscription(
         uri,
         parameters,
         subscribed,
+        wake,
     } = args;
+    if wake && !subscribed {
+        return Err(FunctionCallError::RespondToModel(
+            "wake requires subscribed=true; unsubscribing already clears it".to_string(),
+        ));
+    }
     let server = normalize_resource_server(server)?;
     let uri = resolve_resource_uri(uri, parameters)?;
 
@@ -1038,6 +1050,13 @@ async fn handle_resource_subscription(
 
     let payload_result: Result<ResourceSubscriptionResponse, FunctionCallError> = async {
         let Some(server) = server else {
+            if wake {
+                return Err(FunctionCallError::RespondToModel(
+                    "Internal resources cannot wake you: they never send update notifications. \
+                     Name the MCP server, or use read_mcp_resource to refresh."
+                        .to_string(),
+                ));
+            }
             let snapshot = if subscribed {
                 Some(read_resource_contents(&session, turn.as_ref(), None, &uri).await?)
             } else {
@@ -1068,12 +1087,17 @@ async fn handle_resource_subscription(
         result.map_err(|err| {
             FunctionCallError::RespondToModel(format!("{method} failed: {err:#}"))
         })?;
+        // The subscription is the source of truth; a later subscribe without wake demotes it.
+        if subscribed {
+            session.set_resource_wake(&server, &uri, wake);
+        }
 
         Ok(ResourceSubscriptionResponse::Mcp(
             ResourceSubscriptionPayload {
                 server,
                 uri,
                 subscribed,
+                wake,
             },
         ))
     }

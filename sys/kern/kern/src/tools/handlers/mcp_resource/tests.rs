@@ -164,9 +164,23 @@ fn resource_subscription_payload_reports_current_state() {
         server: "srv".to_string(),
         uri: "memo://id".to_string(),
         subscribed: true,
+        wake: true,
     };
+    assert_eq!(
+        serde_json::to_value(ResourceSubscriptionResponse::Mcp(
+            ResourceSubscriptionPayload {
+                server: "srv".to_string(),
+                uri: "memo://id".to_string(),
+                subscribed: true,
+                wake: true,
+            }
+        ))
+        .expect("serialize subscription payload"),
+        json!({"server": "srv", "uri": "memo://id", "subscribed": true, "wake": true})
+    );
     let unsubscribed = ResourceSubscriptionPayload {
         subscribed: false,
+        wake: false,
         ..subscribed
     };
 
@@ -570,5 +584,52 @@ fn inline_text_resource_result_preserves_markdown_mime_type() {
     assert_eq!(
         content.mime_type.as_deref(),
         Some(builtin_mcp_resources::MARKDOWN_MIME_TYPE)
+    );
+}
+
+#[test]
+fn subscription_wake_is_opt_in() {
+    let plain: ResourceSubscriptionArgs = parse_args(Some(json!({
+        "server": "world", "uri": "game:///world", "subscribed": true,
+    })))
+    .unwrap();
+    assert!(!plain.wake);
+    let woken: ResourceSubscriptionArgs = parse_args(Some(json!({
+        "server": "world", "uri": "game:///world", "subscribed": true, "wake": true,
+    })))
+    .unwrap();
+    assert!(woken.wake);
+    assert!(
+        parse_args::<ResourceSubscriptionArgs>(Some(json!({
+            "server": "world", "uri": "game:///world", "subscribed": true, "wake": "yes",
+        })))
+        .is_err()
+    );
+}
+
+#[tokio::test]
+async fn wake_needs_an_active_server_subscription() {
+    let (session, turn) = crate::chaos::make_session_and_context().await;
+    let (session, turn) = (Arc::new(session), Arc::new(turn));
+    for arguments in [
+        // Waking on a resource you are leaving makes no sense.
+        json!({"server": "world", "uri": "game:///world", "subscribed": false, "wake": true}),
+        // Internal resources never send updates, so there is nothing to wake on.
+        json!({"uri": "chaos://man", "subscribed": true, "wake": true}),
+    ] {
+        let result = handle_resource_subscription(
+            Arc::clone(&session),
+            Arc::clone(&turn),
+            "call".to_string(),
+            Some(arguments.clone()),
+        )
+        .await;
+        assert!(result.is_err(), "{arguments} must be refused");
+    }
+    assert!(
+        !session
+            .services
+            .mcp_registry
+            .wakes_on_resource("world", "game:///world")
     );
 }

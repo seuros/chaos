@@ -313,3 +313,200 @@ async fn a_hostile_uri_cannot_close_the_resource_update_frame() {
     );
     assert!(text.contains("\\u0026"), "{text}");
 }
+
+struct NoopTask;
+
+impl crate::tasks::SessionTask for NoopTask {
+    fn kind(&self) -> crate::state::TaskKind {
+        crate::state::TaskKind::Regular
+    }
+
+    fn span_name(&self) -> &'static str {
+        "test.noop"
+    }
+
+    fn run(
+        self: std::sync::Arc<Self>,
+        _session: std::sync::Arc<crate::tasks::SessionTaskContext>,
+        _ctx: std::sync::Arc<crate::chaos::TurnContext>,
+        _input: Vec<chaos_ipc::user_input::UserInput>,
+        _cancellation_token: tokio_util::sync::CancellationToken,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>> {
+        Box::pin(async { None })
+    }
+}
+
+fn pending_wakes(tasks: Vec<chaos_ipc::background_tasks::BackgroundTask>) -> usize {
+    wake_tasks(tasks).len()
+}
+
+#[tokio::test]
+async fn unsubscribing_revokes_a_queued_wake_and_nothing_is_admitted() {
+    use chaos_ipc::background_tasks::WakePolicy;
+    let (session, _) = crate::chaos::make_session_and_context().await;
+    let session = std::sync::Arc::new(session);
+    let registry = &session.services.mcp_registry;
+    registry.record_resource_subscription("world", "game:///world", Some(true));
+    session
+        .services
+        .internal_task_store
+        .set_policy(WakePolicy::Enabled)
+        .await;
+    session
+        .handle_mcp_server_notification(updated("world", "game:///world"))
+        .await;
+    assert_eq!(
+        session.services.internal_task_store.pending().await.len(),
+        1
+    );
+
+    // The model unsubscribes: the flag goes first, then the queued wake is withdrawn.
+    registry.record_resource_subscription("world", "game:///world", None);
+    session.revoke_mcp_wake("world", "game:///world").await;
+
+    assert!(
+        session
+            .services
+            .internal_task_store
+            .pending()
+            .await
+            .is_empty()
+    );
+    session.admit_completion_turn().await;
+    assert!(session.active_turn.lock().await.is_none());
+
+    // And it stays gone: a later update does not bring it back.
+    session
+        .handle_mcp_server_notification(updated("world", "game:///world"))
+        .await;
+    assert_eq!(
+        pending_wakes(session.services.internal_task_store.list().await),
+        0
+    );
+}
+
+#[tokio::test]
+async fn demoting_a_wake_subscription_revokes_the_queued_wake() {
+    let (session, _) = crate::chaos::make_session_and_context().await;
+    let registry = &session.services.mcp_registry;
+    registry.record_resource_subscription("world", "game:///world", Some(true));
+    session
+        .handle_mcp_server_notification(updated("world", "game:///world"))
+        .await;
+    assert_eq!(
+        pending_wakes(session.services.internal_task_store.list().await),
+        1
+    );
+
+    // A new subscribe without wake replaces the flag, then withdraws what was queued.
+    registry.record_resource_subscription("world", "game:///world", Some(false));
+    session.revoke_mcp_wake("world", "game:///world").await;
+    assert_eq!(
+        pending_wakes(session.services.internal_task_store.list().await),
+        0
+    );
+}
+
+#[tokio::test]
+async fn a_burst_cannot_slip_a_second_wake_past_admission() {
+    use chaos_ipc::background_tasks::WakePolicy;
+    let (session, turn) = crate::chaos::make_session_and_context().await;
+    let session = std::sync::Arc::new(session);
+    session.services.mcp_registry.record_resource_subscription(
+        "world",
+        "game:///world",
+        Some(true),
+    );
+    session
+        .services
+        .internal_task_store
+        .set_policy(WakePolicy::Enabled)
+        .await;
+    session
+        .handle_mcp_server_notification(updated("world", "game:///world"))
+        .await;
+
+    // The second update finds the session idle and stops right before it registers.
+    let reached = std::sync::Arc::new(tokio::sync::Notify::new());
+    let resume = std::sync::Arc::new(tokio::sync::Notify::new());
+    *session.completions.route_pause.lock().await = Some((reached.clone(), resume.clone()));
+    let second = tokio::spawn({
+        let session = session.clone();
+        async move {
+            session
+                .handle_mcp_server_notification(updated("world", "game:///world"))
+                .await;
+        }
+    });
+    reached.notified().await;
+
+    // While it is parked, admission and delivery are locked out: neither can start the
+    // completion turn or consume the first wake in the gap.
+    assert!(session.active_turn.try_lock().is_err());
+    assert!(session.completions.journal_serial.try_lock().is_err());
+
+    resume.notify_one();
+    second.await.unwrap();
+
+    // One wake for the whole burst, so exactly one completion turn to deliver it.
+    assert_eq!(
+        session.services.internal_task_store.pending().await.len(),
+        1
+    );
+    session.deliver_mcp_wakes(&turn).await.unwrap();
+    assert!(
+        session
+            .services
+            .internal_task_store
+            .pending()
+            .await
+            .is_empty()
+    );
+    let delivered = session
+        .clone_history()
+        .await
+        .raw_items()
+        .iter()
+        .filter(|item| matches!(
+            item,
+            ResponseItem::Message { content, .. }
+                if matches!(content.as_slice(), [ContentItem::InputText { text }] if text.starts_with("<mcp_wake>"))
+        ))
+        .count();
+    assert_eq!(delivered, 1);
+}
+
+#[tokio::test]
+async fn a_turn_that_already_returned_does_not_swallow_the_note() {
+    let (session, turn) = crate::chaos::make_session_and_context().await;
+    session.services.mcp_registry.record_resource_subscription(
+        "world",
+        "game:///world",
+        Some(true),
+    );
+    // The model task has returned; the turn is only waiting to be finalized.
+    let mut active = crate::state::ActiveTurn::default();
+    active.add_task(crate::state::RunningTask {
+        done: std::sync::Arc::new(tokio::sync::Notify::new()),
+        kind: crate::state::TaskKind::Regular,
+        task: std::sync::Arc::new(NoopTask),
+        cancellation_token: tokio_util::sync::CancellationToken::new(),
+        handle: tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async {})),
+        turn_context: std::sync::Arc::new(turn),
+        unrecorded_input: std::sync::Arc::default(),
+        _timer: None,
+    });
+    *session.active_turn.lock().await = Some(active);
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+
+    session
+        .handle_mcp_server_notification(updated("world", "game:///world"))
+        .await;
+
+    // Not parked in a mailbox nobody reads again: the wake is registered instead.
+    assert_eq!(
+        pending_wakes(session.services.internal_task_store.list().await),
+        1
+    );
+    assert!(session.get_pending_input().await.is_empty());
+}

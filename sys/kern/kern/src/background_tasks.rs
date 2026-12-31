@@ -18,10 +18,7 @@ pub(crate) fn ready_wake(
 ) -> BackgroundTask {
     let now = jiff::Timestamp::now().to_string();
     BackgroundTask {
-        id: format!(
-            "{kind}:{}",
-            uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, key.to_string().as_bytes()),
-        ),
+        id: wake_id(kind, key),
         source: Some(source),
         state: TaskState::Succeeded,
         status_message: None,
@@ -37,8 +34,19 @@ pub(crate) fn ready_wake(
     }
 }
 
+fn wake_id(kind: &str, key: &serde_json::Value) -> String {
+    format!(
+        "{kind}:{}",
+        uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, key.to_string().as_bytes()),
+    )
+}
+
 /// The wake for one resource: the same `(server, uri)` always has the same id.
 pub(crate) fn mcp_wake(server: String, uri: String) -> BackgroundTask {
     let key = serde_json::json!([server, uri]);
     ready_wake("mcp-wake", &key, TaskSource::McpWake { server, uri })
+}
+
+pub(crate) fn mcp_wake_id(server: &str, uri: &str) -> String {
+    wake_id("mcp-wake", &serde_json::json!([server, uri]))
 }

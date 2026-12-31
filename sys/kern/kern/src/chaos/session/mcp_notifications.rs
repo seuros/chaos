@@ -116,32 +116,61 @@ impl Session {
                 text
             }
         };
-        let pending_item = ResponseInputItem::Message {
+        let item = ResponseInputItem::Message {
             role: "system".to_string(),
             content: vec![ContentItem::InputText { text }],
         };
-
-        let Err(items_without_active_turn) = self.inject_response_items(vec![pending_item]).await
-        else {
-            // A turn is running and took the note; there is nobody to wake.
+        let Err(item) = self.route_resource_update(item, wake_on).await else {
             return;
         };
 
-        let turn_context = self
-            .new_default_turn_with_sub_id(
-                self.next_internal_sub_id_with_prefix("mcp-resource-update"),
-            )
-            .await;
-        let items = items_without_active_turn
-            .into_iter()
-            .map(ResponseItem::from)
-            .collect::<Vec<_>>();
-        self.record_into_history(&items, turn_context.as_ref())
-            .await;
-        self.persist_rollout_response_items(&items).await;
-        if let Some((server, uri)) = wake_on {
+        // No turn can take the note, so it is history. The heavy work (a turn context, the
+        // history write, the rollout) happens here, outside the routing lock.
+        let items = vec![ResponseItem::from(item)];
+        self.with_turn(async |turn| {
+            self.record_into_history(&items, turn).await;
+            self.persist_rollout_response_items(&items).await;
+        })
+        .await;
+    }
+
+    /// Hand the note to a turn that can still take it. Otherwise nobody can, and when the model
+    /// asked to be woken for this resource the wake is registered. That decision is one step
+    /// under the lock admission needs, so a completion turn cannot start between "idle" and
+    /// "registered" and leave a second wake behind. `journal_serial` comes first, as in delivery,
+    /// so registration cannot interleave with a revocation or an acknowledgement.
+    async fn route_resource_update(
+        &self,
+        item: ResponseInputItem,
+        wake: Option<(String, String)>,
+    ) -> Result<(), ResponseInputItem> {
+        let _serial = match wake {
+            Some(_) => Some(self.completions.journal_serial.lock().await),
+            None => None,
+        };
+        let mut active = self.active_turn.lock().await;
+        // A turn whose tasks all returned is only waiting to be finalized: it would take the note
+        // into a mailbox nobody reads again.
+        if let Some(turn) = active.as_mut()
+            && (turn.tasks.is_empty()
+                || turn.tasks.values().any(|task| {
+                    !task.handle.is_finished() && !task.cancellation_token.is_cancelled()
+                }))
+        {
+            turn.turn_state.lock().await.push_pending_input(item);
+            return Ok(());
+        }
+        #[cfg(test)]
+        if let Some((reached, resume)) = self.completions.route_pause.lock().await.take() {
+            reached.notify_one();
+            resume.notified().await;
+        }
+        if let Some((server, uri)) = wake
+            && self.services.mcp_registry.wakes_on_resource(&server, &uri)
+        {
             self.queue_mcp_wake(server, uri).await;
         }
+        Err(item)
     }
 
     /// Register the wake for a resource an idle session asked to be woken for. A wake already

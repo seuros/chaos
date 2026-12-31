@@ -13,7 +13,12 @@ use crate::chaos::TurnContext;
 pub(crate) struct CompletionMailbox {
     pub(crate) finished: Mutex<Vec<(Arc<TurnContext>, Option<String>)>>,
     pub(crate) changed: Notify,
-    journal_serial: Mutex<()>,
+    /// Serialises wake registration, revocation and delivery with every journal commit.
+    pub(super) journal_serial: Mutex<()>,
+    /// Test seam: pause a routed notification after it found the session idle and before it
+    /// registers its wake, to prove admission cannot run in between.
+    #[cfg(test)]
+    pub(super) route_pause: Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
     retry_items: Mutex<Vec<RolloutItem>>,
     pub(crate) releasing: std::sync::atomic::AtomicBool,
 }
@@ -395,6 +400,23 @@ impl Session {
         }
         self.spawn_task(context, Vec::new(), crate::tasks::RegularTask::Completion)
             .await;
+    }
+
+    /// The model stopped asking to be woken for `(server, uri)`: withdraw a wake still waiting
+    /// for delivery. Under the same serial as registration and delivery, so a wake cannot be
+    /// registered or acknowledged halfway through, and committed so a restart does not revive it.
+    pub(crate) async fn revoke_mcp_wake(&self, server: &str, uri: &str) {
+        let _serial = self.completions.journal_serial.lock().await;
+        self.services
+            .internal_task_store
+            .acknowledge(
+                &[crate::background_tasks::mcp_wake_id(server, uri)],
+                "mcp-wake-revoked",
+            )
+            .await;
+        if let Err(error) = self.persist_background_batch(Vec::new()).await {
+            tracing::warn!(%error, "MCP wake revocation will be committed with the next journal write");
+        }
     }
 
     pub(crate) async fn suspend_completion_wakes(&self, policy: WakePolicy) {

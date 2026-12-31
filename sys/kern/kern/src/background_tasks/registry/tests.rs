@@ -318,3 +318,27 @@ async fn delivered_wakes_do_not_pile_up_live_or_in_a_replayed_journal() {
         .collect::<Vec<_>>();
     assert_eq!(ids, [waiting.id]);
 }
+
+#[tokio::test]
+async fn a_revoked_wake_stays_revoked_after_replay() {
+    let registry = TaskRegistry::default();
+    registry.set_policy(WakePolicy::Enabled).await;
+    let task = wake("world", "game:///world");
+    registry.register_wakes_if_absent(vec![task.clone()]).await;
+    let registered = registry.take_journal().await;
+
+    registry
+        .acknowledge(std::slice::from_ref(&task.id), "mcp-wake-revoked")
+        .await;
+    let revoked = registry.take_journal().await;
+    assert!(registry.pending().await.is_empty());
+
+    // Without the revocation the restart would still owe the wake; with it, nothing is owed.
+    let before = TaskRegistry::default();
+    before.set_policy(WakePolicy::Enabled).await;
+    before.restore(&registered).await;
+    assert_eq!(before.list().await.len(), 1);
+    let after = TaskRegistry::default();
+    after.restore(&[registered, revoked].concat()).await;
+    assert!(after.list().await.is_empty());
+}

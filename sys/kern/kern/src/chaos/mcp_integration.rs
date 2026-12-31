@@ -190,6 +190,7 @@ impl Session {
         let desired_registry = registry.clone();
         let breaker_server = server.to_string();
         let dispatch_server = breaker_server.clone();
+        let revoke_uri = uri.clone();
         with_circuit_breaker(&breaker_server, move || async move {
             dispatch_registry
                 .execute(&dispatch_server, move |manager, server| async move {
@@ -199,7 +200,12 @@ impl Session {
                 })
                 .await
         })
-        .await
+        .await?;
+        if !wake {
+            // Subscribing without wake demotes an earlier wake; a queued one must not outlive it.
+            self.revoke_mcp_wake(server, &revoke_uri).await;
+        }
+        Ok(())
     }
 
     pub async fn unsubscribe_resource(&self, server: &str, uri: String) -> anyhow::Result<()> {
@@ -208,6 +214,7 @@ impl Session {
         let desired_registry = registry.clone();
         let breaker_server = server.to_string();
         let dispatch_server = breaker_server.clone();
+        let revoke_uri = uri.clone();
         with_circuit_breaker(&breaker_server, move || async move {
             dispatch_registry
                 .execute(&dispatch_server, move |manager, server| async move {
@@ -217,7 +224,9 @@ impl Session {
                 })
                 .await
         })
-        .await
+        .await?;
+        self.revoke_mcp_wake(server, &revoke_uri).await;
+        Ok(())
     }
 
     pub async fn call_tool_async(

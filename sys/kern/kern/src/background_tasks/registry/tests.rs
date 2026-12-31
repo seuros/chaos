@@ -245,66 +245,76 @@ fn retained_results_have_a_utf8_safe_bound() {
     assert!(serde_json::to_vec(&result).unwrap().len() <= 64 * 1024);
 }
 
-fn wake(id: &str, server: &str, uri: &str) -> BackgroundTask {
-    BackgroundTask {
-        id: id.into(),
-        source: Some(TaskSource::McpWake {
-            server: server.into(),
-            uri: uri.into(),
-        }),
-        state: TaskState::Succeeded,
-        status_message: None,
-        created_at: "now".into(),
-        updated_at: "now".into(),
-        result: None,
-        origin_call_id: None,
-        origin_turn_id: None,
-        execution_id: None,
-        ready: true,
-        notify: true,
-        delivered: false,
-    }
+fn wake(server: &str, uri: &str) -> BackgroundTask {
+    crate::background_tasks::mcp_wake(server.into(), uri.into())
 }
 
 #[tokio::test]
 async fn a_burst_of_wakes_for_one_resource_is_one_wake_until_it_is_delivered() {
     let registry = TaskRegistry::default();
     registry.set_policy(WakePolicy::Enabled).await;
-    assert!(
+    let first = wake("world", "game:///world");
+    for _ in 0..3 {
         registry
-            .register_wake_unless_pending(wake("a", "world", "game:///world"))
-            .await
-    );
-    assert!(
-        !registry
-            .register_wake_unless_pending(wake("b", "world", "game:///world"))
-            .await
-    );
-    assert!(
-        !registry
-            .register_wake_unless_pending(wake("c", "world", "game:///world"))
-            .await
-    );
-    // Another resource, and another server with the same URI, are other sources.
-    assert!(
-        registry
-            .register_wake_unless_pending(wake("d", "world", "game:///news"))
-            .await
-    );
-    assert!(
-        registry
-            .register_wake_unless_pending(wake("e", "other", "game:///world"))
-            .await
-    );
+            .register_wakes_if_absent(vec![wake("world", "game:///world")])
+            .await;
+    }
+    // Another resource, and another server with the same URI, are other wakes.
+    registry
+        .register_wakes_if_absent(vec![
+            wake("world", "game:///news"),
+            wake("other", "game:///world"),
+        ])
+        .await;
     assert_eq!(registry.pending().await.len(), 3);
 
-    // Delivered, the same resource may wake again; the delivered record is not reopened.
-    registry.acknowledge(&["a".into()], "turn").await;
-    assert!(
-        registry
-            .register_wake_unless_pending(wake("f", "world", "game:///world"))
-            .await
-    );
-    assert!(registry.get("a").await.unwrap().delivered);
+    // Delivered, the wake is retired: the next update for the same resource wakes again.
+    registry
+        .acknowledge(std::slice::from_ref(&first.id), "turn")
+        .await;
+    assert!(registry.get(&first.id).await.is_none());
+    assert_eq!(registry.pending().await.len(), 2);
+    registry
+        .register_wakes_if_absent(vec![wake("world", "game:///world")])
+        .await;
     assert_eq!(registry.pending().await.len(), 3);
+}
+
+#[tokio::test]
+async fn delivered_wakes_do_not_pile_up_live_or_in_a_replayed_journal() {
+    let registry = TaskRegistry::default();
+    registry.set_policy(WakePolicy::Enabled).await;
+    let mut journal = Vec::new();
+    for _ in 0..3000 {
+        let task = wake("world", "game:///world");
+        registry.register_wakes_if_absent(vec![task.clone()]).await;
+        assert_eq!(registry.list().await.len(), 1);
+        registry
+            .acknowledge(std::slice::from_ref(&task.id), "turn")
+            .await;
+        assert!(registry.list().await.is_empty());
+        journal.extend(registry.take_journal().await);
+    }
+    // The journal is append-only, so it keeps every cycle ...
+    assert!(journal.len() >= 6000);
+    // ... but a registry rebuilt from it holds nothing for the cycles that finished.
+    let restored = TaskRegistry::default();
+    restored.restore(&journal).await;
+    assert!(restored.list().await.is_empty());
+
+    // A wake still waiting at the end survives the replay, once.
+    let waiting = wake("world", "game:///world");
+    registry
+        .register_wakes_if_absent(vec![waiting.clone()])
+        .await;
+    journal.extend(registry.take_journal().await);
+    let restored = TaskRegistry::default();
+    restored.restore(&journal).await;
+    let ids = restored
+        .list()
+        .await
+        .into_iter()
+        .map(|task| task.id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [waiting.id]);
 }

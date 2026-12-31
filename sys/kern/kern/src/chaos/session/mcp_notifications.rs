@@ -144,70 +144,30 @@ impl Session {
         }
     }
 
-    /// An idle session was told a resource it asked to be woken for has changed. A burst of
-    /// updates coalesces into the one wake already waiting for delivery.
-    pub(super) async fn queue_mcp_wake(&self, server: String, uri: String) -> bool {
-        use chaos_ipc::background_tasks::{BackgroundTask, TaskSource, TaskState};
-
-        let now = jiff::Timestamp::now().to_string();
-        // Tuple encoding prevents server-name/URI delimiter collisions; the stamp keeps a
-        // later wake distinct from one that was already delivered.
-        let key = serde_json::json!([server, uri, now]).to_string();
-        let task = BackgroundTask {
-            id: format!(
-                "mcp-wake:{}",
-                uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, key.as_bytes()),
-            ),
-            source: Some(TaskSource::McpWake { server, uri }),
-            state: TaskState::Succeeded,
-            status_message: None,
-            created_at: now.clone(),
-            updated_at: now,
-            result: None,
-            origin_call_id: None,
-            origin_turn_id: None,
-            execution_id: None,
-            ready: true,
-            notify: true,
-            delivered: false,
-        };
+    /// Register the wake for a resource an idle session asked to be woken for. A wake already
+    /// waiting for delivery makes this a no-op, so a burst of updates is one wake.
+    pub(super) async fn queue_mcp_wake(&self, server: String, uri: String) {
         self.services
             .internal_task_store
-            .register_wake_unless_pending(task)
-            .await
+            .register_wakes_if_absent(vec![crate::background_tasks::mcp_wake(server, uri)])
+            .await;
     }
 
     async fn queue_fleet_inbox_wake(&self, server: String, uri: String, message_ids: Vec<String>) {
-        use chaos_ipc::background_tasks::{BackgroundTask, TaskSource, TaskState};
+        use chaos_ipc::background_tasks::TaskSource;
 
-        let now = jiff::Timestamp::now().to_string();
         let tasks = message_ids
             .into_iter()
             .map(|message_id| {
-                // Tuple encoding prevents server-name/ID delimiter collisions.
-                let key = serde_json::json!([server, uri, message_id]).to_string();
-                BackgroundTask {
-                    id: format!(
-                        "fleet-inbox:{}",
-                        uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, key.as_bytes()),
-                    ),
-                    source: Some(TaskSource::FleetInbox {
+                crate::background_tasks::ready_wake(
+                    "fleet-inbox",
+                    &serde_json::json!([server, uri, message_id]),
+                    TaskSource::FleetInbox {
                         server: server.clone(),
                         uri: uri.clone(),
                         message_id,
-                    }),
-                    state: TaskState::Succeeded,
-                    status_message: None,
-                    created_at: now.clone(),
-                    updated_at: now.clone(),
-                    result: None,
-                    origin_call_id: None,
-                    origin_turn_id: None,
-                    execution_id: None,
-                    ready: true,
-                    notify: true,
-                    delivered: false,
-                }
+                    },
+                )
             })
             .collect();
         self.services

@@ -26,6 +26,19 @@ struct RegistryState {
     recovery_context: Option<chaos_ipc::background_tasks::TaskRecoveryContext>,
 }
 
+/// A delivered (or revoked) `McpWake` has nothing left to say, and the next one for the same
+/// resource reuses its id, so drop the record: neither the live registry nor a replayed journal
+/// may grow by one record per wake. The journal itself stays append-only.
+fn retire_single_use(tasks: &mut BTreeMap<String, TaskRecord>, ids: &[String]) {
+    for id in ids {
+        if tasks.get(id).is_some_and(|task| {
+            matches!(task.data().source, Some(TaskSource::McpWake { .. })) && task.delivered()
+        }) {
+            tasks.remove(id);
+        }
+    }
+}
+
 impl RegistryState {
     fn policy(&self) -> WakePolicy {
         lifecycle::policy(&self.policy)
@@ -170,29 +183,6 @@ impl TaskRegistry {
         if changed {
             self.publish(&state);
         }
-    }
-
-    /// Register `task` unless a wake from the same source is still waiting for delivery, so a
-    /// burst of updates costs one model turn. Once that wake is delivered the next one registers
-    /// again, which `register_wakes_if_absent` (fixed ids, never reopened) cannot do.
-    /// Returns whether the wake was registered.
-    pub(crate) async fn register_wake_unless_pending(&self, task: BackgroundTask) -> bool {
-        let mut state = self.state.lock().await;
-        if state
-            .tasks
-            .values()
-            .any(|other| other.data().source == task.source && !other.delivered())
-        {
-            return false;
-        }
-        state.journal.push(TaskJournalEvent::Upsert {
-            task: Box::new(task.clone()),
-        });
-        state
-            .tasks
-            .insert(task.id.clone(), TaskRecord::restore(task));
-        self.publish(&state);
-        true
     }
 
     pub(crate) async fn list(&self) -> Vec<BackgroundTask> {
@@ -362,6 +352,7 @@ impl TaskRegistry {
             }
         }
         if !delivered.is_empty() {
+            retire_single_use(&mut state.tasks, &delivered);
             state.journal.push(TaskJournalEvent::Delivered {
                 task_ids: delivered,
                 turn_id: turn_id.to_owned(),
@@ -496,6 +487,7 @@ impl TaskRegistry {
                             task.delivery(TaskDeliveryEvent::Deliver);
                         }
                     }
+                    retire_single_use(&mut state.tasks, task_ids);
                 }
                 TaskJournalEvent::WakePolicy { policy } => {
                     state.policy = lifecycle::restore_policy(*policy)

@@ -946,3 +946,70 @@ fn stderr_credentials_are_redacted_before_the_tail_clip() {
     let detail = failed_result_detail(&result, &[], &stderr);
     assert!(!detail.contains("klmnop"), "{detail}");
 }
+
+/// Multi-step and resumed streams abridged from live `agy --output-format stream-json`
+/// runs (steps dropped and renumbered, totals adjusted to match):
+/// `step_update.usage` is emitted per completed `agent_response` step (`input_tokens`
+/// uncached-only, `output_tokens` including `thinking_tokens`), while `result.usage`
+/// accumulates every step across every resumed turn of the conversation.
+#[tokio::test]
+async fn parses_multi_step_and_resumed_usage_streams() {
+    const TURN_1: &[u8] = br#"{"event":"init","conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","init":{"model":"gemini-4-carbon-low","permission_mode":"auto"}}
+{"event":"step_update","step_update":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","step_index":1,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":11961,"output_tokens":46,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":12007}}}
+{"event":"step_update","step_update":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"call_mcp_tool"}}
+{"event":"step_update","step_update":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","step_index":2,"state":"DONE","step_type":"tool","tool_name":"call_mcp_tool"}}
+{"event":"step_update","step_update":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","step_index":3,"state":"ACTIVE","step_type":"agent_response","text_delta":"OK1"}}
+{"event":"step_update","step_update":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"\n","usage":{"input_tokens":2355,"output_tokens":37,"thinking_tokens":12,"cache_read_tokens":9736,"total_tokens":2392}}}
+{"event":"result","result":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","status":"SUCCESS","response":"OK1\n","num_turns":1,"usage":{"input_tokens":14316,"output_tokens":83,"thinking_tokens":12,"cache_read_tokens":9736,"total_tokens":14399}}}
+"#;
+    const TURN_2: &[u8] = br#"{"event":"init","conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","init":{"model":"gemini-4-carbon-low","permission_mode":"auto"}}
+{"event":"step_update","step_update":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","step_index":4,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","step_index":5,"state":"ACTIVE","step_type":"agent_response","text_delta":"OK2"}}
+{"event":"step_update","step_update":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","step_index":5,"state":"DONE","step_type":"agent_response","text_delta":"\n","usage":{"input_tokens":2130,"output_tokens":3,"thinking_tokens":0,"cache_read_tokens":11784,"total_tokens":2133}}}
+{"event":"result","result":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","status":"SUCCESS","response":"OK2\n","num_turns":2,"usage":{"input_tokens":16446,"output_tokens":86,"thinking_tokens":12,"cache_read_tokens":21520,"total_tokens":16532}}}
+"#;
+
+    let Ok(turn_1) = read_events(TURN_1, None).await else {
+        panic!("turn 1 events should parse");
+    };
+    let step_1_usages: Vec<&AntigravityUsage> = turn_1
+        .iter()
+        .filter_map(|event| match event {
+            AntigravityEvent::StepUpdate { step_update } => step_update.usage.as_ref(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(step_1_usages.len(), 2);
+    assert_eq!(step_1_usages[0].input_tokens, 11_961);
+    assert_eq!(step_1_usages[1].cache_read_tokens, 9_736);
+    assert_eq!(step_1_usages[1].thinking_tokens, 12);
+
+    let Ok(turn_2) = read_events(TURN_2, None).await else {
+        panic!("turn 2 events should parse");
+    };
+    let step_2_usages: Vec<&AntigravityUsage> = turn_2
+        .iter()
+        .filter_map(|event| match event {
+            AntigravityEvent::StepUpdate { step_update } => step_update.usage.as_ref(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(step_2_usages.len(), 1);
+    assert_eq!(step_2_usages[0].input_tokens, 2_130);
+    assert_eq!(step_2_usages[0].cache_read_tokens, 11_784);
+    let Some(AntigravityEvent::Result { result }) = turn_2.last() else {
+        panic!("expected turn 2 result");
+    };
+    assert_eq!(result.num_turns, Some(2));
+    assert_eq!(
+        result.usage,
+        Some(AntigravityUsage {
+            input_tokens: 16_446,
+            output_tokens: 86,
+            thinking_tokens: 12,
+            cache_read_tokens: 21_520,
+            total_tokens: 16_532,
+        })
+    );
+}

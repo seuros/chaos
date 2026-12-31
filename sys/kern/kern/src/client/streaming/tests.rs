@@ -1,6 +1,11 @@
 use super::antigravity_model_slug;
+use super::antigravity_turn_to_token_usage;
 use super::antigravity_usage_to_token_usage;
 use super::clamp_usage_to_token_usage;
+use chaos_clamp::AntigravityEvent;
+use chaos_clamp::AntigravityResult;
+use chaos_clamp::AntigravityStepUpdate;
+use chaos_clamp::AntigravityTurn;
 use chaos_clamp::AntigravityUsage;
 use chaos_clamp::Usage;
 use chaos_ipc::openai_models::ReasoningEffort;
@@ -154,21 +159,239 @@ fn antigravity_model_mapping_uses_observed_cli_slugs() {
     assert!(!super::is_antigravity_reasoning_step("text_delta"));
 }
 
+fn antigravity_step_event(
+    step_index: u64,
+    state: &str,
+    usage: Option<AntigravityUsage>,
+) -> AntigravityEvent {
+    AntigravityEvent::StepUpdate {
+        step_update: AntigravityStepUpdate {
+            conversation_id: "conv-1".to_string(),
+            step_index,
+            state: state.to_string(),
+            step_type: "agent_response".to_string(),
+            text_delta: None,
+            duration_seconds: None,
+            usage,
+            tool_name: None,
+            tool_info: None,
+        },
+    }
+}
+
 #[test]
-fn antigravity_usage_preserves_reasoning_and_cache_tokens() {
-    let usage = antigravity_usage_to_token_usage(AntigravityUsage {
+fn antigravity_usage_uses_turn_step_aggregates_and_last_step_context() {
+    let turn = AntigravityTurn {
+        conversation_id: "conv-1".to_string(),
+        response: "OK1".to_string(),
+        usage: Some(AntigravityUsage {
+            input_tokens: 19_336,
+            output_tokens: 168,
+            thinking_tokens: 43,
+            cache_read_tokens: 30_287,
+            total_tokens: 19_504,
+        }),
+        events: vec![
+            antigravity_step_event(
+                1,
+                "DONE",
+                Some(AntigravityUsage {
+                    input_tokens: 11_961,
+                    output_tokens: 46,
+                    thinking_tokens: 0,
+                    cache_read_tokens: 0,
+                    total_tokens: 12_007,
+                }),
+            ),
+            antigravity_step_event(
+                3,
+                "DONE",
+                Some(AntigravityUsage {
+                    input_tokens: 2_355,
+                    output_tokens: 37,
+                    thinking_tokens: 0,
+                    cache_read_tokens: 9_736,
+                    total_tokens: 2_392,
+                }),
+            ),
+            antigravity_step_event(
+                5,
+                "DONE",
+                Some(AntigravityUsage {
+                    input_tokens: 2_510,
+                    output_tokens: 37,
+                    thinking_tokens: 0,
+                    cache_read_tokens: 10_044,
+                    total_tokens: 2_547,
+                }),
+            ),
+            antigravity_step_event(7, "ACTIVE", None),
+            antigravity_step_event(
+                7,
+                "DONE",
+                Some(AntigravityUsage {
+                    input_tokens: 2_510,
+                    output_tokens: 48,
+                    thinking_tokens: 43,
+                    cache_read_tokens: 10_507,
+                    total_tokens: 12_000,
+                }),
+            ),
+        ],
+    };
+
+    let usage = antigravity_turn_to_token_usage(&turn, false).unwrap_or_default();
+
+    assert_eq!(usage.input_tokens, 49_623);
+    assert_eq!(usage.non_cached_input(), 19_336);
+    assert_eq!(usage.cache_read_input_tokens, 30_287);
+    assert_eq!(usage.output_tokens, 168);
+    assert_eq!(usage.reasoning_output_tokens, 43);
+    assert_eq!(usage.total_tokens, 13_065);
+    assert_eq!(usage.provider_request_count, 0);
+}
+
+#[test]
+fn antigravity_resumed_turn_counts_only_current_turn_steps() {
+    let cumulative_result = AntigravityUsage {
+        input_tokens: 24_114,
+        output_tokens: 208,
+        thinking_tokens: 43,
+        cache_read_tokens: 52_448,
+        total_tokens: 24_322,
+    };
+    let turn = AntigravityTurn {
+        conversation_id: "conv-1".to_string(),
+        response: "OK2".to_string(),
+        usage: Some(cumulative_result.clone()),
+        events: vec![
+            antigravity_step_event(
+                10,
+                "DONE",
+                Some(AntigravityUsage {
+                    input_tokens: 2_268,
+                    output_tokens: 37,
+                    thinking_tokens: 0,
+                    cache_read_tokens: 10_970,
+                    total_tokens: 2_305,
+                }),
+            ),
+            antigravity_step_event(
+                12,
+                "ACTIVE",
+                Some(AntigravityUsage {
+                    input_tokens: 1,
+                    output_tokens: 1,
+                    thinking_tokens: 0,
+                    cache_read_tokens: 1,
+                    total_tokens: 2,
+                }),
+            ),
+            antigravity_step_event(
+                12,
+                "DONE",
+                Some(AntigravityUsage {
+                    input_tokens: 2_510,
+                    output_tokens: 3,
+                    thinking_tokens: 0,
+                    cache_read_tokens: 11_191,
+                    total_tokens: 2_513,
+                }),
+            ),
+            AntigravityEvent::Result {
+                result: AntigravityResult {
+                    conversation_id: "conv-1".to_string(),
+                    status: "SUCCESS".to_string(),
+                    response: "OK2".to_string(),
+                    duration_seconds: Some(1.2),
+                    num_turns: Some(2),
+                    usage: Some(cumulative_result),
+                    extra: serde_json::Map::new(),
+                },
+            },
+        ],
+    };
+
+    let usage = antigravity_turn_to_token_usage(&turn, true).unwrap_or_default();
+
+    assert_eq!(usage.input_tokens, 26_939);
+    assert_eq!(usage.non_cached_input(), 4_778);
+    assert_eq!(usage.cache_read_input_tokens, 22_161);
+    assert_eq!(usage.output_tokens, 40);
+    assert_eq!(usage.reasoning_output_tokens, 0);
+    assert_eq!(usage.total_tokens, 13_704);
+}
+
+#[test]
+fn antigravity_fallback_leaves_context_unknown_and_skips_resumed_result_only_turns() {
+    let result_only = AntigravityUsage {
         input_tokens: 11,
         output_tokens: 13,
         thinking_tokens: 17,
         cache_read_tokens: 19,
         total_tokens: 60,
-    });
-
-    assert_eq!(usage.input_tokens, 11);
+    };
+    let fresh = AntigravityTurn {
+        conversation_id: "conv-1".to_string(),
+        response: "ok".to_string(),
+        usage: Some(result_only.clone()),
+        events: vec![antigravity_step_event(1, "DONE", None)],
+    };
+    let usage = antigravity_turn_to_token_usage(&fresh, false).unwrap_or_default();
+    assert_eq!(usage.input_tokens, 30);
+    assert_eq!(usage.non_cached_input(), 11);
     assert_eq!(usage.cache_read_input_tokens, 19);
     assert_eq!(usage.output_tokens, 13);
     assert_eq!(usage.reasoning_output_tokens, 17);
-    assert_eq!(usage.total_tokens, 60);
+    assert_eq!(usage.total_tokens, 0);
+
+    let resumed = AntigravityTurn {
+        conversation_id: "conv-1".to_string(),
+        response: "ok".to_string(),
+        usage: Some(result_only),
+        events: vec![antigravity_step_event(2, "DONE", None)],
+    };
+    assert_eq!(antigravity_turn_to_token_usage(&resumed, true), None);
+
+    // `agy` itself says this conversation has earlier turns, whatever the
+    // transport remembered.
+    let reported_as_resumed = AntigravityTurn {
+        events: vec![AntigravityEvent::Result {
+            result: AntigravityResult {
+                conversation_id: "conv-1".to_string(),
+                status: "SUCCESS".to_string(),
+                response: "ok".to_string(),
+                duration_seconds: None,
+                num_turns: Some(2),
+                usage: resumed.usage.clone(),
+                extra: serde_json::Map::new(),
+            },
+        }],
+        ..resumed
+    };
+    assert_eq!(
+        antigravity_turn_to_token_usage(&reported_as_resumed, false),
+        None
+    );
+}
+
+#[test]
+fn antigravity_usage_saturates_on_overflow() {
+    let max_usage = AntigravityUsage {
+        input_tokens: u64::MAX,
+        output_tokens: u64::MAX,
+        thinking_tokens: u64::MAX,
+        cache_read_tokens: u64::MAX,
+        total_tokens: u64::MAX,
+    };
+    let usage = antigravity_usage_to_token_usage(&max_usage, Some(&max_usage));
+
+    assert_eq!(usage.input_tokens, i64::MAX);
+    assert_eq!(usage.cache_creation_input_tokens, 0);
+    assert_eq!(usage.cache_read_input_tokens, i64::MAX);
+    assert_eq!(usage.output_tokens, i64::MAX);
+    assert_eq!(usage.reasoning_output_tokens, i64::MAX);
+    assert_eq!(usage.total_tokens, i64::MAX);
     assert_eq!(usage.provider_request_count, 0);
 }
 

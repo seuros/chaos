@@ -422,12 +422,8 @@ impl Session {
                             .await
                             .iter()
                             .any(|task| {
-                                !matches!(
-                                    task.source,
-                                    Some(
-                                        chaos_ipc::background_tasks::TaskSource::FleetInbox { .. }
-                                            | chaos_ipc::background_tasks::TaskSource::McpWake { .. }
-                                    )
+                                !task.source.as_ref().is_some_and(
+                                    chaos_ipc::background_tasks::TaskSource::is_continuation_wake,
                                 )
                             }))
             }

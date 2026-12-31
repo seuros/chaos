@@ -45,6 +45,15 @@ pub enum TaskSource {
     },
 }
 
+impl TaskSource {
+    /// Wakes that are delivered once, at the start of the turn they open, instead of through the
+    /// generic completion mailbox.
+    #[must_use]
+    pub fn is_continuation_wake(&self) -> bool {
+        matches!(self, Self::FleetInbox { .. } | Self::McpWake { .. })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskState {

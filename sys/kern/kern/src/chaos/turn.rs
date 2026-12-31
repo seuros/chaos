@@ -487,12 +487,8 @@ async fn run_turn_inner(
     let mut client_session =
         prewarmed_client_session.unwrap_or_else(|| sess.services.model_client.new_session());
 
-    if completion_turn && let Err(error) = sess.deliver_fleet_inbox_wakes(&turn_context).await {
-        error!(%error, "fleet inbox wake delivery could not be committed");
-        return None;
-    }
-    if completion_turn && let Err(error) = sess.deliver_mcp_wakes(&turn_context).await {
-        error!(%error, "MCP wake delivery could not be committed");
+    if completion_turn && let Err(error) = sess.deliver_continuation_wakes(&turn_context).await {
+        error!(%error, "wake delivery could not be committed");
         return None;
     }
 

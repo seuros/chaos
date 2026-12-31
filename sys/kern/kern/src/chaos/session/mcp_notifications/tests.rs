@@ -248,7 +248,7 @@ async fn a_wake_turn_gets_the_message_once_and_the_wake_is_consumed() {
         1
     );
 
-    session.deliver_mcp_wakes(&turn).await.unwrap();
+    session.deliver_continuation_wakes(&turn).await.unwrap();
     assert!(
         session
             .services
@@ -453,7 +453,7 @@ async fn a_burst_cannot_slip_a_second_wake_past_admission() {
         session.services.internal_task_store.pending().await.len(),
         1
     );
-    session.deliver_mcp_wakes(&turn).await.unwrap();
+    session.deliver_continuation_wakes(&turn).await.unwrap();
     assert!(
         session
             .services
@@ -509,4 +509,63 @@ async fn a_turn_that_already_returned_does_not_swallow_the_note() {
         1
     );
     assert!(session.get_pending_input().await.is_empty());
+}
+
+#[tokio::test]
+async fn fleet_hints_and_resource_wakes_are_delivered_in_one_pass() {
+    use chaos_ipc::background_tasks::WakePolicy;
+    let (session, turn) = crate::chaos::make_session_and_context().await;
+    session.services.mcp_registry.record_resource_subscription(
+        "world",
+        "game:///world",
+        Some(true),
+    );
+    session
+        .services
+        .internal_task_store
+        .set_policy(WakePolicy::Enabled)
+        .await;
+    session
+        .handle_mcp_server_notification(McpServerNotification::FleetInbox {
+            server: "peer".into(),
+            uri: "fleet://inbox".into(),
+            message_ids: vec!["1".into(), "2".into()],
+        })
+        .await;
+    session
+        .handle_mcp_server_notification(updated("world", "game:///world"))
+        .await;
+    assert_eq!(
+        session.services.internal_task_store.pending().await.len(),
+        3
+    );
+
+    session.deliver_continuation_wakes(&turn).await.unwrap();
+
+    assert!(
+        session
+            .services
+            .internal_task_store
+            .pending()
+            .await
+            .is_empty()
+    );
+    let frames = session
+        .clone_history()
+        .await
+        .raw_items()
+        .iter()
+        .filter_map(|item| match item {
+            ResponseItem::Message { content, .. } => match content.as_slice() {
+                [ContentItem::InputText { text }]
+                    if text.starts_with("<fleet_inbox_wake>") || text.starts_with("<mcp_wake>") =>
+                {
+                    Some(text.lines().next().unwrap().to_string())
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(frames, ["<fleet_inbox_wake>", "<mcp_wake>"]);
 }

@@ -278,6 +278,33 @@ See [chaos-appearance(7)](./chaos-appearance.7.md) for UI indicators.
 - Subscribe only when the server advertises support. On failure, correct the
   server, URI, or access issue rather than retrying blindly.
 
+### Waking on a resource
+
+`set_mcp_resource_subscription` takes an optional `wake` (default `false`) next to
+`subscribed: true`. Without it an update is only noted: injected into the running turn,
+or recorded in history when the session is idle. With `wake: true`, an update that
+arrives while the session is idle also starts a turn, so a long-lived session can wait
+for a server to say "something happened" instead of polling.
+
+```json
+{"server": "hallucination-http", "uri": "game:///world", "subscribed": true, "wake": true}
+```
+
+- The model chooses per subscription; there is no configuration. `subscribed: false`
+  clears the wake, and so does any other unsubscribe.
+- Updates that arrive in a burst before the wake turn starts produce **one** wake.
+  Once that turn has begun, the next update can wake again.
+- The wake names the server and URI and nothing else. Read the resource with
+  `read_mcp_resource` to learn what changed; the wake carries no content.
+- A wake is a hint from an untrusted server. It is not an instruction, not a permission
+  grant, and never an acknowledgement. The server's own tools decide what counts as handled.
+- The wake survives a server reconnect: Chaos re-subscribes, and the wake flag follows.
+- Needs a named external server that advertises subscription support. Internal resources
+  never send updates and refuse `wake`.
+- A wake is admitted like any other background completion: the session must stay alive
+  and idle, and must have taken input since it started or was resumed. A process that
+  exits after one turn has nothing left to wake.
+
 ### Events and approvals
 
 While a conversation runs, the server emits `chaos/event` notifications for

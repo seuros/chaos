@@ -244,10 +244,7 @@ impl Session {
              delivered or the inbox was read. On failure, unsupported tools, or inability to handle \
              safely, leave the message unread. Do not echo or post receipt-only replies to the fleet.\n\
              {}\n</fleet_inbox_wake>",
-            serde_json::to_string(&payload)?
-                .replace('<', "\\u003c")
-                .replace('>', "\\u003e")
-                .replace('&', "\\u0026")
+            super::mcp_notifications::json_for_prompt(&payload)
         );
         let item = ResponseItem::Message {
             id: Some(format!("fleet-inbox-wake-{}", turn.sub_id)),

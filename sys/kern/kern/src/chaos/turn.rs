@@ -420,6 +420,12 @@ async fn run_turn_inner(
     .is_err()
     {
         error!("Failed to run pre-sampling compact");
+        if completion_turn {
+            // Nothing was delivered, so the same wake would be admitted again, and fail again,
+            // forever. Hold automatic work until the owner is back.
+            sess.suspend_completion_wakes(chaos_ipc::background_tasks::WakePolicy::Interrupted)
+                .await;
+        }
         return None;
     }
     lifecycle.apply(TurnControlEvent::Compacted);

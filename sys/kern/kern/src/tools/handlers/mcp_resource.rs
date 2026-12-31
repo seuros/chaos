@@ -1076,7 +1076,7 @@ async fn handle_resource_subscription(
         let (method, result) = if subscribed {
             (
                 "resources/subscribe",
-                session.subscribe_resource(&server, uri.clone()).await,
+                session.subscribe_resource(&server, uri.clone(), wake).await,
             )
         } else {
             (
@@ -1087,10 +1087,6 @@ async fn handle_resource_subscription(
         result.map_err(|err| {
             FunctionCallError::RespondToModel(format!("{method} failed: {err:#}"))
         })?;
-        // The subscription is the source of truth; a later subscribe without wake demotes it.
-        if subscribed {
-            session.set_resource_wake(&server, &uri, wake);
-        }
 
         Ok(ResourceSubscriptionResponse::Mcp(
             ResourceSubscriptionPayload {

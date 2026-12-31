@@ -207,6 +207,9 @@ pub(crate) struct McpRegistryDiff {
     pub(crate) removed: Vec<String>,
 }
 
+/// Desired subscriptions: server -> uri -> wake an idle session on update.
+type ResourceSubscriptions = Arc<StdMutex<HashMap<String, HashMap<String, bool>>>>;
+
 #[derive(Clone)]
 pub(crate) struct McpRegistryActor {
     mailbox: Adapter<McpRegistryCommand>,
@@ -215,10 +218,7 @@ pub(crate) struct McpRegistryActor {
     revision: Arc<AtomicU64>,
     client_identity_scope: Option<Arc<str>>,
     client_identities: Arc<StdMutex<HashMap<String, McpClientIdentity>>>,
-    resource_subscriptions: Arc<StdMutex<HashMap<String, HashSet<String>>>>,
-    /// `(server, uri)` subscriptions the model asked to be woken for. Always a subset of
-    /// `resource_subscriptions`, so it follows the same restore-on-reconnect path.
-    resource_wakes: Arc<StdMutex<HashSet<(String, String)>>>,
+    resource_subscriptions: ResourceSubscriptions,
     lifecycle: Arc<RegistryLifecycle>,
 }
 
@@ -441,7 +441,6 @@ impl McpRegistryActor {
             client_identity_scope,
             client_identities,
             resource_subscriptions,
-            resource_wakes: Arc::new(StdMutex::new(HashSet::new())),
             lifecycle,
         }
     }
@@ -499,53 +498,35 @@ impl McpRegistryActor {
         self.configs.load_full()
     }
 
-    pub(crate) fn record_resource_subscription(&self, server: &str, uri: &str, subscribed: bool) {
+    /// Record the desired state of a subscription: `Some(wake)` when subscribed (`wake` asks to be
+    /// woken, not only told), `None` when not. One map, so a reconnect restores both together.
+    pub(crate) fn record_resource_subscription(&self, server: &str, uri: &str, wake: Option<bool>) {
         let mut subscriptions = self
             .resource_subscriptions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if subscribed {
+        if let Some(wake) = wake {
             subscriptions
                 .entry(server.to_string())
                 .or_default()
-                .insert(uri.to_string());
-            return;
-        }
-
-        if let Some(server_subscriptions) = subscriptions.get_mut(server) {
+                .insert(uri.to_string(), wake);
+        } else if let Some(server_subscriptions) = subscriptions.get_mut(server) {
             server_subscriptions.remove(uri);
             if server_subscriptions.is_empty() {
                 subscriptions.remove(server);
             }
         }
-        // No subscription, no wake: a stale flag would wake on a resource nobody follows.
-        self.resource_wakes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&(server.to_string(), uri.to_string()));
-    }
-
-    /// Ask to be woken, not just told, when the subscribed resource changes. Only meaningful
-    /// after `record_resource_subscription(.., true)`; `wake = false` clears it.
-    pub(crate) fn record_resource_wake(&self, server: &str, uri: &str, wake: bool) {
-        let mut wakes = self
-            .resource_wakes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let key = (server.to_string(), uri.to_string());
-        if wake {
-            wakes.insert(key);
-        } else {
-            wakes.remove(&key);
-        }
     }
 
     /// Whether an update to `(server, uri)` should wake an idle session.
     pub(crate) fn wakes_on_resource(&self, server: &str, uri: &str) -> bool {
-        self.resource_wakes
+        self.resource_subscriptions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&(server.to_string(), uri.to_string()))
+            .get(server)
+            .and_then(|uris| uris.get(uri))
+            .copied()
+            .unwrap_or(false)
     }
 
     pub(crate) fn has_servers(&self) -> bool {
@@ -1042,7 +1023,7 @@ async fn retire_generation(
 }
 
 fn resource_subscriptions_snapshot(
-    subscriptions: &Arc<StdMutex<HashMap<String, HashSet<String>>>>,
+    subscriptions: &ResourceSubscriptions,
 ) -> HashMap<String, Vec<String>> {
     let subscriptions = subscriptions
         .lock()
@@ -1050,7 +1031,7 @@ fn resource_subscriptions_snapshot(
     subscriptions
         .iter()
         .map(|(server, uris)| {
-            let mut uris = uris.iter().cloned().collect::<Vec<_>>();
+            let mut uris = uris.keys().cloned().collect::<Vec<_>>();
             uris.sort();
             (server.clone(), uris)
         })
@@ -1060,7 +1041,7 @@ fn resource_subscriptions_snapshot(
 async fn restore_resource_subscriptions(
     manager: &McpConnectionManager,
     configs: &HashMap<String, McpServerConfig>,
-    subscriptions: &Arc<StdMutex<HashMap<String, HashSet<String>>>>,
+    subscriptions: &ResourceSubscriptions,
 ) {
     let mut desired = resource_subscriptions_snapshot(subscriptions)
         .into_iter()

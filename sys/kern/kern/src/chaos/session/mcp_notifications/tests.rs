@@ -139,9 +139,8 @@ fn updated(server: &str, uri: &str) -> McpServerNotification {
 async fn an_idle_session_wakes_only_for_resources_it_asked_to_wake_for() {
     let (session, _) = crate::chaos::make_session_and_context().await;
     let registry = &session.services.mcp_registry;
-    registry.record_resource_subscription("world", "game:///world", true);
-    registry.record_resource_subscription("world", "game:///news", true);
-    registry.record_resource_wake("world", "game:///world", true);
+    registry.record_resource_subscription("world", "game:///world", Some(true));
+    registry.record_resource_subscription("world", "game:///news", Some(false));
 
     session
         .handle_mcp_server_notification(updated("world", "game:///news"))
@@ -172,8 +171,7 @@ async fn an_idle_session_wakes_only_for_resources_it_asked_to_wake_for() {
 async fn a_running_turn_takes_the_note_and_nobody_is_woken() {
     let (session, _) = crate::chaos::make_session_and_context().await;
     let registry = &session.services.mcp_registry;
-    registry.record_resource_subscription("world", "game:///world", true);
-    registry.record_resource_wake("world", "game:///world", true);
+    registry.record_resource_subscription("world", "game:///world", Some(true));
     *session.active_turn.lock().await = Some(crate::state::ActiveTurn::default());
 
     session
@@ -188,11 +186,10 @@ async fn a_running_turn_takes_the_note_and_nobody_is_woken() {
 async fn unsubscribing_clears_the_wake() {
     let (session, _) = crate::chaos::make_session_and_context().await;
     let registry = &session.services.mcp_registry;
-    registry.record_resource_subscription("world", "game:///world", true);
-    registry.record_resource_wake("world", "game:///world", true);
+    registry.record_resource_subscription("world", "game:///world", Some(true));
     assert!(registry.wakes_on_resource("world", "game:///world"));
 
-    registry.record_resource_subscription("world", "game:///world", false);
+    registry.record_resource_subscription("world", "game:///world", None);
     assert!(!registry.wakes_on_resource("world", "game:///world"));
 
     session
@@ -237,8 +234,7 @@ async fn a_wake_turn_gets_the_message_once_and_the_wake_is_consumed() {
     use chaos_ipc::background_tasks::WakePolicy;
     let (session, turn) = crate::chaos::make_session_and_context().await;
     let registry = &session.services.mcp_registry;
-    registry.record_resource_subscription("world", "game:///world", true);
-    registry.record_resource_wake("world", "game:///world", true);
+    registry.record_resource_subscription("world", "game:///world", Some(true));
     session
         .services
         .internal_task_store

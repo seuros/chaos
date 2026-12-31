@@ -41,9 +41,9 @@ async fn bootstrap(
 async fn resource_subscription_state_tracks_transient_uris() {
     let actor = McpRegistryActor::spawn(manager(), CancellationToken::new());
 
-    actor.record_resource_subscription("coordinator", "agent://inbox", true);
-    actor.record_resource_subscription("coordinator", "agent://inbox", true);
-    actor.record_resource_subscription("coordinator", "agent://state", true);
+    actor.record_resource_subscription("coordinator", "agent://inbox", Some(false));
+    actor.record_resource_subscription("coordinator", "agent://inbox", Some(false));
+    actor.record_resource_subscription("coordinator", "agent://state", Some(true));
 
     assert_eq!(
         resource_subscriptions_snapshot(&actor.resource_subscriptions),
@@ -53,13 +53,21 @@ async fn resource_subscription_state_tracks_transient_uris() {
         )])
     );
 
-    actor.record_resource_subscription("coordinator", "agent://inbox", false);
+    actor.record_resource_subscription("coordinator", "agent://inbox", None);
     assert_eq!(
         resource_subscriptions_snapshot(&actor.resource_subscriptions),
         HashMap::from([("coordinator".to_string(), vec!["agent://state".to_string()],)])
     );
 
-    actor.record_resource_subscription("coordinator", "agent://state", false);
+    // The wake flag lives with the subscription: it survives while subscribed (so a reconnect
+    // restores it) and disappears with it.
+    assert!(actor.wakes_on_resource("coordinator", "agent://state"));
+    assert!(!actor.wakes_on_resource("coordinator", "agent://inbox"));
+    actor.record_resource_subscription("coordinator", "agent://state", Some(false));
+    assert!(!actor.wakes_on_resource("coordinator", "agent://state"));
+    actor.record_resource_subscription("coordinator", "agent://state", Some(true));
+    actor.record_resource_subscription("coordinator", "agent://state", None);
+    assert!(!actor.wakes_on_resource("coordinator", "agent://state"));
     assert!(resource_subscriptions_snapshot(&actor.resource_subscriptions).is_empty());
     actor.shutdown().await.expect("shutdown registry");
 }

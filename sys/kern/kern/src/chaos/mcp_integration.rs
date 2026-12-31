@@ -177,7 +177,14 @@ impl Session {
     );
     mcp_delegate!(pub fn list_mcp_tasks(server) -> ListTasksResult => list_tasks);
 
-    pub async fn subscribe_resource(&self, server: &str, uri: String) -> anyhow::Result<()> {
+    /// `wake` is recorded in the same registry job as the subscription, so it cannot be lost to a
+    /// caller that is cancelled after the server has already said yes.
+    pub async fn subscribe_resource(
+        &self,
+        server: &str,
+        uri: String,
+        wake: bool,
+    ) -> anyhow::Result<()> {
         let registry = self.services.mcp_registry.clone();
         let dispatch_registry = registry.clone();
         let desired_registry = registry.clone();
@@ -187,20 +194,12 @@ impl Session {
             dispatch_registry
                 .execute(&dispatch_server, move |manager, server| async move {
                     manager.subscribe_resource(&server, uri.clone()).await?;
-                    desired_registry.record_resource_subscription(&server, &uri, true);
+                    desired_registry.record_resource_subscription(&server, &uri, Some(wake));
                     Ok(())
                 })
                 .await
         })
         .await
-    }
-
-    /// Record whether updates to a subscribed resource wake an idle session. Call after a
-    /// successful `subscribe_resource`; `unsubscribe_resource` clears it on its own.
-    pub fn set_resource_wake(&self, server: &str, uri: &str, wake: bool) {
-        self.services
-            .mcp_registry
-            .record_resource_wake(server, uri, wake);
     }
 
     pub async fn unsubscribe_resource(&self, server: &str, uri: String) -> anyhow::Result<()> {
@@ -213,7 +212,7 @@ impl Session {
             dispatch_registry
                 .execute(&dispatch_server, move |manager, server| async move {
                     manager.unsubscribe_resource(&server, uri.clone()).await?;
-                    desired_registry.record_resource_subscription(&server, &uri, false);
+                    desired_registry.record_resource_subscription(&server, &uri, None);
                     Ok(())
                 })
                 .await

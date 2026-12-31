@@ -114,7 +114,8 @@ impl InternalTaskStore {
             | TaskSource::MachineRecovery
             | TaskSource::AgentMessage { .. }
             | TaskSource::PlanningConsolidation { .. }
-            | TaskSource::FleetInbox { .. } => None,
+            | TaskSource::FleetInbox { .. }
+            | TaskSource::McpWake { .. } => None,
         }
     }
 

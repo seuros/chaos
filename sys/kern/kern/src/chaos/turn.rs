@@ -491,6 +491,10 @@ async fn run_turn_inner(
         error!(%error, "fleet inbox wake delivery could not be committed");
         return None;
     }
+    if completion_turn && let Err(error) = sess.deliver_mcp_wakes(&turn_context).await {
+        error!(%error, "MCP wake delivery could not be committed");
+        return None;
+    }
 
     loop {
         if cancellation_token.is_cancelled() {

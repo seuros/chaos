@@ -139,7 +139,10 @@ impl Session {
             .filter(|task| {
                 !matches!(
                     task.source,
-                    Some(chaos_ipc::background_tasks::TaskSource::FleetInbox { .. })
+                    Some(
+                        chaos_ipc::background_tasks::TaskSource::FleetInbox { .. }
+                            | chaos_ipc::background_tasks::TaskSource::McpWake { .. }
+                    )
                 )
             })
             .collect::<Vec<_>>();
@@ -159,6 +162,7 @@ impl Session {
                 Some(chaos_ipc::background_tasks::TaskSource::AgentMessage { .. }) => "agent_message",
                 Some(chaos_ipc::background_tasks::TaskSource::Mcp { .. }) => "mcp",
                 Some(chaos_ipc::background_tasks::TaskSource::FleetInbox { .. }) => "fleet_inbox",
+                Some(chaos_ipc::background_tasks::TaskSource::McpWake { .. }) => "mcp_wake",
                 Some(chaos_ipc::background_tasks::TaskSource::MachineRecovery) => "machine_recovery",
                 Some(chaos_ipc::background_tasks::TaskSource::PlanningConsolidation { .. }) => "planning_consolidation",
                 None => "unknown",
@@ -253,6 +257,43 @@ impl Session {
             phase: None,
         };
         // This marks local prompt delivery, NEVER server-side handling.
+        self.commit_background_delivery(turn, &ids, item).await
+    }
+
+    /// Like `deliver_fleet_inbox_wakes`: once, before the first sample of a runner-owned
+    /// continuation. Several wakes for one resource collapse into a single line.
+    pub(crate) async fn deliver_mcp_wakes(&self, turn: &TurnContext) -> anyhow::Result<()> {
+        use chaos_ipc::background_tasks::TaskSource;
+        let _serial = self.completions.journal_serial.lock().await;
+        let registry = &self.services.internal_task_store;
+        let tasks = registry
+            .pending()
+            .await
+            .into_iter()
+            .filter(|task| matches!(task.source, Some(TaskSource::McpWake { .. })))
+            .take(50)
+            .collect::<Vec<_>>();
+        if tasks.is_empty() {
+            return Ok(());
+        }
+        let ids = tasks.iter().map(|task| task.id.clone()).collect::<Vec<_>>();
+        let mut resources = std::collections::BTreeSet::<(String, String)>::new();
+        for task in tasks {
+            if let Some(TaskSource::McpWake { server, uri }) = task.source {
+                resources.insert((server, uri));
+            }
+        }
+        let resources = resources.into_iter().collect::<Vec<_>>();
+        let item = ResponseItem::Message {
+            id: Some(format!("mcp-wake-{}", turn.sub_id)),
+            role: "system".into(),
+            content: vec![ContentItem::InputText {
+                text: super::mcp_notifications::format_mcp_wake_for_model(&resources),
+            }],
+            end_turn: None,
+            phase: None,
+        };
+        // This marks local prompt delivery, NEVER anything the server may take as handled.
         self.commit_background_delivery(turn, &ids, item).await
     }
 

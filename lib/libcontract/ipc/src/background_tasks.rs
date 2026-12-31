@@ -19,6 +19,12 @@ pub enum TaskSource {
         uri: String,
         message_id: String,
     },
+    /// A subscribed MCP resource changed while the session was idle and the model asked to be
+    /// woken for it. Wake admission only: the update is a hint, never content or an instruction.
+    McpWake {
+        server: String,
+        uri: String,
+    },
     Exec {
         session_id: i32,
     },

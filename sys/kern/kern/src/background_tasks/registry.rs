@@ -172,6 +172,29 @@ impl TaskRegistry {
         }
     }
 
+    /// Register `task` unless a wake from the same source is still waiting for delivery, so a
+    /// burst of updates costs one model turn. Once that wake is delivered the next one registers
+    /// again, which `register_wakes_if_absent` (fixed ids, never reopened) cannot do.
+    /// Returns whether the wake was registered.
+    pub(crate) async fn register_wake_unless_pending(&self, task: BackgroundTask) -> bool {
+        let mut state = self.state.lock().await;
+        if state
+            .tasks
+            .values()
+            .any(|other| other.data().source == task.source && !other.delivered())
+        {
+            return false;
+        }
+        state.journal.push(TaskJournalEvent::Upsert {
+            task: Box::new(task.clone()),
+        });
+        state
+            .tasks
+            .insert(task.id.clone(), TaskRecord::restore(task));
+        self.publish(&state);
+        true
+    }
+
     pub(crate) async fn list(&self) -> Vec<BackgroundTask> {
         self.state
             .lock()

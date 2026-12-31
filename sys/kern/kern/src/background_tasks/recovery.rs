@@ -118,6 +118,7 @@ impl Session {
                     TaskSource::AgentMessage { .. }
                     | TaskSource::PlanningConsolidation { .. }
                     | TaskSource::FleetInbox { .. }
+                    | TaskSource::McpWake { .. }
                     | TaskSource::MachineRecovery,
                 ) => {}
                 None => {

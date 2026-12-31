@@ -244,3 +244,67 @@ fn retained_results_have_a_utf8_safe_bound() {
     assert_eq!(result["truncated"], true);
     assert!(serde_json::to_vec(&result).unwrap().len() <= 64 * 1024);
 }
+
+fn wake(id: &str, server: &str, uri: &str) -> BackgroundTask {
+    BackgroundTask {
+        id: id.into(),
+        source: Some(TaskSource::McpWake {
+            server: server.into(),
+            uri: uri.into(),
+        }),
+        state: TaskState::Succeeded,
+        status_message: None,
+        created_at: "now".into(),
+        updated_at: "now".into(),
+        result: None,
+        origin_call_id: None,
+        origin_turn_id: None,
+        execution_id: None,
+        ready: true,
+        notify: true,
+        delivered: false,
+    }
+}
+
+#[tokio::test]
+async fn a_burst_of_wakes_for_one_resource_is_one_wake_until_it_is_delivered() {
+    let registry = TaskRegistry::default();
+    registry.set_policy(WakePolicy::Enabled).await;
+    assert!(
+        registry
+            .register_wake_unless_pending(wake("a", "world", "game:///world"))
+            .await
+    );
+    assert!(
+        !registry
+            .register_wake_unless_pending(wake("b", "world", "game:///world"))
+            .await
+    );
+    assert!(
+        !registry
+            .register_wake_unless_pending(wake("c", "world", "game:///world"))
+            .await
+    );
+    // Another resource, and another server with the same URI, are other sources.
+    assert!(
+        registry
+            .register_wake_unless_pending(wake("d", "world", "game:///news"))
+            .await
+    );
+    assert!(
+        registry
+            .register_wake_unless_pending(wake("e", "other", "game:///world"))
+            .await
+    );
+    assert_eq!(registry.pending().await.len(), 3);
+
+    // Delivered, the same resource may wake again; the delivered record is not reopened.
+    registry.acknowledge(&["a".into()], "turn").await;
+    assert!(
+        registry
+            .register_wake_unless_pending(wake("f", "world", "game:///world"))
+            .await
+    );
+    assert!(registry.get("a").await.unwrap().delivered);
+    assert_eq!(registry.pending().await.len(), 3);
+}

@@ -426,6 +426,7 @@ impl Session {
                                     task.source,
                                     Some(
                                         chaos_ipc::background_tasks::TaskSource::FleetInbox { .. }
+                                            | chaos_ipc::background_tasks::TaskSource::McpWake { .. }
                                     )
                                 )
                             }))

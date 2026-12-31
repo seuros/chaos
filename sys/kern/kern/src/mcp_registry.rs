@@ -216,6 +216,9 @@ pub(crate) struct McpRegistryActor {
     client_identity_scope: Option<Arc<str>>,
     client_identities: Arc<StdMutex<HashMap<String, McpClientIdentity>>>,
     resource_subscriptions: Arc<StdMutex<HashMap<String, HashSet<String>>>>,
+    /// `(server, uri)` subscriptions the model asked to be woken for. Always a subset of
+    /// `resource_subscriptions`, so it follows the same restore-on-reconnect path.
+    resource_wakes: Arc<StdMutex<HashSet<(String, String)>>>,
     lifecycle: Arc<RegistryLifecycle>,
 }
 
@@ -438,6 +441,7 @@ impl McpRegistryActor {
             client_identity_scope,
             client_identities,
             resource_subscriptions,
+            resource_wakes: Arc::new(StdMutex::new(HashSet::new())),
             lifecycle,
         }
     }
@@ -514,6 +518,34 @@ impl McpRegistryActor {
                 subscriptions.remove(server);
             }
         }
+        // No subscription, no wake: a stale flag would wake on a resource nobody follows.
+        self.resource_wakes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&(server.to_string(), uri.to_string()));
+    }
+
+    /// Ask to be woken, not just told, when the subscribed resource changes. Only meaningful
+    /// after `record_resource_subscription(.., true)`; `wake = false` clears it.
+    pub(crate) fn record_resource_wake(&self, server: &str, uri: &str, wake: bool) {
+        let mut wakes = self
+            .resource_wakes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let key = (server.to_string(), uri.to_string());
+        if wake {
+            wakes.insert(key);
+        } else {
+            wakes.remove(&key);
+        }
+    }
+
+    /// Whether an update to `(server, uri)` should wake an idle session.
+    pub(crate) fn wakes_on_resource(&self, server: &str, uri: &str) -> bool {
+        self.resource_wakes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&(server.to_string(), uri.to_string()))
     }
 
     pub(crate) fn has_servers(&self) -> bool {

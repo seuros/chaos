@@ -301,9 +301,10 @@ for a server to say "something happened" instead of polling.
 - The wake survives a server reconnect: Chaos re-subscribes, and the wake flag follows.
 - Needs a named external server that advertises subscription support. Internal resources
   never send updates and refuse `wake`.
-- A wake is admitted like any other background completion: the session must stay alive
-  and idle, and must have taken input since it started or was resumed. A process that
-  exits after one turn has nothing left to wake.
+- A wake is admitted like any other background completion: the session must be alive
+  and idle. A session resumed from a saved one holds wakes until its owner sends input
+  when the saved run had closed them or died mid-continuation. A process that exits
+  after one turn has nothing left to wake.
 
 ### Events and approvals
 

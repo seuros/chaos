@@ -284,23 +284,14 @@ impl ContextManager {
 
     // These are local items added after the most recent model-emitted item.
     // They are not reflected in `last_token_usage.total_tokens`.
-    fn items_after_last_model_generated_item(&self) -> &[ResponseItem] {
+    // Empty when the model has never emitted anything: there is then no item to
+    // count additions from.
+    pub(crate) fn items_after_last_model_generated_item(&self) -> &[ResponseItem] {
         let start = self
             .items
             .iter()
             .rposition(is_model_generated_item)
             .map_or(self.items.len(), |index| index.saturating_add(1));
-        &self.items[start..]
-    }
-
-    /// Returns items added after the last model-generated item, or all items
-    /// when no model-generated item has been recorded yet.
-    pub(crate) fn items_since_last_model_output(&self) -> &[ResponseItem] {
-        let start = self
-            .items
-            .iter()
-            .rposition(is_model_generated_item)
-            .map_or(0, |index| index.saturating_add(1));
         &self.items[start..]
     }
 

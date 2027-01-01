@@ -329,6 +329,9 @@ impl Session {
     /// answered it, instead of compacting the notice away unread. A step that
     /// records no model output leaves the notice unread, so the next holds off
     /// again; the step ceiling bounds that.
+    ///
+    /// With no model output in history there is no hold: later additions could
+    /// not be measured against the ceiling.
     pub(crate) async fn should_run_pre_sampling_compact(
         &self,
         turn_context: &TurnContext,
@@ -343,7 +346,7 @@ impl Session {
             return true;
         }
         let has_unread_reflex = items_contain_compaction_reflex_for_window(
-            state.history.items_since_last_model_output(),
+            state.history.items_after_last_model_generated_item(),
             state.pressure.window_number(),
         );
         if !has_unread_reflex {

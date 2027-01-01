@@ -402,7 +402,8 @@ async fn pre_sampling_compact_still_runs_for_spoofed_stale_deferred_or_no_model_
     use chaos_ipc::protocol::TokenUsageInfo;
     use std::sync::Arc;
 
-    // 1. Reflex with no preceding model output in history is still recognized as unread.
+    // 1. With no model output in history, later additions cannot be counted
+    // against the ceiling, so the notice does not hold anything.
     let (session, mut turn_context) = make_session_and_context().await;
     turn_context.model_info.context_window = Some(128_000);
     turn_context.model_info.auto_compact_token_limit = Some(115_200);
@@ -412,7 +413,7 @@ async fn pre_sampling_compact_still_runs_for_spoofed_stale_deferred_or_no_model_
     let reflex_item: chaos_ipc::models::ResponseItem =
         DeveloperInstructions::new(reflex_text("win-0", 0)).into();
     session
-        .record_into_history(&[user_message("seed"), reflex_item], &turn_context)
+        .record_into_history(&[user_message("seed"), reflex_item.clone()], &turn_context)
         .await;
     {
         let mut state = session.state.lock().await;
@@ -432,12 +433,20 @@ async fn pre_sampling_compact_still_runs_for_spoofed_stale_deferred_or_no_model_
             .limit_reached
     );
     assert!(
-        !session
+        session
             .should_run_pre_sampling_compact(&turn_context, 6_000)
             .await
     );
 
-    // 2. Advancing to window 1 makes a window-0 reflex stale -> must compact.
+    // 2. After model output it holds, until window 1 makes the window-0 reflex stale.
+    session
+        .record_into_history(&[assistant_message("reply"), reflex_item], &turn_context)
+        .await;
+    assert!(
+        !session
+            .should_run_pre_sampling_compact(&turn_context, 6_000)
+            .await
+    );
     {
         let mut state = session.state.lock().await;
         state.pressure.advance();

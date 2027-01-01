@@ -21,14 +21,16 @@ const LATE: &str = "LATE_INPUT_MARKER";
 /// sends a prompt that crosses the 115.2k limit but not the 121.6k ceiling.
 /// `late_bytes` more arrive between the turn's preparation and its first step.
 async fn requests_after_notice(
+    first_reply: Option<&str>,
     late_bytes: usize,
     replies: &[&str],
 ) -> anyhow::Result<Vec<ResponsesRequest>> {
     let server = start_mock_server().await;
-    let mut bodies = vec![sse(vec![
-        ev_assistant_message("msg-1", "first reply"),
-        ev_completed_with_tokens("resp-1", 110_000),
-    ])];
+    let mut first = vec![ev_completed_with_tokens("resp-1", 110_000)];
+    if let Some(reply) = first_reply {
+        first.insert(0, ev_assistant_message("msg-1", reply));
+    }
+    let mut bodies = vec![sse(first)];
     bodies.extend(replies.iter().map(|reply| {
         sse(vec![
             ev_assistant_message("msg-n", reply),
@@ -60,7 +62,7 @@ async fn requests_after_notice(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unread_notice_is_read_before_compaction() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
-    let requests = requests_after_notice(100, &["second reply"]).await?;
+    let requests = requests_after_notice(Some("first reply"), 100, &["second reply"]).await?;
     assert_eq!(requests.len(), 2);
     for marker in [NOTICE, PROMPT, LATE] {
         assert!(requests[1].body_contains_text(marker), "missing {marker}");
@@ -71,12 +73,17 @@ async fn an_unread_notice_is_read_before_compaction() -> anyhow::Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn input_added_after_preparation_cannot_pass_the_step_ceiling() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
-    let requests = requests_after_notice(24_000, &[SUMMARY, "second reply"]).await?;
-    assert_eq!(requests.len(), 3);
-    let step = &requests[2];
-    for marker in [SUMMARY, PROMPT, LATE] {
-        assert!(step.body_contains_text(marker), "missing {marker}");
+    // Without a first reply nothing can measure the late input, so that case
+    // compacts without waiting.
+    for first_reply in [Some("first reply"), None] {
+        let requests =
+            requests_after_notice(first_reply, 24_000, &[SUMMARY, "second reply"]).await?;
+        assert_eq!(requests.len(), 3);
+        let step = &requests[2];
+        for marker in [SUMMARY, PROMPT, LATE] {
+            assert!(step.body_contains_text(marker), "missing {marker}");
+        }
+        assert!(!step.body_contains_text(NOTICE));
     }
-    assert!(!step.body_contains_text(NOTICE));
     Ok(())
 }

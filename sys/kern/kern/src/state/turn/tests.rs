@@ -80,3 +80,22 @@ fn stale_defer_does_not_override_steered_input() {
     let drained = ts.take_pending_input();
     assert_eq!(drained.len(), 1);
 }
+
+#[test]
+fn try_close_steering_blocks_while_pending_input_exists_and_closes_when_empty() {
+    let mut ts = TurnState::default();
+    assert!(!ts.is_steering_closed());
+
+    ts.push_pending_input(make_input());
+    assert!(!ts.try_close_steering());
+    assert!(!ts.is_steering_closed());
+
+    assert_eq!(ts.take_pending_input().len(), 1);
+    assert!(ts.try_close_steering());
+    assert!(ts.is_steering_closed());
+
+    let mut forced = TurnState::default();
+    forced.push_pending_input(make_input());
+    forced.close_steering();
+    assert!(forced.is_steering_closed());
+}

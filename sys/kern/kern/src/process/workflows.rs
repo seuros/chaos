@@ -113,7 +113,7 @@ async fn attach_with_operation(
         .ok_or_else(|| {
             ChaosErr::InvalidRequest("workflow attachment requires an active turn".into())
         })?;
-    if task.cancellation_token.is_cancelled() || task.handle.is_finished() {
+    if !task.is_live() {
         return Err(ChaosErr::InvalidRequest("the active turn is ending".into()));
     }
     // Normal completion and interruption both revoke the task token before

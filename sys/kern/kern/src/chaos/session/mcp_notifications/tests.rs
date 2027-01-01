@@ -340,6 +340,35 @@ fn pending_wakes(tasks: Vec<chaos_ipc::background_tasks::BackgroundTask>) -> usi
     wake_tasks(tasks).len()
 }
 
+fn noop_running_task(
+    turn: crate::chaos::TurnContext,
+    handle: tokio::task::JoinHandle<()>,
+) -> crate::state::RunningTask {
+    crate::state::RunningTask {
+        done: std::sync::Arc::new(tokio::sync::Notify::new()),
+        kind: crate::state::TaskKind::Regular,
+        task: std::sync::Arc::new(NoopTask),
+        cancellation_token: tokio_util::sync::CancellationToken::new(),
+        handle: tokio_util::task::AbortOnDropHandle::new(handle),
+        turn_context: std::sync::Arc::new(turn),
+        unrecorded_input: std::sync::Arc::default(),
+        _timer: None,
+    }
+}
+
+async fn assert_update_registers_wake_not_pending_input(session: &crate::chaos::Session) {
+    session
+        .handle_mcp_server_notification(updated("world", "game:///world"))
+        .await;
+
+    // Not parked in a mailbox nobody reads again: the wake is registered instead.
+    assert_eq!(
+        pending_wakes(session.services.internal_task_store.list().await),
+        1
+    );
+    assert!(session.get_pending_input().await.is_empty());
+}
+
 #[tokio::test]
 async fn unsubscribing_revokes_a_queued_wake_and_nothing_is_admitted() {
     use chaos_ipc::background_tasks::WakePolicy;
@@ -486,29 +515,30 @@ async fn a_turn_that_already_returned_does_not_swallow_the_note() {
     );
     // The model task has returned; the turn is only waiting to be finalized.
     let mut active = crate::state::ActiveTurn::default();
-    active.add_task(crate::state::RunningTask {
-        done: std::sync::Arc::new(tokio::sync::Notify::new()),
-        kind: crate::state::TaskKind::Regular,
-        task: std::sync::Arc::new(NoopTask),
-        cancellation_token: tokio_util::sync::CancellationToken::new(),
-        handle: tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async {})),
-        turn_context: std::sync::Arc::new(turn),
-        unrecorded_input: std::sync::Arc::default(),
-        _timer: None,
-    });
+    active.add_task(noop_running_task(turn, tokio::spawn(async {})));
     *session.active_turn.lock().await = Some(active);
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
 
-    session
-        .handle_mcp_server_notification(updated("world", "game:///world"))
-        .await;
+    assert_update_registers_wake_not_pending_input(&session).await;
+}
 
-    // Not parked in a mailbox nobody reads again: the wake is registered instead.
-    assert_eq!(
-        pending_wakes(session.services.internal_task_store.list().await),
-        1
+#[tokio::test]
+async fn a_closing_turn_does_not_take_resource_update_and_registers_wake() {
+    let (session, turn) = crate::chaos::make_session_and_context().await;
+    session.services.mcp_registry.record_resource_subscription(
+        "world",
+        "game:///world",
+        Some(true),
     );
-    assert!(session.get_pending_input().await.is_empty());
+    let mut active = crate::state::ActiveTurn::default();
+    active.turn_state.lock().await.close_steering();
+    active.add_task(noop_running_task(
+        turn,
+        tokio::spawn(std::future::pending::<()>()),
+    ));
+    *session.active_turn.lock().await = Some(active);
+
+    assert_update_registers_wake_not_pending_input(&session).await;
 }
 
 #[tokio::test]

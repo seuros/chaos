@@ -155,13 +155,14 @@ impl Session {
         // into a mailbox nobody reads again.
         if let Some(turn) = active.as_mut()
             && (turn.tasks.is_empty()
-                || turn.tasks.values().any(|task| {
-                    !task.handle.is_finished() && !task.cancellation_token.is_cancelled()
-                }))
+                || turn.tasks.values().any(crate::state::RunningTask::is_live))
         {
-            tracing::debug!("resource update handed to the running turn; no wake needed");
-            turn.turn_state.lock().await.push_pending_input(item);
-            return Ok(());
+            let mut turn_state = turn.turn_state.lock().await;
+            if !turn_state.is_steering_closed() {
+                tracing::debug!("resource update handed to the running turn; no wake needed");
+                turn_state.push_pending_input(item);
+                return Ok(());
+            }
         }
         #[cfg(test)]
         if let Some((reached, resume)) = self.completions.route_pause.lock().await.take() {

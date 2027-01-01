@@ -63,6 +63,13 @@ fn compaction_and_continuations_reenter_preparation() {
             StreamEnded,
             AttemptSettled,
             Finish,
+            SteerContinuation,
+            Compact,
+            Compacted,
+            Sample,
+            StreamEnded,
+            AttemptSettled,
+            Finish,
             Complete,
         ],
     );

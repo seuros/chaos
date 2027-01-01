@@ -60,6 +60,12 @@ pub(crate) struct RunningTask {
     pub(crate) _timer: Option<chaos_snitch::Timer>,
 }
 
+impl RunningTask {
+    pub(crate) fn is_live(&self) -> bool {
+        !self.handle.is_finished() && !self.cancellation_token.is_cancelled()
+    }
+}
+
 impl ActiveTurn {
     pub(crate) fn add_task(&mut self, task: RunningTask) {
         let sub_id = task.turn_context.sub_id.clone();
@@ -130,6 +136,7 @@ pub(crate) struct TurnState {
     pending_elicitations: HashMap<(String, RequestId), oneshot::Sender<ElicitationResponse>>,
     pending_dynamic_tools: HashMap<String, oneshot::Sender<DynamicToolResponse>>,
     pending_input: Vec<ResponseInputItem>,
+    steering_closed: bool,
     mailbox_delivery_phase: mailbox::Mailbox,
     granted_permissions: Option<PermissionProfile>,
     pub(crate) tool_calls: u64,
@@ -339,6 +346,29 @@ impl TurnState {
     /// delivery to the current turn.
     pub(crate) fn has_deliverable_input(&self) -> bool {
         self.accepts_mailbox_delivery() && !self.pending_input.is_empty()
+    }
+
+    /// Whether this turn has closed steering and will not consume any more
+    /// pending input.
+    pub(crate) fn is_steering_closed(&self) -> bool {
+        self.steering_closed
+    }
+
+    /// Atomically close steering if no pending input is waiting to be consumed.
+    /// Returns `true` when steering is now closed and the turn may finish, or
+    /// `false` if pending input arrived and must be answered first.
+    pub(crate) fn try_close_steering(&mut self) -> bool {
+        if !self.pending_input.is_empty() {
+            return false;
+        }
+        self.steering_closed = true;
+        true
+    }
+
+    /// Unconditionally close steering once a task has exited and will never
+    /// read pending input again.
+    pub(crate) fn close_steering(&mut self) {
+        self.steering_closed = true;
     }
 
     pub(crate) fn record_granted_permissions(&mut self, permissions: PermissionProfile) {

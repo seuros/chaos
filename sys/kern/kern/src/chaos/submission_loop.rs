@@ -222,13 +222,13 @@ pub(crate) async fn submission_loop(
             admission = sess.services.workflow_control.recv(),
                 if !sess.services.workflow_control.is_closed() => {
                 if let Ok(admission) = admission {
-                    finalize_finished_tasks(&sess).await;
+                    sess.finalize_finished_tasks().await;
                     admission.admit(&sess, journal_paused).await;
                 }
                 continue;
             },
             _ = sess.completions.changed.notified() => {
-                finalize_finished_tasks(&sess).await;
+                sess.finalize_finished_tasks().await;
                 if !journal_paused {
                     sess.admit_completion_turn_with_input(Some(&rx_sub)).await;
                 }
@@ -285,7 +285,7 @@ pub(crate) async fn submission_loop(
         }
         // Owner input wins over background admission, but must see completed
         // foreground work as idle rather than steering into a finished future.
-        finalize_finished_tasks(&sess).await;
+        sess.finalize_finished_tasks().await;
         let admission = match admission {
             Some(request) if request.reply.is_closed() => continue,
             Some(request) if request.new_only && sess.has_steerable_turn().await => {
@@ -587,13 +587,6 @@ pub(crate) async fn submission_loop(
     sess.services.model_client.clear_pending_submissions();
 }
 
-async fn finalize_finished_tasks(sess: &Arc<Session>) {
-    let finished = std::mem::take(&mut *sess.completions.finished.lock().await);
-    for (context, message) in finished {
-        sess.on_task_finished(context, message).await;
-    }
-}
-
 struct JournalContinuation {
     id: String,
     recovery: Option<tokio::sync::oneshot::Sender<crate::TurnSubmission>>,
@@ -618,15 +611,14 @@ impl JournalContinuation {
 }
 
 async fn pause_for_journal_recovery(sess: &Arc<Session>) -> Option<JournalContinuation> {
-    finalize_finished_tasks(sess).await;
+    sess.finalize_finished_tasks().await;
     let context = {
         let mut active = sess.active_turn.lock().await;
         active.as_mut().and_then(|turn| {
-            let task = turn.tasks.values().find(|task| {
-                task.task.resumes_after_journal_recovery()
-                    && !task.handle.is_finished()
-                    && !task.cancellation_token.is_cancelled()
-            })?;
+            let task = turn
+                .tasks
+                .values()
+                .find(|task| task.task.resumes_after_journal_recovery() && task.is_live())?;
             let id = sess.next_internal_sub_id_with_prefix("journal-recovery");
             let recovery = turn.recovery.take().and_then(|sender| {
                 let (next, recovery) = crate::TurnSubmission::new(id.clone());

@@ -41,6 +41,7 @@ state_machine! {
         finish { transition: { from: Boundary, to: Finishing } }
         hook_continuation { transition: { from: Finishing, to: Preparing } }
         goal_continuation { transition: { from: Finishing, to: Preparing } }
+        steer_continuation { transition: { from: Finishing, to: Preparing } }
         complete { transition: { from: Finishing, to: Completed } }
         stop { transition: { from: Active, to: Stopped } }
         park { transition: { from: Active, to: Parked } }

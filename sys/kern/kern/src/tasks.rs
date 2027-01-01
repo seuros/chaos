@@ -207,6 +207,14 @@ impl Session {
             );
             tokio::spawn(
                 async move {
+                    struct NotifyOnDrop(Arc<Notify>);
+                    impl Drop for NotifyOnDrop {
+                        fn drop(&mut self) {
+                            self.0.notify_waiters();
+                        }
+                    }
+                    let _done_guard = NotifyOnDrop(done_clone);
+
                     if start_rx.await.is_err() {
                         return;
                     }
@@ -221,6 +229,7 @@ impl Session {
                         .await;
                     let sess = session_ctx.clone_session();
                     if !task_cancellation_token.is_cancelled() {
+                        sess.close_turn_steering(&ctx_for_finish.sub_id).await;
                         // The session runner serializes finalization with new
                         // submissions and completion-turn admission.
                         sess.completions
@@ -230,7 +239,6 @@ impl Session {
                             .push((ctx_for_finish, last_agent_message));
                         sess.completions.changed.notify_one();
                     }
-                    done_clone.notify_waiters();
                 }
                 .instrument(task_span),
             )
@@ -282,6 +290,59 @@ impl Session {
             self.services.internal_task_store.set_active(false).await;
         }
         pending
+    }
+
+    /// Drain completed tasks and finalize them on the session runner.
+    ///
+    /// If an active task has already closed steering (committed to exiting and
+    /// about to push onto `completions.finished`), waits for its completion
+    /// notification first so callers observe `TurnComplete` and idle state
+    /// instead of replacing a finished turn with `TurnAborted(Replaced)`.
+    pub(crate) async fn finalize_finished_tasks(self: &Arc<Self>) {
+        loop {
+            let finished = std::mem::take(&mut *self.completions.finished.lock().await);
+            if !finished.is_empty() {
+                for (context, message) in finished {
+                    self.on_task_finished(context, message).await;
+                }
+                continue;
+            }
+
+            let closing_done = {
+                let active = self.active_turn.lock().await;
+                match active.as_ref() {
+                    Some(turn) => {
+                        let steering_closed = turn.turn_state.lock().await.is_steering_closed();
+                        turn.tasks.values().find_map(|task| {
+                            (!task.cancellation_token.is_cancelled()
+                                && (steering_closed || task.handle.is_finished()))
+                            .then(|| Arc::clone(&task.done))
+                        })
+                    }
+                    None => None,
+                }
+            };
+            let Some(done) = closing_done else {
+                break;
+            };
+
+            let notified = done.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+
+            let still_running = self.completions.finished.lock().await.is_empty() && {
+                let active = self.active_turn.lock().await;
+                active
+                    .as_ref()
+                    .is_some_and(|turn| turn.tasks.values().any(RunningTask::is_live))
+            };
+            if still_running {
+                notified.await;
+            }
+            if self.completions.finished.lock().await.is_empty() {
+                break;
+            }
+        }
     }
 
     pub async fn on_task_finished(

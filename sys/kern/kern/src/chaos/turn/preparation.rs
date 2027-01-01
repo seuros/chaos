@@ -31,26 +31,35 @@ pub(super) async fn compact_before_follow_up(
 
 /// Budget the actual incoming message and settings before committing either.
 /// This keeps a large new user message out of the summarization request.
+///
+/// Returns whether a compaction that was due waited for an unread notice. Hooks,
+/// recall and queued input are added after this, so the caller checks again
+/// before it samples.
 pub(super) async fn prepare_turn_context(
     sess: &Arc<Session>,
     turn_context: &Arc<TurnContext>,
     user_input: Option<&ResponseItem>,
-) -> ChaosResult<()> {
+) -> ChaosResult<bool> {
     let updates = sess.pending_context_updates(turn_context).await;
     let pending_tokens = updates
         .iter()
         .chain(user_input)
         .map(crate::context_manager::estimate_item_token_count)
         .fold(0i64, i64::saturating_add);
-    if run_pre_sampling_compact(
+    let compacted = run_pre_sampling_compact(
         sess,
         turn_context,
         None,
         InitialContextInjection::DoNotInject,
         pending_tokens,
     )
-    .await?
-    {
+    .await?;
+    let held = !compacted
+        && sess
+            .allotment_status(turn_context, pending_tokens)
+            .await
+            .limit_reached;
+    if compacted {
         // Compaction cleared the reference item; regenerate the full context.
         sess.record_context_updates_and_set_reference_context_item(turn_context)
             .await;
@@ -58,7 +67,7 @@ pub(super) async fn prepare_turn_context(
         sess.record_prepared_context_updates(turn_context, &updates)
             .await;
     }
-    Ok(())
+    Ok(held)
 }
 
 pub(super) async fn run_pre_sampling_compact(
@@ -73,9 +82,8 @@ pub(super) async fn run_pre_sampling_compact(
         return Ok(true);
     }
     if !sess
-        .allotment_status(turn_context, pending_tokens)
+        .should_run_pre_sampling_compact(turn_context, pending_tokens)
         .await
-        .limit_reached
     {
         return Ok(false);
     }

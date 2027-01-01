@@ -71,6 +71,7 @@ mod approvals;
 mod auth_refresh;
 #[path = "chaos_delegate.rs"]
 mod chaos_delegate;
+mod compaction_notice;
 #[path = "config_startup.rs"]
 mod config_startup;
 #[path = "encrypted_reasoning.rs"]

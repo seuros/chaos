@@ -1,3 +1,4 @@
+use super::request_permissions_test_support::wait_for_completion;
 use anyhow::Result;
 use chaos_ipc::models::ContentItem;
 use chaos_ipc::models::ResponseItem;
@@ -12,6 +13,7 @@ use core_test_support::responses::sse_completed;
 use core_test_support::responses::sse_response;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
+use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
 use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
@@ -19,22 +21,11 @@ use pretty_assertions::assert_eq;
 const SERVER_MODEL: &str = "gpt-5.4";
 const REQUESTED_MODEL: &str = "gpt-5.3-codex";
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn openai_model_header_mismatch_emits_warning_event_and_warning_item() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let response =
-        sse_response(sse_completed("resp-1")).insert_header("OpenAI-Model", SERVER_MODEL);
-    let _mock = mount_response_once(&server, response).await;
-
-    let mut builder = test_chaos().with_model(REQUESTED_MODEL);
-    let test = builder.build(&server).await?;
-
+async fn submit_requested_model_turn(test: &TestChaos, text: &str) -> Result<()> {
     test.process
         .submit(Op::UserTurn {
             items: vec![UserInput::Text {
-                text: "trigger safety check".to_string(),
+                text: text.to_string(),
                 text_elements: Vec::new(),
             }],
             final_output_json_schema: None,
@@ -50,6 +41,22 @@ async fn openai_model_header_mismatch_emits_warning_event_and_warning_item() -> 
             personality: None,
         })
         .await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn openai_model_header_mismatch_emits_warning_event_and_warning_item() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let response =
+        sse_response(sse_completed("resp-1")).insert_header("OpenAI-Model", SERVER_MODEL);
+    let _mock = mount_response_once(&server, response).await;
+
+    let mut builder = test_chaos().with_model(REQUESTED_MODEL);
+    let test = builder.build(&server).await?;
+
+    submit_requested_model_turn(&test, "trigger safety check").await?;
 
     let reroute = wait_for_event(&test.process, |event| {
         matches!(event, EventMsg::ModelReroute(_))
@@ -91,19 +98,17 @@ async fn openai_model_header_mismatch_emits_warning_event_and_warning_item() -> 
     let ResponseItem::Message { role, content, .. } = raw.item else {
         panic!("expected warning to be recorded as a message item");
     };
-    assert_eq!(role, "user");
+    assert_eq!(role, "system");
     let warning_text = content.iter().find_map(|item| match item {
         ContentItem::InputText { text } => Some(text.as_str()),
         _ => None,
     });
     let warning_text = warning_text.expect("warning message should include input_text content");
     assert!(warning_text.contains(REQUESTED_MODEL));
-    assert!(warning_text.contains(SERVER_MODEL));
+    // The provider chose that name, so it must not reach the model as system text.
+    assert!(!warning_text.contains(SERVER_MODEL));
 
-    let _ = wait_for_event(&test.process, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
+    wait_for_completion(&test).await;
 
     Ok(())
 }
@@ -131,25 +136,7 @@ async fn response_model_field_mismatch_emits_warning_when_header_matches_request
     let mut builder = test_chaos().with_model(REQUESTED_MODEL);
     let test = builder.build(&server).await?;
 
-    test.process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "trigger response model check".to_string(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd_path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
-            model: REQUESTED_MODEL.to_string(),
-            effort: test.config.model_reasoning_effort,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
-        .await?;
+    submit_requested_model_turn(&test, "trigger response model check").await?;
 
     let reroute = wait_for_event(&test.process, |event| {
         matches!(event, EventMsg::ModelReroute(_))
@@ -178,10 +165,7 @@ async fn response_model_field_mismatch_emits_warning_when_header_matches_request
     assert!(warning.message.contains(REQUESTED_MODEL));
     assert!(warning.message.contains(SERVER_MODEL));
 
-    let _ = wait_for_event(&test.process, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
+    wait_for_completion(&test).await;
 
     Ok(())
 }
@@ -199,25 +183,7 @@ async fn openai_model_header_casing_only_mismatch_does_not_warn() -> Result<()> 
     let mut builder = test_chaos().with_model(REQUESTED_MODEL);
     let test = builder.build(&server).await?;
 
-    test.process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "trigger casing check".to_string(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd_path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
-            model: REQUESTED_MODEL.to_string(),
-            effort: test.config.model_reasoning_effort,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
-        .await?;
+    submit_requested_model_turn(&test, "trigger casing check").await?;
 
     let mut reroute_count = 0;
     let mut warning_count = 0;
@@ -239,6 +205,62 @@ async fn openai_model_header_casing_only_mismatch_does_not_warn() -> Result<()> 
 
     assert_eq!(reroute_count, 0);
     assert_eq!(warning_count, 0);
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn openai_model_header_mismatch_rollback_drops_user_turn_not_warning() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let first_body = sse(vec![
+        core_test_support::responses::ev_response_created("resp-1"),
+        core_test_support::responses::ev_assistant_message("msg-1", "reply from rerouted model"),
+        core_test_support::responses::ev_completed("resp-1"),
+    ]);
+    let first_response = sse_response(first_body).insert_header("OpenAI-Model", SERVER_MODEL);
+    let _first_mock = mount_response_once(&server, first_response).await;
+    let second_mock = mount_response_once(&server, sse_response(sse_completed("resp-2"))).await;
+
+    let mut builder = test_chaos().with_model(REQUESTED_MODEL);
+    let test = builder.build(&server).await?;
+
+    submit_requested_model_turn(&test, "trigger reroute then rollback").await?;
+    wait_for_completion(&test).await;
+
+    test.process
+        .submit(Op::ProcessRollback { num_turns: 1 })
+        .await?;
+    let _ = wait_for_event(&test.process, |event| {
+        matches!(event, EventMsg::ProcessRolledBack(_))
+    })
+    .await;
+
+    submit_requested_model_turn(&test, "after rollback").await?;
+    wait_for_completion(&test).await;
+
+    let second_request = second_mock.single_request();
+    let user_texts = second_request.message_input_texts("user");
+    assert!(
+        !user_texts
+            .iter()
+            .any(|text| text == "trigger reroute then rollback"),
+        "rollback should remove the rolled-back user turn \
+         instead of stopping at the model warning: {user_texts:?}"
+    );
+    assert!(
+        user_texts.iter().any(|text| text == "after rollback"),
+        "expected post-rollback user prompt in second request: {user_texts:?}"
+    );
+    assert!(
+        !second_request.body_contains_text("Upstream rerouted"),
+        "rollback should remove the reroute warning with the rolled-back turn"
+    );
+    assert!(
+        !second_request.body_contains_text("reply from rerouted model"),
+        "rollback should remove the rolled-back assistant reply"
+    );
 
     Ok(())
 }

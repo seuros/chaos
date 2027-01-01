@@ -377,7 +377,7 @@ async fn wait_for_process_rollback_failed(rx: &async_channel::Receiver<Event>) -
 
 pub(crate) async fn attach_rollout_recorder(session: &Arc<Session>) -> ProcessId {
     let config = session.get_config().await;
-    let process_id = ProcessId::default();
+    let process_id = session.conversation_id;
     let recorder = RolloutRecorder::new(
         config.as_ref(),
         RolloutRecorderParams::new(
@@ -641,7 +641,8 @@ pub(crate) async fn make_session_and_context_with_home(
         session_configuration.session_source.clone(),
     );
 
-    let state = SessionState::new(session_configuration.clone());
+    let mut state = SessionState::new(session_configuration.clone());
+    state.pressure = chaos_context::pressure::Window::for_process(conversation_id);
 
     let services = make_test_session_services(
         &config,
@@ -732,7 +733,8 @@ pub(crate) async fn make_session_and_context_with_dynamic_tools_and_rx(
         session_configuration.session_source.clone(),
     );
 
-    let state = SessionState::new(session_configuration.clone());
+    let mut state = SessionState::new(session_configuration.clone());
+    state.pressure = chaos_context::pressure::Window::for_process(conversation_id);
 
     let services = make_test_session_services(
         &config,

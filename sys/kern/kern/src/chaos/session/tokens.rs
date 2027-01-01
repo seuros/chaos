@@ -3,6 +3,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use chaos_ipc::models::BaseInstructions;
+use chaos_ipc::models::ContentItem;
 use chaos_ipc::models::DeveloperInstructions;
 use chaos_ipc::models::ResponseItem;
 use chaos_ipc::protocol::TokenCountEvent;
@@ -101,6 +102,36 @@ fn compaction_reflex_can_deliver(
             .is_some_and(|ceiling| compaction_reflex_follow_up_allowed(active_tokens, ceiling))
 }
 
+/// Maximum active tokens at which an unread `<compaction_reflex>` may hold off
+/// pre-sampling compaction for one step so the model can read the notice first.
+///
+/// Caps at the tighter of one reflex reserve past the ordinary compaction
+/// threshold (so a low configured limit such as 400k on a 1M model still binds)
+/// and `min(effective_context_window, 95% of raw_context_window)` (so small
+/// windows where `deferral_ceiling <= limit` still get one safe step while
+/// never crowding the raw context window).
+pub(crate) fn unread_reflex_step_ceiling(
+    scope: chaos_context::allotment::Scope,
+    raw_context_window: i64,
+    effective_context_window: i64,
+    compaction_token_limit: i64,
+    baseline: Option<i64>,
+) -> Option<i64> {
+    let hard_step_cap =
+        effective_context_window.min(raw_context_window.saturating_mul(95).saturating_div(100));
+    let soft_threshold = match scope {
+        chaos_context::allotment::Scope::Total => {
+            compaction_token_limit.min(effective_context_window)
+        }
+        chaos_context::allotment::Scope::BodyAfterPrefix => baseline
+            .map(|base| base.saturating_add(compaction_token_limit))
+            .unwrap_or(effective_context_window)
+            .min(effective_context_window),
+    };
+    let reserve = compaction_reflex_reserve(effective_context_window, compaction_token_limit);
+    Some(hard_step_cap.min(soft_threshold.saturating_add(reserve))).filter(|ceiling| *ceiling > 0)
+}
+
 /// Active tokens at which compaction runs when nothing defers it. Under
 /// `body-after-prefix` this moves with the window baseline and can sit above
 /// the deferral ceiling.
@@ -147,10 +178,42 @@ enum CompactionControlOffer {
     DeferOrCompact,
 }
 
+fn compaction_reflex_header(window_id: &str, window_number: u64) -> String {
+    format!("<compaction_reflex window_id=\"{window_id}\" window_number=\"{window_number}\">\n")
+}
+
+/// Whether reconstructed history already carries the kernel-injected compaction
+/// reflex for `(window_id, window_number)`.
+///
+/// Matching `role == "system"` plus both `window_id` and `window_number` means:
+/// - a resumed process sees its own surviving reflex and restores `reminder_claimed`;
+/// - a rolled-back turn or newer compaction window clears the claim;
+/// - a fork (whose derived `window_id` differs from the parent's) gets a fresh
+///   claim, even if the fork is resumed again before emitting its own reflex;
+/// - user, assistant, or tool content cannot spoof a reflex claim.
+pub(crate) fn history_has_compaction_reflex(
+    items: &[ResponseItem],
+    window_id: &str,
+    window_number: u64,
+) -> bool {
+    let header = compaction_reflex_header(window_id, window_number);
+    items.iter().any(|item| match item {
+        ResponseItem::Message { role, content, .. } if role == "system" => {
+            content.iter().any(|content| match content {
+                ContentItem::InputText { text } => {
+                    text.starts_with(&header) && text.ends_with("\n</compaction_reflex>")
+                }
+                _ => false,
+            })
+        }
+        _ => false,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compaction_reflex_instructions(
     window_id: &str,
-    window_number: i64,
+    window_number: u64,
     active_tokens: i64,
     tokens_until_compaction: i64,
     compaction_token_limit: i64,
@@ -162,16 +225,16 @@ fn compaction_reflex_instructions(
         CompactionControlOffer::DeferOrCompact => format!(
             "You have bounded timing control for this pressure window. If you need a little more room after continuity work, call `compaction_control` with action `defer_once` and window_id `{window_id}`. You may instead request `compact_now`. Doing neither means normal automatic compaction will proceed. A deferral is one-time and cannot override Chaos's fixed safety ceiling.\n\n"
         ),
-        // No window_id: `compact_now` does not need one, and the notice may be
-        // read by a resumed process whose id differs.
+        // No window_id: `compact_now` does not need one.
         CompactionControlOffer::CompactNow => "Compaction cannot be postponed any further in this window. If you would rather compact at a point you choose, call `compaction_control` with action `compact_now` after continuity work. Otherwise normal automatic compaction will proceed.\n\n".to_string(),
         CompactionControlOffer::None => String::new(),
     };
+    let header = compaction_reflex_header(window_id, window_number);
     let title_review_guidance = title_review_guidance
         .map(|guidance| format!("{guidance}\n\n"))
         .unwrap_or_default();
     format!(
-        "<compaction_reflex window_id=\"{window_id}\" window_number=\"{window_number}\">\n\
+        "{header}\
 Automatic context compaction is approaching. This notice is for you, the continuing agent, not merely for the user.\n\n\
 Current context: approximately {active_tokens} active tokens.\n\
 Automatic compaction threshold: {compaction_token_limit} tokens.\n\
@@ -185,15 +248,19 @@ After completing or deliberately declining those actions, continue the current t
     )
 }
 
+struct AllotmentSnapshot {
+    status: chaos_context::allotment::AllotmentStatus,
+    active_tokens: i64,
+    baseline: Option<i64>,
+    deferred: bool,
+}
+
 impl Session {
-    /// Measures the current context load against the model's allotments,
-    /// honoring the configured scope and the current pressure-window baseline.
-    pub(crate) async fn allotment_status(
-        &self,
+    fn allotment_snapshot_locked(
+        state: &mut crate::state::SessionState,
         turn_context: &TurnContext,
         pending_tokens: i64,
-    ) -> chaos_context::allotment::AllotmentStatus {
-        let mut state = self.state.lock().await;
+    ) -> AllotmentSnapshot {
         let mut active_tokens = state.get_total_token_usage(state.server_reasoning_included());
         // A first prompt cannot be made smaller by summarizing empty history.
         if !state.history.raw_items().is_empty() {
@@ -225,7 +292,7 @@ impl Session {
             state.pressure.control(),
             chaos_context::pressure::Control::Deferred(_)
         );
-        chaos_context::allotment::status(
+        let status = chaos_context::allotment::status(
             turn_context.config.model_auto_compact_token_limit_scope,
             active_tokens,
             baseline,
@@ -235,7 +302,74 @@ impl Session {
                 deferral_ceiling: compaction_deferral_ceiling(turn_context),
             },
             deferred,
-        )
+        );
+        AllotmentSnapshot {
+            status,
+            active_tokens,
+            baseline,
+            deferred,
+        }
+    }
+
+    /// Measures the current context load against the model's allotments,
+    /// honoring the configured scope and the current pressure-window baseline.
+    pub(crate) async fn allotment_status(
+        &self,
+        turn_context: &TurnContext,
+        pending_tokens: i64,
+    ) -> chaos_context::allotment::AllotmentStatus {
+        let mut state = self.state.lock().await;
+        Self::allotment_snapshot_locked(&mut state, turn_context, pending_tokens).status
+    }
+
+    /// Whether pre-sampling automatic compaction should run for the current
+    /// context load plus `pending_tokens`.
+    ///
+    /// When the current pressure window has an unread `<compaction_reflex>`
+    /// sitting after the last model output and there is still safe headroom for
+    /// one sampling step, hold off pre-sampling compaction until the agent has
+    /// answered it, instead of compacting the notice away unread. A step that
+    /// records no model output leaves the notice unread, so the next holds off
+    /// again; the step ceiling bounds that.
+    ///
+    /// With no model output in history there is no hold: later additions could
+    /// not be measured against the ceiling.
+    pub(crate) async fn should_run_pre_sampling_compact(
+        &self,
+        turn_context: &TurnContext,
+        pending_tokens: i64,
+    ) -> bool {
+        let mut state = self.state.lock().await;
+        let snapshot = Self::allotment_snapshot_locked(&mut state, turn_context, pending_tokens);
+        if !snapshot.status.limit_reached {
+            return false;
+        }
+        if snapshot.deferred {
+            return true;
+        }
+        let has_unread_reflex = history_has_compaction_reflex(
+            state.history.items_after_last_model_generated_item(),
+            &state.pressure.window_id().to_string(),
+            state.pressure.window_number(),
+        );
+        if !has_unread_reflex {
+            return true;
+        }
+        let step_ceiling = match (
+            turn_context.model_info.context_window,
+            turn_context.model_context_window(),
+            turn_context.model_info.auto_compact_token_limit(),
+        ) {
+            (Some(raw), Some(effective), Some(limit)) => unread_reflex_step_ceiling(
+                turn_context.config.model_auto_compact_token_limit_scope,
+                raw,
+                effective,
+                limit,
+                snapshot.baseline,
+            ),
+            _ => None,
+        };
+        !step_ceiling.is_some_and(|ceiling| snapshot.active_tokens < ceiling)
     }
 
     /// Inject a model-visible, tool-compatible continuity reflex at most once
@@ -337,7 +471,7 @@ impl Session {
                     Some((
                         compaction_reflex_instructions(
                             &state.pressure.window_id().to_string(),
-                            i64::try_from(state.pressure.window_number()).unwrap_or(i64::MAX),
+                            state.pressure.window_number(),
                             active_tokens,
                             remaining,
                             compaction_token_limit,

@@ -60,6 +60,12 @@ pub(crate) struct RunningTask {
     pub(crate) _timer: Option<chaos_snitch::Timer>,
 }
 
+impl RunningTask {
+    pub(crate) fn is_live(&self) -> bool {
+        !self.handle.is_finished() && !self.cancellation_token.is_cancelled()
+    }
+}
+
 impl ActiveTurn {
     pub(crate) fn add_task(&mut self, task: RunningTask) {
         let sub_id = task.turn_context.sub_id.clone();

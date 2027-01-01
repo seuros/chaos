@@ -332,10 +332,7 @@ impl Session {
         let Some((_, task)) = active_turn.tasks.first() else {
             return false;
         };
-        if !takes_steering(task)
-            || task.handle.is_finished()
-            || task.cancellation_token.is_cancelled()
-        {
+        if !takes_steering(task) || !task.is_live() {
             return false;
         }
         !active_turn.turn_state.lock().await.is_steering_closed()
@@ -387,10 +384,7 @@ impl Session {
         let Some((active_turn_id, task)) = active_turn.tasks.first() else {
             return Err(SteerInputError::NoActiveTurn(input));
         };
-        if !takes_steering(task)
-            || task.handle.is_finished()
-            || task.cancellation_token.is_cancelled()
-        {
+        if !takes_steering(task) || !task.is_live() {
             return Err(SteerInputError::NoActiveTurn(input));
         }
 

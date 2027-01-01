@@ -1,22 +1,59 @@
 use super::*;
 
+fn text_input(text: &str) -> Vec<UserInput> {
+    vec![UserInput::Text {
+        text: text.to_string(),
+        text_elements: Vec::new(),
+    }]
+}
+
+async fn spawn_never_ending_task(
+    sess: &Arc<Session>,
+    tc: &Arc<TurnContext>,
+    input: Vec<UserInput>,
+    listen_to_cancellation_token: bool,
+) {
+    sess.spawn_task(
+        Arc::clone(tc),
+        input,
+        NeverEndingTask {
+            kind: TaskKind::Regular,
+            listen_to_cancellation_token,
+        },
+    )
+    .await;
+}
+
+async fn process_with_submission_loop(
+    sess: &Arc<Session>,
+    tc: &TurnContext,
+    rx_event: async_channel::Receiver<Event>,
+    capacity: usize,
+) -> crate::Process {
+    let (tx_sub, rx_sub) = async_channel::bounded(capacity);
+    let handle = tokio::spawn(crate::chaos::submission_loop::submission_loop(
+        sess.clone(),
+        sess.get_config().await,
+        rx_sub,
+    ));
+    crate::Process::new(
+        Chaos {
+            tracks_submissions: true,
+            tx_sub,
+            rx_event,
+            agent_status: sess.agent_status.subscribe(),
+            session: sess.clone(),
+            session_loop_termination: session_loop_termination_from_handle(handle),
+        },
+        sess.services.file_watcher.register_config(&tc.config),
+    )
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[test_log::test]
 async fn abort_regular_task_emits_turn_aborted_only() {
     let (sess, tc, rx) = make_session_and_context_with_rx().await;
-    let input = vec![UserInput::Text {
-        text: "hello".to_string(),
-        text_elements: Vec::new(),
-    }];
-    sess.spawn_task(
-        Arc::clone(&tc),
-        input,
-        NeverEndingTask {
-            kind: TaskKind::Regular,
-            listen_to_cancellation_token: false,
-        },
-    )
-    .await;
+    spawn_never_ending_task(&sess, &tc, text_input("hello"), false).await;
 
     sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
 
@@ -37,19 +74,7 @@ async fn abort_regular_task_emits_turn_aborted_only() {
 #[tokio::test]
 async fn abort_gracefully_emits_turn_aborted_only() {
     let (sess, tc, rx) = make_session_and_context_with_rx().await;
-    let input = vec![UserInput::Text {
-        text: "hello".to_string(),
-        text_elements: Vec::new(),
-    }];
-    sess.spawn_task(
-        Arc::clone(&tc),
-        input,
-        NeverEndingTask {
-            kind: TaskKind::Regular,
-            listen_to_cancellation_token: true,
-        },
-    )
-    .await;
+    spawn_never_ending_task(&sess, &tc, text_input("hello"), true).await;
 
     sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
 
@@ -70,19 +95,7 @@ async fn abort_gracefully_emits_turn_aborted_only() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn task_finish_emits_turn_item_lifecycle_for_leftover_pending_user_input() {
     let (sess, tc, rx) = make_session_and_context_with_rx().await;
-    let input = vec![UserInput::Text {
-        text: "hello".to_string(),
-        text_elements: Vec::new(),
-    }];
-    sess.spawn_task(
-        Arc::clone(&tc),
-        input,
-        NeverEndingTask {
-            kind: TaskKind::Regular,
-            listen_to_cancellation_token: false,
-        },
-    )
-    .await;
+    spawn_never_ending_task(&sess, &tc, text_input("hello"), false).await;
 
     while rx.try_recv().is_ok() {}
 
@@ -164,10 +177,7 @@ async fn task_finish_emits_turn_item_lifecycle_for_leftover_pending_user_input()
 #[tokio::test]
 async fn steer_input_requires_active_turn() {
     let (sess, _tc, _rx) = make_session_and_context_with_rx().await;
-    let input = vec![UserInput::Text {
-        text: "steer".to_string(),
-        text_elements: Vec::new(),
-    }];
+    let input = text_input("steer");
 
     let err = sess
         .steer_input(input, None)
@@ -180,24 +190,9 @@ async fn steer_input_requires_active_turn() {
 #[tokio::test]
 async fn steer_input_enforces_expected_turn_id() {
     let (sess, tc, _rx) = make_session_and_context_with_rx().await;
-    let input = vec![UserInput::Text {
-        text: "hello".to_string(),
-        text_elements: Vec::new(),
-    }];
-    sess.spawn_task(
-        Arc::clone(&tc),
-        input,
-        NeverEndingTask {
-            kind: TaskKind::Regular,
-            listen_to_cancellation_token: false,
-        },
-    )
-    .await;
+    spawn_never_ending_task(&sess, &tc, text_input("hello"), false).await;
 
-    let steer_input = vec![UserInput::Text {
-        text: "steer".to_string(),
-        text_elements: Vec::new(),
-    }];
+    let steer_input = text_input("steer");
     let err = sess
         .steer_input(steer_input, Some("different-turn-id"))
         .await
@@ -217,19 +212,7 @@ async fn steer_input_enforces_expected_turn_id() {
 #[tokio::test]
 async fn steer_input_rejects_local_audio_without_queueing_error_text() {
     let (sess, tc, _rx) = make_session_and_context_with_rx().await;
-    let input = vec![UserInput::Text {
-        text: "hello".to_string(),
-        text_elements: Vec::new(),
-    }];
-    sess.spawn_task(
-        Arc::clone(&tc),
-        input,
-        NeverEndingTask {
-            kind: TaskKind::Regular,
-            listen_to_cancellation_token: false,
-        },
-    )
-    .await;
+    spawn_never_ending_task(&sess, &tc, text_input("hello"), false).await;
 
     let steer_input = vec![
         UserInput::Text {
@@ -254,24 +237,9 @@ async fn steer_input_rejects_local_audio_without_queueing_error_text() {
 #[tokio::test]
 async fn steer_input_returns_active_turn_id() {
     let (sess, tc, _rx) = make_session_and_context_with_rx().await;
-    let input = vec![UserInput::Text {
-        text: "hello".to_string(),
-        text_elements: Vec::new(),
-    }];
-    sess.spawn_task(
-        Arc::clone(&tc),
-        input,
-        NeverEndingTask {
-            kind: TaskKind::Regular,
-            listen_to_cancellation_token: false,
-        },
-    )
-    .await;
+    spawn_never_ending_task(&sess, &tc, text_input("hello"), false).await;
 
-    let steer_input = vec![UserInput::Text {
-        text: "steer".to_string(),
-        text_elements: Vec::new(),
-    }];
+    let steer_input = text_input("steer");
     let turn_id = sess
         .steer_input(steer_input, Some(&tc.sub_id))
         .await
@@ -284,10 +252,7 @@ async fn steer_input_returns_active_turn_id() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn abort_review_task_emits_exited_then_aborted_and_records_history() {
     let (sess, tc, rx) = make_session_and_context_with_rx().await;
-    let input = vec![UserInput::Text {
-        text: "start review".to_string(),
-        text_elements: Vec::new(),
-    }];
+    let input = text_input("start review");
     sess.spawn_task(Arc::clone(&tc), input, ReviewTask::new())
         .await;
 
@@ -457,40 +422,10 @@ async fn cancellation_after_admission_before_poll_interrupts_only_accepted_turns
 #[tokio::test]
 async fn submit_new_turn_rejects_overlap_without_erroring_the_running_agent() {
     let (sess, tc, rx) = make_session_and_context_with_rx().await;
-    let (tx_sub, rx_sub) = async_channel::bounded(1);
-    let handle = tokio::spawn(crate::chaos::submission_loop::submission_loop(
-        sess.clone(),
-        sess.get_config().await,
-        rx_sub,
-    ));
-    let process = crate::Process::new(
-        Chaos {
-            tracks_submissions: true,
-            tx_sub,
-            rx_event: rx,
-            agent_status: sess.agent_status.subscribe(),
-            session: sess.clone(),
-            session_loop_termination: session_loop_termination_from_handle(handle),
-        },
-        sess.services.file_watcher.register_config(&tc.config),
-    );
-    sess.spawn_task(
-        Arc::clone(&tc),
-        Vec::new(),
-        NeverEndingTask {
-            kind: TaskKind::Regular,
-            listen_to_cancellation_token: true,
-        },
-    )
-    .await;
+    let process = process_with_submission_loop(&sess, &tc, rx, 1).await;
+    spawn_never_ending_task(&sess, &tc, Vec::new(), true).await;
     sess.agent_status.send_replace(AgentStatus::Running);
-    let input = |text: &str| {
-        vec![UserInput::Text {
-            text: text.into(),
-            text_elements: Vec::new(),
-        }]
-    };
-    let mut op = process.user_turn(input("fresh"), None).await;
+    let mut op = process.user_turn(text_input("fresh"), None).await;
     let Op::UserTurn { cwd, .. } = &mut op else {
         unreachable!("session configuration builds a user turn");
     };
@@ -505,7 +440,7 @@ async fn submit_new_turn_rejects_overlap_without_erroring_the_running_agent() {
     assert!(process.chaos.rx_event.is_empty());
     assert!(sess.get_pending_input().await.is_empty());
     assert_eq!(process.config_snapshot().await.cwd, cwd_before);
-    let steer = process.user_turn(input("steer"), None).await;
+    let steer = process.user_turn(text_input("steer"), None).await;
     assert_eq!(
         process.submit_or_steer(steer).await.expect("steer").id,
         tc.sub_id
@@ -517,28 +452,13 @@ async fn submit_new_turn_rejects_overlap_without_erroring_the_running_agent() {
 #[tokio::test]
 async fn steer_input_and_has_steerable_turn_reject_closed_turn() {
     let (sess, tc, _rx) = make_session_and_context_with_rx().await;
-    let input = vec![UserInput::Text {
-        text: "hello".to_string(),
-        text_elements: Vec::new(),
-    }];
-    sess.spawn_task(
-        Arc::clone(&tc),
-        input,
-        NeverEndingTask {
-            kind: TaskKind::Regular,
-            listen_to_cancellation_token: true,
-        },
-    )
-    .await;
+    spawn_never_ending_task(&sess, &tc, text_input("hello"), true).await;
 
     assert!(sess.has_steerable_turn().await);
     assert!(sess.try_close_turn_steering(&tc.sub_id).await);
     assert!(!sess.has_steerable_turn().await);
 
-    let steer = vec![UserInput::Text {
-        text: "late steer".to_string(),
-        text_elements: Vec::new(),
-    }];
+    let steer = text_input("late steer");
     std::assert_matches!(
         sess.steer_input(steer.clone(), None).await,
         Err(SteerInputError::NoActiveTurn(_))
@@ -553,20 +473,9 @@ async fn steer_input_and_has_steerable_turn_reject_closed_turn() {
 #[tokio::test]
 async fn try_close_turn_steering_stays_open_when_steered_input_is_pending() {
     let (sess, tc, _rx) = make_session_and_context_with_rx().await;
-    sess.spawn_task(
-        Arc::clone(&tc),
-        Vec::new(),
-        NeverEndingTask {
-            kind: TaskKind::Regular,
-            listen_to_cancellation_token: true,
-        },
-    )
-    .await;
+    spawn_never_ending_task(&sess, &tc, Vec::new(), true).await;
 
-    let steer = vec![UserInput::Text {
-        text: "queued before close".to_string(),
-        text_elements: Vec::new(),
-    }];
+    let steer = text_input("queued before close");
     assert_eq!(
         sess.steer_input(steer, None)
             .await
@@ -587,6 +496,18 @@ async fn try_close_turn_steering_stays_open_when_steered_input_is_pending() {
 struct GatedClosingTask {
     closed: Arc<tokio::sync::Notify>,
     release: Arc<tokio::sync::Notify>,
+}
+
+impl GatedClosingTask {
+    fn new() -> (Self, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+        let closed = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let task = Self {
+            closed: Arc::clone(&closed),
+            release: Arc::clone(&release),
+        };
+        (task, closed, release)
+    }
 }
 
 impl SessionTask for GatedClosingTask {
@@ -624,51 +545,20 @@ impl SessionTask for GatedClosingTask {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn submission_during_closing_window_completes_first_turn_then_starts_second() {
     let (sess, tc, rx) = make_session_and_context_with_rx().await;
-    let (tx_sub, rx_sub) = async_channel::bounded(4);
-    let handle = tokio::spawn(crate::chaos::submission_loop::submission_loop(
-        sess.clone(),
-        sess.get_config().await,
-        rx_sub,
-    ));
-    let process = Arc::new(crate::Process::new(
-        Chaos {
-            tracks_submissions: true,
-            tx_sub,
-            rx_event: rx,
-            agent_status: sess.agent_status.subscribe(),
-            session: sess.clone(),
-            session_loop_termination: session_loop_termination_from_handle(handle),
-        },
-        sess.services.file_watcher.register_config(&tc.config),
-    ));
+    let process = Arc::new(process_with_submission_loop(&sess, &tc, rx, 4).await);
 
-    let closed = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Notify::new());
+    let (task, closed, release) = GatedClosingTask::new();
     let closed_wait = closed.notified();
     tokio::pin!(closed_wait);
     closed_wait.as_mut().enable();
 
-    sess.spawn_task(
-        Arc::clone(&tc),
-        Vec::new(),
-        GatedClosingTask {
-            closed: Arc::clone(&closed),
-            release: Arc::clone(&release),
-        },
-    )
-    .await;
+    sess.spawn_task(Arc::clone(&tc), Vec::new(), task).await;
     tokio::time::timeout(std::time::Duration::from_secs(2), closed_wait)
         .await
         .expect("task should close steering");
 
     let second_op = process
-        .user_turn(
-            vec![UserInput::Text {
-                text: "second turn after close".to_string(),
-                text_elements: Vec::new(),
-            }],
-            None,
-        )
+        .user_turn(text_input("second turn after close"), None)
         .await;
     let submit_fut = tokio::spawn({
         let process_clone = Arc::clone(&process);
@@ -685,7 +575,8 @@ async fn submission_during_closing_window_completes_first_turn_then_starts_secon
         .expect("second turn submitted");
     assert_ne!(
         second_turn.id, tc.sub_id,
-        "submission after steering closed must start a new turn rather than steering into the closing one"
+        "submission after steering closed must start a new turn \
+         rather than steering into the closing one"
     );
 
     let mut saw_first_complete = false;
@@ -728,26 +619,14 @@ async fn submission_during_closing_window_completes_first_turn_then_starts_secon
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_turn_that_closes_while_the_next_is_prepared_still_completes() {
     let (sess, tc, rx) = make_session_and_context_with_rx().await;
-    let closed = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Notify::new());
-    sess.spawn_task(
-        Arc::clone(&tc),
-        Vec::new(),
-        GatedClosingTask {
-            closed: Arc::clone(&closed),
-            release: Arc::clone(&release),
-        },
-    )
-    .await;
+    let (task, closed, release) = GatedClosingTask::new();
+    sess.spawn_task(Arc::clone(&tc), Vec::new(), task).await;
     closed.notified().await;
 
     // Calling the handler skips the submission loop's own finalization, which
     // is what happens when the turn closes just after that ran.
     let op = Op::UserTurn {
-        items: vec![UserInput::Text {
-            text: "second turn".to_string(),
-            text_elements: Vec::new(),
-        }],
+        items: text_input("second turn"),
         cwd: tc.cwd.clone(),
         approval_policy: tc.approval_policy.value(),
         vfs_policy: tc.vfs_policy.clone(),
@@ -799,15 +678,7 @@ async fn a_turn_that_closes_while_the_next_is_prepared_still_completes() {
 async fn steer_input_rejects_cancelled_and_finished_tasks() {
     for cancel in [true, false] {
         let (sess, tc, _rx) = make_session_and_context_with_rx().await;
-        sess.spawn_task(
-            Arc::clone(&tc),
-            Vec::new(),
-            NeverEndingTask {
-                kind: TaskKind::Regular,
-                listen_to_cancellation_token: false,
-            },
-        )
-        .await;
+        spawn_never_ending_task(&sess, &tc, Vec::new(), false).await;
         assert!(sess.has_steerable_turn().await);
         {
             let active = sess.active_turn.lock().await;
@@ -823,10 +694,7 @@ async fn steer_input_rejects_cancelled_and_finished_tasks() {
         }
 
         assert!(!sess.has_steerable_turn().await);
-        let late = vec![UserInput::Text {
-            text: "late".to_string(),
-            text_elements: Vec::new(),
-        }];
+        let late = text_input("late");
         std::assert_matches!(
             sess.steer_input(late, None).await,
             Err(SteerInputError::NoActiveTurn(_))

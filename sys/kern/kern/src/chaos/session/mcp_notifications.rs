@@ -155,9 +155,7 @@ impl Session {
         // into a mailbox nobody reads again.
         if let Some(turn) = active.as_mut()
             && (turn.tasks.is_empty()
-                || turn.tasks.values().any(|task| {
-                    !task.handle.is_finished() && !task.cancellation_token.is_cancelled()
-                }))
+                || turn.tasks.values().any(crate::state::RunningTask::is_live))
         {
             let mut turn_state = turn.turn_state.lock().await;
             if !turn_state.is_steering_closed() {

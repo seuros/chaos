@@ -332,22 +332,15 @@ impl Session {
 
             let still_running = self.completions.finished.lock().await.is_empty() && {
                 let active = self.active_turn.lock().await;
-                active.as_ref().is_some_and(|turn| {
-                    turn.tasks.values().any(|task| {
-                        !task.handle.is_finished() && !task.cancellation_token.is_cancelled()
-                    })
-                })
+                active
+                    .as_ref()
+                    .is_some_and(|turn| turn.tasks.values().any(RunningTask::is_live))
             };
             if still_running {
                 notified.await;
             }
-
-            let finished = std::mem::take(&mut *self.completions.finished.lock().await);
-            if finished.is_empty() {
+            if self.completions.finished.lock().await.is_empty() {
                 break;
-            }
-            for (context, message) in finished {
-                self.on_task_finished(context, message).await;
             }
         }
     }

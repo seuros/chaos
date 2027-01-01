@@ -1,3 +1,4 @@
+use super::request_permissions_test_support::wait_for_completion;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::user_input::UserInput;
 use chaos_test_fixtures::TEST_MODEL;
@@ -7,6 +8,7 @@ use core_test_support::responses::ev_message_item_added;
 use core_test_support::responses::ev_output_text_delta;
 use core_test_support::responses::ev_response_created;
 use core_test_support::streaming_sse::StreamingSseChunk;
+use core_test_support::streaming_sse::StreamingSseServer;
 use core_test_support::streaming_sse::start_streaming_sse_server;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
@@ -45,101 +47,39 @@ fn message_input_texts(body: &Value, role: &str) -> Vec<String> {
         .collect()
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "TODO(aibrahim): flaky"]
-async fn injected_user_input_triggers_follow_up_request_with_deltas() {
-    let (gate_completed_tx, gate_completed_rx) = oneshot::channel();
+fn ungated(event: Value) -> StreamingSseChunk {
+    StreamingSseChunk {
+        gate: None,
+        body: sse_event(event),
+    }
+}
 
-    let first_chunks = vec![
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_response_created("resp-1")),
-        },
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_message_item_added("msg-1", "")),
-        },
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_output_text_delta("first ")),
-        },
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_output_text_delta("turn")),
-        },
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_message_item_done("msg-1", "first turn")),
-        },
-        StreamingSseChunk {
-            gate: Some(gate_completed_rx),
-            body: sse_event(ev_completed("resp-1")),
-        },
-    ];
+fn reply_chunks(response_id: &str, message_id: &str, text: &str) -> Vec<StreamingSseChunk> {
+    vec![
+        ungated(ev_response_created(response_id)),
+        ungated(ev_message_item_added(message_id, "")),
+        ungated(ev_output_text_delta(text)),
+        ungated(ev_message_item_done(message_id, text)),
+        ungated(ev_completed(response_id)),
+    ]
+}
 
-    let second_chunks = vec![
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_response_created("resp-2")),
-        },
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_completed("resp-2")),
-        },
-    ];
+fn text_input(text: &str) -> Vec<UserInput> {
+    vec![UserInput::Text {
+        text: text.into(),
+        text_elements: Vec::new(),
+    }]
+}
 
-    let (server, _completions) =
-        start_streaming_sse_server(vec![first_chunks, second_chunks]).await;
-
-    let chaos = test_chaos()
+async fn build_test(server: &StreamingSseServer) -> TestChaos {
+    test_chaos()
         .with_model(TEST_MODEL)
-        .build_with_streaming_server(&server)
+        .build_with_streaming_server(server)
         .await
         .unwrap()
-        .process;
+}
 
-    chaos
-        .submit(
-            chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "first prompt".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
-        .await
-        .unwrap();
-
-    wait_for_event(&chaos, |event| {
-        matches!(event, EventMsg::AgentMessageContentDelta(_))
-    })
-    .await;
-
-    chaos
-        .submit(
-            chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "second prompt".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
-        .await
-        .unwrap();
-
-    let _ = gate_completed_tx.send(());
-
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
-
-    let requests = server.requests().await;
-    assert_eq!(requests.len(), 2);
-
+fn assert_second_prompt_only_in_second_request(requests: &[Vec<u8>]) {
     let first_body: Value = serde_json::from_slice(&requests[0]).expect("parse first request");
     let second_body: Value = serde_json::from_slice(&requests[1]).expect("parse second request");
 
@@ -150,6 +90,57 @@ async fn injected_user_input_triggers_follow_up_request_with_deltas() {
     let second_texts = message_input_texts(&second_body, "user");
     assert!(second_texts.iter().any(|text| text == "first prompt"));
     assert!(second_texts.iter().any(|text| text == "second prompt"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "TODO(aibrahim): flaky"]
+async fn injected_user_input_triggers_follow_up_request_with_deltas() {
+    let (gate_completed_tx, gate_completed_rx) = oneshot::channel();
+
+    let first_chunks = vec![
+        ungated(ev_response_created("resp-1")),
+        ungated(ev_message_item_added("msg-1", "")),
+        ungated(ev_output_text_delta("first ")),
+        ungated(ev_output_text_delta("turn")),
+        ungated(ev_message_item_done("msg-1", "first turn")),
+        StreamingSseChunk {
+            gate: Some(gate_completed_rx),
+            body: sse_event(ev_completed("resp-1")),
+        },
+    ];
+
+    let second_chunks = vec![
+        ungated(ev_response_created("resp-2")),
+        ungated(ev_completed("resp-2")),
+    ];
+
+    let (server, _completions) =
+        start_streaming_sse_server(vec![first_chunks, second_chunks]).await;
+
+    let chaos = build_test(&server).await.process;
+
+    chaos
+        .submit(chaos.user_turn(text_input("first prompt"), None).await)
+        .await
+        .unwrap();
+
+    wait_for_event(&chaos, |event| {
+        matches!(event, EventMsg::AgentMessageContentDelta(_))
+    })
+    .await;
+
+    chaos
+        .submit(chaos.user_turn(text_input("second prompt"), None).await)
+        .await
+        .unwrap();
+
+    let _ = gate_completed_tx.send(());
+
+    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+
+    let requests = server.requests().await;
+    assert_eq!(requests.len(), 2);
+    assert_second_prompt_only_in_second_request(&requests);
 
     server.shutdown().await;
 }
@@ -176,76 +167,10 @@ async fn hold_finishing_with_stop_hook(test: &TestChaos) -> std::path::PathBuf {
     release_path
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn user_input_submitted_during_post_sampling_finishing_is_answered_exactly_once() {
-    let first_chunks = vec![
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_response_created("resp-1")),
-        },
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_message_item_added("msg-1", "")),
-        },
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_output_text_delta("first reply")),
-        },
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_message_item_done("msg-1", "first reply")),
-        },
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_completed("resp-1")),
-        },
-    ];
-
-    let second_chunks = vec![
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_response_created("resp-2")),
-        },
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_message_item_added("msg-2", "")),
-        },
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_output_text_delta("second reply")),
-        },
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_message_item_done("msg-2", "second reply")),
-        },
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_completed("resp-2")),
-        },
-    ];
-
-    let (server, _completions) =
-        start_streaming_sse_server(vec![first_chunks, second_chunks]).await;
-
-    let test = test_chaos()
-        .with_model(TEST_MODEL)
-        .build_with_streaming_server(&server)
-        .await
-        .unwrap();
-
-    // Hold Turn 1 inside its post-sampling `Finishing` phase with a read-only
-    // global Stop hook until the test has steered the second user message.
-    let release_path = hold_finishing_with_stop_hook(&test).await;
-
+async fn steer_second_prompt_during_finishing(test: &TestChaos, release_path: &std::path::Path) {
     let first_op = test
         .process
-        .user_turn(
-            vec![UserInput::Text {
-                text: "first prompt".into(),
-                text_elements: Vec::new(),
-            }],
-            None,
-        )
+        .user_turn(text_input("first prompt"), None)
         .await;
     let first_turn = test
         .process
@@ -262,13 +187,7 @@ async fn user_input_submitted_during_post_sampling_finishing_is_answered_exactly
 
     let second_op = test
         .process
-        .user_turn(
-            vec![UserInput::Text {
-                text: "second prompt".into(),
-                text_elements: Vec::new(),
-            }],
-            None,
-        )
+        .user_turn(text_input("second prompt"), None)
         .await;
     let second_turn = test
         .process
@@ -278,7 +197,23 @@ async fn user_input_submitted_during_post_sampling_finishing_is_answered_exactly
     assert_eq!(second_turn.id, first_turn.id);
 
     // Release the Stop hook now that the second prompt is queued in the finishing turn.
-    std::fs::write(&release_path, b"go").expect("release stop hook");
+    std::fs::write(release_path, b"go").expect("release stop hook");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn user_input_submitted_during_post_sampling_finishing_is_answered_exactly_once() {
+    let first_chunks = reply_chunks("resp-1", "msg-1", "first reply");
+    let second_chunks = reply_chunks("resp-2", "msg-2", "second reply");
+
+    let (server, _completions) =
+        start_streaming_sse_server(vec![first_chunks, second_chunks]).await;
+
+    let test = build_test(&server).await;
+
+    // Hold Turn 1 inside its post-sampling `Finishing` phase with a read-only
+    // global Stop hook until the test has steered the second user message.
+    let release_path = hold_finishing_with_stop_hook(&test).await;
+    steer_second_prompt_during_finishing(&test, &release_path).await;
 
     let mut second_user_items = 0usize;
     let mut second_reply_items = 0usize;
@@ -332,17 +267,7 @@ async fn user_input_submitted_during_post_sampling_finishing_is_answered_exactly
         2,
         "expected exactly two provider requests (one per user prompt)"
     );
-
-    let first_body: Value = serde_json::from_slice(&requests[0]).expect("parse first request");
-    let second_body: Value = serde_json::from_slice(&requests[1]).expect("parse second request");
-
-    let first_texts = message_input_texts(&first_body, "user");
-    assert!(first_texts.iter().any(|text| text == "first prompt"));
-    assert!(!first_texts.iter().any(|text| text == "second prompt"));
-
-    let second_texts = message_input_texts(&second_body, "user");
-    assert!(second_texts.iter().any(|text| text == "first prompt"));
-    assert!(second_texts.iter().any(|text| text == "second prompt"));
+    assert_second_prompt_only_in_second_request(&requests);
 
     server.shutdown().await;
 }
@@ -377,35 +302,8 @@ async fn user_input_submitted_during_finishing_over_the_limit_is_answered_after_
     )
     .await;
     let release_path = hold_finishing_with_stop_hook(&test).await;
-
-    let input = |text: &str| {
-        vec![UserInput::Text {
-            text: text.into(),
-            text_elements: Vec::new(),
-        }]
-    };
-    let first_op = test.process.user_turn(input("first prompt"), None).await;
-    let first_turn = test
-        .process
-        .submit_or_steer(first_op)
-        .await
-        .expect("submit first turn");
-    wait_for_event(&test.process, |event| {
-        matches!(event, EventMsg::HookStarted(_))
-    })
-    .await;
-    let second_op = test.process.user_turn(input("second prompt"), None).await;
-    let second_turn = test
-        .process
-        .submit_or_steer(second_op)
-        .await
-        .expect("steer second prompt during finishing");
-    assert_eq!(second_turn.id, first_turn.id);
-    std::fs::write(&release_path, b"go").expect("release stop hook");
-    wait_for_event(&test.process, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
+    steer_second_prompt_during_finishing(&test, &release_path).await;
+    wait_for_completion(&test).await;
 
     let requests = mock.requests();
     assert_eq!(requests.len(), 3, "reply, compaction, reply");

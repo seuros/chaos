@@ -615,11 +615,10 @@ async fn pause_for_journal_recovery(sess: &Arc<Session>) -> Option<JournalContin
     let context = {
         let mut active = sess.active_turn.lock().await;
         active.as_mut().and_then(|turn| {
-            let task = turn.tasks.values().find(|task| {
-                task.task.resumes_after_journal_recovery()
-                    && !task.handle.is_finished()
-                    && !task.cancellation_token.is_cancelled()
-            })?;
+            let task = turn
+                .tasks
+                .values()
+                .find(|task| task.task.resumes_after_journal_recovery() && task.is_live())?;
             let id = sess.next_internal_sub_id_with_prefix("journal-recovery");
             let recovery = turn.recovery.take().and_then(|sender| {
                 let (next, recovery) = crate::TurnSubmission::new(id.clone());

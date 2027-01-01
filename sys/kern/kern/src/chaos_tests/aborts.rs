@@ -583,45 +583,46 @@ async fn try_close_turn_steering_stays_open_when_steered_input_is_pending() {
     assert!(!sess.has_steerable_turn().await);
 }
 
+/// Closes steering at once, then waits for `release` before it returns.
+struct GatedClosingTask {
+    closed: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+impl SessionTask for GatedClosingTask {
+    fn kind(&self) -> TaskKind {
+        TaskKind::Regular
+    }
+
+    fn span_name(&self) -> &'static str {
+        "session_task.gated_closing"
+    }
+
+    fn run(
+        self: Arc<Self>,
+        session: Arc<SessionTaskContext>,
+        ctx: Arc<TurnContext>,
+        _input: Vec<UserInput>,
+        cancellation_token: CancellationToken,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>> {
+        Box::pin(async move {
+            assert!(
+                session
+                    .clone_session()
+                    .try_close_turn_steering(&ctx.sub_id)
+                    .await
+            );
+            self.closed.notify_one();
+            tokio::select! {
+                () = self.release.notified() => Some("first reply".to_string()),
+                () = cancellation_token.cancelled() => None,
+            }
+        })
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn submission_during_closing_window_completes_first_turn_then_starts_second() {
-    struct GatedClosingTask {
-        closed: Arc<tokio::sync::Notify>,
-        release: Arc<tokio::sync::Notify>,
-    }
-
-    impl SessionTask for GatedClosingTask {
-        fn kind(&self) -> TaskKind {
-            TaskKind::Regular
-        }
-
-        fn span_name(&self) -> &'static str {
-            "session_task.gated_closing"
-        }
-
-        fn run(
-            self: Arc<Self>,
-            session: Arc<SessionTaskContext>,
-            ctx: Arc<TurnContext>,
-            _input: Vec<UserInput>,
-            cancellation_token: CancellationToken,
-        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>> {
-            Box::pin(async move {
-                assert!(
-                    session
-                        .clone_session()
-                        .try_close_turn_steering(&ctx.sub_id)
-                        .await
-                );
-                self.closed.notify_one();
-                tokio::select! {
-                    () = self.release.notified() => Some("first reply".to_string()),
-                    () = cancellation_token.cancelled() => None,
-                }
-            })
-        }
-    }
-
     let (sess, tc, rx) = make_session_and_context_with_rx().await;
     let (tx_sub, rx_sub) = async_channel::bounded(4);
     let handle = tokio::spawn(crate::chaos::submission_loop::submission_loop(
@@ -722,4 +723,156 @@ async fn submission_during_closing_window_completes_first_turn_then_starts_secon
     assert!(saw_second_started, "expected second TurnStarted");
 
     process.shutdown_and_wait().await.expect("shutdown");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_that_closes_while_the_next_is_prepared_still_completes() {
+    let (sess, tc, rx) = make_session_and_context_with_rx().await;
+    let closed = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    sess.spawn_task(
+        Arc::clone(&tc),
+        Vec::new(),
+        GatedClosingTask {
+            closed: Arc::clone(&closed),
+            release: Arc::clone(&release),
+        },
+    )
+    .await;
+    closed.notified().await;
+
+    // Calling the handler skips the submission loop's own finalization, which
+    // is what happens when the turn closes just after that ran.
+    let op = Op::UserTurn {
+        items: vec![UserInput::Text {
+            text: "second turn".to_string(),
+            text_elements: Vec::new(),
+        }],
+        cwd: tc.cwd.clone(),
+        approval_policy: tc.approval_policy.value(),
+        vfs_policy: tc.vfs_policy.clone(),
+        socket_policy: tc.socket_policy,
+        model: tc.model_info.slug.clone(),
+        effort: None,
+        summary: None,
+        service_tier: None,
+        final_output_json_schema: None,
+        collaboration_mode: None,
+        personality: None,
+    };
+    let handler = tokio::spawn({
+        let sess = Arc::clone(&sess);
+        async move {
+            handlers::user_turn(
+                &sess,
+                "second".to_string(),
+                op,
+                crate::TurnScope::never(),
+                None,
+            )
+            .await
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    release.notify_one();
+    assert_eq!(handler.await.expect("join").expect("user turn"), None);
+
+    loop {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+            .await
+            .expect("timeout waiting for the first turn to end")
+            .expect("event");
+        match event.msg {
+            EventMsg::TurnAborted(aborted) => panic!("first turn was replaced: {aborted:?}"),
+            EventMsg::TurnComplete(done) => {
+                assert_eq!(done.turn_id, tc.sub_id);
+                assert_eq!(done.last_agent_message.as_deref(), Some("first reply"));
+                break;
+            }
+            _ => {}
+        }
+    }
+    sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
+}
+
+#[tokio::test]
+async fn steer_input_rejects_cancelled_and_finished_tasks() {
+    for cancel in [true, false] {
+        let (sess, tc, _rx) = make_session_and_context_with_rx().await;
+        sess.spawn_task(
+            Arc::clone(&tc),
+            Vec::new(),
+            NeverEndingTask {
+                kind: TaskKind::Regular,
+                listen_to_cancellation_token: false,
+            },
+        )
+        .await;
+        assert!(sess.has_steerable_turn().await);
+        {
+            let active = sess.active_turn.lock().await;
+            let task = &active.as_ref().expect("active turn").tasks[&tc.sub_id];
+            if cancel {
+                task.cancellation_token.cancel();
+            } else {
+                task.handle.abort();
+                while !task.handle.is_finished() {
+                    tokio::task::yield_now().await;
+                }
+            }
+        }
+
+        assert!(!sess.has_steerable_turn().await);
+        let late = vec![UserInput::Text {
+            text: "late".to_string(),
+            text_elements: Vec::new(),
+        }];
+        std::assert_matches!(
+            sess.steer_input(late, None).await,
+            Err(SteerInputError::NoActiveTurn(_))
+        );
+        assert!(sess.get_pending_input().await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_task_that_returns_without_closing_steering_has_it_closed() {
+    struct ReturnsWithoutClosing;
+
+    impl SessionTask for ReturnsWithoutClosing {
+        fn kind(&self) -> TaskKind {
+            TaskKind::Regular
+        }
+
+        fn span_name(&self) -> &'static str {
+            "session_task.returns_without_closing"
+        }
+
+        fn run(
+            self: Arc<Self>,
+            _session: Arc<SessionTaskContext>,
+            _ctx: Arc<TurnContext>,
+            _input: Vec<UserInput>,
+            _cancellation_token: CancellationToken,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>> {
+            Box::pin(async { None })
+        }
+    }
+
+    let (sess, tc, _rx) = make_session_and_context_with_rx().await;
+    sess.spawn_task(Arc::clone(&tc), Vec::new(), ReturnsWithoutClosing)
+        .await;
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while sess.completions.finished.lock().await.is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("task should finish");
+
+    // Checked on the latch itself: once the handle finishes, steering is
+    // refused for that reason too.
+    let active = sess.active_turn.lock().await;
+    let turn = active.as_ref().expect("turn waits for finalization");
+    assert!(turn.turn_state.lock().await.is_steering_closed());
 }

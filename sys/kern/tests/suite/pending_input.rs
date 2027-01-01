@@ -8,6 +8,7 @@ use core_test_support::responses::ev_output_text_delta;
 use core_test_support::responses::ev_response_created;
 use core_test_support::streaming_sse::StreamingSseChunk;
 use core_test_support::streaming_sse::start_streaming_sse_server;
+use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
 use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
@@ -153,6 +154,28 @@ async fn injected_user_input_triggers_follow_up_request_with_deltas() {
     server.shutdown().await;
 }
 
+/// Installs a global Stop hook that keeps a turn in its post-sampling
+/// `Finishing` phase until the returned file exists.
+async fn hold_finishing_with_stop_hook(test: &TestChaos) -> std::path::PathBuf {
+    let release_path = test.cwd_path().join("release-stop-hook");
+    let command = "while [ ! -f release-stop-hook ]; do sleep 0.02; done";
+    let definition: chaos_ipc::hooks::HookDefinition = serde_json::from_value(serde_json::json!({
+        "event": "stop",
+        "command": command,
+        "timeout_sec": 15,
+    }))
+    .expect("valid stop hook definition");
+    let installation =
+        chaos_kern::user_settings::installation_id(test.chaos_home_path()).expect("install id");
+    chaos_kern::user_settings::open(test.chaos_home_path())
+        .await
+        .expect("open user settings")
+        .commit_hook("hold-finishing", 0, Some(&definition), true, &installation)
+        .await
+        .expect("commit stop hook");
+    release_path
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn user_input_submitted_during_post_sampling_finishing_is_answered_exactly_once() {
     let first_chunks = vec![
@@ -212,22 +235,7 @@ async fn user_input_submitted_during_post_sampling_finishing_is_answered_exactly
 
     // Hold Turn 1 inside its post-sampling `Finishing` phase with a read-only
     // global Stop hook until the test has steered the second user message.
-    let release_path = test.cwd_path().join("release-stop-hook");
-    let command = "while [ ! -f release-stop-hook ]; do sleep 0.02; done";
-    let definition: chaos_ipc::hooks::HookDefinition = serde_json::from_value(serde_json::json!({
-        "event": "stop",
-        "command": command,
-        "timeout_sec": 15,
-    }))
-    .expect("valid stop hook definition");
-    let installation =
-        chaos_kern::user_settings::installation_id(test.chaos_home_path()).expect("install id");
-    chaos_kern::user_settings::open(test.chaos_home_path())
-        .await
-        .expect("open user settings")
-        .commit_hook("hold-finishing", 0, Some(&definition), true, &installation)
-        .await
-        .expect("commit stop hook");
+    let release_path = hold_finishing_with_stop_hook(&test).await;
 
     let first_op = test
         .process
@@ -337,4 +345,72 @@ async fn user_input_submitted_during_post_sampling_finishing_is_answered_exactly
     assert!(second_texts.iter().any(|text| text == "second prompt"));
 
     server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn user_input_submitted_during_finishing_over_the_limit_is_answered_after_compaction() {
+    let server = responses::start_mock_server().await;
+    let test = test_chaos()
+        .with_config(|config| {
+            config.model_provider.name = "compatible".into();
+            config.model_context_window = Some(262_144);
+            config.model_auto_compact_token_limit = Some(200_000);
+        })
+        .build(&server)
+        .await
+        .expect("build");
+    let reply = |id: &str, text: &str, tokens: i64| {
+        responses::sse(vec![
+            responses::ev_assistant_message(id, text),
+            responses::ev_completed_with_tokens(id, tokens),
+        ])
+    };
+    // The first reply is past the compaction limit and past the deferral
+    // ceiling, so nothing but the steered message asks for another sample.
+    let mock = responses::mount_sse_sequence(
+        &server,
+        vec![
+            reply("resp-1", "first reply", 250_000),
+            reply("resp-2", "compact summary", 10),
+            reply("resp-3", "second reply", 10),
+        ],
+    )
+    .await;
+    let release_path = hold_finishing_with_stop_hook(&test).await;
+
+    let input = |text: &str| {
+        vec![UserInput::Text {
+            text: text.into(),
+            text_elements: Vec::new(),
+        }]
+    };
+    let first_op = test.process.user_turn(input("first prompt"), None).await;
+    let first_turn = test
+        .process
+        .submit_or_steer(first_op)
+        .await
+        .expect("submit first turn");
+    wait_for_event(&test.process, |event| {
+        matches!(event, EventMsg::HookStarted(_))
+    })
+    .await;
+    let second_op = test.process.user_turn(input("second prompt"), None).await;
+    let second_turn = test
+        .process
+        .submit_or_steer(second_op)
+        .await
+        .expect("steer second prompt during finishing");
+    assert_eq!(second_turn.id, first_turn.id);
+    std::fs::write(&release_path, b"go").expect("release stop hook");
+    wait_for_event(&test.process, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 3, "reply, compaction, reply");
+    let answered = requests[2].body_json()["input"].to_string();
+    assert!(answered.contains("compact summary"), "{answered}");
+    assert!(answered.contains("second prompt"), "{answered}");
+    assert!(!answered.contains("first reply"), "{answered}");
 }

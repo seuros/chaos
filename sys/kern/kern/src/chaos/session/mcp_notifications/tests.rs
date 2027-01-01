@@ -512,6 +512,41 @@ async fn a_turn_that_already_returned_does_not_swallow_the_note() {
 }
 
 #[tokio::test]
+async fn a_closing_turn_does_not_take_resource_update_and_registers_wake() {
+    let (session, turn) = crate::chaos::make_session_and_context().await;
+    session.services.mcp_registry.record_resource_subscription(
+        "world",
+        "game:///world",
+        Some(true),
+    );
+    let mut active = crate::state::ActiveTurn::default();
+    active.turn_state.lock().await.close_steering();
+    active.add_task(crate::state::RunningTask {
+        done: std::sync::Arc::new(tokio::sync::Notify::new()),
+        kind: crate::state::TaskKind::Regular,
+        task: std::sync::Arc::new(NoopTask),
+        cancellation_token: tokio_util::sync::CancellationToken::new(),
+        handle: tokio_util::task::AbortOnDropHandle::new(
+            tokio::spawn(std::future::pending::<()>()),
+        ),
+        turn_context: std::sync::Arc::new(turn),
+        unrecorded_input: std::sync::Arc::default(),
+        _timer: None,
+    });
+    *session.active_turn.lock().await = Some(active);
+
+    session
+        .handle_mcp_server_notification(updated("world", "game:///world"))
+        .await;
+
+    assert_eq!(
+        pending_wakes(session.services.internal_task_store.list().await),
+        1
+    );
+    assert!(session.get_pending_input().await.is_empty());
+}
+
+#[tokio::test]
 async fn fleet_hints_and_resource_wakes_are_delivered_in_one_pass() {
     use chaos_ipc::background_tasks::WakePolicy;
     let (session, turn) = crate::chaos::make_session_and_context().await;

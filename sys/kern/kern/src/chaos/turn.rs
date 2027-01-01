@@ -802,6 +802,11 @@ async fn run_turn_inner(
                     continue;
                 }
 
+                // Refresh deliverable input before entering completion hooks so
+                // messages steered during post-sampling accounting continue
+                // directly into the next sample.
+                let needs_follow_up = needs_follow_up || sess.has_deliverable_input().await;
+
                 // as long as compaction works well in getting us way below the token limit, we
                 // shouldn't worry about being in an infinite loop.
                 if token_limit_reached && needs_follow_up {
@@ -1003,6 +1008,19 @@ async fn run_turn_inner(
                         )
                         .await;
                         return None;
+                    }
+                    // Atomically seal steering with `steer_input` before leaving the
+                    // turn loop: any message steered while completion hooks ran must
+                    // be answered in a follow-up sample rather than stranded at
+                    // `TurnComplete`.
+                    if !sess.try_close_turn_steering(&turn_context.sub_id).await {
+                        lifecycle.apply(TurnControlEvent::SteerContinuation);
+                        if token_limit_reached {
+                            compact_before_follow_up(&sess, &turn_context, lifecycle)
+                                .await
+                                .ok()?;
+                        }
+                        continue;
                     }
                     lifecycle.apply(TurnControlEvent::Complete);
                     break;

@@ -159,9 +159,12 @@ impl Session {
                     !task.handle.is_finished() && !task.cancellation_token.is_cancelled()
                 }))
         {
-            tracing::debug!("resource update handed to the running turn; no wake needed");
-            turn.turn_state.lock().await.push_pending_input(item);
-            return Ok(());
+            let mut turn_state = turn.turn_state.lock().await;
+            if !turn_state.is_steering_closed() {
+                tracing::debug!("resource update handed to the running turn; no wake needed");
+                turn_state.push_pending_input(item);
+                return Ok(());
+            }
         }
         #[cfg(test)]
         if let Some((reached, resume)) = self.completions.route_pause.lock().await.take() {

@@ -111,6 +111,10 @@ pub async fn user_turn(
     match sess.steer_input(items, None).await {
         Ok(turn_id) => Ok(Some(turn_id)),
         Err(SteerInputError::NoActiveTurn(items)) => {
+            // A running turn may have closed steering while this submission was
+            // preparing its turn context. Finalize it first so it emits
+            // `TurnComplete` rather than `TurnAborted(Replaced)`.
+            sess.finalize_finished_tasks().await;
             sess.reconnect_new_logins(&current_context).await;
             sess.spawn_task(current_context, items, crate::tasks::RegularTask::Owner)
                 .await;

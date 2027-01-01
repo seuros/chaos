@@ -513,3 +513,213 @@ async fn submit_new_turn_rejects_overlap_without_erroring_the_running_agent() {
     assert!(sess.has_deliverable_input().await);
     process.shutdown_and_wait().await.expect("shutdown");
 }
+
+#[tokio::test]
+async fn steer_input_and_has_steerable_turn_reject_closed_turn() {
+    let (sess, tc, _rx) = make_session_and_context_with_rx().await;
+    let input = vec![UserInput::Text {
+        text: "hello".to_string(),
+        text_elements: Vec::new(),
+    }];
+    sess.spawn_task(
+        Arc::clone(&tc),
+        input,
+        NeverEndingTask {
+            kind: TaskKind::Regular,
+            listen_to_cancellation_token: true,
+        },
+    )
+    .await;
+
+    assert!(sess.has_steerable_turn().await);
+    assert!(sess.try_close_turn_steering(&tc.sub_id).await);
+    assert!(!sess.has_steerable_turn().await);
+
+    let steer = vec![UserInput::Text {
+        text: "late steer".to_string(),
+        text_elements: Vec::new(),
+    }];
+    std::assert_matches!(
+        sess.steer_input(steer.clone(), None).await,
+        Err(SteerInputError::NoActiveTurn(_))
+    );
+    std::assert_matches!(
+        sess.steer_input(steer, Some(&tc.sub_id)).await,
+        Err(SteerInputError::NoActiveTurn(_))
+    );
+    assert!(sess.get_pending_input().await.is_empty());
+}
+
+#[tokio::test]
+async fn try_close_turn_steering_stays_open_when_steered_input_is_pending() {
+    let (sess, tc, _rx) = make_session_and_context_with_rx().await;
+    sess.spawn_task(
+        Arc::clone(&tc),
+        Vec::new(),
+        NeverEndingTask {
+            kind: TaskKind::Regular,
+            listen_to_cancellation_token: true,
+        },
+    )
+    .await;
+
+    let steer = vec![UserInput::Text {
+        text: "queued before close".to_string(),
+        text_elements: Vec::new(),
+    }];
+    assert_eq!(
+        sess.steer_input(steer, None)
+            .await
+            .expect("steer before close"),
+        tc.sub_id
+    );
+    assert!(
+        !sess.try_close_turn_steering(&tc.sub_id).await,
+        "closing must fail when steered input is still waiting"
+    );
+    assert!(sess.has_steerable_turn().await);
+    assert_eq!(sess.get_pending_input().await.len(), 1);
+    assert!(sess.try_close_turn_steering(&tc.sub_id).await);
+    assert!(!sess.has_steerable_turn().await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn submission_during_closing_window_completes_first_turn_then_starts_second() {
+    struct GatedClosingTask {
+        closed: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+    }
+
+    impl SessionTask for GatedClosingTask {
+        fn kind(&self) -> TaskKind {
+            TaskKind::Regular
+        }
+
+        fn span_name(&self) -> &'static str {
+            "session_task.gated_closing"
+        }
+
+        fn run(
+            self: Arc<Self>,
+            session: Arc<SessionTaskContext>,
+            ctx: Arc<TurnContext>,
+            _input: Vec<UserInput>,
+            cancellation_token: CancellationToken,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>> {
+            Box::pin(async move {
+                assert!(
+                    session
+                        .clone_session()
+                        .try_close_turn_steering(&ctx.sub_id)
+                        .await
+                );
+                self.closed.notify_one();
+                tokio::select! {
+                    () = self.release.notified() => Some("first reply".to_string()),
+                    () = cancellation_token.cancelled() => None,
+                }
+            })
+        }
+    }
+
+    let (sess, tc, rx) = make_session_and_context_with_rx().await;
+    let (tx_sub, rx_sub) = async_channel::bounded(4);
+    let handle = tokio::spawn(crate::chaos::submission_loop::submission_loop(
+        sess.clone(),
+        sess.get_config().await,
+        rx_sub,
+    ));
+    let process = Arc::new(crate::Process::new(
+        Chaos {
+            tracks_submissions: true,
+            tx_sub,
+            rx_event: rx,
+            agent_status: sess.agent_status.subscribe(),
+            session: sess.clone(),
+            session_loop_termination: session_loop_termination_from_handle(handle),
+        },
+        sess.services.file_watcher.register_config(&tc.config),
+    ));
+
+    let closed = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let closed_wait = closed.notified();
+    tokio::pin!(closed_wait);
+    closed_wait.as_mut().enable();
+
+    sess.spawn_task(
+        Arc::clone(&tc),
+        Vec::new(),
+        GatedClosingTask {
+            closed: Arc::clone(&closed),
+            release: Arc::clone(&release),
+        },
+    )
+    .await;
+    tokio::time::timeout(std::time::Duration::from_secs(2), closed_wait)
+        .await
+        .expect("task should close steering");
+
+    let second_op = process
+        .user_turn(
+            vec![UserInput::Text {
+                text: "second turn after close".to_string(),
+                text_elements: Vec::new(),
+            }],
+            None,
+        )
+        .await;
+    let submit_fut = tokio::spawn({
+        let process_clone = Arc::clone(&process);
+        async move { process_clone.submit_or_steer(second_op).await }
+    });
+
+    // Let the submission reach the loop while Turn 1 is still parked after closing steering,
+    // then release Turn 1 so it finishes cleanly.
+    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    release.notify_one();
+    let second_turn = submit_fut
+        .await
+        .expect("submit join")
+        .expect("second turn submitted");
+    assert_ne!(
+        second_turn.id, tc.sub_id,
+        "submission after steering closed must start a new turn rather than steering into the closing one"
+    );
+
+    let mut saw_first_complete = false;
+    let mut saw_second_started = false;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline && !(saw_first_complete && saw_second_started) {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let evt = tokio::time::timeout(remaining, process.next_event())
+            .await
+            .expect("timeout waiting for turn lifecycle")
+            .expect("event");
+        match evt.msg {
+            EventMsg::TurnAborted(aborted) => {
+                panic!("closing first turn must not be aborted as replaced: {aborted:?}");
+            }
+            EventMsg::TurnComplete(done) if done.turn_id == tc.sub_id => {
+                assert_eq!(done.last_agent_message.as_deref(), Some("first reply"));
+                assert!(
+                    !saw_second_started,
+                    "first turn must complete before second turn starts"
+                );
+                saw_first_complete = true;
+            }
+            EventMsg::TurnStarted(started) if started.turn_id != tc.sub_id => {
+                assert!(
+                    saw_first_complete,
+                    "second turn must start only after first turn completed"
+                );
+                saw_second_started = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_first_complete, "expected first TurnComplete");
+    assert!(saw_second_started, "expected second TurnStarted");
+
+    process.shutdown_and_wait().await.expect("shutdown");
+}

@@ -325,12 +325,47 @@ impl Session {
 
     /// Whether user input submitted now would steer into the active turn.
     pub(crate) async fn has_steerable_turn(&self) -> bool {
-        self.active_turn
-            .lock()
-            .await
-            .as_ref()
-            .and_then(|active_turn| active_turn.tasks.first())
-            .is_some_and(|(_, task)| takes_steering(task))
+        let active = self.active_turn.lock().await;
+        let Some(active_turn) = active.as_ref() else {
+            return false;
+        };
+        let Some((_, task)) = active_turn.tasks.first() else {
+            return false;
+        };
+        if !takes_steering(task)
+            || task.handle.is_finished()
+            || task.cancellation_token.is_cancelled()
+        {
+            return false;
+        }
+        !active_turn.turn_state.lock().await.is_steering_closed()
+    }
+
+    /// Atomically close steering for `sub_id` when no pending input is waiting.
+    ///
+    /// Returns `true` if steering is now closed (or `sub_id` is no longer active)
+    /// so the turn may finish without stranding steered input, or `false` if
+    /// pending input arrived and the turn must run another iteration.
+    pub(crate) async fn try_close_turn_steering(&self, sub_id: &str) -> bool {
+        let active = self.active_turn.lock().await;
+        let Some(at) = active.as_ref() else {
+            return true;
+        };
+        if !at.tasks.contains_key(sub_id) {
+            return true;
+        }
+        at.turn_state.lock().await.try_close_steering()
+    }
+
+    /// Unconditionally mark the active turn for `sub_id` as no longer accepting
+    /// steered input once its task has returned.
+    pub(crate) async fn close_turn_steering(&self, sub_id: &str) {
+        let active = self.active_turn.lock().await;
+        if let Some(at) = active.as_ref()
+            && at.tasks.contains_key(sub_id)
+        {
+            at.turn_state.lock().await.close_steering();
+        }
     }
 
     /// Inject additional user input into the currently active turn.
@@ -352,7 +387,15 @@ impl Session {
         let Some((active_turn_id, task)) = active_turn.tasks.first() else {
             return Err(SteerInputError::NoActiveTurn(input));
         };
-        if !takes_steering(task) {
+        if !takes_steering(task)
+            || task.handle.is_finished()
+            || task.cancellation_token.is_cancelled()
+        {
+            return Err(SteerInputError::NoActiveTurn(input));
+        }
+
+        let mut turn_state = active_turn.turn_state.lock().await;
+        if turn_state.is_steering_closed() {
             return Err(SteerInputError::NoActiveTurn(input));
         }
 
@@ -375,7 +418,6 @@ impl Session {
             ));
         }
 
-        let mut turn_state = active_turn.turn_state.lock().await;
         turn_state.push_pending_input(response_input_item_from_user_input(input));
         Ok(active_turn_id.clone())
     }

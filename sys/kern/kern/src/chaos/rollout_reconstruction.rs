@@ -5,6 +5,7 @@ use chaos_ipc::protocol::RolloutItem;
 use chaos_ipc::protocol::TurnContextItem;
 
 use crate::context_manager::ContextManager;
+use crate::context_manager::is_user_turn_boundary;
 
 use super::session::Session;
 use super::turn_context::PreviousTurnSettings;
@@ -57,18 +58,7 @@ fn finalize_active_segment<'a>(
     base_replacement_history: &mut Option<&'a [ResponseItem]>,
     previous_turn_settings: &mut Option<PreviousTurnSettings>,
     reference_context_item: &mut TurnReferenceContextItem,
-    pending_rollback_turns: &mut usize,
 ) {
-    // Thread rollback drops the newest surviving real user-message boundaries. In replay, that
-    // means skipping the next finalized segments that contain a persisted user
-    // ResponseItem::Message.
-    if *pending_rollback_turns > 0 {
-        if active_segment.counts_as_user_turn {
-            *pending_rollback_turns -= 1;
-        }
-        return;
-    }
-
     // A surviving replacement-history checkpoint is a complete history base. Once we
     // know the newest surviving one, older rollout items do not affect rebuilt history.
     if base_replacement_history.is_none()
@@ -95,17 +85,132 @@ fn finalize_active_segment<'a>(
     }
 }
 
+/// How far the current turn has got, for deciding what rolling back its first prompt removes.
+#[derive(Clone, Copy, PartialEq)]
+enum TurnOpening {
+    /// Compacting and updating context. The turn's first `TurnContext` ends this.
+    Preparing,
+    /// Prepared, and nothing has happened since. A prompt that comes now opened the turn.
+    Ready,
+    /// A prompt, a wake or the model's own work came first.
+    Closed,
+}
+
+struct OpenTurn {
+    start: usize,
+    opening: TurnOpening,
+    prompted: bool,
+    /// A prompt is journaled as a response item and a `UserMessage` event. Set when the event came
+    /// first, so that the item is not counted again.
+    counted_by_event: bool,
+}
+
+/// The journal without the items that rollbacks removed.
+///
+/// A rollback counts user messages, as the console and `rollout::truncation` do, not turns: a
+/// turn holds several when the user types while it runs. Dropping the prompt that opened a turn
+/// drops the whole turn, with the compaction and context updates that prepared it. Dropping any
+/// other message keeps what came before it: the earlier part of its turn, or the wake and work of
+/// a turn that no prompt opened.
+fn surviving_items(rollout_items: &[RolloutItem]) -> Vec<&RolloutItem> {
+    let mut surviving: Vec<&RolloutItem> = Vec::with_capacity(rollout_items.len());
+    // For each surviving user message, the length `surviving` returns to if it is rolled back.
+    let mut cuts: Vec<usize> = Vec::new();
+    let mut turn: Option<OpenTurn> = None;
+
+    for item in rollout_items {
+        let mut is_prompt = false;
+        match item {
+            RolloutItem::EventMsg(EventMsg::TurnStarted(_)) => {
+                turn = Some(OpenTurn {
+                    start: surviving.len(),
+                    opening: TurnOpening::Preparing,
+                    prompted: false,
+                    counted_by_event: false,
+                });
+            }
+            RolloutItem::EventMsg(EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_)) => {
+                turn = None;
+            }
+            RolloutItem::TurnContext(_) => {
+                if let Some(turn) = turn.as_mut()
+                    && turn.opening == TurnOpening::Preparing
+                {
+                    turn.opening = TurnOpening::Ready;
+                }
+            }
+            RolloutItem::EventMsg(EventMsg::UserMessage(_)) => {
+                if let Some(turn) = turn.as_mut()
+                    && !turn.prompted
+                {
+                    is_prompt = true;
+                    turn.counted_by_event = true;
+                }
+            }
+            RolloutItem::ResponseItem(response_item) => {
+                if is_user_turn_boundary(response_item) {
+                    is_prompt = !turn
+                        .as_mut()
+                        .is_some_and(|turn| std::mem::take(&mut turn.counted_by_event));
+                } else if let Some(turn) = turn.as_mut()
+                    && turn.opening == TurnOpening::Ready
+                {
+                    turn.opening = TurnOpening::Closed;
+                }
+            }
+            RolloutItem::EventMsg(EventMsg::ProcessRolledBack(rollback)) => {
+                let num_turns = usize::try_from(rollback.num_turns).unwrap_or(usize::MAX);
+                let kept = cuts.len().saturating_sub(num_turns);
+                if let Some(&cut) = cuts.get(kept) {
+                    surviving.truncate(cut);
+                    cuts.truncate(kept);
+                }
+                // A turn that crashed has no end, and its start may be gone now.
+                turn = None;
+                continue;
+            }
+            _ => {}
+        }
+        if is_prompt {
+            cuts.push(match turn.as_mut() {
+                Some(turn) => {
+                    let opened_turn = turn.opening == TurnOpening::Ready;
+                    turn.opening = TurnOpening::Closed;
+                    turn.prompted = true;
+                    if opened_turn {
+                        turn.start
+                    } else {
+                        surviving.len()
+                    }
+                }
+                None => surviving.len(),
+            });
+        }
+        surviving.push(item);
+    }
+    surviving
+}
+
 impl Session {
     pub(super) async fn reconstruct_history_from_rollout(
         &self,
         turn_context: &TurnContext,
         rollout_items: &[RolloutItem],
     ) -> RolloutReconstruction {
+        let rollout_items = surviving_items(rollout_items);
         let pressure_window_number = rollout_items
             .iter()
             .filter(|item| matches!(item, RolloutItem::Compacted(_)))
             .count() as u64;
-        let compaction_control = rollout_items.iter().rev().find_map(|item| match item {
+        // A decision about the current window is always recorded after the compaction that opened
+        // it. Earlier ones can carry the same number, because journals written before rolled-back
+        // compactions stopped counting numbered their windows higher.
+        let window_start = rollout_items
+            .iter()
+            .rposition(|item| matches!(item, RolloutItem::Compacted(_)))
+            .map_or(0, |index| index + 1);
+        let window_items = &rollout_items[window_start..];
+        let compaction_control = window_items.iter().rev().find_map(|item| match item {
             RolloutItem::CompactionControl(control)
                 if control.window_number == pressure_window_number =>
             {
@@ -113,7 +218,7 @@ impl Session {
             }
             _ => None,
         });
-        let deferral_used = rollout_items.iter().any(|item| {
+        let deferral_used = window_items.iter().any(|item| {
             matches!(
                 item,
                 RolloutItem::CompactionControl(control)
@@ -130,12 +235,9 @@ impl Session {
         let mut base_replacement_history: Option<&[ResponseItem]> = None;
         let mut previous_turn_settings = None;
         let mut reference_context_item = TurnReferenceContextItem::NeverSet;
-        // Rollback is "drop the newest N user turns". While scanning in reverse, that becomes
-        // "skip the next N user-turn segments we finalize".
-        let mut pending_rollback_turns = 0usize;
         // Borrowed suffix of rollout items newer than the newest surviving replacement-history
         // checkpoint. If no such checkpoint exists, this remains the full rollout.
-        let mut rollout_suffix = rollout_items;
+        let mut rollout_suffix = rollout_items.as_slice();
         // Reverse replay accumulates rollout items into the newest in-progress turn segment until
         // we hit its matching `TurnStarted`, at which point the segment can be finalized.
         let mut active_segment: Option<ActiveReplaySegment<'_>> = None;
@@ -158,10 +260,6 @@ impl Session {
                             Some(&compacted.replacement_history);
                         rollout_suffix = &rollout_items[index + 1..];
                     }
-                }
-                RolloutItem::EventMsg(EventMsg::ProcessRolledBack(rollback)) => {
-                    pending_rollback_turns = pending_rollback_turns
-                        .saturating_add(usize::try_from(rollback.num_turns).unwrap_or(usize::MAX));
                 }
                 RolloutItem::EventMsg(EventMsg::TurnComplete(event)) => {
                     let active_segment =
@@ -226,7 +324,6 @@ impl Session {
                             &mut base_replacement_history,
                             &mut previous_turn_settings,
                             &mut reference_context_item,
-                            &mut pending_rollback_turns,
                         );
                     }
                 }
@@ -256,7 +353,6 @@ impl Session {
                 &mut base_replacement_history,
                 &mut previous_turn_settings,
                 &mut reference_context_item,
-                &mut pending_rollback_turns,
             );
         }
 
@@ -277,9 +373,6 @@ impl Session {
                 }
                 RolloutItem::Compacted(compacted) => {
                     history.replace(compacted.replacement_history.clone());
-                }
-                RolloutItem::EventMsg(EventMsg::ProcessRolledBack(rollback)) => {
-                    history.drop_last_n_user_turns(rollback.num_turns);
                 }
                 RolloutItem::EventMsg(_)
                 | RolloutItem::BackgroundTask(_)

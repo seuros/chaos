@@ -92,9 +92,14 @@ impl Session {
             InitialHistory::Resumed(resumed_history) => {
                 use chaos_ipc::protocol::EventMsg;
                 use chaos_ipc::protocol::WarningEvent;
+                let conversation_id = resumed_history.conversation_id;
                 let rollout_items = resumed_history.history;
                 let previous_turn_settings = self
-                    .apply_rollout_reconstruction(&turn_context, &rollout_items)
+                    .apply_rollout_reconstruction_for_process(
+                        &turn_context,
+                        conversation_id,
+                        &rollout_items,
+                    )
                     .await;
                 crate::tools::groups::restore_from_rollout(
                     &self.services.tool_group_catalog,
@@ -133,7 +138,12 @@ impl Session {
             InitialHistory::Forked(rollout_items) => {
                 let mut rollout_items = rollout_items
                     .into_iter()
-                    .filter(|item| !matches!(item, RolloutItem::BackgroundTask(_)))
+                    .filter(|item| {
+                        !matches!(
+                            item,
+                            RolloutItem::BackgroundTask(_) | RolloutItem::CompactionControl(_)
+                        )
+                    })
                     .collect::<Vec<_>>();
                 if let Some(snapshot) = self
                     .state
@@ -182,6 +192,20 @@ impl Session {
         turn_context: &TurnContext,
         rollout_items: &[RolloutItem],
     ) -> Option<PreviousTurnSettings> {
+        self.apply_rollout_reconstruction_for_process(
+            turn_context,
+            self.conversation_id,
+            rollout_items,
+        )
+        .await
+    }
+
+    async fn apply_rollout_reconstruction_for_process(
+        &self,
+        turn_context: &TurnContext,
+        conversation_id: chaos_ipc::ProcessId,
+        rollout_items: &[RolloutItem],
+    ) -> Option<PreviousTurnSettings> {
         let reconstructed_rollout = self
             .reconstruct_history_from_rollout(turn_context, rollout_items)
             .await;
@@ -224,6 +248,22 @@ impl Session {
                 }
             })
             .unwrap_or(chaos_context::pressure::Control::Normal);
+        let mut pressure = chaos_context::pressure::Window::from_process_and_number(
+            conversation_id,
+            reconstructed_rollout.pressure_window_number,
+        );
+        let window_id = pressure.window_id().to_string();
+        if crate::chaos::session::tokens::history_has_compaction_reflex(
+            &reconstructed_rollout.history,
+            &window_id,
+            reconstructed_rollout.pressure_window_number,
+        ) {
+            pressure.claim_reminder();
+        }
+        if reconstructed_rollout.deferral_used {
+            pressure.mark_deferral_used();
+        }
+        pressure.restore_control(control);
         self.replace_history(
             reconstructed_rollout.history,
             reconstructed_rollout.reference_context_item,
@@ -231,13 +271,7 @@ impl Session {
         .await;
         {
             let mut state = self.state.lock().await;
-            state.pressure = chaos_context::pressure::Window::from_number(
-                reconstructed_rollout.pressure_window_number,
-            );
-            if reconstructed_rollout.deferral_used {
-                state.pressure.mark_deferral_used();
-            }
-            state.pressure.restore_control(control);
+            state.pressure = pressure;
         }
         self.set_previous_turn_settings(previous_turn_settings.clone())
             .await;

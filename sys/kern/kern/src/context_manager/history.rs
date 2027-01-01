@@ -293,6 +293,17 @@ impl ContextManager {
         &self.items[start..]
     }
 
+    /// Returns items added after the last model-generated item, or all items
+    /// when no model-generated item has been recorded yet.
+    pub(crate) fn items_since_last_model_output(&self) -> &[ResponseItem] {
+        let start = self
+            .items
+            .iter()
+            .rposition(is_model_generated_item)
+            .map_or(0, |index| index.saturating_add(1));
+        &self.items[start..]
+    }
+
     /// When true, the server already accounted for past reasoning tokens and
     /// the client should not re-estimate them.
     pub(crate) fn get_total_token_usage(&self, server_reasoning_included: bool) -> i64 {

@@ -73,9 +73,8 @@ pub(super) async fn run_pre_sampling_compact(
         return Ok(true);
     }
     if !sess
-        .allotment_status(turn_context, pending_tokens)
+        .should_run_pre_sampling_compact(turn_context, pending_tokens)
         .await
-        .limit_reached
     {
         return Ok(false);
     }

@@ -132,37 +132,6 @@ pub(crate) fn unread_reflex_step_ceiling(
     Some(hard_step_cap.min(soft_threshold.saturating_add(reserve))).filter(|ceiling| *ceiling > 0)
 }
 
-fn is_compaction_reflex_for_window(text: &str, window_number: u64) -> bool {
-    let Some(rest) = text.strip_prefix("<compaction_reflex window_id=\"") else {
-        return false;
-    };
-    let Some((window_id, after_id)) = rest.split_once("\" window_number=\"") else {
-        return false;
-    };
-    if window_id.is_empty() || window_id.contains(['"', '\n']) {
-        return false;
-    }
-    let expected_suffix = format!("{window_number}\">\n");
-    after_id.starts_with(&expected_suffix) && text.ends_with("\n</compaction_reflex>")
-}
-
-pub(crate) fn items_contain_compaction_reflex_for_window(
-    items: &[ResponseItem],
-    window_number: u64,
-) -> bool {
-    items.iter().any(|item| match item {
-        ResponseItem::Message { role, content, .. } if role == "system" => {
-            content.iter().any(|content| match content {
-                chaos_ipc::models::ContentItem::InputText { text } => {
-                    is_compaction_reflex_for_window(text, window_number)
-                }
-                _ => false,
-            })
-        }
-        _ => false,
-    })
-}
-
 /// Active tokens at which compaction runs when nothing defers it. Under
 /// `body-after-prefix` this moves with the window baseline and can sit above
 /// the deferral ceiling.
@@ -378,8 +347,9 @@ impl Session {
         if snapshot.deferred {
             return true;
         }
-        let has_unread_reflex = items_contain_compaction_reflex_for_window(
+        let has_unread_reflex = history_has_compaction_reflex(
             state.history.items_after_last_model_generated_item(),
+            &state.pressure.window_id().to_string(),
             state.pressure.window_number(),
         );
         if !has_unread_reflex {

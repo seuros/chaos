@@ -4,7 +4,21 @@
 //! the start of the window so allotment scopes can measure growth rather than
 //! total size.
 
+use chaos_ipc::ProcessId;
 use uuid::Uuid;
+
+/// Deterministic pressure-window UUID for `(process_id, window_number)`.
+///
+/// Deriving the window identifier from the durable session identity and
+/// compaction count keeps `window_id` stable across `exec resume` processes
+/// while giving every fork (`new_process_id != source_process_id`) and every
+/// compaction advance (`window_number + 1`) a distinct identifier.
+pub fn window_id_for_process(process_id: ProcessId, window_number: u64) -> Uuid {
+    Uuid::new_v5(
+        &Uuid::NAMESPACE_URL,
+        format!("chaos://pressure-window/{process_id}/{window_number}").as_bytes(),
+    )
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Deferral {
@@ -46,6 +60,7 @@ impl Baseline {
 
 #[derive(Clone, Debug)]
 pub struct Window {
+    process_id: Option<ProcessId>,
     window_number: u64,
     first_window_id: Uuid,
     previous_window_id: Option<Uuid>,
@@ -60,6 +75,7 @@ impl Window {
     pub fn new() -> Self {
         let window_id = Uuid::now_v7();
         Self {
+            process_id: None,
             window_number: 0,
             first_window_id: window_id,
             previous_window_id: None,
@@ -71,20 +87,41 @@ impl Window {
         }
     }
 
-    /// Reconstruct a pressure window after resume. UUID identity remains
-    /// process-local; the compaction count is the durable window identity.
-    pub fn from_number(window_number: u64) -> Self {
-        let mut window = Self::new();
-        window.window_number = window_number;
-        window
+    /// Start pressure window `0` bound to a durable process identity.
+    pub fn for_process(process_id: ProcessId) -> Self {
+        Self::from_process_and_number(process_id, 0)
+    }
+
+    /// Reconstruct a process-bound pressure window after resume, fork, or
+    /// rollback so `window_id` matches the in-process window chain.
+    pub fn from_process_and_number(process_id: ProcessId, window_number: u64) -> Self {
+        let first_window_id = window_id_for_process(process_id, 0);
+        let previous_window_id = window_number
+            .checked_sub(1)
+            .map(|previous| window_id_for_process(process_id, previous));
+        let window_id = window_id_for_process(process_id, window_number);
+        Self {
+            process_id: Some(process_id),
+            window_number,
+            first_window_id,
+            previous_window_id,
+            window_id,
+            baseline: None,
+            reminder_claimed: false,
+            deferral_used: false,
+            control: Control::Normal,
+        }
     }
 
     /// Rotates to a fresh window after a distillation installs replacement
     /// history: the baseline and reminder claim reset, the window ids chain.
     pub fn advance(&mut self) {
         self.previous_window_id = Some(self.window_id);
-        self.window_id = Uuid::now_v7();
         self.window_number += 1;
+        self.window_id = match self.process_id {
+            Some(process_id) => window_id_for_process(process_id, self.window_number),
+            None => Uuid::now_v7(),
+        };
         self.baseline = None;
         self.reminder_claimed = false;
         self.deferral_used = false;

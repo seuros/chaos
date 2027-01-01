@@ -526,6 +526,8 @@ async fn compaction_reflex_is_model_visible_once_per_pressure_window() {
         })
         .count();
     assert_eq!(reflex_count, 1);
+    // Control is disabled by default, so the notice must not name any.
+    assert!(!format!("{prompt_items:?}").contains("compaction_control"));
 
     {
         let mut state = session.state.lock().await;

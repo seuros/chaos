@@ -1027,15 +1027,17 @@ async fn an_old_agy_is_refused_before_it_gets_the_prompt() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let dir = directory.path();
     let script = dir.join("agy");
-    // The probe must see the turn's own home, and the prompt must not arrive.
+    // The probe must see the turn's own home but not its bridge, and the prompt
+    // must not arrive.
     std::fs::write(
         &script,
         r#"#!/bin/sh
 if [ "$1" = --version ] && [ $# = 1 ]; then
+  env | grep ^CHAOS_CLAMP_MCP_ >> "$HOME/probe-bridge"
   cat "$HOME/version"
-  exit 0
+  exit "$(cat "$HOME/probe-exit")"
 fi
-touch "$HOME/ran-a-turn"
+env | grep ^CHAOS_CLAMP_MCP_ | sort > "$HOME/ran-a-turn"
 exit 1
 "#,
     )
@@ -1045,6 +1047,7 @@ exit 1
     let home = dir.join("home");
     std::fs::create_dir(&home).expect("home");
     std::fs::write(home.join("version"), "1.0.16\n").expect("write version");
+    std::fs::write(home.join("probe-exit"), "0").expect("write exit code");
 
     let mut transport = AntigravityTransport::new(AntigravityConfig {
         cli_path: Some(script),
@@ -1064,6 +1067,32 @@ exit 1
     assert!(message.contains("found 1.0.16"), "{message}");
     assert!(!home.join("ran-a-turn").exists());
 
+    // A good version from a probe that failed does not count.
+    std::fs::write(
+        home.join("version"),
+        crate::version::MIN_ANTIGRAVITY.to_string(),
+    )
+    .expect("write version");
+    std::fs::write(home.join("probe-exit"), "1").expect("write exit code");
+    let error = transport.run_turn("hello").await.expect_err("probe failed");
+    std::assert_matches!(error, AntigravityError::UnsupportedCli { .. });
+    let message = error.to_string();
+    assert!(message.contains("--version failed"), "{message}");
+    assert!(!home.join("ran-a-turn").exists());
+
+    // Output that is not a version is refused without being repeated.
+    std::fs::write(home.join("version"), "private words").expect("write version");
+    std::fs::write(home.join("probe-exit"), "0").expect("write exit code");
+    let error = transport.run_turn("hello").await.expect_err("no version");
+    std::assert_matches!(error, AntigravityError::UnsupportedCli { .. });
+    let message = error.to_string();
+    assert!(
+        message.contains("unrecognized --version output"),
+        "{message}"
+    );
+    assert!(!message.contains("private words"), "{message}");
+    assert!(!home.join("ran-a-turn").exists());
+
     // The same transport runs once the CLI has been updated.
     std::fs::write(
         home.join("version"),
@@ -1072,5 +1101,17 @@ exit 1
     .expect("write version");
     let error = transport.run_turn("hello").await.expect_err("fake exits 1");
     std::assert_matches!(error, AntigravityError::InvocationFailed(_));
-    assert!(home.join("ran-a-turn").exists());
+
+    // Only the real turn was given the bridge.
+    let probe_bridge = std::fs::read_to_string(home.join("probe-bridge")).expect("probe ran");
+    assert_eq!(probe_bridge, "");
+    let turn_bridge = std::fs::read_to_string(home.join("ran-a-turn")).expect("turn ran");
+    assert!(
+        turn_bridge.contains("CHAOS_CLAMP_MCP_SOCKET="),
+        "{turn_bridge}"
+    );
+    assert!(
+        turn_bridge.contains("CHAOS_CLAMP_MCP_TOKEN="),
+        "{turn_bridge}"
+    );
 }

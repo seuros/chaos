@@ -62,8 +62,8 @@ pub async fn ensure_supported(
 }
 
 /// Refuse an `agy` older than [`MIN_ANTIGRAVITY`]. `command` starts `cli` the
-/// way the turn will (sandbox, home, directory, environment), with no
-/// arguments for the CLI yet.
+/// way the turn will (sandbox, home, directory, proxy), with no session bridge
+/// and no arguments for the CLI yet.
 pub(crate) async fn ensure_antigravity_supported(
     cli: &Path,
     mut command: Command,
@@ -81,15 +81,17 @@ pub(crate) async fn ensure_antigravity_supported(
 }
 
 /// Run a `--version` probe and compare its answer with `minimum`. The error
-/// says what was found instead.
+/// says what was found instead, and never repeats output that is not a version.
 async fn at_least(minimum: Version, mut probe: Command) -> Result<Version, String> {
     let output = tokio::time::timeout(VERSION_PROBE_TIMEOUT, probe.output())
         .await
         .map_err(|_| "no answer to --version".to_owned())?
         .map_err(|error| format!("cannot run --version: {error}"))?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    let version =
-        parse(&text).ok_or_else(|| format!("unrecognized --version output {:?}", text.trim()))?;
+    if !output.status.success() {
+        return Err(format!("--version failed: {}", output.status));
+    }
+    let version = parse(&String::from_utf8_lossy(&output.stdout))
+        .ok_or_else(|| "unrecognized --version output".to_owned())?;
     if version < minimum {
         return Err(format!("found {version}"));
     }

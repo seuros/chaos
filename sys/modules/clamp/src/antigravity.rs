@@ -327,7 +327,7 @@ impl AntigravityTransport {
         }
         let version = crate::version::ensure_antigravity_supported(
             &cli_path,
-            base_command(&cli_path, &self.config),
+            version_probe_command(&cli_path, &self.config),
         )
         .await?;
         tracing::debug!(cli = %cli_path.display(), %version, "running agy for clamping");
@@ -575,6 +575,16 @@ fn base_command(cli_path: &Path, config: &AntigravityConfig) -> Command {
     for name in &config.env_remove {
         command.env_remove(name);
     }
+    command
+}
+
+/// `agy` as the turn will start it, but without the session bridge: a CLI that
+/// may still be refused has no use for it. Removing the variables also drops
+/// any that Chaos inherited itself.
+fn version_probe_command(cli_path: &Path, config: &AntigravityConfig) -> Command {
+    let mut command = base_command(cli_path, config);
+    command.env_remove(BRIDGE_SOCKET_ENV);
+    command.env_remove(BRIDGE_TOKEN_ENV);
     command
 }
 

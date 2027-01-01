@@ -53,6 +53,7 @@ mod images;
 mod oauth;
 mod pickup;
 mod stdio;
+mod wake;
 
 fn assert_mcp_success(result_is_error: Option<bool>) {
     assert_ne!(

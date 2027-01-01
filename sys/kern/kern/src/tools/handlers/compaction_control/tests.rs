@@ -67,3 +67,34 @@ fn deferral_requires_reflex_and_capacity_but_retries_are_idempotent() {
         );
     }
 }
+
+#[test]
+fn deferral_is_refused_when_it_would_not_move_compaction_later() {
+    // body-after-prefix, 400k limit on a 1M window (950k effective, 900k
+    // ceiling): ordinary compaction runs at baseline + 400k, capped at 950k.
+    let deferral = Deferral {
+        model: "model".to_string(),
+        effective_context_window: 950_000,
+        ceiling: 900_000,
+    };
+    for (baseline, ordinary, accepted) in [
+        (550_000, 950_000, false),
+        (500_000, 900_000, false),
+        (499_999, 899_999, true),
+    ] {
+        let computed = ordinary_compaction_tokens(
+            chaos_context::allotment::Scope::BodyAfterPrefix,
+            870_000,
+            Some(baseline),
+            400_000,
+            950_000,
+        );
+        assert_eq!(computed, ordinary, "baseline {baseline}");
+        assert_eq!(
+            validate_defer_once(&Control::Normal, true, false, 870_000, computed, &deferral)
+                .is_ok(),
+            accepted,
+            "baseline {baseline}"
+        );
+    }
+}

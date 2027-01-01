@@ -174,7 +174,16 @@ fn small_and_large_windows_deliver_reflex_and_gate_deferral_accurately() {
             "reflex should be deliverable across the full reserve band on {raw_window}"
         );
         assert_eq!(
-            compaction_deferral_available(active_in_band, remaining, limit, ceiling),
+            compaction_deferral_extends(
+                expected_ceiling,
+                ordinary_compaction_tokens(
+                    Scope::Total,
+                    active_in_band,
+                    None,
+                    limit,
+                    effective_window,
+                ),
+            ),
             expected_deferral,
             "defer_once availability for {raw_window}"
         );
@@ -185,33 +194,18 @@ fn small_and_large_windows_deliver_reflex_and_gate_deferral_accurately() {
     let ceiling_200k_default =
         deferral_ceiling_for_limits(200_000, 190_000, Some(160_000), Scope::Total);
     assert_eq!(ceiling_200k_default, Some(170_000));
-    assert!(compaction_deferral_available(
-        150_000,
-        10_000,
-        160_000,
-        ceiling_200k_default,
-    ));
+    for active_tokens in [150_000, 165_000] {
+        assert!(compaction_deferral_extends(
+            170_000,
+            ordinary_compaction_tokens(Scope::Total, active_tokens, None, 160_000, 190_000),
+        ));
+    }
     assert!(compaction_reflex_can_deliver(
         true,
         165_000,
         ceiling_200k_default,
     ));
     assert!(!compaction_reflex_can_deliver(true, 182_000, Some(170_000),));
-
-    // Under BodyAfterPrefix, do not offer defer_once when baseline + limit already reaches
-    // or exceeds the window-derived safety ceiling.
-    assert!(!compaction_deferral_available(
-        870_000,
-        80_000,
-        400_000,
-        Some(900_000),
-    ));
-    assert!(compaction_deferral_available(
-        420_000,
-        80_000,
-        400_000,
-        Some(900_000),
-    ));
 }
 
 #[test]

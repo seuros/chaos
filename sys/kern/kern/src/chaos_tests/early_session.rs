@@ -560,22 +560,42 @@ async fn compaction_reflex_fires_on_small_windows_and_gates_defer_once_on_headro
     turn_context.model_info.auto_compact_token_limit = Some(400_000);
     turn_context.model_info.effective_context_window_percent = 95;
 
-    for (idx, (raw_window, active_tokens, expect_defer_offer, expect_follow_up)) in [
-        (128_000_i64, 110_000_i64, false, false),
-        (200_000, 175_000, false, false),
-        (256_000, 225_000, false, false),
-        (400_000, 350_000, false, true),
-        (1_000_000, 320_000, true, true),
+    // A baseline selects body-after-prefix; `spent` is a deferral already used
+    // in this window whose control no longer applies.
+    for (
+        idx,
+        (raw_window, active_tokens, prefix_baseline, spent, expect_defer_offer, expect_follow_up),
+    ) in [
+        (128_000_i64, 110_000_i64, None, false, false, false),
+        (200_000, 175_000, None, false, false, false),
+        (256_000, 225_000, None, false, false, false),
+        (400_000, 350_000, None, false, false, true),
+        (1_000_000, 320_000, None, false, true, true),
+        (1_000_000, 320_000, None, true, false, true),
+        (1_000_000, 870_000, Some(550_000_i64), false, false, true),
+        (1_000_000, 870_000, Some(499_999), false, true, true),
     ]
     .into_iter()
     .enumerate()
     {
         turn_context.model_info.context_window = Some(raw_window);
         let effective_window = turn_context.model_context_window();
+        Arc::make_mut(&mut turn_context.config).model_auto_compact_token_limit_scope =
+            if prefix_baseline.is_some() {
+                chaos_context::allotment::Scope::BodyAfterPrefix
+            } else {
+                chaos_context::allotment::Scope::Total
+            };
         {
             let mut state = session.state.lock().await;
             if idx > 0 {
                 state.pressure.advance();
+            }
+            if let Some(baseline) = prefix_baseline {
+                state.pressure.set_estimated_baseline(baseline);
+            }
+            if spent {
+                state.pressure.mark_deferral_used();
             }
             state.set_token_info(Some(TokenUsageInfo {
                 total_token_usage: TokenUsage::default(),

@@ -8,6 +8,8 @@ use serde::Deserialize;
 use serde::Serialize;
 
 use crate::chaos::session::tokens::compaction_deferral_ceiling;
+use crate::chaos::session::tokens::compaction_deferral_extends;
+use crate::chaos::session::tokens::ordinary_compaction_tokens;
 use crate::config::AgentCompactionControl;
 use crate::function_tool::FunctionCallError;
 use crate::tools::context::FunctionToolOutput;
@@ -61,7 +63,7 @@ fn validate_defer_once(
     reminder_claimed: bool,
     deferral_used: bool,
     active_tokens: i64,
-    soft_limit: i64,
+    ordinary_compaction_tokens: i64,
     deferral: &Deferral,
 ) -> Result<bool, String> {
     if matches!(existing_control, Control::CompactRequested(_)) {
@@ -77,17 +79,17 @@ fn validate_defer_once(
     if idempotent {
         return Ok(true);
     }
-    if deferral.ceiling <= soft_limit {
-        return Err(
-            "the current model has no safe extension beyond its automatic compaction threshold"
-                .to_string(),
-        );
-    }
     if active_tokens >= deferral.ceiling {
         return Err(format!(
             "the safe deferral ceiling ({} tokens) has already been reached",
             deferral.ceiling
         ));
+    }
+    if !compaction_deferral_extends(deferral.ceiling, ordinary_compaction_tokens) {
+        return Err(
+            "the current model has no safe extension beyond its automatic compaction threshold"
+                .to_string(),
+        );
     }
     if deferral_used {
         return Err(
@@ -129,6 +131,7 @@ impl ToolHandler for CompactionControlHandler {
             window_number,
             live_window_id,
             active_tokens,
+            baseline,
             existing_control,
             reminder_claimed,
             deferral_used,
@@ -138,6 +141,10 @@ impl ToolHandler for CompactionControlHandler {
                 state.pressure.window_number(),
                 state.pressure.window_id().to_string(),
                 state.get_total_token_usage(state.server_reasoning_included()),
+                state
+                    .pressure
+                    .baseline()
+                    .map(chaos_context::pressure::Baseline::tokens),
                 state.pressure.control().clone(),
                 state.pressure.reminder_claimed(),
                 state.pressure.deferral_used(),
@@ -191,7 +198,13 @@ impl ToolHandler for CompactionControlHandler {
                     reminder_claimed,
                     deferral_used,
                     active_tokens,
-                    soft_limit,
+                    ordinary_compaction_tokens(
+                        turn.config.model_auto_compact_token_limit_scope,
+                        active_tokens,
+                        baseline,
+                        soft_limit,
+                        effective_context_window,
+                    ),
                     &deferral,
                 )
                 .map_err(FunctionCallError::RespondToModel)?;

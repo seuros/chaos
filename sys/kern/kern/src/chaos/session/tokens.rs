@@ -101,16 +101,40 @@ fn compaction_reflex_can_deliver(
             .is_some_and(|ceiling| compaction_reflex_follow_up_allowed(active_tokens, ceiling))
 }
 
-/// Whether `defer_once` would move compaction later than it would otherwise run.
-fn compaction_deferral_available(
+/// Active tokens at which compaction runs when nothing defers it. Under
+/// `body-after-prefix` this moves with the window baseline and can sit above
+/// the deferral ceiling.
+pub(crate) fn ordinary_compaction_tokens(
+    scope: chaos_context::allotment::Scope,
     active_tokens: i64,
-    remaining: i64,
+    baseline: Option<i64>,
     compaction_token_limit: i64,
-    deferral_ceiling: Option<i64>,
+    context_window: i64,
+) -> i64 {
+    let remaining = chaos_context::allotment::status(
+        scope,
+        active_tokens,
+        baseline,
+        chaos_context::allotment::Limits {
+            auto_distill_token_limit: Some(compaction_token_limit),
+            context_window: Some(context_window),
+            deferral_ceiling: None,
+        },
+        false,
+    )
+    .tokens_until_distillation
+    .unwrap_or(0);
+    active_tokens.saturating_add(remaining)
+}
+
+/// Whether `defer_once` would move compaction later than it would otherwise
+/// run. The reflex offer and the `compaction_control` handler both use this, so
+/// neither promises or accepts a deferral that would bring compaction forward.
+pub(crate) fn compaction_deferral_extends(
+    deferral_ceiling: i64,
+    ordinary_compaction_tokens: i64,
 ) -> bool {
-    let ordinary_compaction_tokens =
-        compaction_token_limit.max(active_tokens.saturating_add(remaining));
-    deferral_ceiling.is_some_and(|ceiling| ceiling > ordinary_compaction_tokens)
+    deferral_ceiling > ordinary_compaction_tokens
 }
 
 /// The compaction timing choices a reflex describes to the agent.
@@ -283,12 +307,23 @@ impl Session {
                     };
                     let control_offer = match turn_context.config.agent_compaction_control {
                         crate::config::AgentCompactionControl::Bounded
-                            if compaction_deferral_available(
-                                active_tokens,
-                                remaining,
-                                compaction_token_limit,
-                                deferral_ceiling,
-                            ) =>
+                            // A resumed window can hold a spent deferral whose
+                            // control was dropped by a model change.
+                            if !state.pressure.deferral_used()
+                                && deferral_ceiling.is_some_and(|ceiling| {
+                                    compaction_deferral_extends(
+                                        ceiling,
+                                        ordinary_compaction_tokens(
+                                            turn_context
+                                                .config
+                                                .model_auto_compact_token_limit_scope,
+                                            active_tokens,
+                                            baseline,
+                                            compaction_token_limit,
+                                            context_window,
+                                        ),
+                                    )
+                                }) =>
                         {
                             CompactionControlOffer::DeferOrCompact
                         }

@@ -63,6 +63,7 @@ pub use transport::ClampTransport;
 pub use transport::HookCallbackHandler;
 pub use transport::McpMessageHandler;
 pub use transport::ToolPermissionHandler;
+pub use version::MIN_ANTIGRAVITY;
 pub use version::MIN_CLAUDE_CODE;
 pub use version::Version as ClaudeCodeVersion;
 

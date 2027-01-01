@@ -9,6 +9,15 @@ should. The build identifies its source commit rather than a patch level.
 
 ## [Unreleased]
 
+### Changed
+- The Antigravity clamp now requires `agy` 1.1.15 or later and refuses an older
+  one before the turn starts. Run `agy update`. (#258)
+
+### Fixed
+- Gemini sessions on the Antigravity clamp no longer compact too early. Their
+  context load now comes from the turn's last model call, not from a running
+  total for the whole conversation. (#257)
+
 ## [47.20.1] - 2026-12-30
 
 ### Added

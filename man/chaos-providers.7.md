@@ -100,8 +100,10 @@ a compatible current model or uses `gemini-3.1-pro-low`.
 Chaos instructions and permissions still apply when clamped.
 
 Claude Code clamp speaks protocol v2 and needs Claude Code 2.1.341 or later; an
-older CLI is refused before the turn starts. The CLI's account limits show as
-Chaos rate limits (five-hour and seven-day windows). Its stream timeout follows
+older CLI is refused before the turn starts. The Antigravity clamp needs `agy`
+1.1.15 or later and refuses older ones the same way. Claude Code's account
+limits show as Chaos rate limits (five-hour and seven-day windows). Its stream
+timeout follows
 the provider's `stream_idle_timeout_ms`.
 
 ### Context window and compaction under clamp

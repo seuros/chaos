@@ -2039,6 +2039,7 @@ fn antigravity_failure_marker(
 ) -> &'static str {
     match error {
         chaos_clamp::AntigravityError::CliNotFound(_) => "antigravity_cli_not_found",
+        chaos_clamp::AntigravityError::UnsupportedCli { .. } => "antigravity_cli_unsupported",
         chaos_clamp::AntigravityError::AuthenticationUnavailable => "antigravity_auth_unavailable",
         chaos_clamp::AntigravityError::Timeout => "antigravity_timeout",
         _ => fallback,

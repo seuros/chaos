@@ -2,9 +2,10 @@ use super::*;
 use std::path::PathBuf;
 
 #[test]
-fn parses_claude_version_output() {
+fn parses_cli_version_output() {
     assert_eq!(parse("2.1.341 (Claude Code)\n"), Some(Version(2, 1, 341)));
     assert_eq!(parse("2.1.327"), Some(Version(2, 1, 327)));
+    assert_eq!(parse("1.6.4\n"), Some(Version(1, 6, 4)));
     assert_eq!(parse("Claude Code 2.1.341"), None);
     assert_eq!(parse("2.1"), None);
     assert_eq!(parse("2.1.341.4 (Claude Code)"), None);

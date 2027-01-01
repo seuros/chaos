@@ -20,8 +20,10 @@ the native macOS sandbox remains unverified.
   out of process arguments. The files are removed when the transport is shut
   down or dropped (including spawn failures). Claude Code must support
   `--system-prompt-file`.
-- **Google Antigravity (`agy`):** one subprocess per model turn with explicit
-  provider conversation resume and normalized JSONL usage. `agy` runs
+- **Google Antigravity (`agy` 1.1.15+):** one subprocess per model turn with
+  explicit provider conversation resume and normalized JSONL usage. An older
+  `agy` has no `--input-format stream-json` and is refused before the turn
+  starts. `agy` runs
   sandboxed with native command, filesystem, unsandboxed, and URL operations
   denied. Its sole action surface is the session-scoped Chaos MCP bridge.
   Metered Gemini API-key environment variables are removed, and the ephemeral

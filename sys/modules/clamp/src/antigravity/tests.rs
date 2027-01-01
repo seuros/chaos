@@ -31,6 +31,7 @@ async fn cancelled_turn_keeps_the_native_child_owned_until_explicit_termination(
     std::fs::write(
         &path,
         r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 999.0.0; exit 0; fi
 IFS= read -r input
 printf '{"event":"init","conversation_id":"cancelled-native","init":{"model":"gemini-test"}}\n'
 exec sleep 600
@@ -188,6 +189,7 @@ async fn transport_runs_fresh_then_resumed_turn_without_api_keys() {
     std::fs::write(
         &script,
         r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 999.0.0; exit 0; fi
 case "$*" in
   *--dangerously-skip-permissions*) exit 90 ;;
 esac
@@ -529,6 +531,7 @@ async fn failed_invocation_with_silent_stderr_reports_the_agy_log_error() {
         &script,
         format!(
             r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 999.0.0; exit 0; fi
 cat > /dev/null
 mkdir -p "$HOME/.gemini/antigravity-cli/log"
 cp "{}" "$HOME/.gemini/antigravity-cli/log/cli-20261013_194104.log"
@@ -649,7 +652,7 @@ async fn failed_invocation_does_not_borrow_a_stale_log_error() {
         AGY_UNKNOWN_MODEL_LOG,
     );
     let script = dir.join("agy");
-    std::fs::write(&script, "#!/bin/sh\ncat > /dev/null\nexit 1\n").expect("write fake agy");
+    std::fs::write(&script, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 999.0.0; exit 0; fi\ncat > /dev/null\nexit 1\n").expect("write fake agy");
     let mut permissions = std::fs::metadata(&script)
         .expect("fake agy metadata")
         .permissions();
@@ -702,6 +705,7 @@ async fn auth_looking_log_text_does_not_drive_classification() {
     std::fs::write(
         &script,
         r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 999.0.0; exit 0; fi
 cat > /dev/null
 mkdir -p "$HOME/.gemini/antigravity-cli/log"
 printf 'E1013 19:41:05.000000 1 x.go:1] not authenticated\n' > "$HOME/.gemini/antigravity-cli/log/cli-20261013_194105.log"
@@ -746,6 +750,7 @@ async fn non_success_result_keeps_its_reason_but_not_the_model_text() {
     std::fs::write(
         &script,
         r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 999.0.0; exit 0; fi
 cat > /dev/null
 printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"conversation-1","step_index":7,"state":"ERROR","step_type":"tool","tool_name":"call_mcp_tool","text_delta":"private model words"}}'
 printf '%s\n' '{"event":"result","result":{"conversation_id":"conversation-1","status":"ERROR","response":"partial private reply","num_turns":3,"error":{"code":503,"message":"model overloaded"}}}'
@@ -1012,4 +1017,60 @@ async fn parses_multi_step_and_resumed_usage_streams() {
             total_tokens: 16_532,
         })
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_old_agy_is_refused_before_it_gets_the_prompt() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let dir = directory.path();
+    let script = dir.join("agy");
+    // The probe must see the turn's own home, and the prompt must not arrive.
+    std::fs::write(
+        &script,
+        r#"#!/bin/sh
+if [ "$1" = --version ] && [ $# = 1 ]; then
+  cat "$HOME/version"
+  exit 0
+fi
+touch "$HOME/ran-a-turn"
+exit 1
+"#,
+    )
+    .expect("write fake agy");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))
+        .expect("make fake agy executable");
+    let home = dir.join("home");
+    std::fs::create_dir(&home).expect("home");
+    std::fs::write(home.join("version"), "1.0.16\n").expect("write version");
+
+    let mut transport = AntigravityTransport::new(AntigravityConfig {
+        cli_path: Some(script),
+        home: Some(home.clone()),
+        cwd: Some(dir.to_path_buf()),
+        model: "gemini-test".to_string(),
+        bridge: Some(test_bridge(dir)),
+        ..Default::default()
+    })
+    .expect("create transport");
+
+    let error = transport.run_turn("hello").await.expect_err("too old");
+    std::assert_matches!(error, AntigravityError::UnsupportedCli { .. });
+    let message = error.to_string();
+    let needs = format!("needs agy {} or later", crate::version::MIN_ANTIGRAVITY);
+    assert!(message.contains(&needs), "{message}");
+    assert!(message.contains("found 1.0.16"), "{message}");
+    assert!(!home.join("ran-a-turn").exists());
+
+    // The same transport runs once the CLI has been updated.
+    std::fs::write(
+        home.join("version"),
+        crate::version::MIN_ANTIGRAVITY.to_string(),
+    )
+    .expect("write version");
+    let error = transport.run_turn("hello").await.expect_err("fake exits 1");
+    std::assert_matches!(error, AntigravityError::InvocationFailed(_));
+    assert!(home.join("ran-a-turn").exists());
 }

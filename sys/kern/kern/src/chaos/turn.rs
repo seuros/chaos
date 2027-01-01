@@ -411,14 +411,13 @@ async fn run_turn_inner(
     let mut audio_delivered = false;
     let response_item: ResponseItem = initial_input_for_turn.clone().into();
     lifecycle.apply(TurnControlEvent::Compact);
-    if Box::pin(preparation::prepare_turn_context(
+    let Ok(mut compaction_held) = Box::pin(preparation::prepare_turn_context(
         &sess,
         &turn_context,
         owner_turn.then_some(&response_item),
     ))
     .await
-    .is_err()
-    {
+    else {
         error!("Failed to run pre-sampling compact");
         if completion_turn {
             // Nothing was delivered, so the same wake would be admitted again, and fail again,
@@ -427,7 +426,7 @@ async fn run_turn_inner(
                 .await;
         }
         return None;
-    }
+    };
     lifecycle.apply(TurnControlEvent::Compacted);
     let before_turn_input_messages = parse_turn_item(&response_item)
         .and_then(|item| match item {
@@ -636,6 +635,7 @@ async fn run_turn_inner(
         // the mutable session policy before every sample so the immediate
         // follow-up request receives the new instructions and tool surface.
         let sampling_turn_context = sess.effective_turn_context(&turn_context).await;
+        let compaction_held = std::mem::take(&mut compaction_held);
         if sampling_turn_context.model_info.slug != turn_context.model_info.slug {
             lifecycle.apply(TurnControlEvent::Compact);
             // Distillation carries a large future; keep the extra boundary
@@ -654,6 +654,15 @@ async fn run_turn_inner(
                 return None;
             }
             lifecycle.apply(TurnControlEvent::Compacted);
+        } else if compaction_held
+            && sess
+                .should_run_pre_sampling_compact(&sampling_turn_context, 0)
+                .await
+        {
+            // What was added since preparation took the step past its ceiling.
+            compact_before_follow_up(&sess, &sampling_turn_context, lifecycle)
+                .await
+                .ok()?;
         }
         let same_audio_route = audio_delivered
             && sampling_turn_context.config.model_provider_id

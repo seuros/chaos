@@ -102,6 +102,36 @@ fn compaction_reflex_can_deliver(
             .is_some_and(|ceiling| compaction_reflex_follow_up_allowed(active_tokens, ceiling))
 }
 
+/// Maximum active tokens at which an unread `<compaction_reflex>` may hold off
+/// pre-sampling compaction for one step so the model can read the notice first.
+///
+/// Caps at the tighter of one reflex reserve past the ordinary compaction
+/// threshold (so a low configured limit such as 400k on a 1M model still binds)
+/// and `min(effective_context_window, 95% of raw_context_window)` (so small
+/// windows where `deferral_ceiling <= limit` still get one safe step while
+/// never crowding the raw context window).
+pub(crate) fn unread_reflex_step_ceiling(
+    scope: chaos_context::allotment::Scope,
+    raw_context_window: i64,
+    effective_context_window: i64,
+    compaction_token_limit: i64,
+    baseline: Option<i64>,
+) -> Option<i64> {
+    let hard_step_cap =
+        effective_context_window.min(raw_context_window.saturating_mul(95).saturating_div(100));
+    let soft_threshold = match scope {
+        chaos_context::allotment::Scope::Total => {
+            compaction_token_limit.min(effective_context_window)
+        }
+        chaos_context::allotment::Scope::BodyAfterPrefix => baseline
+            .map(|base| base.saturating_add(compaction_token_limit))
+            .unwrap_or(effective_context_window)
+            .min(effective_context_window),
+    };
+    let reserve = compaction_reflex_reserve(effective_context_window, compaction_token_limit);
+    Some(hard_step_cap.min(soft_threshold.saturating_add(reserve))).filter(|ceiling| *ceiling > 0)
+}
+
 /// Active tokens at which compaction runs when nothing defers it. Under
 /// `body-after-prefix` this moves with the window baseline and can sit above
 /// the deferral ceiling.
@@ -218,15 +248,19 @@ After completing or deliberately declining those actions, continue the current t
     )
 }
 
+struct AllotmentSnapshot {
+    status: chaos_context::allotment::AllotmentStatus,
+    active_tokens: i64,
+    baseline: Option<i64>,
+    deferred: bool,
+}
+
 impl Session {
-    /// Measures the current context load against the model's allotments,
-    /// honoring the configured scope and the current pressure-window baseline.
-    pub(crate) async fn allotment_status(
-        &self,
+    fn allotment_snapshot_locked(
+        state: &mut crate::state::SessionState,
         turn_context: &TurnContext,
         pending_tokens: i64,
-    ) -> chaos_context::allotment::AllotmentStatus {
-        let mut state = self.state.lock().await;
+    ) -> AllotmentSnapshot {
         let mut active_tokens = state.get_total_token_usage(state.server_reasoning_included());
         // A first prompt cannot be made smaller by summarizing empty history.
         if !state.history.raw_items().is_empty() {
@@ -258,7 +292,7 @@ impl Session {
             state.pressure.control(),
             chaos_context::pressure::Control::Deferred(_)
         );
-        chaos_context::allotment::status(
+        let status = chaos_context::allotment::status(
             turn_context.config.model_auto_compact_token_limit_scope,
             active_tokens,
             baseline,
@@ -268,7 +302,74 @@ impl Session {
                 deferral_ceiling: compaction_deferral_ceiling(turn_context),
             },
             deferred,
-        )
+        );
+        AllotmentSnapshot {
+            status,
+            active_tokens,
+            baseline,
+            deferred,
+        }
+    }
+
+    /// Measures the current context load against the model's allotments,
+    /// honoring the configured scope and the current pressure-window baseline.
+    pub(crate) async fn allotment_status(
+        &self,
+        turn_context: &TurnContext,
+        pending_tokens: i64,
+    ) -> chaos_context::allotment::AllotmentStatus {
+        let mut state = self.state.lock().await;
+        Self::allotment_snapshot_locked(&mut state, turn_context, pending_tokens).status
+    }
+
+    /// Whether pre-sampling automatic compaction should run for the current
+    /// context load plus `pending_tokens`.
+    ///
+    /// When the current pressure window has an unread `<compaction_reflex>`
+    /// sitting after the last model output and there is still safe headroom for
+    /// one sampling step, hold off pre-sampling compaction until the agent has
+    /// answered it, instead of compacting the notice away unread. A step that
+    /// records no model output leaves the notice unread, so the next holds off
+    /// again; the step ceiling bounds that.
+    ///
+    /// With no model output in history there is no hold: later additions could
+    /// not be measured against the ceiling.
+    pub(crate) async fn should_run_pre_sampling_compact(
+        &self,
+        turn_context: &TurnContext,
+        pending_tokens: i64,
+    ) -> bool {
+        let mut state = self.state.lock().await;
+        let snapshot = Self::allotment_snapshot_locked(&mut state, turn_context, pending_tokens);
+        if !snapshot.status.limit_reached {
+            return false;
+        }
+        if snapshot.deferred {
+            return true;
+        }
+        let has_unread_reflex = history_has_compaction_reflex(
+            state.history.items_after_last_model_generated_item(),
+            &state.pressure.window_id().to_string(),
+            state.pressure.window_number(),
+        );
+        if !has_unread_reflex {
+            return true;
+        }
+        let step_ceiling = match (
+            turn_context.model_info.context_window,
+            turn_context.model_context_window(),
+            turn_context.model_info.auto_compact_token_limit(),
+        ) {
+            (Some(raw), Some(effective), Some(limit)) => unread_reflex_step_ceiling(
+                turn_context.config.model_auto_compact_token_limit_scope,
+                raw,
+                effective,
+                limit,
+                snapshot.baseline,
+            ),
+            _ => None,
+        };
+        !step_ceiling.is_some_and(|ceiling| snapshot.active_tokens < ceiling)
     }
 
     /// Inject a model-visible, tool-compatible continuity reflex at most once

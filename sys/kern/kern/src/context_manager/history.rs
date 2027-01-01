@@ -256,7 +256,9 @@ impl ContextManager {
 
     // These are local items added after the most recent model-emitted item.
     // They are not reflected in `last_token_usage.total_tokens`.
-    fn items_after_last_model_generated_item(&self) -> &[ResponseItem] {
+    // Empty when the model has never emitted anything: there is then no item to
+    // count additions from.
+    pub(crate) fn items_after_last_model_generated_item(&self) -> &[ResponseItem] {
         let start = self
             .items
             .iter()

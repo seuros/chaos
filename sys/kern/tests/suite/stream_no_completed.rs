@@ -182,7 +182,9 @@ async fn pending_message_triggers_compaction_without_summarizing_the_new_prompt(
     )
     .await;
     test.submit_turn("first question").await?;
-    let incoming = "new question ".repeat(500);
+    // Past the 249k step ceiling, so the unread compaction notice cannot hold
+    // this compaction off.
+    let incoming = "new question ".repeat(16_000);
     test.submit_turn(&incoming).await?;
     let requests = mock.requests();
     assert_eq!(requests.len(), 3);

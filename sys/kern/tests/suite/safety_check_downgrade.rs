@@ -98,7 +98,8 @@ async fn openai_model_header_mismatch_emits_warning_event_and_warning_item() -> 
     });
     let warning_text = warning_text.expect("warning message should include input_text content");
     assert!(warning_text.contains(REQUESTED_MODEL));
-    assert!(warning_text.contains(SERVER_MODEL));
+    // The provider chose that name, so it must not reach the model as system text.
+    assert!(!warning_text.contains(SERVER_MODEL));
 
     let _ = wait_for_event(&test.process, |event| {
         matches!(event, EventMsg::TurnComplete(_))

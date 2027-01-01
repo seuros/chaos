@@ -270,12 +270,20 @@ impl Session {
         self.send_event(
             turn_context,
             EventMsg::Warning(WarningEvent {
-                message: warning_message.clone(),
+                message: warning_message,
             }),
         )
         .await;
-        self.record_model_warning(warning_message, turn_context)
-            .await;
+        // `server_model` is the provider's own text. The model reads this warning
+        // as a system message, so it gets only words Chaos wrote.
+        self.record_model_warning(
+            format!(
+                "Upstream rerouted this request to a model other than {requested_model}. \
+                 The vendor did not honor your model selection."
+            ),
+            turn_context,
+        )
+        .await;
         true
     }
 

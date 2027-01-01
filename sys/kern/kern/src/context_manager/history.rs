@@ -216,34 +216,6 @@ impl ContextManager {
         }
     }
 
-    /// Drop the last `num_turns` user turns from this history.
-    ///
-    /// "User turns" are identified as `ResponseItem::Message` entries whose role is `"user"`.
-    ///
-    /// This mirrors thread-rollback semantics:
-    /// - `num_turns == 0` is a no-op
-    /// - if there are no user turns, this is a no-op
-    /// - if `num_turns` exceeds the number of user turns, all user turns are dropped while
-    ///   preserving any items that occurred before the first user message.
-    pub(crate) fn drop_last_n_user_turns(&mut self, num_turns: u32) {
-        if num_turns == 0 {
-            return;
-        }
-
-        let n_from_end = usize::try_from(num_turns).unwrap_or(usize::MAX);
-        let cut_idx = self
-            .items
-            .iter()
-            .enumerate()
-            .rev()
-            .filter_map(|(idx, item)| is_user_turn_boundary(item).then_some(idx))
-            .take(n_from_end)
-            .last();
-        if let Some(cut_idx) = cut_idx {
-            self.items.truncate(cut_idx);
-        }
-    }
-
     pub(crate) fn update_token_info(
         &mut self,
         usage: &TokenUsage,

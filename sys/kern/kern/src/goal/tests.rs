@@ -218,14 +218,18 @@ fn goal_status_and_claims_are_not_evidence() {
     assert!(serde_json::to_vec(gate.evidence.entries()).unwrap().len() <= 49_152);
 }
 
+fn user_message(text: &str) -> ResponseItem {
+    serde_json::from_value(json!({
+        "type":"message","role":"user","content":[{"type":"input_text","text":text}],
+    }))
+    .unwrap()
+}
+
 #[test]
 fn original_user_input_is_not_an_interruption_but_later_input_is() {
     let mut gate = gate();
     gate.begin_turn("turn", "fix");
-    let user: ResponseItem = serde_json::from_value(json!({
-        "type":"message","role":"user","content":[{"type":"input_text","text":"fix"}],
-    }))
-    .unwrap();
+    let user = user_message("fix");
     gate.record(&user);
     assert!(gate.context().eligible);
     gate.record(&user);
@@ -234,6 +238,25 @@ fn original_user_input_is_not_an_interruption_but_later_input_is() {
         Some("user_input_changed")
     );
     assert!(!gate.context().eligible);
+}
+
+#[tokio::test]
+async fn a_model_warning_is_not_later_user_input() {
+    let (session, turn, _rx) = crate::chaos::make_session_and_context_with_rx().await;
+    let user = user_message("fix");
+    session
+        .state
+        .lock()
+        .await
+        .goal
+        .begin_turn(&turn.sub_id, "fix");
+    session.record_into_history(&[user], &turn).await;
+    session
+        .record_model_warning("too many exec processes", &turn)
+        .await;
+    let context = session.state.lock().await.goal.context();
+    assert_eq!(context.pause_reason, None);
+    assert!(context.eligible);
 }
 
 #[test]

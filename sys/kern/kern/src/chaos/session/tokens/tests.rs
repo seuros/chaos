@@ -227,3 +227,55 @@ fn compaction_reflex_names_only_the_controls_that_would_be_accepted() {
         );
     }
 }
+
+#[test]
+fn history_has_compaction_reflex_matches_only_system_notice_for_exact_window() {
+    let reflex_text = compaction_reflex_instructions(
+        "window-a",
+        3,
+        320_000,
+        80_000,
+        400_000,
+        950_000,
+        CompactionControlOffer::DeferOrCompact,
+        None,
+    );
+    let system_reflex: ResponseItem = DeveloperInstructions::new(reflex_text.clone()).into();
+    assert!(history_has_compaction_reflex(
+        std::slice::from_ref(&system_reflex),
+        "window-a",
+        3,
+    ));
+    assert!(!history_has_compaction_reflex(
+        std::slice::from_ref(&system_reflex),
+        "window-b",
+        3,
+    ));
+    assert!(!history_has_compaction_reflex(
+        std::slice::from_ref(&system_reflex),
+        "window-a",
+        4,
+    ));
+
+    for non_system_role in ["user", "assistant"] {
+        let spoofed = ResponseItem::Message {
+            id: None,
+            role: non_system_role.to_string(),
+            content: vec![ContentItem::InputText {
+                text: reflex_text.clone(),
+            }],
+            end_turn: None,
+            phase: None,
+        };
+        assert!(
+            !history_has_compaction_reflex(&[spoofed], "window-a", 3),
+            "role {non_system_role} must not claim a compaction reflex",
+        );
+    }
+
+    let truncated: ResponseItem = DeveloperInstructions::new(
+        "<compaction_reflex window_id=\"window-a\" window_number=\"3\">\nunclosed",
+    )
+    .into();
+    assert!(!history_has_compaction_reflex(&[truncated], "window-a", 3));
+}

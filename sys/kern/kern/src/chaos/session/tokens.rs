@@ -3,6 +3,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use chaos_ipc::models::BaseInstructions;
+use chaos_ipc::models::ContentItem;
 use chaos_ipc::models::DeveloperInstructions;
 use chaos_ipc::models::ResponseItem;
 use chaos_ipc::protocol::TokenCountEvent;
@@ -208,10 +209,42 @@ enum CompactionControlOffer {
     DeferOrCompact,
 }
 
+fn compaction_reflex_header(window_id: &str, window_number: u64) -> String {
+    format!("<compaction_reflex window_id=\"{window_id}\" window_number=\"{window_number}\">\n")
+}
+
+/// Whether reconstructed history already carries the kernel-injected compaction
+/// reflex for `(window_id, window_number)`.
+///
+/// Matching `role == "system"` plus both `window_id` and `window_number` means:
+/// - a resumed process sees its own surviving reflex and restores `reminder_claimed`;
+/// - a rolled-back turn or newer compaction window clears the claim;
+/// - a fork (whose derived `window_id` differs from the parent's) gets a fresh
+///   claim, even if the fork is resumed again before emitting its own reflex;
+/// - user, assistant, or tool content cannot spoof a reflex claim.
+pub(crate) fn history_has_compaction_reflex(
+    items: &[ResponseItem],
+    window_id: &str,
+    window_number: u64,
+) -> bool {
+    let header = compaction_reflex_header(window_id, window_number);
+    items.iter().any(|item| match item {
+        ResponseItem::Message { role, content, .. } if role == "system" => {
+            content.iter().any(|content| match content {
+                ContentItem::InputText { text } => {
+                    text.starts_with(&header) && text.ends_with("\n</compaction_reflex>")
+                }
+                _ => false,
+            })
+        }
+        _ => false,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compaction_reflex_instructions(
     window_id: &str,
-    window_number: i64,
+    window_number: u64,
     active_tokens: i64,
     tokens_until_compaction: i64,
     compaction_token_limit: i64,
@@ -223,16 +256,16 @@ fn compaction_reflex_instructions(
         CompactionControlOffer::DeferOrCompact => format!(
             "You have bounded timing control for this pressure window. If you need a little more room after continuity work, call `compaction_control` with action `defer_once` and window_id `{window_id}`. You may instead request `compact_now`. Doing neither means normal automatic compaction will proceed. A deferral is one-time and cannot override Chaos's fixed safety ceiling.\n\n"
         ),
-        // No window_id: `compact_now` does not need one, and the notice may be
-        // read by a resumed process whose id differs.
+        // No window_id: `compact_now` does not need one.
         CompactionControlOffer::CompactNow => "Compaction cannot be postponed any further in this window. If you would rather compact at a point you choose, call `compaction_control` with action `compact_now` after continuity work. Otherwise normal automatic compaction will proceed.\n\n".to_string(),
         CompactionControlOffer::None => String::new(),
     };
+    let header = compaction_reflex_header(window_id, window_number);
     let title_review_guidance = title_review_guidance
         .map(|guidance| format!("{guidance}\n\n"))
         .unwrap_or_default();
     format!(
-        "<compaction_reflex window_id=\"{window_id}\" window_number=\"{window_number}\">\n\
+        "{header}\
 Automatic context compaction is approaching. This notice is for you, the continuing agent, not merely for the user.\n\n\
 Current context: approximately {active_tokens} active tokens.\n\
 Automatic compaction threshold: {compaction_token_limit} tokens.\n\
@@ -468,7 +501,7 @@ impl Session {
                     Some((
                         compaction_reflex_instructions(
                             &state.pressure.window_id().to_string(),
-                            i64::try_from(state.pressure.window_number()).unwrap_or(i64::MAX),
+                            state.pressure.window_number(),
                             active_tokens,
                             remaining,
                             compaction_token_limit,

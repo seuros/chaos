@@ -207,8 +207,9 @@ fn build_compacted_history_with_limit(
 ///
 /// This intentionally keeps:
 /// - `assistant` messages (future remote compaction models may emit them)
-/// - `user`-role warnings and compaction-generated summary messages because
-///   they parse as `TurnItem::UserMessage`.
+/// - compaction-generated summary messages, and model warnings from journals
+///   that still recorded them as `user`, because they parse as
+///   `TurnItem::UserMessage`. Warnings are `system` now and do not survive.
 pub fn should_keep_compacted_history_item(item: &ResponseItem) -> bool {
     match item {
         ResponseItem::Message { role, .. } if role == "system" => false,

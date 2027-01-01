@@ -894,6 +894,7 @@ async fn rollback_of_compacted_turn_restores_prior_checkpoint_pressure_control_a
             message: "pre-sampling B".to_string(),
             replacement_history: vec![user_message("pre-sampling B")],
         }),
+        RolloutItem::TurnContext(turn.to_turn_context_item()),
         RolloutItem::ResponseItem(user_message("user B")),
         RolloutItem::Compacted(CompactedItem {
             message: "mid-turn B".to_string(),
@@ -1053,12 +1054,14 @@ async fn rollback_counts_user_messages_not_turns() {
             )),
         ]
     };
+    let context = RolloutItem::TurnContext(turn.to_turn_context_item());
     let journal = |num_turns: u32| {
-        let mut items = vec![started("a")];
+        let mut items = vec![started("a"), context.clone()];
         items.extend(prompt("user A"));
         items.push(RolloutItem::ResponseItem(assistant_message("reply A")));
         items.push(complete("a"));
         items.push(started("b"));
+        items.push(context.clone());
         items.extend(prompt("user B"));
         items.push(RolloutItem::ResponseItem(assistant_message("working on B")));
         items.push(RolloutItem::Compacted(CompactedItem {
@@ -1092,6 +1095,18 @@ async fn rollback_counts_user_messages_not_turns() {
             "rolling back {num_turns}"
         );
     }
+
+    // The second message arrived before the model answered the first.
+    let mut items = vec![started("a"), context];
+    items.extend(prompt("user A"));
+    items.extend(prompt("and this"));
+    items.push(RolloutItem::EventMsg(EventMsg::ProcessRolledBack(
+        chaos_ipc::protocol::ProcessRolledBackEvent { num_turns: 1 },
+    )));
+    let rebuilt = session
+        .reconstruct_history_from_rollout(&turn, &items)
+        .await;
+    assert_eq!(rebuilt.history, vec![user_message("user A")]);
 }
 
 #[tokio::test]
@@ -1147,6 +1162,7 @@ async fn rollback_drops_a_compaction_ahead_of_a_prompt_whose_event_came_first() 
             message: "summary".to_string(),
             replacement_history: vec![user_message("summary")],
         }),
+        RolloutItem::TurnContext(turn.to_turn_context_item()),
         RolloutItem::EventMsg(EventMsg::UserMessage(
             chaos_ipc::protocol::UserMessageEvent {
                 message: "user B".to_string(),
@@ -1200,6 +1216,222 @@ async fn rollback_keeps_a_finished_turn_that_had_no_user_message() {
         .reconstruct_history_from_rollout(&turn, &items)
         .await;
     assert_eq!(rebuilt.history, vec![shell]);
+}
+
+#[tokio::test]
+async fn rollback_of_a_steer_keeps_the_wake_and_work_that_opened_its_turn() {
+    let (session, turn) = crate::chaos::tests::make_session_and_context().await;
+    let wake = ResponseItem::Message {
+        id: None,
+        role: "system".to_string(),
+        content: vec![ContentItem::InputText {
+            text: "<mcp_wake>\nread it\n</mcp_wake>".to_string(),
+        }],
+        end_turn: None,
+        phase: None,
+    };
+    let call = ResponseItem::FunctionCall {
+        id: None,
+        name: "read_mcp_resource".to_string(),
+        namespace: None,
+        arguments: "{}".to_string(),
+        call_id: "call-1".to_string(),
+        provider_metadata: None,
+    };
+    let output = ResponseItem::FunctionCallOutput {
+        call_id: "call-1".to_string(),
+        tool_name: None,
+        output: chaos_ipc::models::FunctionCallOutputPayload::from_text("done".to_string()),
+    };
+    let journal = |work: &[ResponseItem]| {
+        let mut items = vec![
+            RolloutItem::ResponseItem(user_message("user A")),
+            RolloutItem::ResponseItem(assistant_message("reply A")),
+            RolloutItem::EventMsg(EventMsg::TurnStarted(
+                chaos_ipc::protocol::TurnStartedEvent {
+                    turn_id: "wake".to_string(),
+                    model_context_window: Some(950_000),
+                    collaboration_mode_kind: chaos_ipc::config_types::ModeKind::Default,
+                },
+            )),
+            RolloutItem::TurnContext(turn.to_turn_context_item()),
+        ];
+        items.extend(work.iter().cloned().map(RolloutItem::ResponseItem));
+        // A model switch inside the turn records another context.
+        items.push(RolloutItem::TurnContext(turn.to_turn_context_item()));
+        items.extend([
+            RolloutItem::ResponseItem(user_message("steer")),
+            RolloutItem::EventMsg(EventMsg::UserMessage(
+                chaos_ipc::protocol::UserMessageEvent {
+                    message: "steer".to_string(),
+                    images: None,
+                    local_images: Vec::new(),
+                    text_elements: Vec::new(),
+                },
+            )),
+            RolloutItem::ResponseItem(assistant_message("reply to steer")),
+            RolloutItem::EventMsg(EventMsg::TurnComplete(
+                chaos_ipc::protocol::TurnCompleteEvent {
+                    turn_id: "wake".to_string(),
+                    last_agent_message: None,
+                },
+            )),
+            RolloutItem::EventMsg(EventMsg::ProcessRolledBack(
+                chaos_ipc::protocol::ProcessRolledBackEvent { num_turns: 1 },
+            )),
+        ]);
+        items
+    };
+    for work in [vec![wake.clone()], vec![wake, call, output]] {
+        let rebuilt = session
+            .reconstruct_history_from_rollout(&turn, &journal(&work))
+            .await;
+        let mut expected = vec![user_message("user A"), assistant_message("reply A")];
+        expected.extend(work);
+        assert_eq!(rebuilt.history, expected);
+    }
+}
+
+#[tokio::test]
+async fn a_decision_made_before_the_last_compaction_is_not_restored() {
+    // Written by a build that numbered windows by every compaction, including rolled-back ones:
+    // turn B's was rolled back, and turn C's `compact_now` was then carried out.
+    let (session, turn) = crate::chaos::tests::make_session_and_context().await;
+    let control = |action: CompactionControlAction| {
+        RolloutItem::CompactionControl(CompactionControlItem {
+            window_number: 1,
+            window_id: "window-1".to_string(),
+            action,
+            model: turn.model_info.slug.clone(),
+            effective_context_window: 950_000,
+            deferral_ceiling: Some(900_000),
+            active_tokens: 820_000,
+        })
+    };
+    let compacted = |summary: &str| {
+        RolloutItem::Compacted(CompactedItem {
+            message: summary.to_string(),
+            replacement_history: vec![user_message(summary)],
+        })
+    };
+    let mut items = vec![
+        RolloutItem::ResponseItem(user_message("user A")),
+        RolloutItem::ResponseItem(user_message("user B")),
+        compacted("summary B"),
+        RolloutItem::EventMsg(EventMsg::ProcessRolledBack(
+            chaos_ipc::protocol::ProcessRolledBackEvent { num_turns: 1 },
+        )),
+        RolloutItem::ResponseItem(user_message("user C")),
+        control(CompactionControlAction::DeferOnce),
+        control(CompactionControlAction::CompactNow),
+        compacted("summary C"),
+    ];
+    let rebuilt = session
+        .reconstruct_history_from_rollout(&turn, &items)
+        .await;
+    assert_eq!(rebuilt.pressure_window_number, 1);
+    assert_eq!(rebuilt.compaction_control, None);
+    assert!(!rebuilt.deferral_used);
+
+    // One made since that compaction is.
+    items.push(control(CompactionControlAction::DeferOnce));
+    let rebuilt = session
+        .reconstruct_history_from_rollout(&turn, &items)
+        .await;
+    assert_eq!(
+        rebuilt.compaction_control.map(|control| control.action),
+        Some(CompactionControlAction::DeferOnce)
+    );
+    assert!(rebuilt.deferral_used);
+}
+
+#[tokio::test]
+async fn rollback_of_a_message_typed_during_a_manual_compaction_keeps_the_compaction() {
+    // A standalone task prepares no context, so nothing it records belongs to the message.
+    let (session, turn) = crate::chaos::tests::make_session_and_context().await;
+    let items = vec![
+        RolloutItem::ResponseItem(user_message("user A")),
+        RolloutItem::EventMsg(EventMsg::TurnStarted(
+            chaos_ipc::protocol::TurnStartedEvent {
+                turn_id: "compact".to_string(),
+                model_context_window: Some(950_000),
+                collaboration_mode_kind: chaos_ipc::config_types::ModeKind::Default,
+            },
+        )),
+        RolloutItem::Compacted(CompactedItem {
+            message: "summary".to_string(),
+            replacement_history: vec![user_message("summary")],
+        }),
+        RolloutItem::ResponseItem(user_message("typed meanwhile")),
+        RolloutItem::EventMsg(EventMsg::TurnComplete(
+            chaos_ipc::protocol::TurnCompleteEvent {
+                turn_id: "compact".to_string(),
+                last_agent_message: None,
+            },
+        )),
+        RolloutItem::EventMsg(EventMsg::ProcessRolledBack(
+            chaos_ipc::protocol::ProcessRolledBackEvent { num_turns: 1 },
+        )),
+    ];
+    let rebuilt = session
+        .reconstruct_history_from_rollout(&turn, &items)
+        .await;
+    assert_eq!(rebuilt.history, vec![user_message("summary")]);
+    assert_eq!(rebuilt.pressure_window_number, 1);
+}
+
+#[tokio::test]
+async fn state_of_a_finished_or_crashed_turn_does_not_reach_a_later_rollback() {
+    let (session, turn) = crate::chaos::tests::make_session_and_context().await;
+    let started = RolloutItem::EventMsg(EventMsg::TurnStarted(
+        chaos_ipc::protocol::TurnStartedEvent {
+            turn_id: "b".to_string(),
+            model_context_window: Some(950_000),
+            collaboration_mode_kind: chaos_ipc::config_types::ModeKind::Default,
+        },
+    ));
+    let rollback = RolloutItem::EventMsg(EventMsg::ProcessRolledBack(
+        chaos_ipc::protocol::ProcessRolledBackEvent { num_turns: 1 },
+    ));
+
+    // The turn crashed before its prompt, and the rollback cuts ahead of where it started.
+    let crashed = vec![
+        RolloutItem::ResponseItem(assistant_message("kept")),
+        RolloutItem::ResponseItem(user_message("user A")),
+        RolloutItem::ResponseItem(assistant_message("reply A")),
+        started.clone(),
+        RolloutItem::TurnContext(turn.to_turn_context_item()),
+        rollback.clone(),
+        RolloutItem::ResponseItem(user_message("user C")),
+        rollback.clone(),
+    ];
+    // The turn's prompt was journaled only as an event.
+    let event_only = vec![
+        started,
+        RolloutItem::EventMsg(EventMsg::UserMessage(
+            chaos_ipc::protocol::UserMessageEvent {
+                message: "user B".to_string(),
+                images: None,
+                local_images: Vec::new(),
+                text_elements: Vec::new(),
+            },
+        )),
+        RolloutItem::ResponseItem(assistant_message("kept")),
+        RolloutItem::EventMsg(EventMsg::TurnComplete(
+            chaos_ipc::protocol::TurnCompleteEvent {
+                turn_id: "b".to_string(),
+                last_agent_message: None,
+            },
+        )),
+        RolloutItem::ResponseItem(user_message("user C")),
+        rollback,
+    ];
+    for (name, items) in [("crashed", crashed), ("event only", event_only)] {
+        let rebuilt = session
+            .reconstruct_history_from_rollout(&turn, &items)
+            .await;
+        assert_eq!(rebuilt.history, vec![assistant_message("kept")], "{name}");
+    }
 }
 
 #[tokio::test]

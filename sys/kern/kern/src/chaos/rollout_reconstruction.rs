@@ -85,41 +85,77 @@ fn finalize_active_segment<'a>(
     }
 }
 
+/// How far the current turn has got, for deciding what rolling back its first prompt removes.
+#[derive(Clone, Copy, PartialEq)]
+enum TurnOpening {
+    /// Compacting and updating context. The turn's first `TurnContext` ends this.
+    Preparing,
+    /// Prepared, and nothing has happened since. A prompt that comes now opened the turn.
+    Ready,
+    /// A prompt, a wake or the model's own work came first.
+    Closed,
+}
+
+struct OpenTurn {
+    start: usize,
+    opening: TurnOpening,
+    prompted: bool,
+    /// A prompt is journaled as a response item and a `UserMessage` event. Set when the event came
+    /// first, so that the item is not counted again.
+    counted_by_event: bool,
+}
+
 /// The journal without the items that rollbacks removed.
 ///
 /// A rollback counts user messages, as the console and `rollout::truncation` do, not turns: a
-/// turn holds several when the user types while it runs. Dropping a turn's first message drops
-/// the whole turn, including a compaction or context update recorded ahead of that message.
-/// Dropping a later one keeps what the turn did before it. Items before the first user message
-/// that belong to no turn are kept.
+/// turn holds several when the user types while it runs. Dropping the prompt that opened a turn
+/// drops the whole turn, with the compaction and context updates that prepared it. Dropping any
+/// other message keeps what came before it: the earlier part of its turn, or the wake and work of
+/// a turn that no prompt opened.
 fn surviving_items(rollout_items: &[RolloutItem]) -> Vec<&RolloutItem> {
     let mut surviving: Vec<&RolloutItem> = Vec::with_capacity(rollout_items.len());
     // For each surviving user message, the length `surviving` returns to if it is rolled back.
     let mut cuts: Vec<usize> = Vec::new();
-    // Start of the current turn, until its first user message is seen.
-    let mut turn_start = None;
-    // A prompt is journaled as a response item and a `UserMessage` event. Set when the event came
-    // first, so that the item is not counted again.
-    let mut counted_by_event = false;
+    let mut turn: Option<OpenTurn> = None;
 
     for item in rollout_items {
+        let mut is_prompt = false;
         match item {
             RolloutItem::EventMsg(EventMsg::TurnStarted(_)) => {
-                turn_start = Some(surviving.len());
-                counted_by_event = false;
+                turn = Some(OpenTurn {
+                    start: surviving.len(),
+                    opening: TurnOpening::Preparing,
+                    prompted: false,
+                    counted_by_event: false,
+                });
             }
             RolloutItem::EventMsg(EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_)) => {
-                turn_start = None;
+                turn = None;
             }
-            RolloutItem::EventMsg(EventMsg::UserMessage(_)) => {
-                if let Some(start) = turn_start.take() {
-                    cuts.push(start);
-                    counted_by_event = true;
+            RolloutItem::TurnContext(_) => {
+                if let Some(turn) = turn.as_mut()
+                    && turn.opening == TurnOpening::Preparing
+                {
+                    turn.opening = TurnOpening::Ready;
                 }
             }
-            RolloutItem::ResponseItem(response_item) if is_user_turn_boundary(response_item) => {
-                if !std::mem::take(&mut counted_by_event) {
-                    cuts.push(turn_start.take().unwrap_or(surviving.len()));
+            RolloutItem::EventMsg(EventMsg::UserMessage(_)) => {
+                if let Some(turn) = turn.as_mut()
+                    && !turn.prompted
+                {
+                    is_prompt = true;
+                    turn.counted_by_event = true;
+                }
+            }
+            RolloutItem::ResponseItem(response_item) => {
+                if is_user_turn_boundary(response_item) {
+                    is_prompt = !turn
+                        .as_mut()
+                        .is_some_and(|turn| std::mem::take(&mut turn.counted_by_event));
+                } else if let Some(turn) = turn.as_mut()
+                    && turn.opening == TurnOpening::Ready
+                {
+                    turn.opening = TurnOpening::Closed;
                 }
             }
             RolloutItem::EventMsg(EventMsg::ProcessRolledBack(rollback)) => {
@@ -129,9 +165,26 @@ fn surviving_items(rollout_items: &[RolloutItem]) -> Vec<&RolloutItem> {
                     surviving.truncate(cut);
                     cuts.truncate(kept);
                 }
+                // A turn that crashed has no end, and its start may be gone now.
+                turn = None;
                 continue;
             }
             _ => {}
+        }
+        if is_prompt {
+            cuts.push(match turn.as_mut() {
+                Some(turn) => {
+                    let opened_turn = turn.opening == TurnOpening::Ready;
+                    turn.opening = TurnOpening::Closed;
+                    turn.prompted = true;
+                    if opened_turn {
+                        turn.start
+                    } else {
+                        surviving.len()
+                    }
+                }
+                None => surviving.len(),
+            });
         }
         surviving.push(item);
     }
@@ -149,7 +202,15 @@ impl Session {
             .iter()
             .filter(|item| matches!(item, RolloutItem::Compacted(_)))
             .count() as u64;
-        let compaction_control = rollout_items.iter().rev().find_map(|item| match item {
+        // A decision about the current window is always recorded after the compaction that opened
+        // it. Earlier ones can carry the same number, because journals written before rolled-back
+        // compactions stopped counting numbered their windows higher.
+        let window_start = rollout_items
+            .iter()
+            .rposition(|item| matches!(item, RolloutItem::Compacted(_)))
+            .map_or(0, |index| index + 1);
+        let window_items = &rollout_items[window_start..];
+        let compaction_control = window_items.iter().rev().find_map(|item| match item {
             RolloutItem::CompactionControl(control)
                 if control.window_number == pressure_window_number =>
             {
@@ -157,7 +218,7 @@ impl Session {
             }
             _ => None,
         });
-        let deferral_used = rollout_items.iter().any(|item| {
+        let deferral_used = window_items.iter().any(|item| {
             matches!(
                 item,
                 RolloutItem::CompactionControl(control)

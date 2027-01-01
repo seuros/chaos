@@ -327,7 +327,7 @@ impl Session {
     /// sitting after the last model output and there is still safe headroom for
     /// one sampling step, hold off pre-sampling compaction until the agent has
     /// answered it, instead of compacting the notice away unread. A step that
-    /// fails without output leaves the notice unread, so the next one holds off
+    /// records no model output leaves the notice unread, so the next holds off
     /// again; the step ceiling bounds that.
     pub(crate) async fn should_run_pre_sampling_compact(
         &self,

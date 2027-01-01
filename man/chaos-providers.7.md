@@ -259,6 +259,9 @@ To allow one deferral per compaction cycle (disabled by default):
 chaos config set agent_compaction_control '"bounded"'
 ```
 
+A deferral is offered only when the context window leaves safe room past the
+compaction threshold. Smaller windows still get the notice.
+
 ### Protected context
 
 Use `protected_context_files` for text that must survive compaction verbatim:

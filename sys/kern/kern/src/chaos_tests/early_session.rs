@@ -553,6 +553,87 @@ async fn compaction_reflex_is_model_visible_once_per_pressure_window() {
 }
 
 #[tokio::test]
+async fn compaction_reflex_fires_on_small_windows_and_gates_defer_once_on_headroom() {
+    let (session, mut turn_context) = make_session_and_context().await;
+    Arc::make_mut(&mut turn_context.config).agent_compaction_control =
+        crate::config::AgentCompactionControl::Bounded;
+    turn_context.model_info.auto_compact_token_limit = Some(400_000);
+    turn_context.model_info.effective_context_window_percent = 95;
+
+    for (idx, (raw_window, active_tokens, expect_defer_offer, expect_follow_up)) in [
+        (128_000_i64, 110_000_i64, false, false),
+        (200_000, 175_000, false, false),
+        (256_000, 225_000, false, false),
+        (400_000, 350_000, false, true),
+        (1_000_000, 320_000, true, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        turn_context.model_info.context_window = Some(raw_window);
+        let effective_window = turn_context.model_context_window();
+        {
+            let mut state = session.state.lock().await;
+            if idx > 0 {
+                state.pressure.advance();
+            }
+            state.set_token_info(Some(TokenUsageInfo {
+                total_token_usage: TokenUsage::default(),
+                last_token_usage: TokenUsage {
+                    total_tokens: active_tokens,
+                    ..Default::default()
+                },
+                model_context_window: effective_window,
+            }));
+        }
+
+        let (_, injected, follow_up_allowed) =
+            session.maybe_inject_compaction_reflex(&turn_context).await;
+        assert!(
+            injected,
+            "reflex should fire at {active_tokens} tokens on a {raw_window} window"
+        );
+        assert_eq!(
+            follow_up_allowed, expect_follow_up,
+            "unexpected follow_up_allowed for {raw_window}"
+        );
+
+        let history = session.clone_history().await;
+        let prompt_items = history.for_prompt(&turn_context.model_info.input_modalities);
+        let latest_reflex = prompt_items
+            .iter()
+            .rev()
+            .find_map(|item| match item {
+                ResponseItem::Message { role, content, .. } if role == "system" => {
+                    content.iter().find_map(|content| match content {
+                        ContentItem::InputText { text }
+                            if text.starts_with("<compaction_reflex ") =>
+                        {
+                            Some(text.as_str())
+                        }
+                        _ => None,
+                    })
+                }
+                _ => None,
+            })
+            .expect("injected compaction_reflex message");
+        assert!(
+            latest_reflex.contains(&format!("window_number=\"{idx}\"")),
+            "expected reflex for window_number={idx} on {raw_window}"
+        );
+        assert_eq!(
+            latest_reflex.contains("defer_once"),
+            expect_defer_offer,
+            "defer_once offer mismatch for {raw_window}"
+        );
+        assert!(
+            latest_reflex.contains("compact_now"),
+            "compact_now is accepted on every window, including {raw_window}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn record_initial_history_reconstructs_forked_transcript() {
     let (session, turn_context) = make_session_and_context().await;
     let (rollout_items, mut expected) = sample_rollout(&session, &turn_context).await;

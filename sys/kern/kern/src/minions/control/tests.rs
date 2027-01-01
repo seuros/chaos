@@ -567,6 +567,19 @@ async fn spawn_agent_options_attach_the_final_output_schema_to_initial_input() {
 }
 
 #[tokio::test]
+async fn started_process_has_the_window_id_a_resume_would_rebuild() {
+    use chaos_context::pressure::window_id_for_process;
+
+    let harness = AgentControlHarness::new().await;
+    let (process_id, process) = harness.start_process().await;
+    let state = process.chaos.session.state.lock().await;
+    assert_eq!(
+        state.pressure.window_id(),
+        window_id_for_process(process_id, 0)
+    );
+}
+
+#[tokio::test]
 async fn spawn_agent_can_fork_parent_thread_history() {
     let harness = AgentControlHarness::new().await;
     let (parent_process_id, parent_thread) = harness.start_process().await;

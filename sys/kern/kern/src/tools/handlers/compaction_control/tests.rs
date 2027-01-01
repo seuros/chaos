@@ -1,3 +1,9 @@
+use std::sync::Arc;
+
+use chaos_ipc::protocol::TokenUsage;
+use chaos_ipc::protocol::TokenUsageInfo;
+use tokio::sync::Mutex;
+
 use super::*;
 
 #[test]
@@ -96,5 +102,60 @@ fn deferral_is_refused_when_it_would_not_move_compaction_later() {
             accepted,
             "baseline {baseline}"
         );
+    }
+}
+
+#[tokio::test]
+async fn handler_measures_deferral_room_from_the_live_window_baseline() {
+    for (baseline, refusal) in [
+        (550_000, "no safe extension"),
+        // Past validation: stops only because the test session has no journal.
+        (499_999, "no durable journal"),
+    ] {
+        let (session, mut turn) = crate::chaos::make_session_and_context().await;
+        turn.model_info.context_window = Some(1_000_000);
+        turn.model_info.effective_context_window_percent = 95;
+        turn.model_info.auto_compact_token_limit = Some(400_000);
+        let config = Arc::make_mut(&mut turn.config);
+        config.agent_compaction_control = AgentCompactionControl::Bounded;
+        config.model_auto_compact_token_limit_scope =
+            chaos_context::allotment::Scope::BodyAfterPrefix;
+        let window_id = {
+            let mut state = session.state.lock().await;
+            state.pressure.set_estimated_baseline(baseline);
+            state.pressure.claim_reminder();
+            state.set_token_info(Some(TokenUsageInfo {
+                total_token_usage: TokenUsage::default(),
+                last_token_usage: TokenUsage {
+                    total_tokens: 870_000,
+                    ..Default::default()
+                },
+                model_context_window: Some(950_000),
+            }));
+            state.pressure.window_id().to_string()
+        };
+        let result = CompactionControlHandler
+            .handle(ToolInvocation {
+                session: Arc::new(session),
+                turn: Arc::new(turn),
+                tracker: Arc::new(Mutex::new(
+                    crate::turn_diff_tracker::TurnDiffTracker::default(),
+                )),
+                call_id: "defer".to_string(),
+                tool_name: "compaction_control".to_string(),
+                tool_namespace: None,
+                payload: crate::tools::context::ToolPayload::Function {
+                    arguments: serde_json::json!({
+                        "action": "defer_once",
+                        "window_id": window_id,
+                    })
+                    .to_string(),
+                },
+            })
+            .await;
+        let Err(FunctionCallError::RespondToModel(message)) = result else {
+            panic!("baseline {baseline}: expected a refusal");
+        };
+        assert!(message.contains(refusal), "baseline {baseline}: {message}");
     }
 }

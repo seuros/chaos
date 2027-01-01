@@ -110,7 +110,9 @@ impl Session {
             }
             McpServerNotification::ResourceUpdated { server, uri } => {
                 let text = format_resource_update_for_model(&server, &uri);
-                if self.services.mcp_registry.wakes_on_resource(&server, &uri) {
+                let wake = self.services.mcp_registry.wakes_on_resource(&server, &uri);
+                tracing::debug!(%server, %uri, wake, "MCP resource update reached the session");
+                if wake {
                     wake_on = Some((server, uri));
                 }
                 text
@@ -157,6 +159,7 @@ impl Session {
                     !task.handle.is_finished() && !task.cancellation_token.is_cancelled()
                 }))
         {
+            tracing::debug!("resource update handed to the running turn; no wake needed");
             turn.turn_state.lock().await.push_pending_input(item);
             return Ok(());
         }
@@ -165,10 +168,14 @@ impl Session {
             reached.notify_one();
             resume.notified().await;
         }
-        if let Some((server, uri)) = wake
-            && self.services.mcp_registry.wakes_on_resource(&server, &uri)
-        {
-            self.queue_mcp_wake(server, uri).await;
+        match wake {
+            Some((server, uri)) if self.services.mcp_registry.wakes_on_resource(&server, &uri) => {
+                self.queue_mcp_wake(server, uri).await;
+            }
+            Some((server, uri)) => {
+                tracing::debug!(%server, %uri, "wake withdrawn before it was registered");
+            }
+            None => tracing::debug!("session idle; no wake was requested for this resource"),
         }
         Err(item)
     }
@@ -176,10 +183,18 @@ impl Session {
     /// Register the wake for a resource an idle session asked to be woken for. A wake already
     /// waiting for delivery makes this a no-op, so a burst of updates is one wake.
     pub(super) async fn queue_mcp_wake(&self, server: String, uri: String) {
-        self.services
-            .internal_task_store
-            .register_wakes_if_absent(vec![crate::background_tasks::mcp_wake(server, uri)])
+        let store = &self.services.internal_task_store;
+        store
+            .register_wakes_if_absent(vec![crate::background_tasks::mcp_wake(
+                server.clone(),
+                uri.clone(),
+            )])
             .await;
+        let pending = store.pending().await.len();
+        tracing::debug!(
+            %server, %uri, pending,
+            "MCP wake registered (pending is 0 when admission is closed or blocked)"
+        );
     }
 
     async fn queue_fleet_inbox_wake(&self, server: String, uri: String, message_ids: Vec<String>) {

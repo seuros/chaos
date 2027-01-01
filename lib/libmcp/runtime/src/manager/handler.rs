@@ -117,6 +117,7 @@ async fn emit_resource_update(
     server: String,
     uri: String,
 ) {
+    tracing::debug!(%server, %uri, "MCP resource update received from the server");
     emit_background_event(tx_event, format!("MCP {server} resource updated: {uri}")).await;
     if let Some(notification_tx) = notification_tx
         && let Err(error) = notification_tx

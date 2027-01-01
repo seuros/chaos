@@ -275,8 +275,10 @@ impl Session {
             items.push(frame("mcp-wake", format_mcp_wake_for_model(&resources)));
         }
         if items.is_empty() {
+            tracing::debug!("completion turn found no continuation wake to deliver");
             return Ok(());
         }
+        tracing::debug!(wakes = ids.len(), "delivering continuation wakes");
         // This marks local prompt delivery, NEVER server-side handling.
         self.commit_background_delivery(turn, &ids, items).await
     }
@@ -321,11 +323,16 @@ impl Session {
             || self.services.internal_task_store.pending().await.is_empty()
             || owner_pending()
         {
+            tracing::trace!(
+                "no completion turn: paused, releasing, a turn is running, nothing pending, or owner input waits"
+            );
             return;
         }
         if !self.machine_recovery_allows_wake().await {
+            tracing::debug!("completion turn held by a machine recovery wait");
             return;
         }
+        tracing::debug!("admitting a completion turn");
         if owner_pending() {
             return;
         }
@@ -388,6 +395,7 @@ impl Session {
     /// registered or acknowledged halfway through, and committed so a restart does not revive it.
     pub(crate) async fn revoke_mcp_wake(&self, server: &str, uri: &str) {
         let _serial = self.completions.journal_serial.lock().await;
+        tracing::debug!(server, uri, "revoking a queued MCP wake");
         self.services
             .internal_task_store
             .acknowledge(

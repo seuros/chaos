@@ -527,6 +527,50 @@ async fn pre_sampling_compact_still_runs_for_spoofed_stale_deferred_or_no_model_
 }
 
 #[tokio::test]
+async fn requested_compaction_runs_despite_an_unread_reflex() {
+    use crate::chaos::tests::make_session_and_context;
+    use crate::distill::InitialContextInjection;
+    use chaos_context::pressure::CompactRequest;
+    use std::sync::Arc;
+
+    let (session, mut turn_context) = make_session_and_context().await;
+    turn_context.model_info.context_window = Some(128_000);
+    turn_context.model_info.effective_context_window_percent = 95;
+    // Nothing listens here, so a compaction that starts fails at once.
+    turn_context.provider.name = "mock".to_string();
+    turn_context.provider.base_url = Some("http://127.0.0.1:2/v1".to_string());
+    turn_context.provider.request_max_retries = Some(0);
+    turn_context.provider.stream_max_retries = Some(0);
+    let reflex: chaos_ipc::models::ResponseItem =
+        DeveloperInstructions::new(reflex_text("win-0", 0)).into();
+    session
+        .record_into_history(&[assistant_message("reply"), reflex], &turn_context)
+        .await;
+    let session = Arc::new(session);
+    let turn_context = Arc::new(turn_context);
+    let compact = || {
+        super::preparation::run_pre_sampling_compact(
+            &session,
+            &turn_context,
+            None,
+            InitialContextInjection::DoNotInject,
+            0,
+        )
+    };
+    assert!(matches!(compact().await, Ok(false)));
+    session
+        .state
+        .lock()
+        .await
+        .pressure
+        .request_compaction(CompactRequest {
+            model: turn_context.model_info.slug.clone(),
+            effective_context_window: 121_600,
+        });
+    assert!(compact().await.is_err());
+}
+
+#[tokio::test]
 async fn resumed_session_holds_off_pre_sampling_compact_until_unread_reflex_is_read() {
     use crate::chaos::tests::make_session_and_context;
     use crate::distill::InitialContextInjection;

@@ -336,9 +336,11 @@ impl Session {
         self.services
             .session_telemetry
             .counter("chaos.model_warning", /*inc*/ 1, &[]);
+        // `system`, like every other kernel notice: a `user` message would count
+        // as a turn when rolling back and replay as something the user typed.
         let item = ResponseItem::Message {
             id: None,
-            role: "user".to_string(),
+            role: "system".to_string(),
             content: vec![ContentItem::InputText {
                 text: format!("Warning: {}", message.into()),
             }],

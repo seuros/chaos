@@ -78,7 +78,7 @@ async fn shutdown_and_wait_waits_when_shutdown_is_already_in_progress() {
 }
 
 #[tokio::test]
-async fn record_model_warning_appends_user_message() {
+async fn record_model_warning_appends_system_message() {
     let (session, turn_context) = make_session_and_context().await;
 
     session
@@ -91,7 +91,7 @@ async fn record_model_warning_appends_user_message() {
 
     match last {
         ResponseItem::Message { role, content, .. } => {
-            assert_eq!(role, "user");
+            assert_eq!(role, "system");
             assert_eq!(
                 content,
                 &vec![ContentItem::InputText {
@@ -99,8 +99,172 @@ async fn record_model_warning_appends_user_message() {
                 }]
             );
         }
-        other => panic!("expected user message, got {other:?}"),
+        other => panic!("expected system message, got {other:?}"),
     }
+    assert!(
+        !crate::context_manager::is_user_turn_boundary(last),
+        "model warning must not count as a user turn boundary"
+    );
+    assert!(
+        crate::parse_turn_item(last).is_none(),
+        "model warning must not parse as a user turn item"
+    );
+}
+
+#[tokio::test]
+async fn process_rollback_ignores_model_warnings_and_preserves_warning_prefixed_user_messages() {
+    let (sess, tc, rx) = make_session_and_context_with_rx().await;
+    attach_rollout_recorder(&sess).await;
+
+    let first_context_item = tc.to_turn_context_item();
+    let first_turn_id = first_context_item
+        .turn_id
+        .clone()
+        .expect("turn context should have turn_id");
+    let mut second_context_item = first_context_item.clone();
+    second_context_item.turn_id = Some("turn-2".to_string());
+    let second_turn_id = "turn-2".to_string();
+
+    let turn_one_user = user_message("Warning: user typed warning");
+    let turn_one_assistant = assistant_message("reply 1");
+    let turn_two_user = user_message("turn 2 user");
+    let turn_two_assistant = assistant_message("reply 2");
+
+    sess.persist_rollout_items(&[
+        RolloutItem::EventMsg(EventMsg::TurnStarted(
+            chaos_ipc::protocol::TurnStartedEvent {
+                turn_id: first_turn_id.clone(),
+                model_context_window: Some(128_000),
+                collaboration_mode_kind: ModeKind::Default,
+            },
+        )),
+        RolloutItem::TurnContext(first_context_item),
+        RolloutItem::ResponseItem(turn_one_user.clone()),
+        RolloutItem::ResponseItem(turn_one_assistant.clone()),
+        RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            turn_id: first_turn_id,
+            last_agent_message: None,
+        })),
+        RolloutItem::EventMsg(EventMsg::TurnStarted(
+            chaos_ipc::protocol::TurnStartedEvent {
+                turn_id: second_turn_id.clone(),
+                model_context_window: Some(128_000),
+                collaboration_mode_kind: ModeKind::Default,
+            },
+        )),
+        RolloutItem::TurnContext(second_context_item),
+        RolloutItem::ResponseItem(turn_two_user),
+    ])
+    .await;
+    sess.record_model_warning(
+        "Upstream rerouted this request from a to b. The vendor did not honor your model selection.",
+        &tc,
+    )
+    .await;
+    sess.record_model_warning(
+        "apply_patch was requested via exec_command. Use the apply_patch tool instead of exec_command.",
+        &tc,
+    )
+    .await;
+    sess.persist_rollout_items(&[
+        RolloutItem::ResponseItem(turn_two_assistant),
+        RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            turn_id: second_turn_id,
+            last_agent_message: None,
+        })),
+    ])
+    .await;
+
+    // Rolling back 1 turn must remove turn 2's user message, both model warnings,
+    // and reply 2 while leaving turn 1 intact.
+    handlers::process_rollback(&sess, "rollback-1".to_string(), 1).await;
+    let rollback_event = wait_for_process_rolled_back(&rx).await;
+    assert_eq!(rollback_event.num_turns, 1);
+    assert_eq!(
+        sess.clone_history().await.raw_items(),
+        vec![turn_one_user, turn_one_assistant]
+    );
+
+    // Rolling back 1 more turn must remove the real user message even though its
+    // text starts with `"Warning: "`.
+    handlers::process_rollback(&sess, "rollback-2".to_string(), 1).await;
+    let rollback_event = wait_for_process_rolled_back(&rx).await;
+    assert_eq!(rollback_event.num_turns, 1);
+    assert!(sess.clone_history().await.raw_items().is_empty());
+}
+
+#[tokio::test]
+async fn model_warning_is_not_replayed_as_user_message_or_counted_in_truncation() {
+    let (session, turn_context) = make_session_and_context().await;
+    session
+        .record_model_warning(
+            "Upstream rerouted this request from a to b. The vendor did not honor your model selection.",
+            &turn_context,
+        )
+        .await;
+    let warning_item = session
+        .clone_history()
+        .await
+        .raw_items()
+        .last()
+        .cloned()
+        .expect("warning recorded");
+
+    let first_user = user_message("Warning: typed by user");
+    let first_assistant = assistant_message("reply 1");
+    let second_user = user_message("second user");
+    let second_assistant = assistant_message("reply 2");
+
+    let rollout = vec![
+        RolloutItem::ResponseItem(first_user.clone()),
+        RolloutItem::ResponseItem(warning_item.clone()),
+        RolloutItem::ResponseItem(first_assistant.clone()),
+        RolloutItem::ResponseItem(second_user),
+        RolloutItem::ResponseItem(second_assistant),
+    ];
+
+    let process_id = ProcessId::new();
+    let initial_history = InitialHistory::Resumed(ResumedHistory {
+        conversation_id: process_id,
+        history: rollout.clone(),
+    });
+    let replay = crate::chaos::initial_replay_event_msgs(&initial_history, process_id)
+        .expect("expected replay events");
+    let replayed_users: Vec<String> = replay
+        .iter()
+        .filter_map(|event| match event {
+            EventMsg::ItemCompleted(chaos_ipc::protocol::ItemCompletedEvent {
+                item: chaos_ipc::items::TurnItem::UserMessage(user),
+                ..
+            }) => Some(user.message()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        replayed_users,
+        vec![
+            "Warning: typed by user".to_string(),
+            "second user".to_string(),
+        ]
+    );
+
+    // Truncating before the 2nd user message (index 1) must keep turn 1
+    // (including its model warning and reply) and cut right before `second_user`.
+    let truncated = crate::rollout::truncation::truncate_rollout_before_nth_user_message_from_start(
+        &rollout, 1,
+    );
+    assert_eq!(truncated.len(), 3);
+    let truncated_items: Vec<ResponseItem> = truncated
+        .into_iter()
+        .filter_map(|item| match item {
+            RolloutItem::ResponseItem(resp) => Some(resp),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        truncated_items,
+        vec![first_user, warning_item, first_assistant]
+    );
 }
 
 #[tokio::test]

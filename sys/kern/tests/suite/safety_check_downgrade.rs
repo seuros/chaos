@@ -91,7 +91,7 @@ async fn openai_model_header_mismatch_emits_warning_event_and_warning_item() -> 
     let ResponseItem::Message { role, content, .. } = raw.item else {
         panic!("expected warning to be recorded as a message item");
     };
-    assert_eq!(role, "user");
+    assert_eq!(role, "system");
     let warning_text = content.iter().find_map(|item| match item {
         ContentItem::InputText { text } => Some(text.as_str()),
         _ => None,
@@ -239,6 +239,103 @@ async fn openai_model_header_casing_only_mismatch_does_not_warn() -> Result<()> 
 
     assert_eq!(reroute_count, 0);
     assert_eq!(warning_count, 0);
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn openai_model_header_mismatch_rollback_drops_user_turn_not_warning() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let first_body = sse(vec![
+        core_test_support::responses::ev_response_created("resp-1"),
+        core_test_support::responses::ev_assistant_message("msg-1", "reply from rerouted model"),
+        core_test_support::responses::ev_completed("resp-1"),
+    ]);
+    let first_response = sse_response(first_body).insert_header("OpenAI-Model", SERVER_MODEL);
+    let _first_mock = mount_response_once(&server, first_response).await;
+    let second_mock = mount_response_once(&server, sse_response(sse_completed("resp-2"))).await;
+
+    let mut builder = test_chaos().with_model(REQUESTED_MODEL);
+    let test = builder.build(&server).await?;
+
+    test.process
+        .submit(Op::UserTurn {
+            items: vec![UserInput::Text {
+                text: "trigger reroute then rollback".to_string(),
+                text_elements: Vec::new(),
+            }],
+            final_output_json_schema: None,
+            cwd: test.cwd_path().to_path_buf(),
+            approval_policy: ApprovalPolicy::Headless,
+            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
+            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
+            model: REQUESTED_MODEL.to_string(),
+            effort: test.config.model_reasoning_effort,
+            summary: None,
+            service_tier: None,
+            collaboration_mode: None,
+            personality: None,
+        })
+        .await?;
+    let _ = wait_for_event(&test.process, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+
+    test.process
+        .submit(Op::ProcessRollback { num_turns: 1 })
+        .await?;
+    let _ = wait_for_event(&test.process, |event| {
+        matches!(event, EventMsg::ProcessRolledBack(_))
+    })
+    .await;
+
+    test.process
+        .submit(Op::UserTurn {
+            items: vec![UserInput::Text {
+                text: "after rollback".to_string(),
+                text_elements: Vec::new(),
+            }],
+            final_output_json_schema: None,
+            cwd: test.cwd_path().to_path_buf(),
+            approval_policy: ApprovalPolicy::Headless,
+            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
+            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
+            model: REQUESTED_MODEL.to_string(),
+            effort: test.config.model_reasoning_effort,
+            summary: None,
+            service_tier: None,
+            collaboration_mode: None,
+            personality: None,
+        })
+        .await?;
+    let _ = wait_for_event(&test.process, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+
+    let second_request = second_mock.single_request();
+    let user_texts = second_request.message_input_texts("user");
+    assert!(
+        !user_texts
+            .iter()
+            .any(|text| text == "trigger reroute then rollback"),
+        "rollback should remove the rolled-back user turn instead of stopping at the model warning: {user_texts:?}"
+    );
+    assert!(
+        user_texts.iter().any(|text| text == "after rollback"),
+        "expected post-rollback user prompt in second request: {user_texts:?}"
+    );
+    assert!(
+        !second_request.body_contains_text("Upstream rerouted"),
+        "rollback should remove the reroute warning with the rolled-back turn"
+    );
+    assert!(
+        !second_request.body_contains_text("reply from rerouted model"),
+        "rollback should remove the rolled-back assistant reply"
+    );
 
     Ok(())
 }

@@ -1,5 +1,25 @@
 use super::*;
 
+const REROUTE_WARNING: &str = "Upstream rerouted this request from a to b. \
+    The vendor did not honor your model selection.";
+
+fn turn_started_item(turn_id: String) -> RolloutItem {
+    RolloutItem::EventMsg(EventMsg::TurnStarted(
+        chaos_ipc::protocol::TurnStartedEvent {
+            turn_id,
+            model_context_window: Some(128_000),
+            collaboration_mode_kind: ModeKind::Default,
+        },
+    ))
+}
+
+fn turn_complete_item(turn_id: String) -> RolloutItem {
+    RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+        turn_id,
+        last_agent_message: None,
+    }))
+}
+
 #[tokio::test]
 async fn shutdown_and_wait_allows_multiple_waiters() {
     let (session, _turn_context) = make_session_and_context().await;
@@ -131,47 +151,26 @@ async fn process_rollback_ignores_model_warnings_and_preserves_warning_prefixed_
     let turn_two_assistant = assistant_message("reply 2");
 
     sess.persist_rollout_items(&[
-        RolloutItem::EventMsg(EventMsg::TurnStarted(
-            chaos_ipc::protocol::TurnStartedEvent {
-                turn_id: first_turn_id.clone(),
-                model_context_window: Some(128_000),
-                collaboration_mode_kind: ModeKind::Default,
-            },
-        )),
+        turn_started_item(first_turn_id.clone()),
         RolloutItem::TurnContext(first_context_item),
         RolloutItem::ResponseItem(turn_one_user.clone()),
         RolloutItem::ResponseItem(turn_one_assistant.clone()),
-        RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
-            turn_id: first_turn_id,
-            last_agent_message: None,
-        })),
-        RolloutItem::EventMsg(EventMsg::TurnStarted(
-            chaos_ipc::protocol::TurnStartedEvent {
-                turn_id: second_turn_id.clone(),
-                model_context_window: Some(128_000),
-                collaboration_mode_kind: ModeKind::Default,
-            },
-        )),
+        turn_complete_item(first_turn_id),
+        turn_started_item(second_turn_id.clone()),
         RolloutItem::TurnContext(second_context_item),
         RolloutItem::ResponseItem(turn_two_user),
     ])
     .await;
+    sess.record_model_warning(REROUTE_WARNING, &tc).await;
     sess.record_model_warning(
-        "Upstream rerouted this request from a to b. The vendor did not honor your model selection.",
-        &tc,
-    )
-    .await;
-    sess.record_model_warning(
-        "apply_patch was requested via exec_command. Use the apply_patch tool instead of exec_command.",
+        "apply_patch was requested via exec_command. \
+         Use the apply_patch tool instead of exec_command.",
         &tc,
     )
     .await;
     sess.persist_rollout_items(&[
         RolloutItem::ResponseItem(turn_two_assistant),
-        RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
-            turn_id: second_turn_id,
-            last_agent_message: None,
-        })),
+        turn_complete_item(second_turn_id),
     ])
     .await;
 
@@ -197,10 +196,7 @@ async fn process_rollback_ignores_model_warnings_and_preserves_warning_prefixed_
 async fn model_warning_is_not_replayed_as_user_message_or_counted_in_truncation() {
     let (session, turn_context) = make_session_and_context().await;
     session
-        .record_model_warning(
-            "Upstream rerouted this request from a to b. The vendor did not honor your model selection.",
-            &turn_context,
-        )
+        .record_model_warning(REROUTE_WARNING, &turn_context)
         .await;
     let warning_item = session
         .clone_history()

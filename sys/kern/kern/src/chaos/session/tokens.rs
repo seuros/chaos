@@ -89,6 +89,64 @@ fn compaction_reflex_follow_up_allowed(active_tokens: i64, deferral_ceiling: i64
     active_tokens < deferral_ceiling
 }
 
+/// Whether the agent can still read the reflex before compaction runs: either
+/// the limit has not been reached, or there is room for one more iteration.
+fn compaction_reflex_can_deliver(
+    limit_reached: bool,
+    active_tokens: i64,
+    deferral_ceiling: Option<i64>,
+) -> bool {
+    !limit_reached
+        || deferral_ceiling
+            .is_some_and(|ceiling| compaction_reflex_follow_up_allowed(active_tokens, ceiling))
+}
+
+/// Active tokens at which compaction runs when nothing defers it. Under
+/// `body-after-prefix` this moves with the window baseline and can sit above
+/// the deferral ceiling.
+pub(crate) fn ordinary_compaction_tokens(
+    scope: chaos_context::allotment::Scope,
+    active_tokens: i64,
+    baseline: Option<i64>,
+    compaction_token_limit: i64,
+    context_window: i64,
+) -> i64 {
+    let remaining = chaos_context::allotment::status(
+        scope,
+        active_tokens,
+        baseline,
+        chaos_context::allotment::Limits {
+            auto_distill_token_limit: Some(compaction_token_limit),
+            context_window: Some(context_window),
+            deferral_ceiling: None,
+        },
+        false,
+    )
+    .tokens_until_distillation
+    .unwrap_or(0);
+    active_tokens.saturating_add(remaining)
+}
+
+/// Whether `defer_once` would move compaction later than it would otherwise
+/// run. The reflex offer and the `compaction_control` handler both use this, so
+/// neither promises or accepts a deferral that would bring compaction forward.
+pub(crate) fn compaction_deferral_extends(
+    deferral_ceiling: i64,
+    ordinary_compaction_tokens: i64,
+) -> bool {
+    deferral_ceiling > ordinary_compaction_tokens
+}
+
+/// The compaction timing choices a reflex describes to the agent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CompactionControlOffer {
+    None,
+    /// There is no safe room to postpone compaction, so only `compact_now`
+    /// would be accepted.
+    CompactNow,
+    DeferOrCompact,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compaction_reflex_instructions(
     window_id: &str,
@@ -97,15 +155,17 @@ fn compaction_reflex_instructions(
     tokens_until_compaction: i64,
     compaction_token_limit: i64,
     context_window: i64,
-    bounded_control: bool,
+    control_offer: CompactionControlOffer,
     title_review_guidance: Option<&str>,
 ) -> String {
-    let control_guidance = if bounded_control {
-        format!(
+    let control_guidance = match control_offer {
+        CompactionControlOffer::DeferOrCompact => format!(
             "You have bounded timing control for this pressure window. If you need a little more room after continuity work, call `compaction_control` with action `defer_once` and window_id `{window_id}`. You may instead request `compact_now`. Doing neither means normal automatic compaction will proceed. A deferral is one-time and cannot override Chaos's fixed safety ceiling.\n\n"
-        )
-    } else {
-        String::new()
+        ),
+        // No window_id: `compact_now` does not need one, and the notice may be
+        // read by a resumed process whose id differs.
+        CompactionControlOffer::CompactNow => "Compaction cannot be postponed any further in this window. If you would rather compact at a point you choose, call `compaction_control` with action `compact_now` after continuity work. Otherwise normal automatic compaction will proceed.\n\n".to_string(),
+        CompactionControlOffer::None => String::new(),
     };
     let title_review_guidance = title_review_guidance
         .map(|guidance| format!("{guidance}\n\n"))
@@ -221,7 +281,11 @@ impl Session {
             ) {
                 (Some(compaction_token_limit), Some(context_window), Some(remaining))
                     if compaction_reflex_due(remaining, context_window, compaction_token_limit)
-                        && deferral_ceiling.is_some_and(|ceiling| active_tokens < ceiling)
+                        && compaction_reflex_can_deliver(
+                            allotment.limit_reached,
+                            active_tokens,
+                            deferral_ceiling,
+                        )
                         && state.pressure.claim_reminder() =>
                 {
                     let title_review_guidance = if super::super::title_reflex::title_review_enabled(
@@ -241,18 +305,47 @@ impl Session {
                     } else {
                         None
                     };
-                    Some(compaction_reflex_instructions(
-                        &state.pressure.window_id().to_string(),
-                        i64::try_from(state.pressure.window_number()).unwrap_or(i64::MAX),
-                        active_tokens,
-                        remaining,
-                        compaction_token_limit,
-                        context_window,
-                        matches!(
-                            turn_context.config.agent_compaction_control,
-                            crate::config::AgentCompactionControl::Bounded
+                    let control_offer = match turn_context.config.agent_compaction_control {
+                        crate::config::AgentCompactionControl::Bounded
+                            // A resumed window can hold a spent deferral whose
+                            // control was dropped by a model change.
+                            if !state.pressure.deferral_used()
+                                && deferral_ceiling.is_some_and(|ceiling| {
+                                    compaction_deferral_extends(
+                                        ceiling,
+                                        ordinary_compaction_tokens(
+                                            turn_context
+                                                .config
+                                                .model_auto_compact_token_limit_scope,
+                                            active_tokens,
+                                            baseline,
+                                            compaction_token_limit,
+                                            context_window,
+                                        ),
+                                    )
+                                }) =>
+                        {
+                            CompactionControlOffer::DeferOrCompact
+                        }
+                        crate::config::AgentCompactionControl::Bounded => {
+                            CompactionControlOffer::CompactNow
+                        }
+                        crate::config::AgentCompactionControl::Disabled => {
+                            CompactionControlOffer::None
+                        }
+                    };
+                    Some((
+                        compaction_reflex_instructions(
+                            &state.pressure.window_id().to_string(),
+                            i64::try_from(state.pressure.window_number()).unwrap_or(i64::MAX),
+                            active_tokens,
+                            remaining,
+                            compaction_token_limit,
+                            context_window,
+                            control_offer,
+                            title_review_guidance.as_deref(),
                         ),
-                        title_review_guidance.as_deref(),
+                        control_offer,
                     ))
                 }
                 _ => None,
@@ -264,12 +357,14 @@ impl Session {
             (allotment, instructions, follow_up_allowed)
         };
 
-        let injected = if let Some(instructions) = instructions {
+        let injected = if let Some((instructions, control_offer)) = instructions {
             let item: ResponseItem = DeveloperInstructions::new(instructions).into();
             self.record_conversation_items(turn_context, &[item]).await;
-            self.services
-                .session_telemetry
-                .counter("chaos.compaction.control_offered", 1, &[]);
+            if control_offer != CompactionControlOffer::None {
+                self.services
+                    .session_telemetry
+                    .counter("chaos.compaction.control_offered", 1, &[]);
+            }
             true
         } else {
             false

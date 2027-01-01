@@ -91,7 +91,14 @@ fn compaction_reflex_follow_up_stays_below_the_fixed_ceiling() {
 #[test]
 fn compaction_reflex_addresses_the_agent_and_preserves_choice() {
     let instructions = compaction_reflex_instructions(
-        "window-1", 2, 300_000, 50_000, 350_000, 400_000, true, None,
+        "window-1",
+        2,
+        300_000,
+        50_000,
+        350_000,
+        400_000,
+        CompactionControlOffer::DeferOrCompact,
+        None,
     );
 
     assert!(instructions.contains("for you, the continuing agent"));
@@ -112,9 +119,111 @@ fn compaction_reflex_can_include_title_review_guidance() {
         50_000,
         350_000,
         400_000,
-        true,
+        CompactionControlOffer::DeferOrCompact,
         Some("<session_title_reflex>review title</session_title_reflex>"),
     );
 
     assert!(instructions.contains("<session_title_reflex>review title</session_title_reflex>"));
+}
+
+#[test]
+fn small_and_large_windows_deliver_reflex_and_gate_deferral_accurately() {
+    // Pins the table in seuros/chaos#256: Scope::Total, configured limit = 400k
+    // (clamped to 90% raw by ModelInfo::auto_compact_token_limit), effective = 95% raw.
+    for (raw_window, active_in_band, expected_due_from, expected_ceiling, expected_deferral) in [
+        (128_000_i64, 110_000_i64, 108_800_i64, 101_600_i64, false),
+        (200_000, 175_000, 170_000, 170_000, false),
+        (256_000, 225_000, 217_600, 223_200, false),
+        (400_000, 350_000, 340_000, 360_000, false),
+        (420_000, 365_000, 357_000, 378_000, false),
+        (450_000, 380_000, 372_500, 405_000, true),
+        (1_000_000, 320_000, 300_000, 500_000, true),
+    ] {
+        let effective_window = (raw_window * 95) / 100;
+        let limit = ((raw_window * 9) / 10).min(400_000);
+        let reserve = compaction_reflex_reserve(effective_window, limit);
+        assert_eq!(
+            limit - reserve,
+            expected_due_from,
+            "due threshold for {raw_window}"
+        );
+        let ceiling =
+            deferral_ceiling_for_limits(raw_window, effective_window, Some(limit), Scope::Total);
+        assert_eq!(ceiling, Some(expected_ceiling), "ceiling for {raw_window}");
+
+        let allotment = chaos_context::allotment::status(
+            Scope::Total,
+            active_in_band,
+            None,
+            chaos_context::allotment::Limits {
+                auto_distill_token_limit: Some(limit),
+                context_window: Some(effective_window),
+                deferral_ceiling: ceiling,
+            },
+            false,
+        );
+        let remaining = allotment
+            .tokens_until_distillation
+            .expect("tokens_until_distillation");
+        assert!(
+            compaction_reflex_due(remaining, effective_window, limit),
+            "reflex should be due at {active_in_band} on {raw_window}"
+        );
+        assert!(
+            compaction_reflex_can_deliver(allotment.limit_reached, active_in_band, ceiling),
+            "reflex should be deliverable across the full reserve band on {raw_window}"
+        );
+        assert_eq!(
+            compaction_deferral_extends(
+                expected_ceiling,
+                ordinary_compaction_tokens(
+                    Scope::Total,
+                    active_in_band,
+                    None,
+                    limit,
+                    effective_window,
+                ),
+            ),
+            expected_deferral,
+            "defer_once availability for {raw_window}"
+        );
+    }
+
+    // Catalog 80% default on a 200k window (160k limit, 190k effective, 170k ceiling)
+    // still has +10k safe deferral headroom and grants one post-threshold follow-up below 170k.
+    let ceiling_200k_default =
+        deferral_ceiling_for_limits(200_000, 190_000, Some(160_000), Scope::Total);
+    assert_eq!(ceiling_200k_default, Some(170_000));
+    for active_tokens in [150_000, 165_000] {
+        assert!(compaction_deferral_extends(
+            170_000,
+            ordinary_compaction_tokens(Scope::Total, active_tokens, None, 160_000, 190_000),
+        ));
+    }
+    assert!(compaction_reflex_can_deliver(
+        true,
+        165_000,
+        ceiling_200k_default,
+    ));
+    assert!(!compaction_reflex_can_deliver(true, 182_000, Some(170_000),));
+}
+
+#[test]
+fn compaction_reflex_names_only_the_controls_that_would_be_accepted() {
+    for (offer, compact_now) in [
+        (CompactionControlOffer::None, false),
+        (CompactionControlOffer::CompactNow, true),
+    ] {
+        let instructions = compaction_reflex_instructions(
+            "window-1", 0, 175_000, 5_000, 180_000, 190_000, offer, None,
+        );
+
+        assert!(instructions.contains("Automatic context compaction is approaching."));
+        assert!(!instructions.contains("defer_once"), "{offer:?}");
+        assert_eq!(
+            instructions.contains("compact_now"),
+            compact_now,
+            "{offer:?}"
+        );
+    }
 }

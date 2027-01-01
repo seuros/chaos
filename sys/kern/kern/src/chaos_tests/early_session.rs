@@ -526,6 +526,8 @@ async fn compaction_reflex_is_model_visible_once_per_pressure_window() {
         })
         .count();
     assert_eq!(reflex_count, 1);
+    // Control is disabled by default, so the notice must not name any.
+    assert!(!format!("{prompt_items:?}").contains("compaction_control"));
 
     {
         let mut state = session.state.lock().await;
@@ -550,6 +552,107 @@ async fn compaction_reflex_is_model_visible_once_per_pressure_window() {
         session.maybe_inject_compaction_reflex(&turn_context).await;
     assert!(!hard_limit_injected);
     assert!(!hard_limit_follow_up_allowed);
+}
+
+#[tokio::test]
+async fn compaction_reflex_fires_on_small_windows_and_gates_defer_once_on_headroom() {
+    let (session, mut turn_context) = make_session_and_context().await;
+    Arc::make_mut(&mut turn_context.config).agent_compaction_control =
+        crate::config::AgentCompactionControl::Bounded;
+    turn_context.model_info.auto_compact_token_limit = Some(400_000);
+    turn_context.model_info.effective_context_window_percent = 95;
+
+    // A baseline selects body-after-prefix; `spent` is a deferral already used
+    // in this window whose control no longer applies.
+    for (
+        idx,
+        (raw_window, active_tokens, prefix_baseline, spent, expect_defer_offer, expect_follow_up),
+    ) in [
+        (128_000_i64, 110_000_i64, None, false, false, false),
+        (200_000, 175_000, None, false, false, false),
+        (256_000, 225_000, None, false, false, false),
+        (400_000, 350_000, None, false, false, true),
+        (1_000_000, 320_000, None, false, true, true),
+        (1_000_000, 320_000, None, true, false, true),
+        (1_000_000, 870_000, Some(550_000_i64), false, false, true),
+        (1_000_000, 870_000, Some(499_999), false, true, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        turn_context.model_info.context_window = Some(raw_window);
+        let effective_window = turn_context.model_context_window();
+        Arc::make_mut(&mut turn_context.config).model_auto_compact_token_limit_scope =
+            if prefix_baseline.is_some() {
+                chaos_context::allotment::Scope::BodyAfterPrefix
+            } else {
+                chaos_context::allotment::Scope::Total
+            };
+        {
+            let mut state = session.state.lock().await;
+            if idx > 0 {
+                state.pressure.advance();
+            }
+            if let Some(baseline) = prefix_baseline {
+                state.pressure.set_estimated_baseline(baseline);
+            }
+            if spent {
+                state.pressure.mark_deferral_used();
+            }
+            state.set_token_info(Some(TokenUsageInfo {
+                total_token_usage: TokenUsage::default(),
+                last_token_usage: TokenUsage {
+                    total_tokens: active_tokens,
+                    ..Default::default()
+                },
+                model_context_window: effective_window,
+            }));
+        }
+
+        let (_, injected, follow_up_allowed) =
+            session.maybe_inject_compaction_reflex(&turn_context).await;
+        assert!(
+            injected,
+            "reflex should fire at {active_tokens} tokens on a {raw_window} window"
+        );
+        assert_eq!(
+            follow_up_allowed, expect_follow_up,
+            "unexpected follow_up_allowed for {raw_window}"
+        );
+
+        let history = session.clone_history().await;
+        let prompt_items = history.for_prompt(&turn_context.model_info.input_modalities);
+        let latest_reflex = prompt_items
+            .iter()
+            .rev()
+            .find_map(|item| match item {
+                ResponseItem::Message { role, content, .. } if role == "system" => {
+                    content.iter().find_map(|content| match content {
+                        ContentItem::InputText { text }
+                            if text.starts_with("<compaction_reflex ") =>
+                        {
+                            Some(text.as_str())
+                        }
+                        _ => None,
+                    })
+                }
+                _ => None,
+            })
+            .expect("injected compaction_reflex message");
+        assert!(
+            latest_reflex.contains(&format!("window_number=\"{idx}\"")),
+            "expected reflex for window_number={idx} on {raw_window}"
+        );
+        assert_eq!(
+            latest_reflex.contains("defer_once"),
+            expect_defer_offer,
+            "defer_once offer mismatch for {raw_window}"
+        );
+        assert!(
+            latest_reflex.contains("compact_now"),
+            "compact_now is accepted on every window, including {raw_window}"
+        );
+    }
 }
 
 #[tokio::test]

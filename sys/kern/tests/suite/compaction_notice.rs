@@ -13,6 +13,7 @@ use core_test_support::test_chaos::test_chaos;
 use pretty_assertions::assert_eq;
 
 const NOTICE: &str = "<compaction_reflex window_id=";
+const COMPACTION_PROMPT: &str = "CONTEXT CHECKPOINT COMPACTION";
 const SUMMARY: &str = "SUMMARY_MARKER";
 const PROMPT: &str = "SECOND_PROMPT_MARKER";
 const LATE: &str = "LATE_INPUT_MARKER";
@@ -67,6 +68,8 @@ async fn an_unread_notice_is_read_before_compaction() -> anyhow::Result<()> {
     for marker in [NOTICE, PROMPT, LATE] {
         assert!(requests[1].body_contains_text(marker), "missing {marker}");
     }
+    // A compaction request would carry the same three markers.
+    assert!(!requests[1].body_contains_text(COMPACTION_PROMPT));
     Ok(())
 }
 
@@ -79,6 +82,7 @@ async fn input_added_after_preparation_cannot_pass_the_step_ceiling() -> anyhow:
         let requests =
             requests_after_notice(first_reply, 24_000, &[SUMMARY, "second reply"]).await?;
         assert_eq!(requests.len(), 3);
+        assert!(requests[1].body_contains_text(COMPACTION_PROMPT));
         let step = &requests[2];
         for marker in [SUMMARY, PROMPT, LATE] {
             assert!(step.body_contains_text(marker), "missing {marker}");

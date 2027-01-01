@@ -489,6 +489,7 @@ impl Session {
             };
         session_configuration.process_name = process_name.clone();
         let mut state = SessionState::new(session_configuration.clone());
+        state.pressure = chaos_context::pressure::Window::for_process(conversation_id);
         if let Some(probe) = startup_probe {
             state.machine_recovery.attach_startup_probe(probe);
         }

@@ -31,6 +31,7 @@ async fn cancelled_turn_keeps_the_native_child_owned_until_explicit_termination(
     std::fs::write(
         &path,
         r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 999.0.0; exit 0; fi
 IFS= read -r input
 printf '{"event":"init","conversation_id":"cancelled-native","init":{"model":"gemini-test"}}\n'
 exec sleep 600
@@ -188,6 +189,7 @@ async fn transport_runs_fresh_then_resumed_turn_without_api_keys() {
     std::fs::write(
         &script,
         r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 999.0.0; exit 0; fi
 case "$*" in
   *--dangerously-skip-permissions*) exit 90 ;;
 esac
@@ -529,6 +531,7 @@ async fn failed_invocation_with_silent_stderr_reports_the_agy_log_error() {
         &script,
         format!(
             r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 999.0.0; exit 0; fi
 cat > /dev/null
 mkdir -p "$HOME/.gemini/antigravity-cli/log"
 cp "{}" "$HOME/.gemini/antigravity-cli/log/cli-20261013_194104.log"
@@ -649,7 +652,7 @@ async fn failed_invocation_does_not_borrow_a_stale_log_error() {
         AGY_UNKNOWN_MODEL_LOG,
     );
     let script = dir.join("agy");
-    std::fs::write(&script, "#!/bin/sh\ncat > /dev/null\nexit 1\n").expect("write fake agy");
+    std::fs::write(&script, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 999.0.0; exit 0; fi\ncat > /dev/null\nexit 1\n").expect("write fake agy");
     let mut permissions = std::fs::metadata(&script)
         .expect("fake agy metadata")
         .permissions();
@@ -702,6 +705,7 @@ async fn auth_looking_log_text_does_not_drive_classification() {
     std::fs::write(
         &script,
         r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 999.0.0; exit 0; fi
 cat > /dev/null
 mkdir -p "$HOME/.gemini/antigravity-cli/log"
 printf 'E1013 19:41:05.000000 1 x.go:1] not authenticated\n' > "$HOME/.gemini/antigravity-cli/log/cli-20261013_194105.log"
@@ -746,6 +750,7 @@ async fn non_success_result_keeps_its_reason_but_not_the_model_text() {
     std::fs::write(
         &script,
         r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 999.0.0; exit 0; fi
 cat > /dev/null
 printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"conversation-1","step_index":7,"state":"ERROR","step_type":"tool","tool_name":"call_mcp_tool","text_delta":"private model words"}}'
 printf '%s\n' '{"event":"result","result":{"conversation_id":"conversation-1","status":"ERROR","response":"partial private reply","num_turns":3,"error":{"code":503,"message":"model overloaded"}}}'
@@ -945,4 +950,168 @@ fn stderr_credentials_are_redacted_before_the_tail_clip() {
             .expect("result parses");
     let detail = failed_result_detail(&result, &[], &stderr);
     assert!(!detail.contains("klmnop"), "{detail}");
+}
+
+/// Multi-step and resumed streams abridged from live `agy --output-format stream-json`
+/// runs (steps dropped and renumbered, totals adjusted to match):
+/// `step_update.usage` is emitted per completed `agent_response` step (`input_tokens`
+/// uncached-only, `output_tokens` including `thinking_tokens`), while `result.usage`
+/// accumulates every step across every resumed turn of the conversation.
+#[tokio::test]
+async fn parses_multi_step_and_resumed_usage_streams() {
+    const TURN_1: &[u8] = br#"{"event":"init","conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","init":{"model":"gemini-4-carbon-low","permission_mode":"auto"}}
+{"event":"step_update","step_update":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","step_index":1,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":11961,"output_tokens":46,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":12007}}}
+{"event":"step_update","step_update":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"call_mcp_tool"}}
+{"event":"step_update","step_update":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","step_index":2,"state":"DONE","step_type":"tool","tool_name":"call_mcp_tool"}}
+{"event":"step_update","step_update":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","step_index":3,"state":"ACTIVE","step_type":"agent_response","text_delta":"OK1"}}
+{"event":"step_update","step_update":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"\n","usage":{"input_tokens":2355,"output_tokens":37,"thinking_tokens":12,"cache_read_tokens":9736,"total_tokens":2392}}}
+{"event":"result","result":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","status":"SUCCESS","response":"OK1\n","num_turns":1,"usage":{"input_tokens":14316,"output_tokens":83,"thinking_tokens":12,"cache_read_tokens":9736,"total_tokens":14399}}}
+"#;
+    const TURN_2: &[u8] = br#"{"event":"init","conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","init":{"model":"gemini-4-carbon-low","permission_mode":"auto"}}
+{"event":"step_update","step_update":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","step_index":4,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","step_index":5,"state":"ACTIVE","step_type":"agent_response","text_delta":"OK2"}}
+{"event":"step_update","step_update":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","step_index":5,"state":"DONE","step_type":"agent_response","text_delta":"\n","usage":{"input_tokens":2130,"output_tokens":3,"thinking_tokens":0,"cache_read_tokens":11784,"total_tokens":2133}}}
+{"event":"result","result":{"conversation_id":"085e8977-6914-41ce-9305-efd93b0397db","status":"SUCCESS","response":"OK2\n","num_turns":2,"usage":{"input_tokens":16446,"output_tokens":86,"thinking_tokens":12,"cache_read_tokens":21520,"total_tokens":16532}}}
+"#;
+
+    let Ok(turn_1) = read_events(TURN_1, None).await else {
+        panic!("turn 1 events should parse");
+    };
+    let step_1_usages: Vec<&AntigravityUsage> = turn_1
+        .iter()
+        .filter_map(|event| match event {
+            AntigravityEvent::StepUpdate { step_update } => step_update.usage.as_ref(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(step_1_usages.len(), 2);
+    assert_eq!(step_1_usages[0].input_tokens, 11_961);
+    assert_eq!(step_1_usages[1].cache_read_tokens, 9_736);
+    assert_eq!(step_1_usages[1].thinking_tokens, 12);
+
+    let Ok(turn_2) = read_events(TURN_2, None).await else {
+        panic!("turn 2 events should parse");
+    };
+    let step_2_usages: Vec<&AntigravityUsage> = turn_2
+        .iter()
+        .filter_map(|event| match event {
+            AntigravityEvent::StepUpdate { step_update } => step_update.usage.as_ref(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(step_2_usages.len(), 1);
+    assert_eq!(step_2_usages[0].input_tokens, 2_130);
+    assert_eq!(step_2_usages[0].cache_read_tokens, 11_784);
+    let Some(AntigravityEvent::Result { result }) = turn_2.last() else {
+        panic!("expected turn 2 result");
+    };
+    assert_eq!(result.num_turns, Some(2));
+    assert_eq!(
+        result.usage,
+        Some(AntigravityUsage {
+            input_tokens: 16_446,
+            output_tokens: 86,
+            thinking_tokens: 12,
+            cache_read_tokens: 21_520,
+            total_tokens: 16_532,
+        })
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_old_agy_is_refused_before_it_gets_the_prompt() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let dir = directory.path();
+    let script = dir.join("agy");
+    // The probe must see the turn's own home but not its bridge, and the prompt
+    // must not arrive.
+    std::fs::write(
+        &script,
+        r#"#!/bin/sh
+if [ "$1" = --version ] && [ $# = 1 ]; then
+  env | grep ^CHAOS_CLAMP_MCP_ >> "$HOME/probe-bridge"
+  cat "$HOME/version"
+  exit "$(cat "$HOME/probe-exit")"
+fi
+env | grep ^CHAOS_CLAMP_MCP_ | sort > "$HOME/ran-a-turn"
+exit 1
+"#,
+    )
+    .expect("write fake agy");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))
+        .expect("make fake agy executable");
+    let home = dir.join("home");
+    std::fs::create_dir(&home).expect("home");
+    std::fs::write(home.join("version"), "1.0.16\n").expect("write version");
+    std::fs::write(home.join("probe-exit"), "0").expect("write exit code");
+
+    let mut transport = AntigravityTransport::new(AntigravityConfig {
+        cli_path: Some(script),
+        home: Some(home.clone()),
+        cwd: Some(dir.to_path_buf()),
+        model: "gemini-test".to_string(),
+        bridge: Some(test_bridge(dir)),
+        ..Default::default()
+    })
+    .expect("create transport");
+
+    let error = transport.run_turn("hello").await.expect_err("too old");
+    std::assert_matches!(error, AntigravityError::UnsupportedCli { .. });
+    let message = error.to_string();
+    let needs = format!("needs agy {} or later", crate::version::MIN_ANTIGRAVITY);
+    assert!(message.contains(&needs), "{message}");
+    assert!(message.contains("found 1.0.16"), "{message}");
+    assert!(!home.join("ran-a-turn").exists());
+
+    // A good version from a probe that failed does not count.
+    std::fs::write(
+        home.join("version"),
+        crate::version::MIN_ANTIGRAVITY.to_string(),
+    )
+    .expect("write version");
+    std::fs::write(home.join("probe-exit"), "1").expect("write exit code");
+    let error = transport.run_turn("hello").await.expect_err("probe failed");
+    std::assert_matches!(error, AntigravityError::UnsupportedCli { .. });
+    let message = error.to_string();
+    assert!(message.contains("--version failed"), "{message}");
+    assert!(!home.join("ran-a-turn").exists());
+
+    // Output that is not a version is refused without being repeated.
+    std::fs::write(home.join("version"), "private words").expect("write version");
+    std::fs::write(home.join("probe-exit"), "0").expect("write exit code");
+    let error = transport.run_turn("hello").await.expect_err("no version");
+    std::assert_matches!(error, AntigravityError::UnsupportedCli { .. });
+    let message = error.to_string();
+    assert!(
+        message.contains("unrecognized --version output"),
+        "{message}"
+    );
+    assert!(!message.contains("private words"), "{message}");
+    assert!(!home.join("ran-a-turn").exists());
+
+    // The same transport runs once the CLI has been updated.
+    std::fs::write(
+        home.join("version"),
+        crate::version::MIN_ANTIGRAVITY.to_string(),
+    )
+    .expect("write version");
+    let error = transport.run_turn("hello").await.expect_err("fake exits 1");
+    std::assert_matches!(error, AntigravityError::InvocationFailed(_));
+
+    // Only the real turn was given the bridge.
+    let probe_bridge = std::fs::read_to_string(home.join("probe-bridge")).expect("probe ran");
+    assert_eq!(probe_bridge, "");
+    let turn_bridge = std::fs::read_to_string(home.join("ran-a-turn")).expect("turn ran");
+    assert!(
+        turn_bridge.contains("CHAOS_CLAMP_MCP_SOCKET="),
+        "{turn_bridge}"
+    );
+    assert!(
+        turn_bridge.contains("CHAOS_CLAMP_MCP_TOKEN="),
+        "{turn_bridge}"
+    );
 }

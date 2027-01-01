@@ -222,6 +222,13 @@ pub enum AntigravityError {
     #[error("Antigravity CLI not found: {0}")]
     CliNotFound(String),
 
+    #[error(
+        "the Antigravity clamp needs agy {} or later ({cli}: {found}); \
+         update with: agy update",
+        crate::version::MIN_ANTIGRAVITY
+    )]
+    UnsupportedCli { cli: String, found: String },
+
     #[error("failed to run Antigravity CLI: {0}")]
     Spawn(std::io::Error),
 
@@ -318,6 +325,12 @@ impl AntigravityTransport {
             prepare_managed_home(&self.config)?;
             self.managed_home_prepared = true;
         }
+        let version = crate::version::ensure_antigravity_supported(
+            &cli_path,
+            version_probe_command(&cli_path, &self.config),
+        )
+        .await?;
+        tracing::debug!(cli = %cli_path.display(), %version, "running agy for clamping");
         let mut command = build_command(&cli_path, &self.config, self.conversation_id.as_deref());
         // Stream input activates non-interactive mode by itself. A bare
         // `--print` is an optional-value flag in agy 1.1.22 and consumes the
@@ -506,11 +519,9 @@ fn find_agy_cli(config: &AntigravityConfig) -> Result<PathBuf, AntigravityError>
     })
 }
 
-fn build_command(
-    cli_path: &Path,
-    config: &AntigravityConfig,
-    conversation_id: Option<&str>,
-) -> Command {
+/// `agy` with the sandbox, home, directory and environment of a turn, and no
+/// arguments of its own.
+fn base_command(cli_path: &Path, config: &AntigravityConfig) -> Command {
     // When a sandbox helper is configured the CLI becomes its argument, so the
     // policy is applied by a process the CLI does not control before it ever
     // gets to run.
@@ -527,21 +538,6 @@ fn build_command(
         }
         None => Command::new(cli_path),
     };
-    command.args(["--output-format", "stream-json"]);
-    command.args(["--model", &config.model]);
-    command.arg("--disable-slash-commands");
-    command.arg("--sandbox");
-    command.args([
-        "--print-timeout",
-        &format!("{}s", config.print_timeout.as_secs().max(1)),
-    ]);
-
-    if let Some(conversation_id) = conversation_id {
-        command.args(["--conversation", conversation_id]);
-    }
-    if let Some(effort) = config.effort.as_deref() {
-        command.args(["--effort", effort]);
-    }
     if let Some(home) = &config.home {
         command.env("HOME", home);
         command.env("XDG_CONFIG_HOME", home.join(".config"));
@@ -578,6 +574,40 @@ fn build_command(
     command.stderr(std::process::Stdio::piped());
     for name in &config.env_remove {
         command.env_remove(name);
+    }
+    command
+}
+
+/// `agy` as the turn will start it, but without the session bridge: a CLI that
+/// may still be refused has no use for it. Removing the variables also drops
+/// any that Chaos inherited itself.
+fn version_probe_command(cli_path: &Path, config: &AntigravityConfig) -> Command {
+    let mut command = base_command(cli_path, config);
+    command.env_remove(BRIDGE_SOCKET_ENV);
+    command.env_remove(BRIDGE_TOKEN_ENV);
+    command
+}
+
+fn build_command(
+    cli_path: &Path,
+    config: &AntigravityConfig,
+    conversation_id: Option<&str>,
+) -> Command {
+    let mut command = base_command(cli_path, config);
+    command.args(["--output-format", "stream-json"]);
+    command.args(["--model", &config.model]);
+    command.arg("--disable-slash-commands");
+    command.arg("--sandbox");
+    command.args([
+        "--print-timeout",
+        &format!("{}s", config.print_timeout.as_secs().max(1)),
+    ]);
+
+    if let Some(conversation_id) = conversation_id {
+        command.args(["--conversation", conversation_id]);
+    }
+    if let Some(effort) = config.effort.as_deref() {
+        command.args(["--effort", effort]);
     }
     command
 }

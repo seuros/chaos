@@ -3,14 +3,20 @@ use std::time::Duration;
 
 use tokio::process::Command;
 
+use crate::antigravity::AntigravityError;
 use crate::transport::ClampError;
 
 /// Clamp protocol v2 requires `--allow-account-switch` for native resumes.
 pub const MIN_CLAUDE_CODE: Version = Version(2, 1, 341);
 
+/// The first `agy` that accepts `--input-format stream-json`. Its finished model
+/// steps report their own `usage`, which the context load is read from, on a
+/// first turn and on a resumed one.
+pub const MIN_ANTIGRAVITY: Version = Version(1, 1, 15);
+
 const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// A Claude Code release, `major.minor.patch`.
+/// A CLI release, `major.minor.patch`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Version(pub u32, pub u32, pub u32);
 
@@ -20,7 +26,8 @@ impl std::fmt::Display for Version {
     }
 }
 
-/// The release in `claude --version` output, such as `2.1.341 (Claude Code)`.
+/// The release in `--version` output: `2.1.341 (Claude Code)` from Claude Code,
+/// a bare `1.6.4` from `agy`.
 pub fn parse(output: &str) -> Option<Version> {
     let word = output.split_whitespace().next()?;
     let mut parts = word.split('.').map(str::parse::<u32>);
@@ -46,28 +53,49 @@ pub async fn ensure_supported(
         probe.current_dir(cwd);
     }
     crate::child_env::strip(&mut probe, env_remove);
-    let output = tokio::time::timeout(VERSION_PROBE_TIMEOUT, probe.output())
+    at_least(MIN_CLAUDE_CODE, probe)
         .await
-        .map_err(|_| unsupported(cli, "no answer to --version"))?
-        .map_err(|error| unsupported(cli, &format!("cannot run --version: {error}")))?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    let Some(version) = parse(&text) else {
-        return Err(unsupported(
-            cli,
-            &format!("unrecognized --version output {:?}", text.trim()),
-        ));
-    };
-    if version < MIN_CLAUDE_CODE {
-        return Err(unsupported(cli, &format!("found {version}")));
-    }
-    Ok(version)
+        .map_err(|found| ClampError::UnsupportedClaudeCode {
+            cli: cli.display().to_string(),
+            found,
+        })
 }
 
-fn unsupported(cli: &Path, found: &str) -> ClampError {
-    ClampError::UnsupportedClaudeCode {
-        cli: cli.display().to_string(),
-        found: found.to_owned(),
+/// Refuse an `agy` older than [`MIN_ANTIGRAVITY`]. `command` starts `cli` the
+/// way the turn will (sandbox, home, directory, proxy), with no session bridge
+/// and no arguments for the CLI yet.
+pub(crate) async fn ensure_antigravity_supported(
+    cli: &Path,
+    mut command: Command,
+) -> Result<Version, AntigravityError> {
+    command
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    at_least(MIN_ANTIGRAVITY, command)
+        .await
+        .map_err(|found| AntigravityError::UnsupportedCli {
+            cli: cli.display().to_string(),
+            found,
+        })
+}
+
+/// Run a `--version` probe and compare its answer with `minimum`. The error
+/// says what was found instead, and never repeats output that is not a version.
+async fn at_least(minimum: Version, mut probe: Command) -> Result<Version, String> {
+    let output = tokio::time::timeout(VERSION_PROBE_TIMEOUT, probe.output())
+        .await
+        .map_err(|_| "no answer to --version".to_owned())?
+        .map_err(|error| format!("cannot run --version: {error}"))?;
+    if !output.status.success() {
+        return Err(format!("--version failed: {}", output.status));
     }
+    let version = parse(&String::from_utf8_lossy(&output.stdout))
+        .ok_or_else(|| "unrecognized --version output".to_owned())?;
+    if version < minimum {
+        return Err(format!("found {version}"));
+    }
+    Ok(version)
 }
 
 #[cfg(test)]

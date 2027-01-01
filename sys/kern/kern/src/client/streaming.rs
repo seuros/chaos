@@ -111,22 +111,102 @@ fn clamp_usage_to_token_usage(
     }
 }
 
-fn antigravity_usage_to_token_usage(usage: chaos_clamp::AntigravityUsage) -> TokenUsage {
+fn antigravity_usage_to_token_usage(
+    aggregate_usage: &chaos_clamp::AntigravityUsage,
+    context_usage: Option<&chaos_clamp::AntigravityUsage>,
+) -> TokenUsage {
     fn saturating_i64(value: u64) -> i64 {
         i64::try_from(value).unwrap_or(i64::MAX)
     }
 
+    // `agy` reports uncached prompt tokens in `input_tokens` and prompt-cache
+    // hits separately in `cache_read_tokens`; `TokenUsage::input_tokens` holds
+    // total prompt input (`non_cached_input()` subtracts `cache_read_input_tokens`).
+    let input_tokens = aggregate_usage
+        .input_tokens
+        .saturating_add(aggregate_usage.cache_read_tokens);
+    // `agy`'s `result.usage` sums every step and every resumed turn of the
+    // conversation while omitting `cache_read_tokens` from `total_tokens`.
+    // Derive active context occupancy from the final step's per-call usage
+    // instead (`output_tokens` already includes `thinking_tokens`).
+    let total_tokens = context_usage
+        .map(|usage| {
+            usage
+                .input_tokens
+                .saturating_add(usage.cache_read_tokens)
+                .saturating_add(usage.output_tokens)
+        })
+        .unwrap_or(0);
+
     TokenUsage {
-        input_tokens: saturating_i64(usage.input_tokens),
+        input_tokens: saturating_i64(input_tokens),
         cache_creation_input_tokens: 0,
-        cache_read_input_tokens: saturating_i64(usage.cache_read_tokens),
-        output_tokens: saturating_i64(usage.output_tokens),
-        reasoning_output_tokens: saturating_i64(usage.thinking_tokens),
-        total_tokens: saturating_i64(usage.total_tokens),
+        cache_read_input_tokens: saturating_i64(aggregate_usage.cache_read_tokens),
+        output_tokens: saturating_i64(aggregate_usage.output_tokens),
+        reasoning_output_tokens: saturating_i64(aggregate_usage.thinking_tokens),
+        total_tokens: saturating_i64(total_tokens),
         // The session records provider_request_started separately, so response
         // usage must not count the same subprocess invocation a second time.
         provider_request_count: 0,
     }
+}
+
+fn antigravity_turn_to_token_usage(
+    turn: &chaos_clamp::AntigravityTurn,
+    resumed: bool,
+) -> Option<TokenUsage> {
+    let mut per_step = std::collections::BTreeMap::<u64, &chaos_clamp::AntigravityUsage>::new();
+    for event in &turn.events {
+        if let chaos_clamp::AntigravityEvent::StepUpdate { step_update } = event
+            && let Some(usage) = step_update.usage.as_ref()
+        {
+            per_step.insert(step_update.step_index, usage);
+        }
+    }
+
+    if let Some(last_step_usage) = per_step.values().next_back().copied() {
+        let mut aggregate = chaos_clamp::AntigravityUsage::default();
+        for usage in per_step.values() {
+            aggregate.input_tokens = aggregate.input_tokens.saturating_add(usage.input_tokens);
+            aggregate.output_tokens = aggregate.output_tokens.saturating_add(usage.output_tokens);
+            aggregate.thinking_tokens = aggregate
+                .thinking_tokens
+                .saturating_add(usage.thinking_tokens);
+            aggregate.cache_read_tokens = aggregate
+                .cache_read_tokens
+                .saturating_add(usage.cache_read_tokens);
+            aggregate.total_tokens = aggregate.total_tokens.saturating_add(usage.total_tokens);
+        }
+        return Some(antigravity_usage_to_token_usage(
+            &aggregate,
+            Some(last_step_usage),
+        ));
+    }
+
+    let resumed = resumed
+        || turn
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                chaos_clamp::AntigravityEvent::Result { result } => result.num_turns,
+                _ => None,
+            })
+            .is_some_and(|turns| turns > 1);
+    warn!(
+        resumed,
+        "Antigravity turn reported no per-step usage; its context load is unknown"
+    );
+    if resumed {
+        // Without per-step usage, `agy`'s `result.usage` is cumulative across
+        // earlier turns of the resumed conversation and would double-count
+        // prior turns when appended to `total_token_usage`.
+        return None;
+    }
+
+    turn.usage
+        .as_ref()
+        .map(|usage| antigravity_usage_to_token_usage(usage, None))
 }
 
 /// Parses per-turn metadata into an HTTP header value.
@@ -1069,6 +1149,7 @@ impl ModelClientSession {
                 streamed_text
             });
 
+            let resumed_conversation = transport.conversation_id().is_some();
             let turn = transport.run_turn_streamed(&content, Some(&tx_step)).await;
             drop(tx_step);
             let streamed_text = forwarder.await.unwrap_or_default();
@@ -1104,6 +1185,7 @@ impl ModelClientSession {
                             .await;
                         return;
                     }
+                    let token_usage = antigravity_turn_to_token_usage(&turn, resumed_conversation);
                     // `agy` repeats the whole answer in its result event; the
                     // deltas already carried it, so only emit what was missed.
                     let response = if turn.response.is_empty() {
@@ -1140,7 +1222,7 @@ impl ModelClientSession {
                     let _ = tx_event
                         .send(Ok(ResponseEvent::Completed {
                             response_id: turn.conversation_id,
-                            token_usage: turn.usage.map(antigravity_usage_to_token_usage),
+                            token_usage,
                         }))
                         .await;
                 }
@@ -1957,6 +2039,7 @@ fn antigravity_failure_marker(
 ) -> &'static str {
     match error {
         chaos_clamp::AntigravityError::CliNotFound(_) => "antigravity_cli_not_found",
+        chaos_clamp::AntigravityError::UnsupportedCli { .. } => "antigravity_cli_unsupported",
         chaos_clamp::AntigravityError::AuthenticationUnavailable => "antigravity_auth_unavailable",
         chaos_clamp::AntigravityError::Timeout => "antigravity_timeout",
         _ => fallback,

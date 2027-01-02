@@ -358,6 +358,7 @@ pub(crate) async fn chatwidget_suite() {
     Box::pin(manual_interrupt_restores_pending_steers_to_composer()).await;
     Box::pin(esc_interrupt_sends_all_pending_steers_immediately_and_keeps_existing_draft()).await;
     Box::pin(esc_with_pending_steers_overrides_agent_command_interrupt_behavior()).await;
+    Box::pin(aborting_an_operation_and_its_waiting_turn_reports_once()).await;
     Box::pin(manual_interrupt_restores_pending_steer_mention_bindings_to_composer()).await;
     Box::pin(manual_interrupt_restores_pending_steers_before_queued_messages()).await;
     Box::pin(replaced_turn_clears_pending_steers_but_keeps_queued_drafts()).await;
@@ -2224,6 +2225,7 @@ pub(super) async fn make_chatwidget_manual(
         queued_user_messages: VecDeque::new(),
         pending_steers: VecDeque::new(),
         submit_pending_steers_after_interrupt: false,
+        last_turn_abort: None,
         queued_message_edit_binding: crate::key_hint::alt(KeyCode::Up),
         suppress_session_configured_redraw: false,
         pending_notification: None,
@@ -4862,6 +4864,66 @@ async fn esc_interrupt_sends_all_pending_steers_immediately_and_keeps_existing_d
             .iter()
             .any(|cell| lines_to_single_string(cell).contains("second pending steer"))
     );
+}
+
+#[cfg(test)]
+async fn aborting_an_operation_and_its_waiting_turn_reports_once() {
+    let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(None).await;
+    chat.process_id = Some(ProcessId::new());
+    let started = |id: &str| Event {
+        id: id.into(),
+        msg: EventMsg::TurnStarted(TurnStartedEvent {
+            turn_id: id.to_string(),
+            model_context_window: None,
+            collaboration_mode_kind: ModeKind::Default,
+        }),
+    };
+    let aborted = |id: &str, reason: TurnAbortReason| Event {
+        id: id.into(),
+        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
+            turn_id: id.to_string(),
+            reason,
+        }),
+    };
+
+    chat.handle_codex_event(started("compact"));
+    chat.bottom_pane
+        .set_composer_text("sent meanwhile".to_string(), Vec::new(), Vec::new());
+    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(matches!(next_submit_op(&mut op_rx), Op::UserTurn { .. }));
+    chat.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    next_interrupt_op(&mut op_rx);
+
+    chat.handle_codex_event(aborted("compact", TurnAbortReason::Interrupted));
+    assert!(matches!(next_submit_op(&mut op_rx), Op::UserTurn { .. }));
+    assert!(!drain_insert_history(&mut rx).is_empty());
+
+    chat.handle_codex_event(aborted("waiting", TurnAbortReason::Interrupted));
+    assert!(drain_insert_history(&mut rx).is_empty());
+
+    // The next turn is a new story, and so is an interrupt after a pause.
+    chat.handle_codex_event(started("next"));
+    chat.handle_codex_event(aborted("next", TurnAbortReason::Replaced));
+    assert!(!drain_insert_history(&mut rx).is_empty());
+    chat.handle_codex_event(aborted("next", TurnAbortReason::Interrupted));
+    assert!(!drain_insert_history(&mut rx).is_empty());
+    chat.handle_codex_event(started("last"));
+    chat.handle_codex_event(aborted("last", TurnAbortReason::Interrupted));
+    assert!(!drain_insert_history(&mut rx).is_empty());
+
+    // A review runs without reporting `TurnStarted`.
+    chat.handle_codex_event(Event {
+        id: "review".into(),
+        msg: EventMsg::EnteredReviewMode(ReviewRequest {
+            target: ReviewTarget::UncommittedChanges,
+            user_facing_hint: None,
+            reviewer: None,
+            instructions: None,
+        }),
+    });
+    drain_insert_history(&mut rx);
+    chat.handle_codex_event(aborted("review", TurnAbortReason::Interrupted));
+    assert!(!drain_insert_history(&mut rx).is_empty());
 }
 
 #[cfg(test)]

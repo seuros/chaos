@@ -666,6 +666,19 @@ impl RolloutRecorder {
         rx.await.map_err(IoError::other)?
     }
 
+    /// A recorder with no writer behind it, whose journal state a test controls.
+    #[cfg(test)]
+    pub(crate) fn with_writer_status(writer_status: watch::Receiver<JournalWriterStatus>) -> Self {
+        Self {
+            tx: mpsc::unbounded_channel().0,
+            runtime_db: None,
+            event_persistence_mode: EventPersistenceMode::Limited,
+            persist_acp_user_items: false,
+            live_rollout_items: Arc::default(),
+            writer_status,
+        }
+    }
+
     pub(crate) fn writer_status(&self) -> watch::Receiver<JournalWriterStatus> {
         self.writer_status.clone()
     }

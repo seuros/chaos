@@ -151,6 +151,10 @@ fn antigravity_model_mapping_uses_observed_cli_slugs() {
         "gemini-3.6-flash-low"
     );
     assert_eq!(
+        antigravity_model_slug("gemini-4-neon-xhigh", Some(ReasoningEffort::Low)),
+        "gemini-4-neon-xhigh"
+    );
+    assert_eq!(
         antigravity_model_slug("claude-opus-5", Some(ReasoningEffort::Low)),
         "claude-opus-5"
     );

@@ -115,6 +115,12 @@ pub(crate) trait SessionTask: Send + Sync + 'static {
         false
     }
 
+    /// True for an operation that never reads conversational input and has to
+    /// run to its end: a message sent meanwhile waits and opens the next turn.
+    fn holds_owner_input(&self) -> bool {
+        false
+    }
+
     /// Describes the type of work the task performs so the session can
     /// surface it in telemetry and UI.
     fn kind(&self) -> TaskKind;
@@ -365,9 +371,11 @@ impl Session {
         let mut should_clear_active_turn = false;
         let mut token_usage_at_turn_start = None;
         let mut turn_tool_calls = 0_u64;
+        let mut waiting = None;
         if let Some(at) = active.as_mut()
             && at.remove_completed_task(&turn_context.sub_id)
         {
+            waiting = at.waiting.take();
             let mut ts = at.turn_state.lock().await;
             pending_input = ts.take_pending_input();
             turn_tool_calls = ts.tool_calls;
@@ -504,6 +512,9 @@ impl Session {
         }
         self.send_event(turn_context.as_ref(), event).await;
         self.services.internal_task_store.set_active(false).await;
+        if let Some(waiting) = waiting {
+            self.start_owner_turn(waiting.context, waiting.input).await;
+        }
     }
 
     async fn register_new_active_task(

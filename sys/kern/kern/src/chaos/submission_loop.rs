@@ -611,10 +611,17 @@ impl JournalContinuation {
 }
 
 async fn pause_for_journal_recovery(sess: &Arc<Session>) -> Option<JournalContinuation> {
-    sess.finalize_finished_tasks().await;
-    let context = {
+    let context = loop {
+        sess.finalize_finished_tasks().await;
         let mut active = sess.active_turn.lock().await;
-        active.as_mut().and_then(|turn| {
+        // A turn that closed to input has answered: it is finalized, never sampled again.
+        if let Some(turn) = active.as_ref()
+            && turn.tasks.values().any(crate::state::RunningTask::is_live)
+            && turn.turn_state.lock().await.is_steering_closed()
+        {
+            continue;
+        }
+        break active.as_mut().and_then(|turn| {
             let task = turn
                 .tasks
                 .values()
@@ -630,7 +637,7 @@ async fn pause_for_journal_recovery(sess: &Arc<Session>) -> Option<JournalContin
                 id,
                 recovery,
             ))
-        })
+        });
     };
     let pending = sess
         .abort_all_tasks_and_take_pending(chaos_ipc::protocol::TurnAbortReason::Replaced)

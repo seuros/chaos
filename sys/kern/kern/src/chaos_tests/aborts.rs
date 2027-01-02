@@ -714,3 +714,107 @@ async fn a_task_that_returns_without_closing_steering_has_it_closed() {
     let turn = active.as_ref().expect("turn waits for finalization");
     assert!(turn.turn_state.lock().await.is_steering_closed());
 }
+
+/// Reads no input and returns when released, like `/compact` or a review.
+struct GatedOperation(Arc<tokio::sync::Notify>);
+
+impl SessionTask for GatedOperation {
+    fn holds_owner_input(&self) -> bool {
+        true
+    }
+
+    fn kind(&self) -> TaskKind {
+        TaskKind::Compact
+    }
+
+    fn span_name(&self) -> &'static str {
+        "session_task.gated_operation"
+    }
+
+    fn run(
+        self: Arc<Self>,
+        _session: Arc<SessionTaskContext>,
+        _ctx: Arc<TurnContext>,
+        _input: Vec<UserInput>,
+        cancellation_token: CancellationToken,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>> {
+        Box::pin(async move {
+            tokio::select! {
+                () = self.0.notified() => {}
+                () = cancellation_token.cancelled() => {}
+            }
+            None
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn messages_sent_during_an_operation_wait_and_open_the_next_turn() {
+    let (sess, tc, rx) = make_session_and_context_with_rx().await;
+    let process = process_with_submission_loop(&sess, &tc, rx, 4).await;
+    let release = Arc::new(tokio::sync::Notify::new());
+    sess.spawn_task(
+        Arc::clone(&tc),
+        Vec::new(),
+        GatedOperation(Arc::clone(&release)),
+    )
+    .await;
+
+    assert!(!sess.has_steerable_turn().await);
+    std::assert_matches!(
+        sess.steer_input(text_input("direct steer"), None).await,
+        Err(SteerInputError::NoActiveTurn(_))
+    );
+
+    let first = process
+        .submit_or_steer(process.user_turn(text_input("first"), None).await)
+        .await
+        .expect("first message accepted");
+    let second = process
+        .submit_or_steer(process.user_turn(text_input("second"), None).await)
+        .await
+        .expect("second message accepted");
+    assert_ne!(
+        first.id, tc.sub_id,
+        "the operation must not take the message"
+    );
+    assert_eq!(
+        second.id, first.id,
+        "a later message joins the waiting turn"
+    );
+    {
+        let active = sess.active_turn.lock().await;
+        let turn = active.as_ref().expect("the operation is still running");
+        assert!(turn.tasks.contains_key(&tc.sub_id));
+        let waiting = turn.waiting.as_ref().expect("a turn is waiting");
+        assert_eq!(
+            waiting.input,
+            [text_input("first"), text_input("second")].concat()
+        );
+    }
+
+    release.notify_one();
+    let mut operation_completed = false;
+    loop {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(5), process.next_event())
+            .await
+            .expect("timeout waiting for the waiting turn to start")
+            .expect("event");
+        match event.msg {
+            EventMsg::TurnAborted(aborted) => panic!("nothing may be aborted: {aborted:?}"),
+            EventMsg::TurnComplete(done) if done.turn_id == tc.sub_id => {
+                operation_completed = true;
+            }
+            EventMsg::TurnStarted(started) if started.turn_id == first.id => {
+                assert!(
+                    operation_completed,
+                    "the operation ends before the turn starts"
+                );
+                break;
+            }
+            _ => {}
+        }
+    }
+
+    process.shutdown_and_wait().await.expect("shutdown");
+}

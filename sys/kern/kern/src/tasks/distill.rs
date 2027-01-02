@@ -13,6 +13,10 @@ use tokio_util::sync::CancellationToken;
 pub(crate) struct DistillTask;
 
 impl SessionTask for DistillTask {
+    fn holds_owner_input(&self) -> bool {
+        true
+    }
+
     fn kind(&self) -> TaskKind {
         TaskKind::Compact
     }

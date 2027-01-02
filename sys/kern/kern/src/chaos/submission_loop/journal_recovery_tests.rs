@@ -445,3 +445,66 @@ async fn queued_tool_output_settles_its_background_submission() {
         .abort_all_tasks(chaos_ipc::protocol::TurnAbortReason::Replaced)
         .await;
 }
+
+#[tokio::test]
+async fn every_queued_message_is_recorded_before_the_next_sample() {
+    let (session, context) = crate::chaos::make_session_and_context().await;
+    let session = Arc::new(session);
+    let context = Arc::new(context);
+    let queued = ["one", "two", "three"];
+    // Park the turn at `deliver_task_completions`, right before it samples.
+    let hold_serial = session.completions.journal_serial.lock().await;
+    session
+        .spawn_task(
+            context.clone(),
+            Vec::new(),
+            crate::tasks::RegularTask::JournalRecovery,
+        )
+        .await;
+    session
+        .inject_response_items(
+            queued
+                .iter()
+                .map(|text| ResponseInputItem::Message {
+                    role: "user".into(),
+                    content: vec![ContentItem::InputText {
+                        text: (*text).into(),
+                    }],
+                })
+                .collect(),
+        )
+        .await
+        .expect("queued on the running turn");
+
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let recorded = session
+                .clone_history()
+                .await
+                .raw_items()
+                .iter()
+                .filter(|item| {
+                    matches!(
+                        item,
+                        chaos_ipc::models::ResponseItem::Message { content, .. }
+                            if matches!(
+                                content.first(),
+                                Some(ContentItem::InputText { text })
+                                    if queued.contains(&text.as_str())
+                            )
+                    )
+                })
+                .count();
+            if recorded == queued.len() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the whole queue should be recorded");
+    drop(hold_serial);
+    session
+        .abort_all_tasks(chaos_ipc::protocol::TurnAbortReason::Replaced)
+        .await;
+}

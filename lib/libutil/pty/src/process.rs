@@ -179,6 +179,21 @@ impl ProcessHandle {
         }
     }
 
+    /// Kills the child and returns once it has been reaped.
+    pub async fn terminate_and_reap(&self) {
+        self.request_terminate();
+        let wait = self
+            .wait_handle
+            .lock()
+            .ok()
+            .and_then(|mut handle| handle.take());
+        if let Some(wait) = wait {
+            // The exit code is already recorded; a wait task that panicked has nothing to add.
+            let _ = wait.await;
+        }
+        self.terminate();
+    }
+
     /// Attempts to kill the child and abort helper tasks.
     pub fn terminate(&self) {
         self.request_terminate();

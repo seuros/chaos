@@ -852,7 +852,7 @@ impl ExecProcessManager {
 
         for entry in entries {
             Self::unregister_network_approval_for_entry(&entry).await;
-            entry.process.terminate();
+            entry.process.terminate_and_reap().await;
         }
     }
 }

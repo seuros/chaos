@@ -2124,21 +2124,8 @@ WHERE id = $4 AND status = $5
             "cannot transition job {job_id} from {status:?} to Completed"
         );
 
-        let now = jiff::Timestamp::now().as_second();
-        sqlx::query(
-            r#"
-UPDATE agent_jobs
-SET status = $1, updated_at = $2, completed_at = $3, last_error = NULL
-WHERE id = $4 AND status = $5
-            "#,
-        )
-        .bind(MinionJobStatus::Completed.as_str())
-        .bind(now)
-        .bind(now)
-        .bind(job_id)
-        .bind(status.as_str())
-        .execute(&self.pool)
-        .await?;
+        self.close_minion_job(job_id, status, MinionJobStatus::Completed, None)
+            .await?;
         Ok(())
     }
 
@@ -2153,22 +2140,8 @@ WHERE id = $4 AND status = $5
             "cannot transition job {job_id} from {status:?} to Failed"
         );
 
-        let now = jiff::Timestamp::now().as_second();
-        sqlx::query(
-            r#"
-UPDATE agent_jobs
-SET status = $1, updated_at = $2, completed_at = $3, last_error = $4
-WHERE id = $5 AND status = $6
-            "#,
-        )
-        .bind(MinionJobStatus::Failed.as_str())
-        .bind(now)
-        .bind(now)
-        .bind(error_message)
-        .bind(job_id)
-        .bind(status.as_str())
-        .execute(&self.pool)
-        .await?;
+        self.close_minion_job(job_id, status, MinionJobStatus::Failed, Some(error_message))
+            .await?;
         Ok(())
     }
 
@@ -2178,6 +2151,17 @@ WHERE id = $5 AND status = $6
             return Ok(false);
         }
 
+        self.close_minion_job(job_id, status, MinionJobStatus::Cancelled, Some(reason))
+            .await
+    }
+
+    async fn close_minion_job(
+        &self,
+        job_id: &str,
+        from: MinionJobStatus,
+        to: MinionJobStatus,
+        last_error: Option<&str>,
+    ) -> anyhow::Result<bool> {
         let now = jiff::Timestamp::now().as_second();
         let result = sqlx::query(
             r#"
@@ -2186,12 +2170,12 @@ SET status = $1, updated_at = $2, completed_at = $3, last_error = $4
 WHERE id = $5 AND status = $6
             "#,
         )
-        .bind(MinionJobStatus::Cancelled.as_str())
+        .bind(to.as_str())
         .bind(now)
         .bind(now)
-        .bind(reason)
+        .bind(last_error)
         .bind(job_id)
-        .bind(status.as_str())
+        .bind(from.as_str())
         .execute(&self.pool)
         .await?;
         Ok(result.rows_affected() > 0)

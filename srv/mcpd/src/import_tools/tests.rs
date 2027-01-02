@@ -6,20 +6,7 @@ use pretty_assertions::assert_eq;
 use serde_json::Value;
 
 use crate::operator::OPERATOR_PRINCIPAL;
-use crate::operator::testing::{Handler, call};
-
-fn home() -> tempfile::TempDir {
-    let home = tempfile::tempdir().unwrap();
-    chaos_kern::test_support::bootstrap_sqlite(home.path()).unwrap();
-    home
-}
-
-fn operator() -> Option<AuthenticatedPrincipal> {
-    Some(AuthenticatedPrincipal::new(
-        HTTP_BEARER_PRINCIPAL_SOURCE,
-        OPERATOR_PRINCIPAL,
-    ))
-}
+use crate::operator::testing::{Handler, call, home, operator};
 
 fn append_params(cwd: &Path, process_id: &str, start_index: u64) -> Value {
     json!({

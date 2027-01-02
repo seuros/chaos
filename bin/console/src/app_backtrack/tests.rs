@@ -26,7 +26,7 @@ fn accounts_connection_selects_the_connected_provider_model() {
     }
 }
 
-fn user(message: &str) -> Arc<dyn HistoryCell> {
+pub(crate) fn user(message: &str) -> Arc<dyn HistoryCell> {
     Arc::new(UserHistoryCell {
         message: message.to_string(),
         text_elements: Vec::new(),
@@ -35,7 +35,7 @@ fn user(message: &str) -> Arc<dyn HistoryCell> {
     })
 }
 
-fn agent(message: &str, first: bool) -> Arc<dyn HistoryCell> {
+pub(crate) fn agent(message: &str, first: bool) -> Arc<dyn HistoryCell> {
     Arc::new(AgentMessageCell::new(
         vec![Line::from(message.to_string())],
         first,

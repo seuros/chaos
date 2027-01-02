@@ -5,20 +5,7 @@ use mcp_host::{AuthenticatedPrincipal, HTTP_BEARER_PRINCIPAL_SOURCE};
 use pretty_assertions::assert_eq;
 
 use crate::operator::OPERATOR_PRINCIPAL;
-use crate::operator::testing::{Handler, call};
-
-fn home() -> tempfile::TempDir {
-    let home = tempfile::tempdir().unwrap();
-    chaos_kern::test_support::bootstrap_sqlite(home.path()).unwrap();
-    home
-}
-
-fn operator() -> Option<AuthenticatedPrincipal> {
-    Some(AuthenticatedPrincipal::new(
-        HTTP_BEARER_PRINCIPAL_SOURCE,
-        OPERATOR_PRINCIPAL,
-    ))
-}
+use crate::operator::testing::{Handler, call, home, operator};
 
 fn project_key(dir: &Path) -> String {
     trust_admin::normalize_project_path(dir)

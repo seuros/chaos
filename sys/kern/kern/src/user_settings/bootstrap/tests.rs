@@ -4,6 +4,12 @@ fn storage_env_is_clear() -> bool {
     std::env::var_os("CHAOS_STORAGE_URL").is_none()
 }
 
+fn bootstrap_read_error(contents: &str) -> anyhow::Result<String> {
+    let home = tempfile::tempdir()?;
+    std::fs::write(BootstrapConfig::path(home.path()), contents)?;
+    Ok(BootstrapConfig::read(home.path()).unwrap_err().to_string())
+}
+
 #[test]
 fn missing_file_reads_as_empty_bootstrap() -> anyhow::Result<()> {
     let home = tempfile::tempdir()?;
@@ -17,12 +23,9 @@ fn missing_file_reads_as_empty_bootstrap() -> anyhow::Result<()> {
 
 #[test]
 fn legacy_user_settings_in_bootstrap_file_are_rejected_with_a_hint() -> anyhow::Result<()> {
-    let home = tempfile::tempdir()?;
-    std::fs::write(
-        BootstrapConfig::path(home.path()),
+    let error = bootstrap_read_error(
         "model = \"gpt-5.1\"\nstorage_url = \"sqlite:///tmp/chaos.sqlite\"\n",
     )?;
-    let error = BootstrapConfig::read(home.path()).unwrap_err().to_string();
     assert!(
         error.contains("`model` is not a bootstrap setting"),
         "{error}"
@@ -33,12 +36,7 @@ fn legacy_user_settings_in_bootstrap_file_are_rejected_with_a_hint() -> anyhow::
 
 #[test]
 fn removed_sqlite_home_key_is_rejected_with_a_hint() -> anyhow::Result<()> {
-    let home = tempfile::tempdir()?;
-    std::fs::write(
-        BootstrapConfig::path(home.path()),
-        "sqlite_home = \"/var/lib/chaos\"\n",
-    )?;
-    let error = BootstrapConfig::read(home.path()).unwrap_err().to_string();
+    let error = bootstrap_read_error("sqlite_home = \"/var/lib/chaos\"\n")?;
     assert!(error.contains("`sqlite_home` was removed"), "{error}");
     assert!(error.contains("bootstrap set storage_url"), "{error}");
     Ok(())
@@ -46,9 +44,7 @@ fn removed_sqlite_home_key_is_rejected_with_a_hint() -> anyhow::Result<()> {
 
 #[test]
 fn wrong_value_types_report_file_positions() -> anyhow::Result<()> {
-    let home = tempfile::tempdir()?;
-    std::fs::write(BootstrapConfig::path(home.path()), "storage_url = 42\n")?;
-    let error = BootstrapConfig::read(home.path()).unwrap_err().to_string();
+    let error = bootstrap_read_error("storage_url = 42\n")?;
     assert!(error.contains("config.toml:1:"), "{error}");
     Ok(())
 }

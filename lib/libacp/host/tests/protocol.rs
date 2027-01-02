@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use acp_guest::{AcpConnection, ConnectionOptions};
+use acp_guest::{AcpClient, AcpConnection, ConnectionOptions, GuestError};
 use protocol::v1::schema::{
     CancelNotification, ContentBlock, ContentChunk, NewSessionRequest, PermissionOption,
     PermissionOptionKind, PromptRequest, PromptResponse, RequestPermissionOutcome, SessionId,
@@ -271,6 +271,16 @@ fn prompt(id: &SessionId, text: &str) -> PromptRequest {
     PromptRequest::new(id.clone(), vec![ContentBlock::Text(TextContent::new(text))])
 }
 
+fn spawn_prompt(
+    client: &AcpClient,
+    id: &SessionId,
+    text: &'static str,
+) -> JoinHandle<Result<PromptResponse, GuestError>> {
+    let client = client.clone();
+    let id = id.clone();
+    tokio::spawn(async move { client.request(prompt(&id, text)).await })
+}
+
 #[tokio::test]
 async fn negotiated_capabilities_are_conservative() {
     let (connection, _updates, task, _) = start(ConnectionLimits::default()).await;
@@ -323,11 +333,7 @@ async fn busy_rejection_keeps_cancellation_and_other_sessions_responsive() {
     let first = session(&connection).await;
     let second = session(&connection).await;
     let client = connection.client();
-    let pending = {
-        let first = first.clone();
-        let client = client.clone();
-        tokio::spawn(async move { client.request(prompt(&first, "wait")).await })
-    };
+    let pending = spawn_prompt(&client, &first, "wait");
     updates.recv().await.unwrap();
     assert!(client.request(prompt(&first, "overlap")).await.is_err());
     assert_eq!(

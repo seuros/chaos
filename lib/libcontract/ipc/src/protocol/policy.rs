@@ -9,8 +9,7 @@ use serde::Serialize;
 use strum_macros::Display;
 use tracing::error;
 
-use crate::git_pointer::is_git_pointer_file;
-use crate::git_pointer::resolve_gitdir_from_file;
+use crate::permissions::default_read_only_subpaths_for_writable_root;
 
 /// Determines the conditions under which the user is consulted to approve
 /// running the command proposed by Chaos.
@@ -432,38 +431,4 @@ impl SandboxPolicy {
             }
         }
     }
-}
-
-fn default_read_only_subpaths_for_writable_root(
-    writable_root: &AbsolutePathBuf,
-) -> Vec<AbsolutePathBuf> {
-    let mut subpaths: Vec<AbsolutePathBuf> = Vec::new();
-    let top_level_git = writable_root.join(".git");
-    let top_level_git_is_file = top_level_git.as_path().is_file();
-    let top_level_git_is_dir = top_level_git.as_path().is_dir();
-    if top_level_git_is_dir || top_level_git_is_file {
-        if top_level_git_is_file
-            && is_git_pointer_file(&top_level_git)
-            && let Some(gitdir) = resolve_gitdir_from_file(&top_level_git)
-        {
-            subpaths.push(gitdir);
-        }
-        subpaths.push(top_level_git);
-    }
-
-    for subdir in &[".agents", ".chaos"] {
-        let top_level_codex = writable_root.join(subdir);
-        if top_level_codex.as_path().is_dir() {
-            subpaths.push(top_level_codex);
-        }
-    }
-
-    let mut deduped = Vec::with_capacity(subpaths.len());
-    let mut seen = HashSet::new();
-    for path in subpaths {
-        if seen.insert(path.to_path_buf()) {
-            deduped.push(path);
-        }
-    }
-    deduped
 }

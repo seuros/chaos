@@ -4,11 +4,10 @@ use mcp_host::{AuthenticatedPrincipal, HTTP_BEARER_PRINCIPAL_SOURCE};
 
 use super::*;
 use crate::operator::OPERATOR_PRINCIPAL;
-use crate::operator::testing::call;
+use crate::operator::testing::{call, home};
 
 async fn reindex_as(principal: &str) -> String {
-    let home = tempfile::tempdir().unwrap();
-    chaos_kern::test_support::bootstrap_sqlite(home.path()).unwrap();
+    let home = home();
     let server = Arc::new(RecallOperator {
         home: home.path().to_path_buf(),
     });

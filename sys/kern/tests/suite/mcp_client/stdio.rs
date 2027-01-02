@@ -1,4 +1,7 @@
 use super::*;
+use chaos_kern::test_support::text_input;
+use core_test_support::user_turn;
+use core_test_support::wait_for_completion;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 #[serial(process_env)]
@@ -34,11 +37,11 @@ async fn stdio_server_round_trip() -> anyhow::Result<()> {
 
     let fixture = test_chaos()
         .with_config(move |config| {
-            let mut servers = config.mcp_servers.get().clone();
-            servers.insert(
-                server_name.to_string(),
-                McpServerConfig {
-                    transport: McpServerTransportConfig::Stdio {
+            insert_mcp_server(
+                config,
+                server_name,
+                mcp_server_config(
+                    McpServerTransportConfig::Stdio {
                         command: mcp_test_test_server_bin,
                         args: Vec::new(),
                         env: Some(HashMap::from([(
@@ -48,23 +51,9 @@ async fn stdio_server_round_trip() -> anyhow::Result<()> {
                         env_vars: Vec::new(),
                         cwd: None,
                     },
-                    enabled: true,
-                    required: false,
-                    disabled_reason: None,
-                    startup_timeout_sec: Some(Duration::from_secs(10)),
-                    tool_timeout_sec: None,
-                    enabled_tools: None,
-                    disabled_tools: None,
-                    scopes: None,
-                    oauth_resource: None,
-                    r#type: None,
-                    oauth: None,
-                },
+                    Duration::from_secs(10),
+                ),
             );
-            config
-                .mcp_servers
-                .set(servers)
-                .expect("test mcp servers should accept any configuration");
         })
         .build(&server)
         .await?;
@@ -72,23 +61,12 @@ async fn stdio_server_round_trip() -> anyhow::Result<()> {
 
     fixture
         .process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "call the mcp_test echo tool".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: fixture.cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("call the mcp_test echo tool"),
+            fixture.cwd.path(),
+            &SandboxPolicy::new_read_only_policy(),
+            session_model,
+        ))
         .await?;
 
     let begin_event = wait_for_event(&fixture.process, |ev| {
@@ -117,10 +95,7 @@ async fn stdio_server_round_trip() -> anyhow::Result<()> {
     assert_mcp_success(result.is_error);
     assert_structured_echo_content(result, "ping", expected_env_value);
 
-    wait_for_event(&fixture.process, |ev| {
-        matches!(ev, EventMsg::TurnComplete(_))
-    })
-    .await;
+    wait_for_completion(&fixture.process).await;
 
     server.verify().await;
 
@@ -167,34 +142,20 @@ async fn stdio_dynamic_tools_reach_immediate_follow_up_request() -> anyhow::Resu
     let mcp_test_test_server_bin = stdio_server_bin()?;
     let fixture = test_chaos()
         .with_config(move |config| {
-            let mut servers = config.mcp_servers.get().clone();
-            servers.insert(
-                server_name.to_string(),
-                McpServerConfig {
-                    transport: McpServerTransportConfig::Stdio {
+            insert_mcp_server(
+                config,
+                server_name,
+                mcp_server_config(
+                    McpServerTransportConfig::Stdio {
                         command: mcp_test_test_server_bin,
                         args: Vec::new(),
                         env: None,
                         env_vars: Vec::new(),
                         cwd: None,
                     },
-                    enabled: true,
-                    required: false,
-                    disabled_reason: None,
-                    startup_timeout_sec: Some(Duration::from_secs(10)),
-                    tool_timeout_sec: None,
-                    enabled_tools: None,
-                    disabled_tools: None,
-                    scopes: None,
-                    oauth_resource: None,
-                    r#type: None,
-                    oauth: None,
-                },
+                    Duration::from_secs(10),
+                ),
             );
-            config
-                .mcp_servers
-                .set(servers)
-                .expect("test mcp servers should accept any configuration");
         })
         .build(&server)
         .await?;
@@ -227,29 +188,15 @@ async fn stdio_dynamic_tools_reach_immediate_follow_up_request() -> anyhow::Resu
 
     fixture
         .process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "select the project".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: fixture.cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: session_model.clone(),
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("select the project"),
+            fixture.cwd.path(),
+            &SandboxPolicy::new_read_only_policy(),
+            session_model.clone(),
+        ))
         .await?;
 
-    wait_for_event(&fixture.process, |ev| {
-        matches!(ev, EventMsg::TurnComplete(_))
-    })
-    .await;
+    wait_for_completion(&fixture.process).await;
 
     let first_body = first_mock.single_request().body_json();
     let first_tools = response_tool_names(&first_body);
@@ -265,29 +212,15 @@ async fn stdio_dynamic_tools_reach_immediate_follow_up_request() -> anyhow::Resu
 
     fixture
         .process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "use the selected project".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: fixture.cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("use the selected project"),
+            fixture.cwd.path(),
+            &SandboxPolicy::new_read_only_policy(),
+            session_model,
+        ))
         .await?;
 
-    wait_for_event(&fixture.process, |ev| {
-        matches!(ev, EventMsg::TurnComplete(_))
-    })
-    .await;
+    wait_for_completion(&fixture.process).await;
 
     let next_turn_body = next_turn_mock.single_request().body_json();
     let next_turn_tools = response_tool_names(&next_turn_body);
@@ -335,34 +268,20 @@ async fn stdio_server_propagates_whitelisted_env_vars() -> anyhow::Result<()> {
 
     let fixture = test_chaos()
         .with_config(move |config| {
-            let mut servers = config.mcp_servers.get().clone();
-            servers.insert(
-                server_name.to_string(),
-                McpServerConfig {
-                    transport: McpServerTransportConfig::Stdio {
+            insert_mcp_server(
+                config,
+                server_name,
+                mcp_server_config(
+                    McpServerTransportConfig::Stdio {
                         command: mcp_test_test_server_bin,
                         args: Vec::new(),
                         env: None,
                         env_vars: vec!["MCP_TEST_VALUE".to_string()],
                         cwd: None,
                     },
-                    enabled: true,
-                    required: false,
-                    disabled_reason: None,
-                    startup_timeout_sec: Some(Duration::from_secs(10)),
-                    tool_timeout_sec: None,
-                    enabled_tools: None,
-                    disabled_tools: None,
-                    scopes: None,
-                    oauth_resource: None,
-                    r#type: None,
-                    oauth: None,
-                },
+                    Duration::from_secs(10),
+                ),
             );
-            config
-                .mcp_servers
-                .set(servers)
-                .expect("test mcp servers should accept any configuration");
         })
         .build(&server)
         .await?;
@@ -370,23 +289,12 @@ async fn stdio_server_propagates_whitelisted_env_vars() -> anyhow::Result<()> {
 
     fixture
         .process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "call the mcp_test echo tool".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: fixture.cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("call the mcp_test echo tool"),
+            fixture.cwd.path(),
+            &SandboxPolicy::new_read_only_policy(),
+            session_model,
+        ))
         .await?;
 
     let begin_event = wait_for_event(&fixture.process, |ev| {
@@ -415,10 +323,7 @@ async fn stdio_server_propagates_whitelisted_env_vars() -> anyhow::Result<()> {
     assert_mcp_success(result.is_error);
     assert_structured_echo_content(result, "ping", expected_env_value);
 
-    wait_for_event(&fixture.process, |ev| {
-        matches!(ev, EventMsg::TurnComplete(_))
-    })
-    .await;
+    wait_for_completion(&fixture.process).await;
 
     server.verify().await;
 

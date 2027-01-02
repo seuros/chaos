@@ -8,8 +8,10 @@ use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::Op;
 use chaos_ipc::protocol::SandboxPolicy;
-use chaos_ipc::user_input::UserInput;
+use chaos_kern::test_support::text_input;
 use chaos_test_fixtures::TEST_MODEL;
+use core_test_support::user_turn;
+use core_test_support::wait_for_completion;
 
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
@@ -43,10 +45,7 @@ async fn submit_user_turn(
     let session_model = test.session_configured.model.clone();
     test.process
         .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: prompt.into(),
-                text_elements: Vec::new(),
-            }],
+            items: text_input(prompt),
             final_output_json_schema: None,
             cwd: test.cwd_path().to_path_buf(),
             approval_policy,
@@ -106,23 +105,12 @@ async fn execpolicy_blocks_shell_invocation() -> Result<()> {
 
     let session_model = test.session_configured.model.clone();
     test.process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "run shell command".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd_path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("run shell command"),
+            test.cwd_path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     let EventMsg::ExecCommandEnd(end) = wait_for_event(&test.process, |event| {
@@ -132,10 +120,7 @@ async fn execpolicy_blocks_shell_invocation() -> Result<()> {
     else {
         unreachable!()
     };
-    wait_for_event(&test.process, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
+    wait_for_completion(&test.process).await;
 
     assert!(
         end.aggregated_output
@@ -201,10 +186,7 @@ async fn blank_scripts_in_collaboration_mode_exit_successfully() -> Result<()> {
     )
     .await?;
 
-    wait_for_event(&test.process, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
+    wait_for_completion(&test.process).await;
 
     let request = results_mock.single_request();
     for (call_id, tool, _) in cases {

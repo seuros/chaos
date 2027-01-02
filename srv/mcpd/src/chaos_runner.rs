@@ -139,6 +139,23 @@ impl Ticker {
     }
 }
 
+async fn notify_event(
+    outgoing: &OutgoingMessageSender,
+    event: &Event,
+    request_id: &RequestId,
+    process_id: ProcessId,
+) {
+    outgoing
+        .send_event_as_notification(
+            event,
+            Some(OutgoingNotificationMeta {
+                request_id: Some(request_id.clone()),
+                process_id: Some(process_id),
+            }),
+        )
+        .await;
+}
+
 fn progress_message(msg: &EventMsg) -> Option<String> {
     match msg {
         EventMsg::TurnStarted(_) => Some("Turn started".into()),
@@ -208,15 +225,7 @@ pub(crate) async fn run_chaos_session(args: RunChaosSessionArgs<'_>) -> SessionO
                         id: String::new(),
                         msg: EventMsg::SessionConfigured(session_configured),
                     };
-                    outgoing
-                        .send_event_as_notification(
-                            &event,
-                            Some(OutgoingNotificationMeta {
-                                request_id: Some(request_id.clone()),
-                                process_id: Some(process_id),
-                            }),
-                        )
-                        .await;
+                    notify_event(&outgoing, &event, &request_id, process_id).await;
                     ResolvedProcess {
                         process_id,
                         process,
@@ -256,15 +265,7 @@ pub(crate) async fn run_chaos_session(args: RunChaosSessionArgs<'_>) -> SessionO
             id: String::new(),
             msg: EventMsg::Warning(WarningEvent { message }),
         };
-        outgoing
-            .send_event_as_notification(
-                &event,
-                Some(OutgoingNotificationMeta {
-                    request_id: Some(request_id.clone()),
-                    process_id: Some(process_id),
-                }),
-            )
-            .await;
+        notify_event(&outgoing, &event, &request_id, process_id).await;
     }
 
     let submission = if turn.is_empty() {
@@ -351,15 +352,7 @@ async fn run_event_loop(
                 };
             }
             WaitEvent::Event(event) => {
-                outgoing
-                    .send_event_as_notification(
-                        &event,
-                        Some(OutgoingNotificationMeta {
-                            request_id: Some(request_id.clone()),
-                            process_id: Some(process_id),
-                        }),
-                    )
-                    .await;
+                notify_event(&outgoing, &event, &request_id, process_id).await;
 
                 if let Some(message) = progress_message(&event.msg) {
                     ticker.tick(message);

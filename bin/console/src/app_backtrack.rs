@@ -131,15 +131,7 @@ impl App {
         if self.backtrack.preview_active() {
             match event {
                 TuiEvent::Key(KeyEvent {
-                    code: KeyCode::Esc,
-                    kind: KeyEventKind::Press | KeyEventKind::Repeat,
-                    ..
-                }) => {
-                    self.overlay_step_backtrack(tui, event).await?;
-                    Ok(true)
-                }
-                TuiEvent::Key(KeyEvent {
-                    code: KeyCode::Left,
+                    code: KeyCode::Esc | KeyCode::Left,
                     kind: KeyEventKind::Press | KeyEventKind::Repeat,
                     ..
                 }) => {

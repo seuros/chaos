@@ -25,6 +25,18 @@ async fn message_history_log_id_follows_the_open_sqlite_file() -> anyhow::Result
     Ok(())
 }
 
+async fn assert_schema_object(pool: &SqlitePool, kind: &str, name: &str) {
+    let row = sqlx::query("SELECT name FROM sqlite_master WHERE type = ? AND name = ?")
+        .bind(kind)
+        .bind(name)
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|_| panic!("{kind} {name} should exist"));
+
+    let discovered_name: String = row.get("name");
+    assert_eq!(discovered_name, name);
+}
+
 #[tokio::test]
 async fn open_runtime_db_creates_unified_runtime_schema() {
     let chaos_home = test_support::unique_temp_dir();
@@ -52,14 +64,7 @@ async fn open_runtime_db_creates_unified_runtime_schema() {
         "model_catalog_cache",
         "project_trust",
     ] {
-        let row = sqlx::query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
-            .bind(table_name)
-            .fetch_one(&pool)
-            .await
-            .unwrap_or_else(|_| panic!("table {table_name} should exist"));
-
-        let discovered_name: String = row.get("name");
-        assert_eq!(discovered_name, table_name);
+        assert_schema_object(&pool, "table", table_name).await;
     }
 
     for dropped in ["stage1_outputs", "jobs", "backfill_state"] {
@@ -79,14 +84,7 @@ async fn open_runtime_db_creates_unified_runtime_schema() {
         "active_process_leases",
         "process_message_counts",
     ] {
-        let row = sqlx::query("SELECT name FROM sqlite_master WHERE type = 'view' AND name = ?")
-            .bind(view_name)
-            .fetch_one(&pool)
-            .await
-            .unwrap_or_else(|_| panic!("view {view_name} should exist"));
-
-        let discovered_name: String = row.get("name");
-        assert_eq!(discovered_name, view_name);
+        assert_schema_object(&pool, "view", view_name).await;
     }
 
     for trigger_name in [
@@ -101,14 +99,7 @@ async fn open_runtime_db_creates_unified_runtime_schema() {
         "journal_entries_no_update",
         "journal_entries_no_delete",
     ] {
-        let row = sqlx::query("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?")
-            .bind(trigger_name)
-            .fetch_one(&pool)
-            .await
-            .unwrap_or_else(|_| panic!("trigger {trigger_name} should exist"));
-
-        let discovered_name: String = row.get("name");
-        assert_eq!(discovered_name, trigger_name);
+        assert_schema_object(&pool, "trigger", trigger_name).await;
     }
 
     assert!(
@@ -549,17 +540,7 @@ async fn operator_mcp_changes_are_audited_with_their_actor() -> anyhow::Result<(
     Ok(())
 }
 
-#[tokio::test]
-async fn journal_entries_are_append_only() {
-    let chaos_home = test_support::unique_temp_dir();
-    tokio::fs::create_dir_all(&chaos_home)
-        .await
-        .expect("create temp chaos home");
-
-    let pool = open_runtime_db(chaos_home.as_path())
-        .await
-        .expect("open runtime db");
-
+async fn insert_process_row(pool: &SqlitePool) {
     sqlx::query(
         "INSERT INTO processes (
                 id, parent_process_id, fork_at_seq, source, source_json, model_provider, cwd,
@@ -586,9 +567,23 @@ async fn journal_entries_are_append_only() {
     .bind("")
     .bind("")
     .bind("enabled")
-    .execute(&pool)
+    .execute(pool)
     .await
     .expect("insert process");
+}
+
+#[tokio::test]
+async fn journal_entries_are_append_only() {
+    let chaos_home = test_support::unique_temp_dir();
+    tokio::fs::create_dir_all(&chaos_home)
+        .await
+        .expect("create temp chaos home");
+
+    let pool = open_runtime_db(chaos_home.as_path())
+        .await
+        .expect("open runtime db");
+
+    insert_process_row(&pool).await;
 
     sqlx::query(
         "INSERT INTO journal_entries (process_id, seq, recorded_at, item_type, payload_json)
@@ -639,35 +634,7 @@ async fn processes_touch_trigger_updates_updated_at() {
         .await
         .expect("open runtime db");
 
-    sqlx::query(
-        "INSERT INTO processes (
-                id, parent_process_id, fork_at_seq, source, source_json, model_provider, cwd,
-                created_at, updated_at, archived_at, title, sandbox_policy, approval_mode,
-                tokens_used, first_user_message, cli_version, agent_nickname, agent_role,
-                git_sha, git_branch, git_origin_url, memory_mode, model, reasoning_effort,
-                agent_path, process_name
-            ) VALUES (
-                ?, NULL, NULL, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?,
-                NULL, NULL, NULL, NULL, NULL, ?, NULL, NULL, NULL, NULL
-            )",
-    )
-    .bind("process-1")
-    .bind("cli")
-    .bind("\"cli\"")
-    .bind("openai")
-    .bind("/tmp")
-    .bind(1_i64)
-    .bind(1_i64)
-    .bind("")
-    .bind("")
-    .bind("")
-    .bind(0_i64)
-    .bind("")
-    .bind("")
-    .bind("enabled")
-    .execute(&pool)
-    .await
-    .expect("insert process");
+    insert_process_row(&pool).await;
 
     sqlx::query("UPDATE processes SET title = ? WHERE id = ?")
         .bind("hello")

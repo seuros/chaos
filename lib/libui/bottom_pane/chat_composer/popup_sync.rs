@@ -26,11 +26,7 @@ impl ChatComposer {
         // When browsing input history (shell-style Up/Down recall), skip all popup
         // synchronization so nothing steals focus from continued history navigation.
         if browsing_history {
-            if self.current_file_query.is_some() {
-                self.app_event_tx
-                    .send(AppEvent::StartFileSearch(String::new()));
-                self.current_file_query = None;
-            }
+            self.stop_file_search();
             self.active_popup = ActivePopup::None;
             return;
         }
@@ -41,11 +37,7 @@ impl ChatComposer {
         self.sync_command_popup(allow_command_popup);
 
         if matches!(self.active_popup, ActivePopup::Command(_)) {
-            if self.current_file_query.is_some() {
-                self.app_event_tx
-                    .send(AppEvent::StartFileSearch(String::new()));
-                self.current_file_query = None;
-            }
+            self.stop_file_search();
             self.dismissed_file_popup_token = None;
             self.dismissed_mention_popup_token = None;
             return;
@@ -56,14 +48,18 @@ impl ChatComposer {
             return;
         }
 
+        self.stop_file_search();
+        self.dismissed_file_popup_token = None;
+        if matches!(self.active_popup, ActivePopup::File(_)) {
+            self.active_popup = ActivePopup::None;
+        }
+    }
+
+    fn stop_file_search(&mut self) {
         if self.current_file_query.is_some() {
             self.app_event_tx
                 .send(AppEvent::StartFileSearch(String::new()));
             self.current_file_query = None;
-        }
-        self.dismissed_file_popup_token = None;
-        if matches!(self.active_popup, ActivePopup::File(_)) {
-            self.active_popup = ActivePopup::None;
         }
     }
 

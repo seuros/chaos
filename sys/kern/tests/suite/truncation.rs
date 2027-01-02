@@ -5,6 +5,8 @@ use anyhow::Result;
 use chaos_ipc::protocol::SandboxPolicy;
 use chaos_test_fixtures::TEST_MODEL;
 use core_test_support::assert_regex_match;
+use core_test_support::insert_mcp_server;
+use core_test_support::mcp_server_config;
 use core_test_support::responses;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
@@ -307,34 +309,20 @@ async fn mcp_tool_call_output_not_truncated_with_custom_limit() -> Result<()> {
 
     let mut builder = test_chaos().with_config(move |config| {
         config.tool_output_token_limit = Some(50_000);
-        let mut servers = config.mcp_servers.get().clone();
-        servers.insert(
-            server_name.to_string(),
-            chaos_kern::config::types::McpServerConfig {
-                transport: chaos_kern::config::types::McpServerTransportConfig::Stdio {
+        insert_mcp_server(
+            config,
+            server_name,
+            mcp_server_config(
+                chaos_kern::config::types::McpServerTransportConfig::Stdio {
                     command: mcp_test_test_server_bin,
                     args: Vec::new(),
                     env: None,
                     env_vars: Vec::new(),
                     cwd: None,
                 },
-                enabled: true,
-                required: false,
-                disabled_reason: None,
-                startup_timeout_sec: Some(std::time::Duration::from_secs(10)),
-                tool_timeout_sec: None,
-                enabled_tools: None,
-                disabled_tools: None,
-                scopes: None,
-                oauth_resource: None,
-                r#type: None,
-                oauth: None,
-            },
+                std::time::Duration::from_secs(10),
+            ),
         );
-        config
-            .mcp_servers
-            .set(servers)
-            .expect("test mcp servers should accept any configuration");
     });
     let fixture = builder.build(&server).await?;
 

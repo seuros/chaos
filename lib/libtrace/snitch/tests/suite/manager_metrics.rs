@@ -1,6 +1,7 @@
 use crate::harness::build_metrics_with_defaults;
 use crate::harness::counter_attributes;
 use crate::harness::latest_metrics;
+use crate::harness::test_session_telemetry;
 use chaos_ipc::ProcessId;
 use chaos_ipc::product::CHAOS_VERSION;
 use chaos_ipc::protocol::SessionSource;
@@ -15,17 +16,7 @@ use std::collections::BTreeMap;
 #[test]
 fn manager_attaches_metadata_tags_to_metrics() -> Result<()> {
     let (metrics, exporter) = build_metrics_with_defaults(&[("service", "chaos-cli")])?;
-    let manager = SessionTelemetry::new(
-        ProcessId::new(),
-        TEST_MODEL,
-        TEST_MODEL,
-        Some(TelemetryAuthMode::ApiKey),
-        "test_originator".to_string(),
-        true,
-        "tty".to_string(),
-        SessionSource::Cli,
-    )
-    .with_metrics(metrics);
+    let manager = test_session_telemetry().with_metrics(metrics);
 
     manager.counter("chaos.session_started", 1, &[("source", "tui")]);
     manager.shutdown_metrics()?;
@@ -54,17 +45,7 @@ fn manager_attaches_metadata_tags_to_metrics() -> Result<()> {
 #[test]
 fn manager_allows_disabling_metadata_tags() -> Result<()> {
     let (metrics, exporter) = build_metrics_with_defaults(&[])?;
-    let manager = SessionTelemetry::new(
-        ProcessId::new(),
-        TEST_MODEL,
-        TEST_MODEL,
-        Some(TelemetryAuthMode::ApiKey),
-        "test_originator".to_string(),
-        true,
-        "tty".to_string(),
-        SessionSource::Cli,
-    )
-    .with_metrics_without_metadata_tags(metrics);
+    let manager = test_session_telemetry().with_metrics_without_metadata_tags(metrics);
 
     manager.counter("chaos.session_started", 1, &[("source", "tui")]);
     manager.shutdown_metrics()?;

@@ -1,5 +1,6 @@
 use super::*;
 use crate::history_cell::{AgentMessageCell, HistoryCell};
+use crate::test_support::plain_line_strings;
 
 async fn no_commit_until_newline() {
     let mut c = super::MarkdownStreamCollector::new(None, &super::test_cwd());
@@ -14,7 +15,7 @@ async fn no_commit_until_newline() {
     );
     c.push_delta("\n# Next\n");
     assert_eq!(
-        lines_to_plain_strings(&c.commit_complete_lines()),
+        plain_line_strings(&c.commit_complete_lines()),
         ["Hello, world!", "", "# Next"]
     );
 }
@@ -326,19 +327,6 @@ async fn heading_not_inlined_when_split_across_chunks() {
     );
 }
 
-fn lines_to_plain_strings(lines: &[ratatui::text::Line<'_>]) -> Vec<String> {
-    lines
-        .iter()
-        .map(|l| {
-            l.spans
-                .iter()
-                .map(|s| s.content.clone())
-                .collect::<Vec<_>>()
-                .join("")
-        })
-        .collect()
-}
-
 #[cfg(test)]
 async fn lists_and_fences_commit_without_duplication() {
     // List case
@@ -376,7 +364,7 @@ async fn growing_table_is_withheld_until_it_closes() {
 
     collector.push_delta("| --- | --- |\n| a | b |\n");
     assert_eq!(
-        lines_to_plain_strings(&collector.commit_complete_lines()),
+        plain_line_strings(&collector.commit_complete_lines()),
         ["intro"],
         "confirmed table closes the preceding paragraph but stays mutable"
     );
@@ -384,7 +372,7 @@ async fn growing_table_is_withheld_until_it_closes() {
     // This row is wider than every cell above it, which is exactly the case
     // that would have left a seam had the earlier rows already committed.
     collector.push_delta("| a much longer cell | b |\n\n");
-    let committed = lines_to_plain_strings(&collector.commit_complete_lines());
+    let committed = plain_line_strings(&collector.commit_complete_lines());
     assert!(
         committed.iter().any(|line| line.contains("much longer")),
         "the closed table commits in one piece, got {committed:?}"
@@ -419,12 +407,12 @@ async fn utf8_boundary_safety_and_wide_chars() {
     ];
 
     let streamed = simulate_stream_markdown_for_tests(&deltas, true);
-    let streamed_str = lines_to_plain_strings(&streamed);
+    let streamed_str = plain_line_strings(&streamed);
 
     let mut rendered_all: Vec<ratatui::text::Line<'static>> = Vec::new();
     let test_cwd = super::test_cwd();
     crate::markdown::append_markdown(input, None, Some(test_cwd.as_path()), &mut rendered_all);
-    let rendered_all_str = lines_to_plain_strings(&rendered_all);
+    let rendered_all_str = plain_line_strings(&rendered_all);
 
     assert_eq!(
         streamed_str, rendered_all_str,
@@ -439,7 +427,7 @@ async fn e2e_stream_deep_nested_third_level_marker_is_light_blue() {
         "        - Fourth level (bullet)\n          - Fifth level to test indent consistency\n",
     );
     let streamed = super::simulate_stream_markdown_for_tests(&[md], true);
-    let streamed_strs = lines_to_plain_strings(&streamed);
+    let streamed_strs = plain_line_strings(&streamed);
 
     // Locate the third-level line in the streamed output; avoid relying on exact indent.
     let target_suffix = "1. Third level (ordered)";
@@ -494,7 +482,7 @@ async fn empty_fenced_block_is_dropped_and_separator_preserved_before_heading() 
     // but should preserve a blank separator line so the heading starts on a new line.
     let deltas = vec!["```bash\n```\n", "## Heading\n"]; // empty block and close in same commit
     let streamed = simulate_stream_markdown_for_tests(&deltas, true);
-    let texts = lines_to_plain_strings(&streamed);
+    let texts = plain_line_strings(&streamed);
     assert!(
         texts.iter().all(|s| !s.contains("```")),
         "no fence markers expected: {texts:?}"
@@ -510,7 +498,7 @@ async fn empty_fenced_block_is_dropped_and_separator_preserved_before_heading() 
 async fn paragraph_then_empty_fence_then_heading_keeps_heading_on_new_line() {
     let deltas = vec!["Para.\n", "```\n```\n", "## Title\n"]; // empty fence block in one commit
     let streamed = simulate_stream_markdown_for_tests(&deltas, true);
-    let texts = lines_to_plain_strings(&streamed);
+    let texts = plain_line_strings(&streamed);
     let para_idx = match texts.iter().position(|s| s == "Para.") {
         Some(i) => i,
         None => panic!("para present"),
@@ -532,13 +520,13 @@ async fn loose_list_with_split_dashes_matches_full_render() {
     let deltas = vec!["- item.\n\n", "-"];
 
     let streamed = simulate_stream_markdown_for_tests(&deltas, true);
-    let streamed_strs = lines_to_plain_strings(&streamed);
+    let streamed_strs = plain_line_strings(&streamed);
 
     let full: String = deltas.iter().copied().collect();
     let mut rendered_all: Vec<ratatui::text::Line<'static>> = Vec::new();
     let test_cwd = super::test_cwd();
     crate::markdown::append_markdown(&full, None, Some(test_cwd.as_path()), &mut rendered_all);
-    let rendered_all_strs = lines_to_plain_strings(&rendered_all);
+    let rendered_all_strs = plain_line_strings(&rendered_all);
 
     assert_eq!(
         streamed_strs, rendered_all_strs,
@@ -620,7 +608,7 @@ async fn loose_vs_tight_list_items_streaming_matches_full() {
     ];
 
     let streamed = simulate_stream_markdown_for_tests(&deltas, true);
-    let streamed_strs = lines_to_plain_strings(&streamed);
+    let streamed_strs = plain_line_strings(&streamed);
 
     // Compute a full render for diagnostics only.
     let full: String = deltas.iter().copied().collect();
@@ -650,12 +638,12 @@ async fn loose_vs_tight_list_items_streaming_matches_full() {
 // Targeted tests derived from fuzz findings. Each asserts streamed == full render.
 async fn assert_streamed_equals_full(deltas: &[&str]) {
     let streamed = simulate_stream_markdown_for_tests(deltas, true);
-    let streamed_strs = lines_to_plain_strings(&streamed);
+    let streamed_strs = plain_line_strings(&streamed);
     let full: String = deltas.iter().copied().collect();
     let mut rendered: Vec<ratatui::text::Line<'static>> = Vec::new();
     let test_cwd = super::test_cwd();
     crate::markdown::append_markdown(&full, None, Some(test_cwd.as_path()), &mut rendered);
-    let rendered_strs = lines_to_plain_strings(&rendered);
+    let rendered_strs = plain_line_strings(&rendered);
     assert_eq!(streamed_strs, rendered_strs, "full:\n---\n{full}\n---");
 }
 

@@ -1,5 +1,7 @@
+use super::RateLimitSnapshotDisplay;
 use super::new_status_output;
 use super::rate_limit_snapshot_display;
+use crate::history_cell::CompositeHistoryCell;
 use crate::history_cell::HistoryCell;
 use crate::test_support::plain_line_strings;
 use chaos_ipc::ProcessId;
@@ -48,6 +50,33 @@ fn token_info_for(model_slug: &str, config: &Config, usage: &TokenUsage) -> Toke
         last_token_usage: usage.clone(),
         model_context_window: context_window,
     }
+}
+
+fn status_output(
+    config: &Config,
+    auth_manager: &AuthManager,
+    usage: &TokenUsage,
+    rate_limits: Option<&RateLimitSnapshotDisplay>,
+    now: Timestamp,
+    reasoning_effort_override: Option<Option<ReasoningEffort>>,
+) -> CompositeHistoryCell {
+    let model_slug = chaos_kern::test_support::get_model_offline(config.model.as_deref());
+    let token_info = token_info_for(&model_slug, config, usage);
+    new_status_output(
+        config,
+        auth_manager,
+        Some(&token_info),
+        usage,
+        &None,
+        None,
+        None,
+        rate_limits,
+        None,
+        now,
+        &model_slug,
+        None,
+        reasoning_effort_override,
+    )
 }
 
 fn sanitize_status(mut lines: Vec<String>) -> Vec<String> {
@@ -182,23 +211,13 @@ async fn status_snapshot_includes_reasoning_details() {
     };
     let rate_display = rate_limit_snapshot_display(&snapshot, captured_at);
 
-    let model_slug = chaos_kern::test_support::get_model_offline(config.model.as_deref());
-    let token_info = token_info_for(&model_slug, &config, &usage);
-
     let reasoning_effort_override = Some(Some(ReasoningEffort::High));
-    let composite = new_status_output(
+    let composite = status_output(
         &config,
         &auth_manager,
-        Some(&token_info),
         &usage,
-        &None,
-        None,
-        None,
         Some(&rate_display),
-        None,
         captured_at,
-        &model_slug,
-        None,
         reasoning_effort_override,
     );
     let rendered_lines = plain_line_strings(&composite.display_lines(80));
@@ -348,21 +367,12 @@ async fn status_snapshot_includes_monthly_limit() {
     };
     let rate_display = rate_limit_snapshot_display(&snapshot, captured_at);
 
-    let model_slug = chaos_kern::test_support::get_model_offline(config.model.as_deref());
-    let token_info = token_info_for(&model_slug, &config, &usage);
-    let composite = new_status_output(
+    let composite = status_output(
         &config,
         &auth_manager,
-        Some(&token_info),
         &usage,
-        &None,
-        None,
-        None,
         Some(&rate_display),
-        None,
         captured_at,
-        &model_slug,
-        None,
         None,
     );
     let rendered_lines = plain_line_strings(&composite.display_lines(80));
@@ -390,21 +400,12 @@ async fn status_snapshot_shows_unlimited_credits() {
         plan_type: None,
     };
     let rate_display = rate_limit_snapshot_display(&snapshot, captured_at);
-    let model_slug = chaos_kern::test_support::get_model_offline(config.model.as_deref());
-    let token_info = token_info_for(&model_slug, &config, &usage);
-    let composite = new_status_output(
+    let composite = status_output(
         &config,
         &auth_manager,
-        Some(&token_info),
         &usage,
-        &None,
-        None,
-        None,
         Some(&rate_display),
-        None,
         captured_at,
-        &model_slug,
-        None,
         None,
     );
     let rendered = plain_line_strings(&composite.display_lines(120));
@@ -436,21 +437,12 @@ async fn status_snapshot_shows_positive_credits() {
         plan_type: None,
     };
     let rate_display = rate_limit_snapshot_display(&snapshot, captured_at);
-    let model_slug = chaos_kern::test_support::get_model_offline(config.model.as_deref());
-    let token_info = token_info_for(&model_slug, &config, &usage);
-    let composite = new_status_output(
+    let composite = status_output(
         &config,
         &auth_manager,
-        Some(&token_info),
         &usage,
-        &None,
-        None,
-        None,
         Some(&rate_display),
-        None,
         captured_at,
-        &model_slug,
-        None,
         None,
     );
     let rendered = plain_line_strings(&composite.display_lines(120));
@@ -482,21 +474,12 @@ async fn status_snapshot_hides_zero_credits() {
         plan_type: None,
     };
     let rate_display = rate_limit_snapshot_display(&snapshot, captured_at);
-    let model_slug = chaos_kern::test_support::get_model_offline(config.model.as_deref());
-    let token_info = token_info_for(&model_slug, &config, &usage);
-    let composite = new_status_output(
+    let composite = status_output(
         &config,
         &auth_manager,
-        Some(&token_info),
         &usage,
-        &None,
-        None,
-        None,
         Some(&rate_display),
-        None,
         captured_at,
-        &model_slug,
-        None,
         None,
     );
     let rendered = plain_line_strings(&composite.display_lines(120));
@@ -526,21 +509,12 @@ async fn status_snapshot_hides_when_has_no_credits_flag() {
         plan_type: None,
     };
     let rate_display = rate_limit_snapshot_display(&snapshot, captured_at);
-    let model_slug = chaos_kern::test_support::get_model_offline(config.model.as_deref());
-    let token_info = token_info_for(&model_slug, &config, &usage);
-    let composite = new_status_output(
+    let composite = status_output(
         &config,
         &auth_manager,
-        Some(&token_info),
         &usage,
-        &None,
-        None,
-        None,
         Some(&rate_display),
-        None,
         captured_at,
-        &model_slug,
-        None,
         None,
     );
     let rendered = plain_line_strings(&composite.display_lines(120));
@@ -569,23 +543,7 @@ async fn status_card_token_usage_excludes_cached_tokens() {
 
     let now = local_ts(2024, 1, 1, 0, 0, 0);
 
-    let model_slug = chaos_kern::test_support::get_model_offline(config.model.as_deref());
-    let token_info = token_info_for(&model_slug, &config, &usage);
-    let composite = new_status_output(
-        &config,
-        &auth_manager,
-        Some(&token_info),
-        &usage,
-        &None,
-        None,
-        None,
-        None,
-        None,
-        now,
-        &model_slug,
-        None,
-        None,
-    );
+    let composite = status_output(&config, &auth_manager, &usage, None, now, None);
     let rendered = plain_line_strings(&composite.display_lines(120));
 
     assert!(
@@ -628,22 +586,13 @@ async fn status_snapshot_truncates_in_narrow_terminal() {
     };
     let rate_display = rate_limit_snapshot_display(&snapshot, captured_at);
 
-    let model_slug = chaos_kern::test_support::get_model_offline(config.model.as_deref());
-    let token_info = token_info_for(&model_slug, &config, &usage);
     let reasoning_effort_override = Some(Some(ReasoningEffort::High));
-    let composite = new_status_output(
+    let composite = status_output(
         &config,
         &auth_manager,
-        Some(&token_info),
         &usage,
-        &None,
-        None,
-        None,
         Some(&rate_display),
-        None,
         captured_at,
-        &model_slug,
-        None,
         reasoning_effort_override,
     );
     let rendered_lines = plain_line_strings(&composite.display_lines(70));
@@ -671,23 +620,7 @@ async fn status_snapshot_shows_missing_limits_message() {
 
     let now = local_ts(2024, 2, 3, 4, 5, 6);
 
-    let model_slug = chaos_kern::test_support::get_model_offline(config.model.as_deref());
-    let token_info = token_info_for(&model_slug, &config, &usage);
-    let composite = new_status_output(
-        &config,
-        &auth_manager,
-        Some(&token_info),
-        &usage,
-        &None,
-        None,
-        None,
-        None,
-        None,
-        now,
-        &model_slug,
-        None,
-        None,
-    );
+    let composite = status_output(&config, &auth_manager, &usage, None, now, None);
     let rendered_lines = plain_line_strings(&composite.display_lines(80));
     let sanitized = sanitize_status(rendered_lines).join("\n");
     assert_snapshot!(sanitized);
@@ -733,21 +666,12 @@ async fn status_snapshot_includes_credits_and_limits() {
     };
     let rate_display = rate_limit_snapshot_display(&snapshot, captured_at);
 
-    let model_slug = chaos_kern::test_support::get_model_offline(config.model.as_deref());
-    let token_info = token_info_for(&model_slug, &config, &usage);
-    let composite = new_status_output(
+    let composite = status_output(
         &config,
         &auth_manager,
-        Some(&token_info),
         &usage,
-        &None,
-        None,
-        None,
         Some(&rate_display),
-        None,
         captured_at,
-        &model_slug,
-        None,
         None,
     );
     let rendered_lines = plain_line_strings(&composite.display_lines(80));
@@ -783,21 +707,12 @@ async fn status_snapshot_shows_empty_limits_message() {
     let captured_at = local_ts(2024, 6, 7, 8, 9, 10);
     let rate_display = rate_limit_snapshot_display(&snapshot, captured_at);
 
-    let model_slug = chaos_kern::test_support::get_model_offline(config.model.as_deref());
-    let token_info = token_info_for(&model_slug, &config, &usage);
-    let composite = new_status_output(
+    let composite = status_output(
         &config,
         &auth_manager,
-        Some(&token_info),
         &usage,
-        &None,
-        None,
-        None,
         Some(&rate_display),
-        None,
         captured_at,
-        &model_slug,
-        None,
         None,
     );
     let rendered_lines = plain_line_strings(&composite.display_lines(80));
@@ -842,21 +757,12 @@ async fn status_snapshot_shows_stale_limits_message() {
     let rate_display = rate_limit_snapshot_display(&snapshot, captured_at);
     let now = captured_at.checked_add(20.minutes()).expect("timestamp");
 
-    let model_slug = chaos_kern::test_support::get_model_offline(config.model.as_deref());
-    let token_info = token_info_for(&model_slug, &config, &usage);
-    let composite = new_status_output(
+    let composite = status_output(
         &config,
         &auth_manager,
-        Some(&token_info),
         &usage,
-        &None,
-        None,
-        None,
         Some(&rate_display),
-        None,
         now,
-        &model_slug,
-        None,
         None,
     );
     let rendered_lines = plain_line_strings(&composite.display_lines(80));
@@ -905,21 +811,12 @@ async fn status_snapshot_cached_limits_hide_credits_without_flag() {
     let rate_display = rate_limit_snapshot_display(&snapshot, captured_at);
     let now = captured_at.checked_add(20.minutes()).expect("timestamp");
 
-    let model_slug = chaos_kern::test_support::get_model_offline(config.model.as_deref());
-    let token_info = token_info_for(&model_slug, &config, &usage);
-    let composite = new_status_output(
+    let composite = status_output(
         &config,
         &auth_manager,
-        Some(&token_info),
         &usage,
-        &None,
-        None,
-        None,
         Some(&rate_display),
-        None,
         now,
-        &model_slug,
-        None,
         None,
     );
     let rendered_lines = plain_line_strings(&composite.display_lines(80));

@@ -329,7 +329,8 @@ fn open_unix_pty(size: TerminalSize) -> Result<(File, File)> {
     Ok(unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) })
 }
 
-fn set_cloexec(fd: RawFd) -> std::io::Result<()> {
+/// Mark `fd` close-on-exec.
+pub fn set_cloexec(fd: RawFd) -> std::io::Result<()> {
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
     if flags == -1 {
         return Err(std::io::Error::last_os_error());

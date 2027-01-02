@@ -22,11 +22,14 @@ use crate::model::LoadedJournal;
 use crate::model::OwnerId;
 use crate::model::ProcessRecord;
 use crate::store::JournalStore;
-use crate::store::{journal_item_type, timestamp_from_epoch_seconds, validate_sequences};
+use crate::store::{
+    check_archive_scope, granted_lease, timestamp_from_epoch_seconds, validate_sequences,
+};
 
-use self::codec::{process_row_to_record, serialize_item};
+use self::codec::process_row_to_record;
 use self::transactions::{
-    ensure_process_exists, ensure_process_exists_in_tx, load_lease_row_in_tx, next_seq_in_tx,
+    ensure_process_exists, ensure_process_exists_in_tx, insert_journal_entry, load_lease_row_in_tx,
+    next_seq_in_tx,
 };
 use crate::resume;
 
@@ -120,14 +123,7 @@ impl JournalStore for SqliteJournalStore {
         .await?;
         let Some(row) = row else { return Ok(()) };
         let record = process_row_to_record(&row)?;
-        if record.source != request.source
-            || record.cwd != request.cwd
-            || record.model_provider != request.model_provider
-        {
-            return Err(JournalError::InvalidRequest(
-                "archive scope mismatch".into(),
-            ));
-        }
+        check_archive_scope(&record, &request)?;
         let now = jiff::Timestamp::now();
         if let Some(row) = sqlx::query(
             "SELECT owner_id, expires_at FROM process_leases
@@ -229,12 +225,7 @@ impl JournalStore for SqliteJournalStore {
         .await?;
         tx.commit().await?;
 
-        Ok(Lease {
-            process_id: *process_id,
-            owner_id: owner_id.clone(),
-            lease_token: grant.token.to_string(),
-            expires_at: timestamp_from_epoch_seconds(expires_at)?,
-        })
+        granted_lease(*process_id, owner_id.clone(), grant.token, expires_at)
     }
 
     async fn heartbeat_lease(
@@ -272,12 +263,7 @@ impl JournalStore for SqliteJournalStore {
         .await?;
         tx.commit().await?;
 
-        Ok(Lease {
-            process_id: *process_id,
-            owner_id: owner_id.clone(),
-            lease_token: grant.token.to_string(),
-            expires_at: timestamp_from_epoch_seconds(expires_at)?,
-        })
+        granted_lease(*process_id, owner_id.clone(), grant.token, expires_at)
     }
 
     async fn release_lease(
@@ -341,26 +327,7 @@ impl JournalStore for SqliteJournalStore {
 
         let mut updated_at = now;
         for entry in &input.items {
-            let recorded_at = entry.recorded_at.as_second();
-            let item_type = journal_item_type(&entry.item);
-            let payload_json = serialize_item(&entry.item)?;
-            sqlx::query(
-                "INSERT INTO journal_entries (
-                    process_id,
-                    seq,
-                    recorded_at,
-                    item_type,
-                    payload_json
-                 ) VALUES (?, ?, ?, ?, ?)",
-            )
-            .bind(input.process_id.to_string())
-            .bind(entry.seq)
-            .bind(recorded_at)
-            .bind(item_type)
-            .bind(payload_json)
-            .execute(&mut *tx)
-            .await?;
-            seal_page(&mut tx, input.process_id, entry.seq).await;
+            insert_journal_entry(&mut tx, input.process_id, entry).await?;
             updated_at = entry.recorded_at;
         }
 

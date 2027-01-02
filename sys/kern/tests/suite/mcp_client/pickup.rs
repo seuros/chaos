@@ -65,34 +65,20 @@ async fn a_login_from_elsewhere_is_picked_up_on_the_next_turn_impl() -> anyhow::
     let fixture = test_chaos()
         .with_home(home.clone())
         .with_config(move |config| {
-            let mut servers = config.mcp_servers.get().clone();
-            servers.insert(
-                server_name.to_string(),
-                McpServerConfig {
-                    transport: McpServerTransportConfig::StreamableHttp {
+            insert_mcp_server(
+                config,
+                server_name,
+                mcp_server_config(
+                    McpServerTransportConfig::StreamableHttp {
                         url,
                         bearer_token: None,
                         bearer_token_env_var: None,
                         http_headers: None,
                         env_http_headers: None,
                     },
-                    enabled: true,
-                    required: false,
-                    disabled_reason: None,
-                    startup_timeout_sec: Some(Duration::from_secs(5)),
-                    tool_timeout_sec: None,
-                    enabled_tools: None,
-                    disabled_tools: None,
-                    scopes: None,
-                    oauth_resource: None,
-                    r#type: None,
-                    oauth: None,
-                },
+                    Duration::from_secs(5),
+                ),
             );
-            config
-                .mcp_servers
-                .set(servers)
-                .expect("test mcp servers should accept any configuration");
         })
         .build(&server)
         .await?;

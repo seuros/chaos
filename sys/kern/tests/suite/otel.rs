@@ -4,9 +4,9 @@ use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::Op;
 use chaos_ipc::protocol::ReviewDecision;
 use chaos_ipc::protocol::SandboxPolicy;
-use chaos_ipc::user_input::UserInput;
 use chaos_kern::Process;
 use chaos_kern::config::Constrained;
+use chaos_kern::test_support::text_input;
 use chaos_snitch::tracing::subscriber as tracing_subscriber;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
@@ -18,6 +18,7 @@ use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
+use core_test_support::wait_for_completion;
 use core_test_support::wait_for_event;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -29,15 +30,7 @@ use tracing_subscriber::fmt::format::FmtSpan;
 use tracing_test::internal::MockWriter;
 
 async fn submit_prompt(process: &Process, text: &str) {
-    let op = process
-        .user_turn(
-            vec![UserInput::Text {
-                text: text.to_string(),
-                text_elements: Vec::new(),
-            }],
-            None,
-        )
-        .await;
+    let op = process.user_turn(text_input(text), None).await;
     process.submit(op).await.unwrap();
 }
 
@@ -161,7 +154,7 @@ async fn process_sse_emits_tracing_for_output_item() {
 
     submit_prompt(&chaos, "hello").await;
 
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     logs_assert(|lines: &[&str]| {
         lines
@@ -184,7 +177,7 @@ async fn process_sse_emits_failed_event_on_parse_error() {
 
     submit_prompt(&chaos, "hello").await;
 
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     logs_assert(|lines: &[&str]| {
         lines
@@ -270,7 +263,7 @@ async fn process_sse_failed_event_logs_parse_error() {
 
     submit_prompt(&chaos, "hello").await;
 
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     logs_assert(|lines: &[&str]| {
         lines
@@ -299,7 +292,7 @@ async fn process_sse_failed_event_logs_missing_error() {
 
     submit_prompt(&chaos, "hello").await;
 
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     logs_assert(|lines: &[&str]| {
         lines
@@ -337,7 +330,7 @@ async fn process_sse_failed_event_logs_response_completed_parse_error() {
 
     submit_prompt(&chaos, "hello").await;
 
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     logs_assert(|lines: &[&str]| {
         lines
@@ -378,7 +371,7 @@ async fn process_sse_emits_completed_telemetry() {
 
     submit_prompt(&chaos, "hello").await;
 
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     logs_assert(|lines: &[&str]| {
         lines
@@ -638,7 +631,7 @@ async fn handle_response_item_records_tool_result_for_local_shell_call() {
     submit_prompt(&chaos, "hello").await;
 
     // Provider usage can arrive before tool completion.
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     logs_assert(|lines: &[&str]| {
         let line = lines
@@ -743,7 +736,7 @@ async fn handle_container_exec_autoapprove_from_config_records_tool_decision() {
 
     submit_prompt(&chaos, "hello").await;
 
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     logs_assert(tool_decision_assertion(
         "auto_config_call",

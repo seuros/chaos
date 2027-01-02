@@ -168,6 +168,21 @@ pub(crate) fn merge_permission_profiles(
     }
 }
 
+fn intersect_paths(
+    requested: Option<Vec<AbsolutePathBuf>>,
+    granted: Option<Vec<AbsolutePathBuf>>,
+) -> Option<Vec<AbsolutePathBuf>> {
+    requested
+        .map(|requested| {
+            let granted = granted.unwrap_or_default();
+            requested
+                .into_iter()
+                .filter(|path| granted.contains(path))
+                .collect()
+        })
+        .filter(|paths: &Vec<_>| !paths.is_empty())
+}
+
 pub fn intersect_permission_profiles(
     requested: PermissionProfile,
     granted: PermissionProfile,
@@ -176,26 +191,8 @@ pub fn intersect_permission_profiles(
         .file_system
         .map(|requested_file_system| {
             let granted_file_system = granted.file_system.unwrap_or_default();
-            let read = requested_file_system
-                .read
-                .map(|requested_read| {
-                    let granted_read = granted_file_system.read.unwrap_or_default();
-                    requested_read
-                        .into_iter()
-                        .filter(|path| granted_read.contains(path))
-                        .collect()
-                })
-                .filter(|paths: &Vec<_>| !paths.is_empty());
-            let write = requested_file_system
-                .write
-                .map(|requested_write| {
-                    let granted_write = granted_file_system.write.unwrap_or_default();
-                    requested_write
-                        .into_iter()
-                        .filter(|path| granted_write.contains(path))
-                        .collect()
-                })
-                .filter(|paths: &Vec<_>| !paths.is_empty());
+            let read = intersect_paths(requested_file_system.read, granted_file_system.read);
+            let write = intersect_paths(requested_file_system.write, granted_file_system.write);
             FileSystemPermissions { read, write }
         })
         .filter(|file_system| !file_system.is_empty());
@@ -305,22 +302,18 @@ fn merge_vfs_policy_with_additional_permissions(
     match file_system_policy.kind {
         VfsPolicyKind::Restricted => {
             let mut merged_policy = file_system_policy.clone();
-            for path in extra_reads {
-                let entry = VfsEntry {
-                    path: VfsPath::Path { path },
-                    access: VfsAccessMode::Read,
-                };
-                if !merged_policy.entries.contains(&entry) {
-                    merged_policy.entries.push(entry);
-                }
-            }
-            for path in extra_writes {
-                let entry = VfsEntry {
-                    path: VfsPath::Path { path },
-                    access: VfsAccessMode::Write,
-                };
-                if !merged_policy.entries.contains(&entry) {
-                    merged_policy.entries.push(entry);
+            for (paths, access) in [
+                (extra_reads, VfsAccessMode::Read),
+                (extra_writes, VfsAccessMode::Write),
+            ] {
+                for path in paths {
+                    let entry = VfsEntry {
+                        path: VfsPath::Path { path },
+                        access,
+                    };
+                    if !merged_policy.entries.contains(&entry) {
+                        merged_policy.entries.push(entry);
+                    }
                 }
             }
             merged_policy

@@ -26,6 +26,24 @@ use tokio::net::TcpListener as TokioTcpListener;
 use tokio::time::Duration;
 use tokio::time::timeout;
 
+fn connect_request(authority: &str) -> Request {
+    Request::builder()
+        .method(Method::CONNECT)
+        .uri(format!("https://{authority}"))
+        .header("host", authority)
+        .body(Body::empty())
+        .unwrap()
+}
+
+fn unix_socket_request(method: Method) -> Request {
+    Request::builder()
+        .method(method)
+        .uri("http://example.com")
+        .header("x-unix-socket", "/tmp/test.sock")
+        .body(Body::empty())
+        .expect("request should build")
+}
+
 async fn assert_blocked_connect(state: &NetworkProxyState, source: &str) {
     let blocked = state
         .blocked_snapshot()
@@ -47,12 +65,7 @@ async fn http_connect_accept_blocks_in_limited_mode() {
     let state = Arc::new(network_proxy_state_for_policy(policy));
     state.set_network_mode(NetworkMode::Limited).await.unwrap();
 
-    let req = Request::builder()
-        .method(Method::CONNECT)
-        .uri("https://example.com:443")
-        .header("host", "example.com:443")
-        .body(Body::empty())
-        .unwrap();
+    let req = connect_request("example.com:443");
     req.extensions().insert_arc(Arc::clone(&state));
 
     let response = request_handler::http_connect_accept(None, req)
@@ -74,12 +87,7 @@ async fn http_connect_accept_allows_allowlisted_host_in_full_mode() {
     };
     let state = Arc::new(network_proxy_state_for_policy(policy));
 
-    let req = Request::builder()
-        .method(Method::CONNECT)
-        .uri("https://example.com:443")
-        .header("host", "example.com:443")
-        .body(Body::empty())
-        .unwrap();
+    let req = connect_request("example.com:443");
     req.extensions().insert_arc(state);
 
     let upgrade = request_handler::http_connect_accept(None, req)
@@ -157,12 +165,7 @@ async fn http_plain_proxy_blocks_unix_socket_when_method_not_allowed() {
         .await
         .expect("network mode should update");
 
-    let req = Request::builder()
-        .method(Method::POST)
-        .uri("http://example.com")
-        .header("x-unix-socket", "/tmp/test.sock")
-        .body(Body::empty())
-        .expect("request should build");
+    let req = unix_socket_request(Method::POST);
     req.extensions().insert_arc(state);
 
     let response = request_handler::http_plain_proxy(None, req).await.unwrap();
@@ -180,12 +183,7 @@ async fn http_plain_proxy_rejects_unix_socket_when_not_allowlisted() {
         NetworkProxySettings::default(),
     ));
 
-    let req = Request::builder()
-        .method(Method::GET)
-        .uri("http://example.com")
-        .header("x-unix-socket", "/tmp/test.sock")
-        .body(Body::empty())
-        .expect("request should build");
+    let req = unix_socket_request(Method::GET);
     req.extensions().insert_arc(state);
 
     let response = request_handler::http_plain_proxy(None, req).await.unwrap();
@@ -209,12 +207,7 @@ async fn http_plain_proxy_attempts_allowed_unix_socket_proxy() {
         ..NetworkProxySettings::default()
     }));
 
-    let req = Request::builder()
-        .method(Method::GET)
-        .uri("http://example.com")
-        .header("x-unix-socket", "/tmp/test.sock")
-        .body(Body::empty())
-        .expect("request should build");
+    let req = unix_socket_request(Method::GET);
     req.extensions().insert_arc(state);
 
     let response = request_handler::http_plain_proxy(None, req).await.unwrap();
@@ -230,12 +223,7 @@ async fn http_connect_accept_denies_denylisted_host() {
     };
     let state = Arc::new(network_proxy_state_for_policy(policy));
 
-    let req = Request::builder()
-        .method(Method::CONNECT)
-        .uri("https://api.openai.com:443")
-        .header("host", "api.openai.com:443")
-        .body(Body::empty())
-        .unwrap();
+    let req = connect_request("api.openai.com:443");
     req.extensions().insert_arc(Arc::clone(&state));
 
     let (result, events) = capture_events(|| request_handler::http_connect_accept(None, req)).await;

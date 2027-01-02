@@ -101,7 +101,7 @@ impl Session {
         retry.append(&mut items);
         items = retry;
         items.extend(registry.take_journal().await);
-        let recorder = self.services.rollout.lock().await.clone();
+        let recorder = self.rollout_recorder().await;
         let Some(recorder) = recorder else {
             return Ok(());
         };

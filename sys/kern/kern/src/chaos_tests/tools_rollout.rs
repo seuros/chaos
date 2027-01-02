@@ -281,6 +281,21 @@ async fn cwd_change_updates_only_permissions_with_changed_writable_roots() {
     }
 }
 
+fn environment_update_text(update_items: &[ResponseItem]) -> &String {
+    update_items
+        .iter()
+        .find_map(|item| match item {
+            ResponseItem::Message { role, content, .. } if role == "user" => {
+                let [ContentItem::InputText { text }] = content.as_slice() else {
+                    return None;
+                };
+                text.contains("<environment_context>").then_some(text)
+            }
+            _ => None,
+        })
+        .expect("environment update item should be emitted")
+}
+
 #[tokio::test]
 async fn build_settings_update_items_emits_environment_item_for_network_changes() {
     let (session, previous_context) = make_session_and_context().await;
@@ -321,18 +336,7 @@ async fn build_settings_update_items_emits_environment_item_for_network_changes(
         .build_settings_update_items(Some(&reference_context_item), &current_context)
         .await;
 
-    let environment_update = update_items
-        .iter()
-        .find_map(|item| match item {
-            ResponseItem::Message { role, content, .. } if role == "user" => {
-                let [ContentItem::InputText { text }] = content.as_slice() else {
-                    return None;
-                };
-                text.contains("<environment_context>").then_some(text)
-            }
-            _ => None,
-        })
-        .expect("environment update item should be emitted");
+    let environment_update = environment_update_text(&update_items);
     assert!(environment_update.contains("<network enabled=\"true\">"));
     assert!(environment_update.contains("<allowed>api.example.com</allowed>"));
     assert!(environment_update.contains("<denied>blocked.example.com</denied>"));
@@ -356,18 +360,7 @@ async fn build_settings_update_items_emits_environment_item_for_time_changes() {
         .build_settings_update_items(Some(&reference_context_item), &current_context)
         .await;
 
-    let environment_update = update_items
-        .iter()
-        .find_map(|item| match item {
-            ResponseItem::Message { role, content, .. } if role == "user" => {
-                let [ContentItem::InputText { text }] = content.as_slice() else {
-                    return None;
-                };
-                text.contains("<environment_context>").then_some(text)
-            }
-            _ => None,
-        })
-        .expect("environment update item should be emitted");
+    let environment_update = environment_update_text(&update_items);
     assert!(environment_update.contains("<current_date>2026-02-27</current_date>"));
     assert!(environment_update.contains("<timezone>Europe/Berlin</timezone>"));
     assert!(!environment_update.contains("<platform>"));
@@ -556,27 +549,7 @@ async fn record_context_updates_and_set_reference_context_item_persists_baseline
         let mut state = session.state.lock().await;
         state.set_reference_context_item(Some(previous_context_item.clone()));
     }
-    let config = session.get_config().await;
-    let process_id = ProcessId::default();
-    let recorder = RolloutRecorder::new(
-        config.as_ref(),
-        RolloutRecorderParams::new(
-            process_id,
-            None,
-            SessionSource::Exec,
-            session.get_base_instructions().await,
-            Vec::new(),
-            EventPersistenceMode::Limited,
-        ),
-        None,
-        None,
-    )
-    .await
-    .expect("create rollout recorder");
-    {
-        let mut rollout = session.services.rollout.lock().await;
-        *rollout = Some(recorder);
-    }
+    install_rollout_recorder(&session, ProcessId::default()).await;
 
     let update_items = session
         .build_settings_update_items(Some(&previous_context_item), &turn_context)
@@ -654,37 +627,10 @@ async fn record_context_updates_and_set_reference_context_item_persists_full_rei
     let turn_context = previous_context
         .with_model(next_model.to_string(), &session.services.models_manager)
         .await;
-    let config = session.get_config().await;
-    let process_id = ProcessId::default();
-    let recorder = RolloutRecorder::new(
-        config.as_ref(),
-        RolloutRecorderParams::new(
-            process_id,
-            None,
-            SessionSource::Exec,
-            session.get_base_instructions().await,
-            Vec::new(),
-            EventPersistenceMode::Limited,
-        ),
-        None,
-        None,
-    )
-    .await
-    .expect("create rollout recorder");
-    {
-        let mut rollout = session.services.rollout.lock().await;
-        *rollout = Some(recorder);
-    }
+    install_rollout_recorder(&session, ProcessId::default()).await;
 
     session
-        .persist_rollout_items(&[RolloutItem::EventMsg(EventMsg::UserMessage(
-            UserMessageEvent {
-                message: "seed rollout".to_string(),
-                images: None,
-                local_images: Vec::new(),
-                text_elements: Vec::new(),
-            },
-        ))])
+        .persist_rollout_items(&[user_message_event("seed rollout")])
         .await;
     {
         let mut state = session.state.lock().await;

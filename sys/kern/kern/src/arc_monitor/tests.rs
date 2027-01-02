@@ -21,18 +21,7 @@ use chaos_ipc::models::MessagePhase;
 use chaos_ipc::models::ResponseItem;
 
 use crate::test_support::EnvVarGuard;
-
-fn user_msg(text: &str) -> ResponseItem {
-    ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: text.to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    }
-}
+use crate::test_support::user_msg;
 
 fn assistant_msg(text: &str, phase: Option<MessagePhase>) -> ResponseItem {
     ResponseItem::Message {

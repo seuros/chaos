@@ -1,3 +1,4 @@
+use super::test_support::StaticReloader;
 use super::test_support::capture_events;
 use super::test_support::find_event_by_name;
 use super::*;
@@ -8,8 +9,6 @@ use crate::reasons::REASON_DENIED;
 use crate::reasons::REASON_METHOD_NOT_ALLOWED;
 use crate::reasons::REASON_NOT_ALLOWED;
 use crate::reasons::REASON_NOT_ALLOWED_LOCAL;
-use crate::runtime::ConfigReloader;
-use crate::runtime::ConfigState;
 use crate::runtime::NetworkProxyAuditMetadata;
 use crate::state::NetworkProxyConstraints;
 use crate::state::build_config_state;
@@ -23,26 +22,16 @@ use std::sync::atomic::Ordering;
 const LEGACY_DOMAIN_POLICY_DECISION_EVENT_NAME: &str = "chaos.network_proxy.domain_policy_decision";
 const LEGACY_BLOCK_DECISION_EVENT_NAME: &str = "chaos.network_proxy.block_decision";
 
-#[derive(Clone)]
-struct StaticReloader {
-    state: ConfigState,
-}
-
-impl ConfigReloader for StaticReloader {
-    fn maybe_reload(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = anyhow::Result<Option<ConfigState>>> + Send + '_>> {
-        Box::pin(async { Ok(None) })
-    }
-
-    fn reload_now(&self) -> Pin<Box<dyn Future<Output = anyhow::Result<ConfigState>> + Send + '_>> {
-        let state = self.state.clone();
-        Box::pin(async move { Ok(state) })
-    }
-
-    fn source_label(&self) -> String {
-        "static test reloader".to_string()
-    }
+fn http_get_request(host: &str) -> NetworkPolicyRequest {
+    NetworkPolicyRequest::new(NetworkPolicyRequestArgs {
+        protocol: NetworkProtocol::Http,
+        host: host.to_string(),
+        port: 80,
+        client_addr: None,
+        method: Some("GET".to_string()),
+        command: None,
+        exec_policy_hint: None,
+    })
 }
 
 fn state_with_metadata(metadata: NetworkProxyAuditMetadata) -> NetworkProxyState {
@@ -191,15 +180,7 @@ async fn evaluate_host_policy_emits_domain_event_for_decider_ask() {
     let state = network_proxy_state_for_policy(NetworkProxySettings::default());
     let decider: Arc<dyn NetworkPolicyDecider> =
         Arc::new(|_req| async { NetworkDecision::ask(REASON_NOT_ALLOWED) });
-    let request = NetworkPolicyRequest::new(NetworkPolicyRequestArgs {
-        protocol: NetworkProtocol::Http,
-        host: "example.com".to_string(),
-        port: 80,
-        client_addr: None,
-        method: Some("GET".to_string()),
-        command: None,
-        exec_policy_hint: None,
-    });
+    let request = http_get_request("example.com");
 
     let (decision, events) = capture_events(|| async {
         evaluate_host_policy(&state, Some(&decider), &request)
@@ -239,15 +220,7 @@ async fn evaluate_host_policy_emits_metadata_fields() {
         slug: Some(TEST_MODEL.to_string()),
     };
     let state = state_with_metadata(metadata);
-    let request = NetworkPolicyRequest::new(NetworkPolicyRequestArgs {
-        protocol: NetworkProtocol::Http,
-        host: "example.com".to_string(),
-        port: 80,
-        client_addr: None,
-        method: Some("GET".to_string()),
-        command: None,
-        exec_policy_hint: None,
-    });
+    let request = http_get_request("example.com");
 
     let (_decision, events) =
         capture_events(|| async { evaluate_host_policy(&state, None, &request).await.unwrap() })
@@ -319,15 +292,7 @@ async fn evaluate_host_policy_still_denies_not_allowed_local_without_decider_ove
         allow_local_binding: false,
         ..NetworkProxySettings::default()
     });
-    let request = NetworkPolicyRequest::new(NetworkPolicyRequestArgs {
-        protocol: NetworkProtocol::Http,
-        host: "127.0.0.1".to_string(),
-        port: 80,
-        client_addr: None,
-        method: Some("GET".to_string()),
-        command: None,
-        exec_policy_hint: None,
-    });
+    let request = http_get_request("127.0.0.1");
 
     let decision = evaluate_host_policy(&state, None, &request).await.unwrap();
     assert_eq!(

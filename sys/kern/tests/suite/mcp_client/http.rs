@@ -1,4 +1,7 @@
 use super::*;
+use chaos_kern::test_support::text_input;
+use core_test_support::user_turn;
+use core_test_support::wait_for_completion;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn streamable_http_tool_call_round_trip() -> anyhow::Result<()> {
@@ -39,34 +42,20 @@ async fn streamable_http_tool_call_round_trip() -> anyhow::Result<()> {
 
     let fixture = test_chaos()
         .with_config(move |config| {
-            let mut servers = config.mcp_servers.get().clone();
-            servers.insert(
-                server_name.to_string(),
-                McpServerConfig {
-                    transport: McpServerTransportConfig::StreamableHttp {
+            insert_mcp_server(
+                config,
+                server_name,
+                mcp_server_config(
+                    McpServerTransportConfig::StreamableHttp {
                         url: server_url,
                         bearer_token: None,
                         bearer_token_env_var: None,
                         http_headers: None,
                         env_http_headers: None,
                     },
-                    enabled: true,
-                    required: false,
-                    disabled_reason: None,
-                    startup_timeout_sec: Some(Duration::from_secs(10)),
-                    tool_timeout_sec: None,
-                    enabled_tools: None,
-                    disabled_tools: None,
-                    scopes: None,
-                    oauth_resource: None,
-                    r#type: None,
-                    oauth: None,
-                },
+                    Duration::from_secs(10),
+                ),
             );
-            config
-                .mcp_servers
-                .set(servers)
-                .expect("test mcp servers should accept any configuration");
         })
         .build(&server)
         .await?;
@@ -74,23 +63,12 @@ async fn streamable_http_tool_call_round_trip() -> anyhow::Result<()> {
 
     fixture
         .process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "call the mcp_test streamable http echo tool".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: fixture.cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("call the mcp_test streamable http echo tool"),
+            fixture.cwd.path(),
+            &SandboxPolicy::new_read_only_policy(),
+            session_model,
+        ))
         .await?;
 
     let begin_event = wait_for_event(&fixture.process, |ev| {
@@ -122,10 +100,7 @@ async fn streamable_http_tool_call_round_trip() -> anyhow::Result<()> {
         Some(json!({"echo": "ECHOING: ping"}))
     );
 
-    wait_for_event(&fixture.process, |ev| {
-        matches!(ev, EventMsg::TurnComplete(_))
-    })
-    .await;
+    wait_for_completion(&fixture.process).await;
 
     server.verify().await;
     Ok(())

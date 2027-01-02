@@ -5,8 +5,6 @@ use super::request_permissions_test_support::build_add_file_patch;
 use super::request_permissions_test_support::expect_exec_approval;
 use super::request_permissions_test_support::expect_patch_approval;
 use super::request_permissions_test_support::parse_result;
-use super::request_permissions_test_support::submit_turn;
-use super::request_permissions_test_support::wait_for_completion;
 use super::request_permissions_test_support::wait_for_completion_without_exec_approval;
 use anyhow::Result;
 use chaos_ipc::approvals::NetworkApprovalProtocol;
@@ -37,6 +35,7 @@ use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_sandbox_unenforceable;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
+use core_test_support::wait_for_completion;
 use core_test_support::wait_for_event_with_timeout;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
@@ -145,43 +144,29 @@ impl ActionKind {
                 endpoint,
                 response_body,
             } => {
-                Mock::given(method("GET"))
-                    .and(path(*endpoint))
-                    .respond_with(
-                        ResponseTemplate::new(200).set_body_string(response_body.to_string()),
-                    )
-                    .mount(server)
-                    .await;
-
-                let url = format!("{}{}", server.uri(), endpoint);
-                let script = format!(
-                    "local ok, data = pcall(fixture.http_get, {url:?}, true, 2); if ok then print('OK:' .. data) else print('ERR:' .. tostring(data)); os.exit(1) end",
-                );
-
-                let command = chaos_test_process::shell_command(&script)?;
-                let event = shell_event(call_id, &command, 5_000, sandbox_permissions)?;
-                Ok((event, Some(command)))
+                fetch_url_event(
+                    server,
+                    endpoint,
+                    response_body,
+                    true,
+                    call_id,
+                    sandbox_permissions,
+                )
+                .await
             }
             ActionKind::FetchUrlNoProxy {
                 endpoint,
                 response_body,
             } => {
-                Mock::given(method("GET"))
-                    .and(path(*endpoint))
-                    .respond_with(
-                        ResponseTemplate::new(200).set_body_string(response_body.to_string()),
-                    )
-                    .mount(server)
-                    .await;
-
-                let url = format!("{}{}", server.uri(), endpoint);
-                let script = format!(
-                    "local ok, data = pcall(fixture.http_get, {url:?}, false, 2); if ok then print('OK:' .. data) else print('ERR:' .. tostring(data)); os.exit(1) end",
-                );
-
-                let command = chaos_test_process::shell_command(&script)?;
-                let event = shell_event(call_id, &command, 5_000, sandbox_permissions)?;
-                Ok((event, Some(command)))
+                fetch_url_event(
+                    server,
+                    endpoint,
+                    response_body,
+                    false,
+                    call_id,
+                    sandbox_permissions,
+                )
+                .await
             }
             ActionKind::RunCommand { command } => {
                 let event = shell_event(call_id, command, 1_000, sandbox_permissions)?;
@@ -220,6 +205,31 @@ fn shell_apply_patch_command(patch: &str) -> String {
     }
     script.push_str("PATCH\n");
     script
+}
+
+async fn fetch_url_event(
+    server: &MockServer,
+    endpoint: &str,
+    response_body: &str,
+    use_proxy: bool,
+    call_id: &str,
+    sandbox_permissions: SandboxPermissions,
+) -> Result<(Value, Option<String>)> {
+    Mock::given(method("GET"))
+        .and(path(endpoint))
+        .respond_with(ResponseTemplate::new(200).set_body_string(response_body.to_string()))
+        .mount(server)
+        .await;
+
+    let url = format!("{}{}", server.uri(), endpoint);
+    let script = format!(
+        "local ok, data = pcall(fixture.http_get, {url:?}, {use_proxy}, 2); \
+         if ok then print('OK:' .. data) else print('ERR:' .. tostring(data)); os.exit(1) end",
+    );
+
+    let command = chaos_test_process::shell_command(&script)?;
+    let event = shell_event(call_id, &command, 5_000, sandbox_permissions)?;
+    Ok((event, Some(command)))
 }
 
 fn shell_event(
@@ -1285,8 +1295,7 @@ async fn run_scenario(scenario: &ScenarioSpec) -> Result<()> {
     )
     .await;
 
-    submit_turn(
-        &test,
+    test.start_turn_with_policies(
         scenario.name,
         scenario.approval_policy,
         scenario.sandbox_policy.clone(),
@@ -1320,7 +1329,7 @@ async fn run_scenario(scenario: &ScenarioSpec) -> Result<()> {
                     decision: decision.clone(),
                 })
                 .await?;
-            wait_for_completion(&test).await;
+            wait_for_completion(&test.process).await;
         }
         Outcome::PatchApproval {
             decision,
@@ -1341,7 +1350,7 @@ async fn run_scenario(scenario: &ScenarioSpec) -> Result<()> {
                     decision: decision.clone(),
                 })
                 .await?;
-            wait_for_completion(&test).await;
+            wait_for_completion(&test.process).await;
         }
     }
 
@@ -1363,10 +1372,7 @@ async fn approving_execpolicy_amendment_persists_policy_and_skips_future_prompts
     // This regression tests grant persistence, not OS confinement or retries.
     let sandbox_policy = SandboxPolicy::RootAccess;
     let sandbox_policy_for_config = sandbox_policy.clone();
-    let mut builder = test_chaos().with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy_for_config);
-    });
+    let mut builder = test_chaos().with_policies(approval_policy, sandbox_policy_for_config);
     let test = builder.build(&server).await?;
     let allow_prefix_path = test.cwd.path().join("allow-prefix.txt");
     let _ = fs::remove_file(&allow_prefix_path);
@@ -1405,8 +1411,7 @@ async fn approving_execpolicy_amendment_persists_policy_and_skips_future_prompts
     )
     .await;
 
-    submit_turn(
-        &test,
+    test.start_turn_with_policies(
         "allow-prefix-first",
         approval_policy,
         sandbox_policy.clone(),
@@ -1428,7 +1433,7 @@ async fn approving_execpolicy_amendment_persists_policy_and_skips_future_prompts
             },
         })
         .await?;
-    wait_for_completion(&test).await;
+    wait_for_completion(&test.process).await;
 
     assert_persisted_grant(
         &test,
@@ -1490,8 +1495,7 @@ async fn approving_execpolicy_amendment_persists_policy_and_skips_future_prompts
     )
     .await;
 
-    submit_turn(
-        &test,
+    test.start_turn_with_policies(
         "allow-prefix-second",
         approval_policy,
         sandbox_policy.clone(),
@@ -1526,10 +1530,7 @@ async fn invalid_requested_prefix_rule_falls_back_for_compound_command() -> Resu
     let approval_policy = ApprovalPolicy::Interactive;
     let sandbox_policy = SandboxPolicy::new_read_only_policy();
     let sandbox_policy_for_config = sandbox_policy.clone();
-    let mut builder = test_chaos().with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy_for_config);
-    });
+    let mut builder = test_chaos().with_policies(approval_policy, sandbox_policy_for_config);
     let test = builder.build(&server).await?;
 
     let call_id = "invalid-prefix-rule";
@@ -1553,8 +1554,7 @@ async fn invalid_requested_prefix_rule_falls_back_for_compound_command() -> Resu
     )
     .await;
 
-    submit_turn(
-        &test,
+    test.start_turn_with_policies(
         "invalid-prefix-rule",
         approval_policy,
         sandbox_policy.clone(),
@@ -1576,10 +1576,7 @@ async fn approving_fallback_rule_for_compound_command_works() -> Result<()> {
     let approval_policy = ApprovalPolicy::Interactive;
     let sandbox_policy = SandboxPolicy::new_read_only_policy();
     let sandbox_policy_for_config = sandbox_policy.clone();
-    let mut builder = test_chaos().with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy_for_config);
-    });
+    let mut builder = test_chaos().with_policies(approval_policy, sandbox_policy_for_config);
     let test = builder.build(&server).await?;
 
     let call_id = "invalid-prefix-rule";
@@ -1603,8 +1600,7 @@ async fn approving_fallback_rule_for_compound_command_works() -> Result<()> {
     )
     .await;
 
-    submit_turn(
-        &test,
+    test.start_turn_with_policies(
         "invalid-prefix-rule",
         approval_policy,
         sandbox_policy.clone(),
@@ -1627,7 +1623,7 @@ async fn approving_fallback_rule_for_compound_command_works() -> Result<()> {
             },
         })
         .await?;
-    wait_for_completion(&test).await;
+    wait_for_completion(&test.process).await;
 
     let call_id = "invalid-prefix-rule-again";
     let command =
@@ -1658,8 +1654,7 @@ async fn approving_fallback_rule_for_compound_command_works() -> Result<()> {
     )
     .await;
 
-    submit_turn(
-        &test,
+    test.start_turn_with_policies(
         "invalid-prefix-rule",
         approval_policy,
         sandbox_policy.clone(),
@@ -1786,8 +1781,7 @@ allow_local_binding = true
     )
     .await;
 
-    submit_turn(
-        &test,
+    test.start_turn_with_policies(
         "allow-network-first",
         approval_policy,
         sandbox_policy.clone(),
@@ -1864,7 +1858,7 @@ allow_local_binding = true
             },
         })
         .await?;
-    wait_for_completion(&test).await;
+    wait_for_completion(&test.process).await;
 
     assert_persisted_grant(
         &test,
@@ -1913,8 +1907,7 @@ allow_local_binding = true
     )
     .await;
 
-    submit_turn(
-        &test,
+    test.start_turn_with_policies(
         "allow-network-second",
         approval_policy,
         sandbox_policy.clone(),
@@ -1982,10 +1975,7 @@ async fn compound_command_with_one_safe_command_still_requires_approval() -> Res
     let approval_policy = ApprovalPolicy::Supervised;
     let sandbox_policy = SandboxPolicy::new_workspace_write_policy();
     let sandbox_policy_for_config = sandbox_policy.clone();
-    let mut builder = test_chaos().with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy_for_config);
-    });
+    let mut builder = test_chaos().with_policies(approval_policy, sandbox_policy_for_config);
     let test = builder.build(&server).await?;
 
     let payload = json!({"prefix": ["touch", "allow-prefix.txt"]});
@@ -2029,13 +2019,8 @@ async fn compound_command_with_one_safe_command_still_requires_approval() -> Res
     )
     .await;
 
-    submit_turn(
-        &test,
-        "compound command",
-        approval_policy,
-        sandbox_policy.clone(),
-    )
-    .await?;
+    test.start_turn_with_policies("compound command", approval_policy, sandbox_policy.clone())
+        .await?;
 
     let approval = expect_exec_approval(&test, expected_command.as_str()).await;
     test.process
@@ -2045,7 +2030,7 @@ async fn compound_command_with_one_safe_command_still_requires_approval() -> Res
             decision: ReviewDecision::Denied,
         })
         .await?;
-    wait_for_completion(&test).await;
+    wait_for_completion(&test.process).await;
 
     Ok(())
 }

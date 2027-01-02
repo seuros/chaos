@@ -107,17 +107,11 @@ impl AccountsOverlay {
                     self.done = true;
                     return Ok(());
                 }
-                if let Some(completion) = self.widget.completion() {
-                    self.completion = Some(completion);
-                    self.done = true;
-                }
+                self.note_completion();
             }
             TuiEvent::Paste(pasted) => {
                 self.widget.handle_paste(pasted);
-                if let Some(completion) = self.widget.completion() {
-                    self.completion = Some(completion);
-                    self.done = true;
-                }
+                self.note_completion();
             }
             TuiEvent::Draw => {
                 tui.draw(u16::MAX, |frame| {
@@ -137,5 +131,12 @@ impl AccountsOverlay {
 
     pub(super) fn completion(&self) -> Option<AccountsCompletion> {
         self.completion.clone()
+    }
+
+    fn note_completion(&mut self) {
+        if let Some(completion) = self.widget.completion() {
+            self.completion = Some(completion);
+            self.done = true;
+        }
     }
 }

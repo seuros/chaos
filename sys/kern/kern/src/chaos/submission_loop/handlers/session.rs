@@ -26,14 +26,7 @@ pub async fn clean_background_terminals(sess: &Arc<Session>) {
 
 pub async fn override_turn_context(sess: &Session, sub_id: String, updates: SessionSettingsUpdate) {
     if let Err(err) = sess.update_settings(updates).await {
-        sess.send_event_raw(Event {
-            id: sub_id,
-            msg: EventMsg::Error(ErrorEvent {
-                message: err.to_string(),
-                chaos_error_info: Some(ChaosErrorInfo::BadRequest),
-            }),
-        })
-        .await;
+        sess.send_bad_request(sub_id, err.to_string()).await;
     }
 }
 

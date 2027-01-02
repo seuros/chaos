@@ -198,6 +198,12 @@ pub(super) fn selected_details(state: &PickerState) -> [Line<'static>; 2] {
     [details, notice]
 }
 
+fn push_column_header(spans: &mut Vec<Span<'static>>, text: &str, width: usize) {
+    let label = format!("{text:<width$}");
+    spans.push(Span::from(label).bold());
+    spans.push("  ".into());
+}
+
 pub(super) fn render_column_headers(
     frame: &mut crate::custom_terminal::Frame,
     area: Rect,
@@ -211,40 +217,16 @@ pub(super) fn render_column_headers(
     let mut spans: Vec<Span> = vec!["  ".into()];
     let visibility = column_visibility(area.width, metrics, sort_key);
     if visibility.show_created {
-        let label = format!(
-            "{text:<width$}",
-            text = "Created at",
-            width = metrics.max_created_width
-        );
-        spans.push(Span::from(label).bold());
-        spans.push("  ".into());
+        push_column_header(&mut spans, "Created at", metrics.max_created_width);
     }
     if visibility.show_updated {
-        let label = format!(
-            "{text:<width$}",
-            text = "Updated at",
-            width = metrics.max_updated_width
-        );
-        spans.push(Span::from(label).bold());
-        spans.push("  ".into());
+        push_column_header(&mut spans, "Updated at", metrics.max_updated_width);
     }
     if visibility.show_branch {
-        let label = format!(
-            "{text:<width$}",
-            text = "Branch",
-            width = metrics.max_branch_width
-        );
-        spans.push(Span::from(label).bold());
-        spans.push("  ".into());
+        push_column_header(&mut spans, "Branch", metrics.max_branch_width);
     }
     if visibility.show_cwd {
-        let label = format!(
-            "{text:<width$}",
-            text = "CWD",
-            width = metrics.max_cwd_width
-        );
-        spans.push(Span::from(label).bold());
-        spans.push("  ".into());
+        push_column_header(&mut spans, "CWD", metrics.max_cwd_width);
     }
     spans.push("Conversation".bold());
     frame.render_widget(Line::from(spans), area);

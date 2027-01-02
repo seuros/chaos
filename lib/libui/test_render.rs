@@ -2,6 +2,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 use crate::render::renderable::Renderable;
+use crate::test_support::buffer_row_string;
 
 pub fn buffer_to_first_char_string(buf: &Buffer) -> String {
     let area = buf.area();
@@ -23,20 +24,8 @@ pub fn buffer_to_first_char_string(buf: &Buffer) -> String {
 }
 
 pub fn buffer_to_string(buf: &Buffer) -> String {
-    let area = buf.area();
-    (0..area.height)
-        .map(|row| {
-            let mut line = String::new();
-            for col in 0..area.width {
-                let symbol = buf[(area.x + col, area.y + row)].symbol();
-                if symbol.is_empty() {
-                    line.push(' ');
-                } else {
-                    line.push_str(symbol);
-                }
-            }
-            line
-        })
+    (0..buf.area().height)
+        .map(|row| buffer_row_string(buf, row))
         .collect::<Vec<_>>()
         .join("\n")
 }

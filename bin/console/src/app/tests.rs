@@ -2,6 +2,8 @@ use super::*;
 use crate::app_backtrack::BacktrackSelection;
 use crate::app_backtrack::BacktrackState;
 use crate::app_backtrack::PendingBacktrackRollback;
+use crate::app_backtrack::tests::agent;
+use crate::app_backtrack::tests::user;
 use crate::app_backtrack::user_count;
 use crate::chatwidget::tests::make_chatwidget_manual_with_sender;
 use crate::file_search::FileSearchManager;
@@ -253,20 +255,13 @@ async fn enqueue_primary_event_delivers_session_configured_before_buffered_appro
     let process_id = ProcessId::new();
     let approval_event = Event {
         id: "approval-event".to_string(),
-        msg: EventMsg::ExecApprovalRequest(chaos_ipc::protocol::ExecApprovalRequestEvent {
-            call_id: "call-1".to_string(),
-            approval_id: None,
-            turn_id: "turn-1".to_string(),
-            command: vec!["echo".to_string(), "hello".to_string()],
-            cwd: PathBuf::from("/tmp/project"),
-            reason: Some("needs approval".to_string()),
-            network_approval_context: None,
-            proposed_execpolicy_amendment: None,
-            proposed_network_policy_amendments: None,
-            additional_permissions: None,
-            available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
-            parsed_cmd: Vec::new(),
-        }),
+        msg: exec_approval_request(
+            "call-1",
+            "turn-1",
+            "hello",
+            "/tmp/project",
+            Some("needs approval"),
+        ),
     };
     let session_configured_event = session_configured_event(process_id);
 
@@ -413,38 +408,7 @@ async fn enqueue_thread_event_does_not_block_when_channel_full() -> Result<()> {
 async fn replay_process_snapshot_restores_draft_and_queued_input() {
     let mut app = make_test_app().await;
     let process_id = ProcessId::new();
-    app.process_event_channels.insert(
-        process_id,
-        ProcessEventChannel::new_with_session_configured(
-            PROCESS_EVENT_CHANNEL_CAPACITY,
-            Event {
-                id: "session-configured".to_string(),
-                msg: EventMsg::SessionConfigured(SessionConfiguredEvent {
-                    session_id: process_id,
-                    forked_from_id: None,
-                    process_name: None,
-                    model: TEST_MODEL.to_string(),
-                    model_provider_id: "test-provider".to_string(),
-                    service_tier: None,
-                    approval_policy: ApprovalPolicy::Headless,
-                    approvals_reviewer: ApprovalsReviewer::User,
-                    vfs_policy: chaos_ipc::protocol::VfsPolicy::from(
-                        &SandboxPolicy::new_read_only_policy(),
-                    ),
-                    socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-                        &SandboxPolicy::new_read_only_policy(),
-                    ),
-                    cwd: PathBuf::from("/tmp/project"),
-                    reasoning_effort: None,
-                    history_log_id: 0,
-                    history_entry_count: 0,
-                    initial_messages: None,
-                    network_proxy: None,
-                }),
-            },
-        ),
-    );
-    app.activate_process_channel(process_id).await;
+    activate_configured_channel(&mut app, process_id).await;
 
     app.chat_widget
         .apply_external_edit("draft prompt".to_string());
@@ -458,22 +422,7 @@ async fn replay_process_snapshot_restores_draft_and_queued_input() {
             developer_instructions: None,
         },
     );
-    let expected_input_state = app
-        .chat_widget
-        .capture_process_input_state()
-        .expect("expected thread input state");
-
-    app.store_active_process_receiver().await;
-
-    let snapshot = {
-        let channel = app
-            .process_event_channels
-            .get(&process_id)
-            .expect("thread channel should exist");
-        let store = channel.store.lock().await;
-        assert_eq!(store.input_state, Some(expected_input_state));
-        store.snapshot()
-    };
+    let snapshot = stored_input_snapshot(&mut app, process_id).await;
 
     let (chat_widget, _app_event_tx, _rx, mut new_op_rx) =
         make_chatwidget_manual_with_sender().await;
@@ -483,49 +432,14 @@ async fn replay_process_snapshot_restores_draft_and_queued_input() {
 
     assert_eq!(app.chat_widget.composer_text_with_pending(), "draft prompt");
     assert!(app.chat_widget.queued_user_message_texts().is_empty());
-    match next_user_turn_op(&mut new_op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "queued follow-up".to_string(),
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected queued follow-up submission, got {other:?}"),
-    }
+    assert_queued_follow_up_submitted(&mut new_op_rx);
 }
 
 async fn replayed_turn_complete_submits_restored_queued_follow_up() {
     let (mut app, _app_event_rx, _op_rx) = make_test_app_with_channels().await;
     let process_id = ProcessId::new();
     let session_configured = session_configured_event(process_id);
-    app.chat_widget
-        .handle_codex_event(session_configured.clone());
-    app.chat_widget.handle_codex_event(Event {
-        id: "turn-started".to_string(),
-        msg: EventMsg::TurnStarted(TurnStartedEvent {
-            turn_id: "turn-1".to_string(),
-            model_context_window: None,
-            collaboration_mode_kind: Default::default(),
-        }),
-    });
-    app.chat_widget.handle_codex_event(Event {
-        id: "agent-delta".to_string(),
-        msg: EventMsg::AgentMessageContentDelta(AgentMessageContentDeltaEvent {
-            process_id: String::new(),
-            turn_id: String::new(),
-            item_id: String::new(),
-            delta: "streaming".to_string(),
-        }),
-    });
-    app.chat_widget
-        .apply_external_edit("queued follow-up".to_string());
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    let input_state = app
-        .chat_widget
-        .capture_process_input_state()
-        .expect("expected queued follow-up state");
+    let input_state = queue_follow_up_during_turn(&mut app, &session_configured);
 
     let (chat_widget, _app_event_tx, _rx, mut new_op_rx) =
         make_chatwidget_manual_with_sender().await;
@@ -547,49 +461,14 @@ async fn replayed_turn_complete_submits_restored_queued_follow_up() {
         true,
     );
 
-    match next_user_turn_op(&mut new_op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "queued follow-up".to_string(),
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected queued follow-up submission, got {other:?}"),
-    }
+    assert_queued_follow_up_submitted(&mut new_op_rx);
 }
 
 async fn replay_only_thread_keeps_restored_queue_visible() {
     let (mut app, _app_event_rx, _op_rx) = make_test_app_with_channels().await;
     let process_id = ProcessId::new();
     let session_configured = session_configured_event(process_id);
-    app.chat_widget
-        .handle_codex_event(session_configured.clone());
-    app.chat_widget.handle_codex_event(Event {
-        id: "turn-started".to_string(),
-        msg: EventMsg::TurnStarted(TurnStartedEvent {
-            turn_id: "turn-1".to_string(),
-            model_context_window: None,
-            collaboration_mode_kind: Default::default(),
-        }),
-    });
-    app.chat_widget.handle_codex_event(Event {
-        id: "agent-delta".to_string(),
-        msg: EventMsg::AgentMessageContentDelta(AgentMessageContentDeltaEvent {
-            process_id: String::new(),
-            turn_id: String::new(),
-            item_id: String::new(),
-            delta: "streaming".to_string(),
-        }),
-    });
-    app.chat_widget
-        .apply_external_edit("queued follow-up".to_string());
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    let input_state = app
-        .chat_widget
-        .capture_process_input_state()
-        .expect("expected queued follow-up state");
+    let input_state = queue_follow_up_during_turn(&mut app, &session_configured);
 
     let (chat_widget, _app_event_tx, _rx, mut new_op_rx) =
         make_chatwidget_manual_with_sender().await;
@@ -626,33 +505,7 @@ async fn replay_process_snapshot_keeps_queue_when_running_state_only_comes_from_
     let (mut app, _app_event_rx, _op_rx) = make_test_app_with_channels().await;
     let process_id = ProcessId::new();
     let session_configured = session_configured_event(process_id);
-    app.chat_widget
-        .handle_codex_event(session_configured.clone());
-    app.chat_widget.handle_codex_event(Event {
-        id: "turn-started".to_string(),
-        msg: EventMsg::TurnStarted(TurnStartedEvent {
-            turn_id: "turn-1".to_string(),
-            model_context_window: None,
-            collaboration_mode_kind: Default::default(),
-        }),
-    });
-    app.chat_widget.handle_codex_event(Event {
-        id: "agent-delta".to_string(),
-        msg: EventMsg::AgentMessageContentDelta(AgentMessageContentDeltaEvent {
-            process_id: String::new(),
-            turn_id: String::new(),
-            item_id: String::new(),
-            delta: "streaming".to_string(),
-        }),
-    });
-    app.chat_widget
-        .apply_external_edit("queued follow-up".to_string());
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    let input_state = app
-        .chat_widget
-        .capture_process_input_state()
-        .expect("expected queued follow-up state");
+    let input_state = queue_follow_up_during_turn(&mut app, &session_configured);
 
     let (chat_widget, _app_event_tx, _rx, mut new_op_rx) =
         make_chatwidget_manual_with_sender().await;
@@ -683,33 +536,7 @@ async fn replay_process_snapshot_does_not_submit_queue_before_replay_catches_up(
     let (mut app, _app_event_rx, _op_rx) = make_test_app_with_channels().await;
     let process_id = ProcessId::new();
     let session_configured = session_configured_event(process_id);
-    app.chat_widget
-        .handle_codex_event(session_configured.clone());
-    app.chat_widget.handle_codex_event(Event {
-        id: "turn-started".to_string(),
-        msg: EventMsg::TurnStarted(TurnStartedEvent {
-            turn_id: "turn-1".to_string(),
-            model_context_window: None,
-            collaboration_mode_kind: Default::default(),
-        }),
-    });
-    app.chat_widget.handle_codex_event(Event {
-        id: "agent-delta".to_string(),
-        msg: EventMsg::AgentMessageContentDelta(AgentMessageContentDeltaEvent {
-            process_id: String::new(),
-            turn_id: String::new(),
-            item_id: String::new(),
-            delta: "streaming".to_string(),
-        }),
-    });
-    app.chat_widget
-        .apply_external_edit("queued follow-up".to_string());
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    let input_state = app
-        .chat_widget
-        .capture_process_input_state()
-        .expect("expected queued follow-up state");
+    let input_state = queue_follow_up_during_turn(&mut app, &session_configured);
 
     let (chat_widget, _app_event_tx, _rx, mut new_op_rx) =
         make_chatwidget_manual_with_sender().await;
@@ -759,72 +586,17 @@ async fn replay_process_snapshot_does_not_submit_queue_before_replay_catches_up(
         }),
     });
 
-    match next_user_turn_op(&mut new_op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "queued follow-up".to_string(),
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected queued follow-up submission, got {other:?}"),
-    }
+    assert_queued_follow_up_submitted(&mut new_op_rx);
 }
 
 async fn replay_process_snapshot_restores_pending_pastes_for_submit() {
     let (mut app, _app_event_rx, _op_rx) = make_test_app_with_channels().await;
     let process_id = ProcessId::new();
-    app.process_event_channels.insert(
-        process_id,
-        ProcessEventChannel::new_with_session_configured(
-            PROCESS_EVENT_CHANNEL_CAPACITY,
-            Event {
-                id: "session-configured".to_string(),
-                msg: EventMsg::SessionConfigured(SessionConfiguredEvent {
-                    session_id: process_id,
-                    forked_from_id: None,
-                    process_name: None,
-                    model: TEST_MODEL.to_string(),
-                    model_provider_id: "test-provider".to_string(),
-                    service_tier: None,
-                    approval_policy: ApprovalPolicy::Headless,
-                    approvals_reviewer: ApprovalsReviewer::User,
-                    vfs_policy: chaos_ipc::protocol::VfsPolicy::from(
-                        &SandboxPolicy::new_read_only_policy(),
-                    ),
-                    socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-                        &SandboxPolicy::new_read_only_policy(),
-                    ),
-                    cwd: PathBuf::from("/tmp/project"),
-                    reasoning_effort: None,
-                    history_log_id: 0,
-                    history_entry_count: 0,
-                    initial_messages: None,
-                    network_proxy: None,
-                }),
-            },
-        ),
-    );
-    app.activate_process_channel(process_id).await;
+    activate_configured_channel(&mut app, process_id).await;
 
     let large = "x".repeat(1005);
     app.chat_widget.handle_paste(large.clone());
-    let expected_input_state = app
-        .chat_widget
-        .capture_process_input_state()
-        .expect("expected thread input state");
-
-    app.store_active_process_receiver().await;
-
-    let snapshot = {
-        let channel = app
-            .process_event_channels
-            .get(&process_id)
-            .expect("thread channel should exist");
-        let store = channel.store.lock().await;
-        assert_eq!(store.input_state, Some(expected_input_state));
-        store.snapshot()
-    };
+    let snapshot = stored_input_snapshot(&mut app, process_id).await;
 
     let (chat_widget, _app_event_tx, _rx, mut new_op_rx) =
         make_chatwidget_manual_with_sender().await;
@@ -854,16 +626,13 @@ async fn replay_process_snapshot_restores_collaboration_mode_for_draft_submit() 
     let session_configured = session_configured_event(process_id);
     app.chat_widget
         .handle_codex_event(session_configured.clone());
-    app.chat_widget
-        .set_reasoning_effort(Some(ReasoningEffortConfig::High));
-    app.chat_widget
-        .set_collaboration_mask(CollaborationModeMask {
-            name: "Plan".to_string(),
-            mode: Some(ModeKind::Plan),
-            model: Some("gpt-restored".to_string()),
-            reasoning_effort: Some(Some(ReasoningEffortConfig::High)),
-            developer_instructions: None,
-        });
+    set_mode(
+        &mut app,
+        "Plan",
+        ModeKind::Plan,
+        "gpt-restored",
+        ReasoningEffortConfig::High,
+    );
     app.chat_widget
         .apply_external_edit("draft prompt".to_string());
     let input_state = app
@@ -875,16 +644,13 @@ async fn replay_process_snapshot_restores_collaboration_mode_for_draft_submit() 
         make_chatwidget_manual_with_sender().await;
     app.chat_widget = chat_widget;
     app.chat_widget.handle_codex_event(session_configured);
-    app.chat_widget
-        .set_reasoning_effort(Some(ReasoningEffortConfig::Low));
-    app.chat_widget
-        .set_collaboration_mask(CollaborationModeMask {
-            name: "Default".to_string(),
-            mode: Some(ModeKind::Default),
-            model: Some("gpt-replacement".to_string()),
-            reasoning_effort: Some(Some(ReasoningEffortConfig::Low)),
-            developer_instructions: None,
-        });
+    set_mode(
+        &mut app,
+        "Default",
+        ModeKind::Default,
+        "gpt-replacement",
+        ReasoningEffortConfig::Low,
+    );
     while new_op_rx.try_recv().is_ok() {}
 
     app.replay_process_snapshot(
@@ -937,16 +703,13 @@ async fn replay_process_snapshot_restores_collaboration_mode_without_input() {
     let session_configured = session_configured_event(process_id);
     app.chat_widget
         .handle_codex_event(session_configured.clone());
-    app.chat_widget
-        .set_reasoning_effort(Some(ReasoningEffortConfig::High));
-    app.chat_widget
-        .set_collaboration_mask(CollaborationModeMask {
-            name: "Plan".to_string(),
-            mode: Some(ModeKind::Plan),
-            model: Some("gpt-restored".to_string()),
-            reasoning_effort: Some(Some(ReasoningEffortConfig::High)),
-            developer_instructions: None,
-        });
+    set_mode(
+        &mut app,
+        "Plan",
+        ModeKind::Plan,
+        "gpt-restored",
+        ReasoningEffortConfig::High,
+    );
     let input_state = app
         .chat_widget
         .capture_process_input_state()
@@ -955,16 +718,13 @@ async fn replay_process_snapshot_restores_collaboration_mode_without_input() {
     let (chat_widget, _app_event_tx, _rx, _new_op_rx) = make_chatwidget_manual_with_sender().await;
     app.chat_widget = chat_widget;
     app.chat_widget.handle_codex_event(session_configured);
-    app.chat_widget
-        .set_reasoning_effort(Some(ReasoningEffortConfig::Low));
-    app.chat_widget
-        .set_collaboration_mask(CollaborationModeMask {
-            name: "Default".to_string(),
-            mode: Some(ModeKind::Default),
-            model: Some("gpt-replacement".to_string()),
-            reasoning_effort: Some(Some(ReasoningEffortConfig::Low)),
-            developer_instructions: None,
-        });
+    set_mode(
+        &mut app,
+        "Default",
+        ModeKind::Default,
+        "gpt-replacement",
+        ReasoningEffortConfig::Low,
+    );
 
     app.replay_process_snapshot(
         ProcessEventSnapshot {
@@ -990,33 +750,7 @@ async fn replayed_interrupted_turn_restores_queued_input_to_composer() {
     let (mut app, _app_event_rx, _op_rx) = make_test_app_with_channels().await;
     let process_id = ProcessId::new();
     let session_configured = session_configured_event(process_id);
-    app.chat_widget
-        .handle_codex_event(session_configured.clone());
-    app.chat_widget.handle_codex_event(Event {
-        id: "turn-started".to_string(),
-        msg: EventMsg::TurnStarted(TurnStartedEvent {
-            turn_id: "turn-1".to_string(),
-            model_context_window: None,
-            collaboration_mode_kind: Default::default(),
-        }),
-    });
-    app.chat_widget.handle_codex_event(Event {
-        id: "agent-delta".to_string(),
-        msg: EventMsg::AgentMessageContentDelta(AgentMessageContentDeltaEvent {
-            process_id: String::new(),
-            turn_id: String::new(),
-            item_id: String::new(),
-            delta: "streaming".to_string(),
-        }),
-    });
-    app.chat_widget
-        .apply_external_edit("queued follow-up".to_string());
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    let input_state = app
-        .chat_widget
-        .capture_process_input_state()
-        .expect("expected queued follow-up state");
+    let input_state = queue_follow_up_during_turn(&mut app, &session_configured);
 
     let (chat_widget, _app_event_tx, _rx, mut new_op_rx) =
         make_chatwidget_manual_with_sender().await;
@@ -1124,14 +858,7 @@ async fn open_agent_picker_selects_existing_agent_process() -> Result<()> {
     if let EventMsg::SessionConfigured(event) = &mut configured.msg {
         event.initial_messages = Some(
             (0..32)
-                .map(|_| {
-                    EventMsg::UserMessage(UserMessageEvent {
-                        message: "main history".into(),
-                        images: None,
-                        local_images: Vec::new(),
-                        text_elements: Vec::new(),
-                    })
-                })
+                .map(|_| user_message("main history"))
                 .chain(std::iter::once(EventMsg::ShutdownComplete))
                 .collect(),
         );
@@ -1377,20 +1104,7 @@ async fn refresh_pending_process_approvals_only_lists_inactive_processes() {
         let mut store = agent_channel.store.lock().await;
         store.push_event(Event {
             id: "ev-1".to_string(),
-            msg: EventMsg::ExecApprovalRequest(chaos_ipc::protocol::ExecApprovalRequestEvent {
-                call_id: "call-1".to_string(),
-                approval_id: None,
-                turn_id: "turn-1".to_string(),
-                command: vec!["echo".to_string(), "hi".to_string()],
-                cwd: PathBuf::from("/tmp"),
-                reason: None,
-                network_approval_context: None,
-                proposed_execpolicy_amendment: None,
-                proposed_network_policy_amendments: None,
-                additional_permissions: None,
-                available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
-                parsed_cmd: Vec::new(),
-            }),
+            msg: exec_approval_request("call-1", "turn-1", "hi", "/tmp", None),
         });
     }
     app.process_event_channels
@@ -1466,20 +1180,13 @@ async fn inactive_process_approval_bubbles_into_active_view() -> Result<()> {
         agent_process_id,
         Event {
             id: "ev-approval".to_string(),
-            msg: EventMsg::ExecApprovalRequest(chaos_ipc::protocol::ExecApprovalRequestEvent {
-                call_id: "call-approval".to_string(),
-                approval_id: None,
-                turn_id: "turn-approval".to_string(),
-                command: vec!["echo".to_string(), "hi".to_string()],
-                cwd: PathBuf::from("/tmp/agent"),
-                reason: Some("need approval".to_string()),
-                network_approval_context: None,
-                proposed_execpolicy_amendment: None,
-                proposed_network_policy_amendments: None,
-                additional_permissions: None,
-                available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
-                parsed_cmd: Vec::new(),
-            }),
+            msg: exec_approval_request(
+                "call-approval",
+                "turn-approval",
+                "hi",
+                "/tmp/agent",
+                Some("need approval"),
+            ),
         },
     )
     .await?;
@@ -1639,20 +1346,6 @@ async fn render_clear_ui_header_after_long_transcript_for_snapshot() -> String {
         lighthouse again, and Mara had more clocks to mend than ever because everyone wanted \
         something in town to keep better time.";
 
-    let user_cell = |text: &str| -> Arc<dyn HistoryCell> {
-        Arc::new(UserHistoryCell {
-            message: text.to_string(),
-            text_elements: Vec::new(),
-            local_image_paths: Vec::new(),
-            remote_image_urls: Vec::new(),
-        }) as Arc<dyn HistoryCell>
-    };
-    let agent_cell = |text: &str| -> Arc<dyn HistoryCell> {
-        Arc::new(AgentMessageCell::new(
-            vec![Line::from(text.to_string())],
-            true,
-        )) as Arc<dyn HistoryCell>
-    };
     let make_header = |is_first| -> Arc<dyn HistoryCell> {
         let event = SessionConfiguredEvent {
             session_id: ProcessId::new(),
@@ -1674,12 +1367,7 @@ async fn render_clear_ui_header_after_long_transcript_for_snapshot() -> String {
             initial_messages: None,
             network_proxy: None,
         };
-        Arc::new(new_session_info(
-            app.chat_widget.config_ref(),
-            app.chat_widget.current_model(),
-            event,
-            is_first,
-        )) as Arc<dyn HistoryCell>
+        session_header(&app, event, is_first)
     };
 
     app.transcript_cells = vec![
@@ -1688,12 +1376,12 @@ async fn render_clear_ui_header_after_long_transcript_for_snapshot() -> String {
             "startup tip that used to replay".to_string(),
             None,
         )) as Arc<dyn HistoryCell>,
-        user_cell("Tell me a long story about a town with a dark lighthouse."),
-        agent_cell(story_part_one),
-        user_cell("Continue the story and reveal why the light went out."),
-        agent_cell(story_part_two),
-        user_cell("Finish the story with a storm and a resolution."),
-        agent_cell(story_part_three),
+        user("Tell me a long story about a town with a dark lighthouse."),
+        agent(story_part_one, true),
+        user("Continue the story and reveal why the light went out."),
+        agent(story_part_two, true),
+        user("Finish the story with a storm and a resolution."),
+        agent(story_part_three, true),
     ];
     app.has_emitted_history_lines = true;
 
@@ -1726,68 +1414,7 @@ async fn clear_ui_after_long_transcript_snapshots_fresh_header_only() {
 }
 
 async fn make_test_app() -> App {
-    let (chat_widget, app_event_tx, _rx, _op_rx) = make_chatwidget_manual_with_sender().await;
-    let config = chat_widget.config_ref().clone();
-    let server = Arc::new(
-        chaos_kern::test_support::process_table_with_models_provider(
-            ChaosAuth::from_api_key("Test API Key"),
-            config.model_provider.clone(),
-        ),
-    );
-    let auth_manager =
-        chaos_kern::test_support::auth_manager_from_auth(ChaosAuth::from_api_key("Test API Key"));
-    let file_search = FileSearchManager::new(config.cwd.clone(), app_event_tx.clone());
-    let model = chaos_kern::test_support::get_model_offline(config.model.as_deref());
-    let session_telemetry = test_session_telemetry(&config, model.as_str());
-    let tool_list_pane = Rc::new(RefCell::new(ToolListPane::new()));
-    let tool_list_close = Rc::new(Cell::new(false));
-
-    App {
-        server,
-        session_telemetry,
-        app_event_tx,
-        chat_widget,
-        auth_manager,
-        mcp_logins: Arc::new(chaos_kern::mcp_admin::Logins::new(
-            config.chaos_home.clone(),
-            None,
-            None,
-        )),
-        config,
-        active_profile: None,
-        cli_kv_overrides: Vec::new(),
-        harness_overrides: ConfigOverrides::default(),
-        runtime_approval_policy_override: None,
-        runtime_sandbox_policy_override: None,
-        tile_manager: TileManager::new(tool_list_pane.clone(), tool_list_close.clone()),
-        tool_list_pane,
-        tool_list_close,
-        file_search,
-        log_state_db: None,
-        log_state_db_init_error: None,
-        log_panel: LogPanelState::default(),
-        transcript_cells: Vec::new(),
-        transcript_reflow: Default::default(),
-        overlay: None,
-        deferred_history_lines: Vec::new(),
-        has_emitted_history_lines: false,
-        enhanced_keys_supported: false,
-        commit_anim_running: Arc::new(AtomicBool::new(false)),
-        backtrack: BacktrackState::default(),
-        backtrack_render_pending: false,
-        suppress_shutdown_complete: false,
-        pending_shutdown_exit_process_id: None,
-
-        process_event_channels: HashMap::new(),
-        process_event_listener_tasks: HashMap::new(),
-        agent_navigation: AgentNavigationState::default(),
-        activity: libui::activity::Tracker::default(),
-        active_process_id: None,
-        active_process_rx: None,
-        primary_process_id: None,
-        primary_session_configured: None,
-        pending_primary_events: VecDeque::new(),
-    }
+    make_test_app_with_channels().await.0
 }
 
 #[cfg(feature = "vt100-tests")]
@@ -1800,30 +1427,206 @@ fn make_test_tui() -> crate::tui::Tui {
     tui
 }
 
+fn session_configured(session_id: ProcessId, cwd: impl Into<PathBuf>) -> SessionConfiguredEvent {
+    SessionConfiguredEvent {
+        session_id,
+        forked_from_id: None,
+        process_name: None,
+        model: TEST_MODEL.to_string(),
+        model_provider_id: "test-provider".to_string(),
+        service_tier: None,
+        approval_policy: ApprovalPolicy::Headless,
+        approvals_reviewer: ApprovalsReviewer::User,
+        vfs_policy: VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
+        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
+            &SandboxPolicy::new_read_only_policy(),
+        ),
+        cwd: cwd.into(),
+        reasoning_effort: None,
+        history_log_id: 0,
+        history_entry_count: 0,
+        initial_messages: None,
+        network_proxy: None,
+    }
+}
+
 fn session_configured_event(process_id: ProcessId) -> Event {
     Event {
         id: "session-configured".to_string(),
-        msg: EventMsg::SessionConfigured(SessionConfiguredEvent {
-            session_id: process_id,
-            forked_from_id: None,
-            process_name: None,
-            model: TEST_MODEL.to_string(),
-            model_provider_id: "test-provider".to_string(),
-            service_tier: None,
-            approval_policy: ApprovalPolicy::Headless,
-            approvals_reviewer: ApprovalsReviewer::User,
-            vfs_policy: VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-            socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-                &SandboxPolicy::new_read_only_policy(),
-            ),
-            cwd: PathBuf::from("/tmp/project"),
-            reasoning_effort: None,
-            history_log_id: 0,
-            history_entry_count: 0,
-            initial_messages: None,
-            network_proxy: None,
-        }),
+        msg: EventMsg::SessionConfigured(session_configured(process_id, "/tmp/project")),
     }
+}
+
+fn session_header(
+    app: &App,
+    event: SessionConfiguredEvent,
+    is_first: bool,
+) -> Arc<dyn HistoryCell> {
+    Arc::new(new_session_info(
+        app.chat_widget.config_ref(),
+        app.chat_widget.current_model(),
+        event,
+        is_first,
+    ))
+}
+
+fn user_message(message: &str) -> EventMsg {
+    EventMsg::UserMessage(UserMessageEvent {
+        message: message.to_string(),
+        images: None,
+        local_images: Vec::new(),
+        text_elements: Vec::new(),
+    })
+}
+
+fn user_messages(app: &App) -> Vec<String> {
+    app.transcript_cells
+        .iter()
+        .filter_map(|cell| {
+            cell.as_any()
+                .downcast_ref::<UserHistoryCell>()
+                .map(|cell| cell.message.clone())
+        })
+        .collect()
+}
+
+fn exec_approval_request(
+    call_id: &str,
+    turn_id: &str,
+    echo_arg: &str,
+    cwd: &str,
+    reason: Option<&str>,
+) -> EventMsg {
+    EventMsg::ExecApprovalRequest(chaos_ipc::protocol::ExecApprovalRequestEvent {
+        call_id: call_id.to_string(),
+        approval_id: None,
+        turn_id: turn_id.to_string(),
+        command: vec!["echo".to_string(), echo_arg.to_string()],
+        cwd: PathBuf::from(cwd),
+        reason: reason.map(str::to_string),
+        network_approval_context: None,
+        proposed_execpolicy_amendment: None,
+        proposed_network_policy_amendments: None,
+        additional_permissions: None,
+        available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
+        parsed_cmd: Vec::new(),
+    })
+}
+
+fn queue_follow_up_during_turn(app: &mut App, session_configured: &Event) -> ProcessInputState {
+    app.chat_widget
+        .handle_codex_event(session_configured.clone());
+    app.chat_widget.handle_codex_event(Event {
+        id: "turn-started".to_string(),
+        msg: EventMsg::TurnStarted(TurnStartedEvent {
+            turn_id: "turn-1".to_string(),
+            model_context_window: None,
+            collaboration_mode_kind: Default::default(),
+        }),
+    });
+    app.chat_widget.handle_codex_event(Event {
+        id: "agent-delta".to_string(),
+        msg: EventMsg::AgentMessageContentDelta(AgentMessageContentDeltaEvent {
+            process_id: String::new(),
+            turn_id: String::new(),
+            item_id: String::new(),
+            delta: "streaming".to_string(),
+        }),
+    });
+    app.chat_widget
+        .apply_external_edit("queued follow-up".to_string());
+    app.chat_widget
+        .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.chat_widget
+        .capture_process_input_state()
+        .expect("expected queued follow-up state")
+}
+
+async fn activate_configured_channel(app: &mut App, process_id: ProcessId) {
+    app.process_event_channels.insert(
+        process_id,
+        ProcessEventChannel::new_with_session_configured(
+            PROCESS_EVENT_CHANNEL_CAPACITY,
+            session_configured_event(process_id),
+        ),
+    );
+    app.activate_process_channel(process_id).await;
+}
+
+async fn stored_input_snapshot(app: &mut App, process_id: ProcessId) -> ProcessEventSnapshot {
+    let expected_input_state = app
+        .chat_widget
+        .capture_process_input_state()
+        .expect("expected thread input state");
+
+    app.store_active_process_receiver().await;
+
+    let channel = app
+        .process_event_channels
+        .get(&process_id)
+        .expect("thread channel should exist");
+    let store = channel.store.lock().await;
+    assert_eq!(store.input_state, Some(expected_input_state));
+    store.snapshot()
+}
+
+fn set_mode(app: &mut App, name: &str, mode: ModeKind, model: &str, effort: ReasoningEffortConfig) {
+    app.chat_widget.set_reasoning_effort(Some(effort));
+    app.chat_widget
+        .set_collaboration_mask(CollaborationModeMask {
+            name: name.to_string(),
+            mode: Some(mode),
+            model: Some(model.to_string()),
+            reasoning_effort: Some(Some(effort)),
+            developer_instructions: None,
+        });
+}
+
+fn assert_queued_follow_up_submitted(op_rx: &mut tokio::sync::mpsc::UnboundedReceiver<Op>) {
+    match next_user_turn_op(op_rx) {
+        Op::UserTurn { items, .. } => assert_eq!(
+            items,
+            vec![UserInput::Text {
+                text: "queued follow-up".to_string(),
+                text_elements: Vec::new(),
+            }]
+        ),
+        other => panic!("expected queued follow-up submission, got {other:?}"),
+    }
+}
+
+fn last_rollback_turns(op_rx: &mut tokio::sync::mpsc::UnboundedReceiver<Op>) -> Option<u32> {
+    let mut rollback_turns = None;
+    while let Ok(op) = op_rx.try_recv() {
+        if let Op::ProcessRollback { num_turns } = op {
+            rollback_turns = Some(num_turns);
+        }
+    }
+    rollback_turns
+}
+
+fn apply_replayed_app_events(
+    app: &mut App,
+    app_event_rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
+) -> bool {
+    let mut saw_rollback = false;
+    while let Ok(event) = app_event_rx.try_recv() {
+        match event {
+            AppEvent::InsertHistoryCell(cell) => {
+                let cell: Arc<dyn HistoryCell> = cell.into();
+                app.transcript_cells.push(cell);
+            }
+            AppEvent::ApplyProcessRollback { num_turns } => {
+                saw_rollback = true;
+                crate::app_backtrack::trim_transcript_cells_drop_last_n_user_turns(
+                    &mut app.transcript_cells,
+                    num_turns,
+                );
+            }
+            _ => {}
+        }
+    }
+    saw_rollback
 }
 
 async fn make_test_app_with_channels() -> (
@@ -2015,26 +1818,7 @@ async fn refresh_in_memory_config_from_disk_uses_active_chat_widget_cwd() -> Res
 
     app.chat_widget.handle_codex_event(Event {
         id: String::new(),
-        msg: EventMsg::SessionConfigured(SessionConfiguredEvent {
-            session_id: ProcessId::new(),
-            forked_from_id: None,
-            process_name: None,
-            model: TEST_MODEL.to_string(),
-            model_provider_id: "test-provider".to_string(),
-            service_tier: None,
-            approval_policy: ApprovalPolicy::Headless,
-            approvals_reviewer: ApprovalsReviewer::User,
-            vfs_policy: VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-            socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-                &SandboxPolicy::new_read_only_policy(),
-            ),
-            cwd: next_cwd.clone(),
-            reasoning_effort: None,
-            history_log_id: 0,
-            history_entry_count: 0,
-            initial_messages: None,
-            network_proxy: None,
-        }),
+        msg: EventMsg::SessionConfigured(session_configured(ProcessId::new(), next_cwd.clone())),
     });
 
     assert_eq!(app.chat_widget.config_ref().cwd, next_cwd);
@@ -2096,52 +1880,12 @@ async fn sync_tui_theme_selection_updates_chat_widget_config_copy() {
 async fn backtrack_selection_with_duplicate_history_targets_unique_turn() {
     let (mut app, _app_event_rx, mut op_rx) = make_test_app_with_channels().await;
 
-    let user_cell = |text: &str,
-                     text_elements: Vec<TextElement>,
-                     local_image_paths: Vec<PathBuf>,
-                     remote_image_urls: Vec<String>|
-     -> Arc<dyn HistoryCell> {
-        Arc::new(UserHistoryCell {
-            message: text.to_string(),
-            text_elements,
-            local_image_paths,
-            remote_image_urls,
-        }) as Arc<dyn HistoryCell>
-    };
-    let agent_cell = |text: &str| -> Arc<dyn HistoryCell> {
-        Arc::new(AgentMessageCell::new(
-            vec![Line::from(text.to_string())],
-            true,
-        )) as Arc<dyn HistoryCell>
-    };
-
     let make_header = |is_first| {
-        let event = SessionConfiguredEvent {
-            session_id: ProcessId::new(),
-            forked_from_id: None,
-            process_name: None,
-            model: TEST_MODEL.to_string(),
-            model_provider_id: "test-provider".to_string(),
-            service_tier: None,
-            approval_policy: ApprovalPolicy::Headless,
-            approvals_reviewer: ApprovalsReviewer::User,
-            vfs_policy: VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-            socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-                &SandboxPolicy::new_read_only_policy(),
-            ),
-            cwd: PathBuf::from("/home/user/project"),
-            reasoning_effort: None,
-            history_log_id: 0,
-            history_entry_count: 0,
-            initial_messages: None,
-            network_proxy: None,
-        };
-        Arc::new(new_session_info(
-            app.chat_widget.config_ref(),
-            app.chat_widget.current_model(),
-            event,
+        session_header(
+            &app,
+            session_configured(ProcessId::new(), "/home/user/project"),
             is_first,
-        )) as Arc<dyn HistoryCell>
+        )
     };
 
     let placeholder = "[Image #1]";
@@ -2154,20 +1898,20 @@ async fn backtrack_selection_with_duplicate_history_targets_unique_turn() {
     // and an edited turn appended after a session header boundary.
     app.transcript_cells = vec![
         make_header(true),
-        user_cell("first question", Vec::new(), Vec::new(), Vec::new()),
-        agent_cell("answer first"),
-        user_cell("follow-up", Vec::new(), Vec::new(), Vec::new()),
-        agent_cell("answer follow-up"),
+        user("first question"),
+        agent("answer first", true),
+        user("follow-up"),
+        agent("answer follow-up", true),
         make_header(false),
-        user_cell("first question", Vec::new(), Vec::new(), Vec::new()),
-        agent_cell("answer first"),
-        user_cell(
-            &edited_text,
-            edited_text_elements.clone(),
-            edited_local_image_paths.clone(),
-            vec!["https://example.com/backtrack.png".to_string()],
-        ),
-        agent_cell("answer edited"),
+        user("first question"),
+        agent("answer first", true),
+        Arc::new(UserHistoryCell {
+            message: edited_text.clone(),
+            text_elements: edited_text_elements.clone(),
+            local_image_paths: edited_local_image_paths.clone(),
+            remote_image_urls: vec!["https://example.com/backtrack.png".to_string()],
+        }),
+        agent("answer edited", true),
     ];
 
     assert_eq!(user_count(&app.transcript_cells), 2);
@@ -2175,28 +1919,7 @@ async fn backtrack_selection_with_duplicate_history_targets_unique_turn() {
     let base_id = ProcessId::new();
     app.chat_widget.handle_codex_event(Event {
         id: String::new(),
-        msg: EventMsg::SessionConfigured(SessionConfiguredEvent {
-            session_id: base_id,
-            forked_from_id: None,
-            process_name: None,
-            model: TEST_MODEL.to_string(),
-            model_provider_id: "test-provider".to_string(),
-            service_tier: None,
-            approval_policy: ApprovalPolicy::Headless,
-            approvals_reviewer: ApprovalsReviewer::User,
-            vfs_policy: chaos_ipc::protocol::VfsPolicy::from(
-                &SandboxPolicy::new_read_only_policy(),
-            ),
-            socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-                &SandboxPolicy::new_read_only_policy(),
-            ),
-            cwd: PathBuf::from("/home/user/project"),
-            reasoning_effort: None,
-            history_log_id: 0,
-            history_entry_count: 0,
-            initial_messages: None,
-            network_proxy: None,
-        }),
+        msg: EventMsg::SessionConfigured(session_configured(base_id, "/home/user/project")),
     });
 
     app.backtrack.base_id = Some(base_id);
@@ -2221,12 +1944,7 @@ async fn backtrack_selection_with_duplicate_history_targets_unique_turn() {
         vec!["https://example.com/backtrack.png".to_string()]
     );
 
-    let mut rollback_turns = None;
-    while let Ok(op) = op_rx.try_recv() {
-        if let Op::ProcessRollback { num_turns } = op {
-            rollback_turns = Some(num_turns);
-        }
-    }
+    let rollback_turns = last_rollback_turns(&mut op_rx);
 
     assert_eq!(rollback_turns, Some(1));
     assert!(app.backtrack.rollback_pending());
@@ -2254,12 +1972,7 @@ async fn backtrack_selection_with_duplicate_history_targets_unique_turn() {
 async fn backtrack_remote_image_only_selection_clears_existing_composer_draft() {
     let (mut app, _app_event_rx, mut op_rx) = make_test_app_with_channels().await;
 
-    app.transcript_cells = vec![Arc::new(UserHistoryCell {
-        message: "original".to_string(),
-        text_elements: Vec::new(),
-        local_image_paths: Vec::new(),
-        remote_image_urls: Vec::new(),
-    }) as Arc<dyn HistoryCell>];
+    app.transcript_cells = vec![user("original")];
     app.chat_widget
         .set_composer_text("stale draft".to_string(), Vec::new(), Vec::new());
 
@@ -2275,12 +1988,7 @@ async fn backtrack_remote_image_only_selection_clears_existing_composer_draft() 
     assert_eq!(app.chat_widget.composer_text_with_pending(), "");
     assert_eq!(app.chat_widget.remote_image_urls(), vec![remote_image_url]);
 
-    let mut rollback_turns = None;
-    while let Ok(op) = op_rx.try_recv() {
-        if let Op::ProcessRollback { num_turns } = op {
-            rollback_turns = Some(num_turns);
-        }
-    }
+    let rollback_turns = last_rollback_turns(&mut op_rx);
     assert_eq!(rollback_turns, Some(1));
 }
 
@@ -2290,28 +1998,7 @@ async fn backtrack_resubmit_preserves_data_image_urls_in_user_turn() {
     let process_id = ProcessId::new();
     app.chat_widget.handle_codex_event(Event {
         id: String::new(),
-        msg: EventMsg::SessionConfigured(SessionConfiguredEvent {
-            session_id: process_id,
-            forked_from_id: None,
-            process_name: None,
-            model: TEST_MODEL.to_string(),
-            model_provider_id: "test-provider".to_string(),
-            service_tier: None,
-            approval_policy: ApprovalPolicy::Headless,
-            approvals_reviewer: ApprovalsReviewer::User,
-            vfs_policy: chaos_ipc::protocol::VfsPolicy::from(
-                &SandboxPolicy::new_read_only_policy(),
-            ),
-            socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-                &SandboxPolicy::new_read_only_policy(),
-            ),
-            cwd: PathBuf::from("/home/user/project"),
-            reasoning_effort: None,
-            history_log_id: 0,
-            history_entry_count: 0,
-            initial_messages: None,
-            network_proxy: None,
-        }),
+        msg: EventMsg::SessionConfigured(session_configured(process_id, "/home/user/project")),
     });
 
     let data_image_url = "data:image/png;base64,abc123".to_string();
@@ -2360,77 +2047,20 @@ async fn replayed_initial_messages_apply_rollback_in_queue_order() {
     app.handle_codex_event_replay(Event {
         id: String::new(),
         msg: EventMsg::SessionConfigured(SessionConfiguredEvent {
-            session_id,
-            forked_from_id: None,
-            process_name: None,
-            model: TEST_MODEL.to_string(),
-            model_provider_id: "test-provider".to_string(),
-            service_tier: None,
-            approval_policy: ApprovalPolicy::Headless,
-            approvals_reviewer: ApprovalsReviewer::User,
-            vfs_policy: chaos_ipc::protocol::VfsPolicy::from(
-                &SandboxPolicy::new_read_only_policy(),
-            ),
-            socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-                &SandboxPolicy::new_read_only_policy(),
-            ),
-            cwd: PathBuf::from("/home/user/project"),
-            reasoning_effort: None,
-            history_log_id: 0,
-            history_entry_count: 0,
             initial_messages: Some(vec![
-                EventMsg::UserMessage(UserMessageEvent {
-                    message: "first prompt".to_string(),
-                    images: None,
-                    local_images: Vec::new(),
-                    text_elements: Vec::new(),
-                }),
-                EventMsg::UserMessage(UserMessageEvent {
-                    message: "second prompt".to_string(),
-                    images: None,
-                    local_images: Vec::new(),
-                    text_elements: Vec::new(),
-                }),
+                user_message("first prompt"),
+                user_message("second prompt"),
                 EventMsg::ProcessRolledBack(ProcessRolledBackEvent { num_turns: 1 }),
-                EventMsg::UserMessage(UserMessageEvent {
-                    message: "third prompt".to_string(),
-                    images: None,
-                    local_images: Vec::new(),
-                    text_elements: Vec::new(),
-                }),
+                user_message("third prompt"),
             ]),
-            network_proxy: None,
+            ..session_configured(session_id, "/home/user/project")
         }),
     });
 
-    let mut saw_rollback = false;
-    while let Ok(event) = app_event_rx.try_recv() {
-        match event {
-            AppEvent::InsertHistoryCell(cell) => {
-                let cell: Arc<dyn HistoryCell> = cell.into();
-                app.transcript_cells.push(cell);
-            }
-            AppEvent::ApplyProcessRollback { num_turns } => {
-                saw_rollback = true;
-                crate::app_backtrack::trim_transcript_cells_drop_last_n_user_turns(
-                    &mut app.transcript_cells,
-                    num_turns,
-                );
-            }
-            _ => {}
-        }
-    }
+    let saw_rollback = apply_replayed_app_events(&mut app, &mut app_event_rx);
 
     assert!(saw_rollback);
-    let user_messages: Vec<String> = app
-        .transcript_cells
-        .iter()
-        .filter_map(|cell| {
-            cell.as_any()
-                .downcast_ref::<UserHistoryCell>()
-                .map(|cell| cell.message.clone())
-        })
-        .collect();
+    let user_messages = user_messages(&app);
     assert_eq!(
         user_messages,
         vec!["first prompt".to_string(), "third prompt".to_string()]
@@ -2444,39 +2074,11 @@ async fn live_rollback_during_replay_is_applied_in_app_event_order() {
     app.handle_codex_event_replay(Event {
         id: String::new(),
         msg: EventMsg::SessionConfigured(SessionConfiguredEvent {
-            session_id,
-            forked_from_id: None,
-            process_name: None,
-            model: TEST_MODEL.to_string(),
-            model_provider_id: "test-provider".to_string(),
-            service_tier: None,
-            approval_policy: ApprovalPolicy::Headless,
-            approvals_reviewer: ApprovalsReviewer::User,
-            vfs_policy: chaos_ipc::protocol::VfsPolicy::from(
-                &SandboxPolicy::new_read_only_policy(),
-            ),
-            socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-                &SandboxPolicy::new_read_only_policy(),
-            ),
-            cwd: PathBuf::from("/home/user/project"),
-            reasoning_effort: None,
-            history_log_id: 0,
-            history_entry_count: 0,
             initial_messages: Some(vec![
-                EventMsg::UserMessage(UserMessageEvent {
-                    message: "first prompt".to_string(),
-                    images: None,
-                    local_images: Vec::new(),
-                    text_elements: Vec::new(),
-                }),
-                EventMsg::UserMessage(UserMessageEvent {
-                    message: "second prompt".to_string(),
-                    images: None,
-                    local_images: Vec::new(),
-                    text_elements: Vec::new(),
-                }),
+                user_message("first prompt"),
+                user_message("second prompt"),
             ]),
-            network_proxy: None,
+            ..session_configured(session_id, "/home/user/project")
         }),
     });
 
@@ -2486,56 +2088,22 @@ async fn live_rollback_during_replay_is_applied_in_app_event_order() {
         msg: EventMsg::ProcessRolledBack(ProcessRolledBackEvent { num_turns: 1 }),
     });
 
-    let mut saw_rollback = false;
-    while let Ok(event) = app_event_rx.try_recv() {
-        match event {
-            AppEvent::InsertHistoryCell(cell) => {
-                let cell: Arc<dyn HistoryCell> = cell.into();
-                app.transcript_cells.push(cell);
-            }
-            AppEvent::ApplyProcessRollback { num_turns } => {
-                saw_rollback = true;
-                crate::app_backtrack::trim_transcript_cells_drop_last_n_user_turns(
-                    &mut app.transcript_cells,
-                    num_turns,
-                );
-            }
-            _ => {}
-        }
-    }
+    let saw_rollback = apply_replayed_app_events(&mut app, &mut app_event_rx);
 
     assert!(saw_rollback);
-    let user_messages: Vec<String> = app
-        .transcript_cells
-        .iter()
-        .filter_map(|cell| {
-            cell.as_any()
-                .downcast_ref::<UserHistoryCell>()
-                .map(|cell| cell.message.clone())
-        })
-        .collect();
+    let user_messages = user_messages(&app);
     assert_eq!(user_messages, vec!["first prompt".to_string()]);
 }
 
 async fn queued_rollback_syncs_overlay_and_clears_deferred_history() {
     let mut app = make_test_app().await;
     app.transcript_cells = vec![
-        Arc::new(UserHistoryCell {
-            message: "first".to_string(),
-            text_elements: Vec::new(),
-            local_image_paths: Vec::new(),
-            remote_image_urls: Vec::new(),
-        }) as Arc<dyn HistoryCell>,
+        user("first"),
         Arc::new(AgentMessageCell::new(
             vec![Line::from("after first")],
             false,
         )) as Arc<dyn HistoryCell>,
-        Arc::new(UserHistoryCell {
-            message: "second".to_string(),
-            text_elements: Vec::new(),
-            local_image_paths: Vec::new(),
-            remote_image_urls: Vec::new(),
-        }) as Arc<dyn HistoryCell>,
+        user("second"),
         Arc::new(AgentMessageCell::new(
             vec![Line::from("after second")],
             false,
@@ -2552,15 +2120,7 @@ async fn queued_rollback_syncs_overlay_and_clears_deferred_history() {
     assert!(app.backtrack_render_pending);
     assert!(app.deferred_history_lines.is_empty());
     assert_eq!(app.backtrack.nth_user_message, 0);
-    let user_messages: Vec<String> = app
-        .transcript_cells
-        .iter()
-        .filter_map(|cell| {
-            cell.as_any()
-                .downcast_ref::<UserHistoryCell>()
-                .map(|cell| cell.message.clone())
-        })
-        .collect();
+    let user_messages = user_messages(&app);
     assert_eq!(user_messages, vec!["first".to_string()]);
     let overlay_cell_count = match app.overlay.as_ref() {
         Some(Overlay::Transcript(t)) => t.committed_cell_count(),
@@ -2618,26 +2178,7 @@ async fn new_session_requests_shutdown_for_previous_conversation() {
     let (mut app, mut app_event_rx, mut op_rx) = make_test_app_with_channels().await;
 
     let process_id = ProcessId::new();
-    let event = SessionConfiguredEvent {
-        session_id: process_id,
-        forked_from_id: None,
-        process_name: None,
-        model: TEST_MODEL.to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: None,
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: None,
-        network_proxy: None,
-    };
+    let event = session_configured(process_id, "/home/user/project");
 
     app.chat_widget.handle_codex_event(Event {
         id: String::new(),
@@ -2701,36 +2242,13 @@ async fn clear_only_ui_reset_preserves_chat_session_state() {
     app.chat_widget.handle_codex_event(Event {
         id: String::new(),
         msg: EventMsg::SessionConfigured(SessionConfiguredEvent {
-            session_id: process_id,
-            forked_from_id: None,
             process_name: Some("keep me".to_string()),
-            model: TEST_MODEL.to_string(),
-            model_provider_id: "test-provider".to_string(),
-            service_tier: None,
-            approval_policy: ApprovalPolicy::Headless,
-            approvals_reviewer: ApprovalsReviewer::User,
-            vfs_policy: chaos_ipc::protocol::VfsPolicy::from(
-                &SandboxPolicy::new_read_only_policy(),
-            ),
-            socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-                &SandboxPolicy::new_read_only_policy(),
-            ),
-            cwd: PathBuf::from("/tmp/project"),
-            reasoning_effort: None,
-            history_log_id: 0,
-            history_entry_count: 0,
-            initial_messages: None,
-            network_proxy: None,
+            ..session_configured(process_id, "/tmp/project")
         }),
     });
     app.chat_widget
         .apply_external_edit("draft prompt".to_string());
-    app.transcript_cells = vec![Arc::new(UserHistoryCell {
-        message: "old message".to_string(),
-        text_elements: Vec::new(),
-        local_image_paths: Vec::new(),
-        remote_image_urls: Vec::new(),
-    }) as Arc<dyn HistoryCell>];
+    app.transcript_cells = vec![user("old message")];
     app.overlay = Some(Overlay::new_transcript(app.transcript_cells.clone()));
     app.deferred_history_lines = vec![Line::from("stale buffered line")];
     app.has_emitted_history_lines = true;

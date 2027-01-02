@@ -12,6 +12,7 @@ use chaos_kern::ChaosAuth;
 use chaos_kern::config::types::Personality;
 use chaos_kern::models_manager::manager::RefreshStrategy;
 use chaos_kern::test_support::test_model_info_with_input_modalities as test_model_info;
+use chaos_kern::test_support::text_input;
 use core_test_support::responses::ev_completed_with_tokens;
 use core_test_support::responses::ev_image_generation_call;
 use core_test_support::responses::ev_response_created;
@@ -22,10 +23,29 @@ use core_test_support::responses::sse;
 use core_test_support::responses::sse_completed;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
+use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
+use core_test_support::wait_for_completion;
 use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
 use wiremock::MockServer;
+
+fn read_only_turn(test: &TestChaos, items: Vec<UserInput>, model: String) -> Op {
+    Op::UserTurn {
+        items,
+        final_output_json_schema: None,
+        cwd: test.cwd_path().to_path_buf(),
+        approval_policy: ApprovalPolicy::Headless,
+        vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
+        socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
+        model,
+        effort: test.config.model_reasoning_effort,
+        summary: None,
+        service_tier: None,
+        collaboration_mode: None,
+        personality: None,
+    }
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn model_change_appends_model_instructions_developer_message() -> Result<()> {
@@ -43,25 +63,13 @@ async fn model_change_appends_model_instructions_developer_message() -> Result<(
     let next_model = "gpt-5.1-codex-max";
 
     test.process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "hello".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd_path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: test.session_configured.model.clone(),
-            effort: test.config.model_reasoning_effort,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(read_only_turn(
+            &test,
+            text_input("hello"),
+            test.session_configured.model.clone(),
+        ))
         .await?;
-    wait_for_event(&test.process, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&test.process).await;
 
     test.process
         .submit(Op::OverrideTurnContext {
@@ -80,25 +88,13 @@ async fn model_change_appends_model_instructions_developer_message() -> Result<(
         .await?;
 
     test.process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "switch models".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd_path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: next_model.to_string(),
-            effort: test.config.model_reasoning_effort,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(read_only_turn(
+            &test,
+            text_input("switch models"),
+            next_model.to_string(),
+        ))
         .await?;
-    wait_for_event(&test.process, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&test.process).await;
 
     let requests = resp_mock.requests();
     assert_eq!(requests.len(), 2, "expected two model requests");
@@ -129,25 +125,13 @@ async fn model_and_personality_change_only_appends_model_instructions() -> Resul
     let next_model = "exp-codex-personality";
 
     test.process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "hello".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd_path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: test.session_configured.model.clone(),
-            effort: test.config.model_reasoning_effort,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(read_only_turn(
+            &test,
+            text_input("hello"),
+            test.session_configured.model.clone(),
+        ))
         .await?;
-    wait_for_event(&test.process, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&test.process).await;
 
     test.process
         .submit(Op::OverrideTurnContext {
@@ -166,25 +150,13 @@ async fn model_and_personality_change_only_appends_model_instructions() -> Resul
         .await?;
 
     test.process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "switch model and personality".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd_path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: next_model.to_string(),
-            effort: test.config.model_reasoning_effort,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(read_only_turn(
+            &test,
+            text_input("switch model and personality"),
+            next_model.to_string(),
+        ))
         .await?;
-    wait_for_event(&test.process, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&test.process).await;
 
     let requests = resp_mock.requests();
     assert_eq!(requests.len(), 2, "expected two model requests");
@@ -295,8 +267,9 @@ async fn model_change_from_image_to_text_strips_prior_image_content() -> Result<
         .to_string();
 
     test.process
-        .submit(Op::UserTurn {
-            items: vec![
+        .submit(read_only_turn(
+            &test,
+            vec![
                 UserInput::Image {
                     image_url: image_url.clone(),
                 },
@@ -305,41 +278,19 @@ async fn model_change_from_image_to_text_strips_prior_image_content() -> Result<
                     text_elements: Vec::new(),
                 },
             ],
-            final_output_json_schema: None,
-            cwd: test.cwd_path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: image_model_slug.to_string(),
-            effort: test.config.model_reasoning_effort,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+            image_model_slug.to_string(),
+        ))
         .await?;
-    wait_for_event(&test.process, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&test.process).await;
 
     test.process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "second turn".to_string(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd_path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: text_model_slug.to_string(),
-            effort: test.config.model_reasoning_effort,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(read_only_turn(
+            &test,
+            text_input("second turn"),
+            text_model_slug.to_string(),
+        ))
         .await?;
-    wait_for_event(&test.process, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&test.process).await;
 
     let requests = responses.requests();
     assert_eq!(requests.len(), 2, "expected two model requests");
@@ -416,46 +367,22 @@ async fn generated_image_is_replayed_for_image_capable_models() -> Result<()> {
         .await;
 
     test.process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "generate a lobster".to_string(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd_path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: image_model_slug.to_string(),
-            effort: test.config.model_reasoning_effort,
-            service_tier: None,
-            summary: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(read_only_turn(
+            &test,
+            text_input("generate a lobster"),
+            image_model_slug.to_string(),
+        ))
         .await?;
-    wait_for_event(&test.process, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&test.process).await;
 
     test.process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "describe the generated image".to_string(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd_path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: image_model_slug.to_string(),
-            effort: test.config.model_reasoning_effort,
-            service_tier: None,
-            summary: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(read_only_turn(
+            &test,
+            text_input("describe the generated image"),
+            image_model_slug.to_string(),
+        ))
         .await?;
-    wait_for_event(&test.process, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&test.process).await;
 
     let requests = responses.requests();
     assert_eq!(requests.len(), 2, "expected two model requests");
@@ -542,46 +469,22 @@ async fn model_change_from_generated_image_to_text_preserves_prior_generated_ima
         .await;
 
     test.process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "generate a lobster".to_string(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd_path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: image_model_slug.to_string(),
-            effort: test.config.model_reasoning_effort,
-            service_tier: None,
-            summary: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(read_only_turn(
+            &test,
+            text_input("generate a lobster"),
+            image_model_slug.to_string(),
+        ))
         .await?;
-    wait_for_event(&test.process, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&test.process).await;
 
     test.process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "describe the generated image".to_string(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd_path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: text_model_slug.to_string(),
-            effort: test.config.model_reasoning_effort,
-            service_tier: None,
-            summary: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(read_only_turn(
+            &test,
+            text_input("describe the generated image"),
+            text_model_slug.to_string(),
+        ))
         .await?;
-    wait_for_event(&test.process, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&test.process).await;
 
     let requests = responses.requests();
     assert_eq!(requests.len(), 2, "expected two model requests");
@@ -670,25 +573,13 @@ async fn process_rollback_after_generated_image_drops_entire_image_turn_history(
         .await;
 
     test.process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "generate a lobster".to_string(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd_path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: image_model_slug.to_string(),
-            effort: test.config.model_reasoning_effort,
-            service_tier: None,
-            summary: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(read_only_turn(
+            &test,
+            text_input("generate a lobster"),
+            image_model_slug.to_string(),
+        ))
         .await?;
-    wait_for_event(&test.process, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&test.process).await;
 
     test.process
         .submit(Op::ProcessRollback { num_turns: 1 })
@@ -699,25 +590,13 @@ async fn process_rollback_after_generated_image_drops_entire_image_turn_history(
     .await;
 
     test.process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "after rollback".to_string(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd_path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: image_model_slug.to_string(),
-            effort: test.config.model_reasoning_effort,
-            service_tier: None,
-            summary: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(read_only_turn(
+            &test,
+            text_input("after rollback"),
+            image_model_slug.to_string(),
+        ))
         .await?;
-    wait_for_event(&test.process, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&test.process).await;
 
     let requests = responses.requests();
     assert_eq!(requests.len(), 2, "expected two model requests");
@@ -821,23 +700,11 @@ async fn model_switch_to_smaller_model_updates_token_context_window() -> Result<
     );
 
     test.process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "use larger model".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd_path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: large_model_slug.to_string(),
-            effort: test.config.model_reasoning_effort,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(read_only_turn(
+            &test,
+            text_input("use larger model"),
+            large_model_slug.to_string(),
+        ))
         .await?;
 
     let large_window_event = wait_for_event(&test.process, |event| {
@@ -861,7 +728,7 @@ async fn model_switch_to_smaller_model_updates_token_context_window() -> Result<
             .and_then(|info| info.model_context_window),
         Some(large_effective_window)
     );
-    wait_for_event(&test.process, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&test.process).await;
 
     test.process
         .submit(Op::OverrideTurnContext {
@@ -880,23 +747,11 @@ async fn model_switch_to_smaller_model_updates_token_context_window() -> Result<
         .await?;
 
     test.process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "switch to smaller model".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd_path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: smaller_model_slug.to_string(),
-            effort: test.config.model_reasoning_effort,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(read_only_turn(
+            &test,
+            text_input("switch to smaller model"),
+            smaller_model_slug.to_string(),
+        ))
         .await?;
 
     let smaller_turn_started_event = wait_for_event(&test.process, |event| {
@@ -935,7 +790,7 @@ async fn model_switch_to_smaller_model_updates_token_context_window() -> Result<
         .and_then(|info| info.model_context_window);
     assert_eq!(smaller_window, Some(smaller_effective_window));
     assert_ne!(smaller_window, Some(large_effective_window));
-    wait_for_event(&test.process, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&test.process).await;
 
     Ok(())
 }

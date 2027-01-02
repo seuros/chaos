@@ -12,6 +12,16 @@ use pretty_assertions::assert_eq;
 use std::sync::Arc;
 use test_helpers::network_proxy_state_for_policy;
 
+fn state_with_constraints(
+    config: NetworkProxyConfig,
+    constraints: NetworkProxyConstraints,
+) -> NetworkProxyState {
+    NetworkProxyState::with_reloader(
+        build_config_state(config, constraints).unwrap(),
+        Arc::new(test_helpers::NoopReloader),
+    )
+}
+
 #[tokio::test]
 async fn host_blocked_denied_wins_over_allowed() {
     let state = network_proxy_state_for_policy(NetworkProxySettings {
@@ -95,10 +105,7 @@ async fn add_allowed_domain_succeeds_when_managed_baseline_allows_expansion() {
         allowlist_expansion_enabled: Some(true),
         ..NetworkProxyConstraints::default()
     };
-    let state = NetworkProxyState::with_reloader(
-        build_config_state(config, constraints).unwrap(),
-        Arc::new(test_helpers::NoopReloader),
-    );
+    let state = state_with_constraints(config, constraints);
 
     state.add_allowed_domain("user.example.com").await.unwrap();
 
@@ -127,10 +134,7 @@ async fn add_allowed_domain_rejects_expansion_when_managed_baseline_is_fixed() {
         allowlist_expansion_enabled: Some(false),
         ..NetworkProxyConstraints::default()
     };
-    let state = NetworkProxyState::with_reloader(
-        build_config_state(config, constraints).unwrap(),
-        Arc::new(test_helpers::NoopReloader),
-    );
+    let state = state_with_constraints(config, constraints);
 
     let err = state
         .add_allowed_domain("user.example.com")
@@ -157,10 +161,7 @@ async fn add_denied_domain_rejects_expansion_when_managed_baseline_is_fixed() {
         denylist_expansion_enabled: Some(false),
         ..NetworkProxyConstraints::default()
     };
-    let state = NetworkProxyState::with_reloader(
-        build_config_state(config, constraints).unwrap(),
-        Arc::new(test_helpers::NoopReloader),
-    );
+    let state = state_with_constraints(config, constraints);
 
     let err = state
         .add_denied_domain("user.example.com")

@@ -102,6 +102,14 @@ async fn answer(response: Response) -> Value {
 }
 
 async fn mount() -> (tempfile::TempDir, Arc<crate::ServerState>) {
+    mount_with(&ServeCli {
+        operator_token: Some("operator-token".into()),
+        ..mcp_cli()
+    })
+    .await
+}
+
+async fn mount_with(cli: &ServeCli) -> (tempfile::TempDir, Arc<crate::ServerState>) {
     let (home, mut state) = server_state(4096, false).await;
     let kernel = chaos_mcpd::build_server(
         state.config.clone(),
@@ -114,10 +122,7 @@ async fn mount() -> (tempfile::TempDir, Arc<crate::ServerState>) {
     Arc::get_mut(&mut state).unwrap().mcp = Some(
         McpEndpoint::new(
             kernel,
-            &ServeCli {
-                operator_token: Some("operator-token".into()),
-                ..mcp_cli()
-            },
+            cli,
             "test-token",
             home.path(),
             state.monitor.mcp.logins(),
@@ -739,25 +744,7 @@ async fn sdk_bounds_sessions_and_streams_without_treating_disconnect_as_delete()
 
 #[tokio::test]
 async fn operator_tools_are_absent_without_an_operator_token() {
-    let (home, mut state) = server_state(4096, false).await;
-    let kernel = chaos_mcpd::build_server(
-        state.config.clone(),
-        Arg0DispatchPaths {
-            alcatraz_exe: std::path::PathBuf::from("/unused-test-alcatraz"),
-        },
-    )
-    .await
-    .unwrap();
-    Arc::get_mut(&mut state).unwrap().mcp = Some(
-        McpEndpoint::new(
-            kernel,
-            &mcp_cli(),
-            "test-token",
-            home.path(),
-            state.monitor.mcp.logins(),
-        )
-        .unwrap(),
-    );
+    let (_home, state) = mount_with(&mcp_cli()).await;
     let service = crate::api::http_service(state.clone());
     let session = open_session(&service, "test-token").await;
     let response = service

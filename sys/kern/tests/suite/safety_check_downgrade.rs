@@ -1,4 +1,3 @@
-use super::request_permissions_test_support::wait_for_completion;
 use anyhow::Result;
 use chaos_ipc::models::ContentItem;
 use chaos_ipc::models::ResponseItem;
@@ -6,7 +5,7 @@ use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::ModelRerouteReason;
 use chaos_ipc::protocol::Op;
-use chaos_ipc::user_input::UserInput;
+use chaos_kern::test_support::text_input;
 use core_test_support::responses::mount_response_once;
 use core_test_support::responses::sse;
 use core_test_support::responses::sse_completed;
@@ -15,6 +14,7 @@ use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
+use core_test_support::wait_for_completion;
 use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
 
@@ -24,10 +24,7 @@ const REQUESTED_MODEL: &str = "gpt-5.3-codex";
 async fn submit_requested_model_turn(test: &TestChaos, text: &str) -> Result<()> {
     test.process
         .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: text.to_string(),
-                text_elements: Vec::new(),
-            }],
+            items: text_input(text),
             final_output_json_schema: None,
             cwd: test.cwd_path().to_path_buf(),
             approval_policy: ApprovalPolicy::Headless,
@@ -108,7 +105,7 @@ async fn openai_model_header_mismatch_emits_warning_event_and_warning_item() -> 
     // The provider chose that name, so it must not reach the model as system text.
     assert!(!warning_text.contains(SERVER_MODEL));
 
-    wait_for_completion(&test).await;
+    wait_for_completion(&test.process).await;
 
     Ok(())
 }
@@ -165,7 +162,7 @@ async fn response_model_field_mismatch_emits_warning_when_header_matches_request
     assert!(warning.message.contains(REQUESTED_MODEL));
     assert!(warning.message.contains(SERVER_MODEL));
 
-    wait_for_completion(&test).await;
+    wait_for_completion(&test.process).await;
 
     Ok(())
 }
@@ -227,7 +224,7 @@ async fn openai_model_header_mismatch_rollback_drops_user_turn_not_warning() -> 
     let test = builder.build(&server).await?;
 
     submit_requested_model_turn(&test, "trigger reroute then rollback").await?;
-    wait_for_completion(&test).await;
+    wait_for_completion(&test.process).await;
 
     test.process
         .submit(Op::ProcessRollback { num_turns: 1 })
@@ -238,7 +235,7 @@ async fn openai_model_header_mismatch_rollback_drops_user_turn_not_warning() -> 
     .await;
 
     submit_requested_model_turn(&test, "after rollback").await?;
-    wait_for_completion(&test).await;
+    wait_for_completion(&test.process).await;
 
     let second_request = second_mock.single_request();
     let user_texts = second_request.message_input_texts("user");

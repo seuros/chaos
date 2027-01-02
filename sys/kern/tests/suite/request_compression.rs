@@ -1,6 +1,6 @@
-use chaos_ipc::protocol::EventMsg;
-use chaos_ipc::user_input::UserInput;
 use chaos_kern::ChaosAuth;
+use chaos_kern::test_support::text_input;
+use core_test_support::wait_for_completion;
 
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_response_created;
@@ -9,7 +9,6 @@ use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_chaos::test_chaos;
-use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -37,21 +36,11 @@ async fn request_body_is_zstd_compressed_for_codex_backend_when_enabled() -> any
     let chaos = std::sync::Arc::clone(&fixture.process);
 
     chaos
-        .submit(
-            chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "compress me".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
+        .submit(chaos.user_turn(text_input("compress me"), None).await)
         .await?;
 
     // Wait until the task completes so the request definitely hit the server.
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let request = request_log.single_request();
     assert_eq!(request.header("content-encoding").as_deref(), Some("zstd"));
@@ -89,20 +78,10 @@ async fn request_body_is_not_compressed_for_api_key_auth_even_when_enabled() -> 
     let chaos = std::sync::Arc::clone(&fixture.process);
 
     chaos
-        .submit(
-            chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "do not compress".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
+        .submit(chaos.user_turn(text_input("do not compress"), None).await)
         .await?;
 
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let request = request_log.single_request();
     assert!(

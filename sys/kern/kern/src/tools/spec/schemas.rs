@@ -203,17 +203,7 @@ pub(crate) fn create_additional_permissions_schema() -> JsonSchema {
 }
 
 pub(crate) fn create_request_permissions_schema() -> JsonSchema {
-    JsonSchema::Object {
-        properties: BTreeMap::from([
-            ("network".to_string(), create_network_permissions_schema()),
-            (
-                "file_system".to_string(),
-                create_file_system_permissions_schema(),
-            ),
-        ]),
-        required: None,
-        additional_properties: Some(false.into()),
-    }
+    create_additional_permissions_schema()
 }
 
 pub(crate) fn create_approval_parameters(

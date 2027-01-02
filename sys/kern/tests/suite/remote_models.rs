@@ -14,7 +14,6 @@ use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::ExecCommandSource;
 use chaos_ipc::protocol::Op;
-use chaos_ipc::user_input::UserInput;
 use chaos_kern::ChaosAuth;
 use chaos_kern::ModelProviderInfo;
 use chaos_kern::built_in_model_providers;
@@ -23,6 +22,7 @@ use chaos_kern::test_support::auth_manager_from_auth;
 use chaos_kern::test_support::models_manager_with_provider;
 use chaos_kern::test_support::test_remote_model;
 use chaos_kern::test_support::test_remote_model_with_policy;
+use chaos_kern::test_support::text_input;
 use chaos_kern::test_support::wait_for_model_available;
 use core_test_support::load_default_config_for_test;
 use core_test_support::responses::ev_assistant_message;
@@ -37,7 +37,7 @@ use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_sandbox;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
-use core_test_support::wait_for_event;
+use core_test_support::wait_for_completion;
 use core_test_support::wait_for_event_match;
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -162,10 +162,7 @@ async fn remote_models_long_model_slug_is_sent_with_high_reasoning() -> Result<(
 
     chaos
         .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "check model slug".into(),
-                text_elements: Vec::new(),
-            }],
+            items: text_input("check model slug"),
             final_output_json_schema: None,
             cwd: cwd.path().to_path_buf(),
             approval_policy: config.permissions.approval_policy.value(),
@@ -180,7 +177,7 @@ async fn remote_models_long_model_slug_is_sent_with_high_reasoning() -> Result<(
         })
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let request = response_mock.single_request();
     let body = request.body_json();
@@ -291,10 +288,7 @@ async fn remote_models_remote_model_uses_exec() -> Result<()> {
 
     chaos
         .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "run call".into(),
-                text_elements: Vec::new(),
-            }],
+            items: text_input("run call"),
             final_output_json_schema: None,
             cwd: cwd.path().to_path_buf(),
             approval_policy: ApprovalPolicy::Headless,
@@ -317,7 +311,7 @@ async fn remote_models_remote_model_uses_exec() -> Result<()> {
 
     assert_eq!(begin_event.source, ExecCommandSource::ExecStartup);
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     Ok(())
 }
@@ -481,10 +475,7 @@ async fn remote_models_apply_remote_base_instructions() -> Result<()> {
 
     chaos
         .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "hello remote".into(),
-                text_elements: Vec::new(),
-            }],
+            items: text_input("hello remote"),
             final_output_json_schema: None,
             cwd: cwd.path().to_path_buf(),
             approval_policy: ApprovalPolicy::Headless,
@@ -499,7 +490,7 @@ async fn remote_models_apply_remote_base_instructions() -> Result<()> {
         })
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let remote_model_info = models_manager.get_model_info(model, &config).await;
     let body = response_mock.single_request().body_json();

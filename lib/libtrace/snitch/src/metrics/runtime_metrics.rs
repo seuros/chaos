@@ -149,13 +149,17 @@ impl RuntimeMetricsSummary {
     }
 }
 
-fn sum_counter(snapshot: &ResourceMetrics, name: &str) -> u64 {
+fn sum_metrics(snapshot: &ResourceMetrics, name: &str, value: fn(&Metric) -> u64) -> u64 {
     snapshot
         .scope_metrics()
         .flat_map(rama::telemetry::opentelemetry::sdk::metrics::data::ScopeMetrics::metrics)
         .filter(|metric| metric.name() == name)
-        .map(sum_counter_metric)
+        .map(value)
         .sum()
+}
+
+fn sum_counter(snapshot: &ResourceMetrics, name: &str) -> u64 {
+    sum_metrics(snapshot, name, sum_counter_metric)
 }
 
 fn sum_counter_metric(metric: &Metric) -> u64 {
@@ -169,12 +173,7 @@ fn sum_counter_metric(metric: &Metric) -> u64 {
 }
 
 fn sum_histogram_ms(snapshot: &ResourceMetrics, name: &str) -> u64 {
-    snapshot
-        .scope_metrics()
-        .flat_map(rama::telemetry::opentelemetry::sdk::metrics::data::ScopeMetrics::metrics)
-        .filter(|metric| metric.name() == name)
-        .map(sum_histogram_metric_ms)
-        .sum()
+    sum_metrics(snapshot, name, sum_histogram_metric_ms)
 }
 
 fn sum_histogram_metric_ms(metric: &Metric) -> u64 {

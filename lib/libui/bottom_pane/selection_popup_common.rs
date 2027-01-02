@@ -212,34 +212,24 @@ fn compute_desc_col(
             / FIXED_LEFT_COLUMN_DENOMINATOR)
             .clamp(1, max_desc_col),
         ColumnWidthMode::AutoVisible | ColumnWidthMode::AutoAllRows => {
+            let name_width = |row: &GenericDisplayRow| {
+                let mut spans = row.name_prefix_spans.clone();
+                spans.push(row.name.clone().into());
+                if row.disabled_reason.is_some() {
+                    spans.push(" (disabled)".dim());
+                }
+                Line::from(spans).width()
+            };
             let max_name_width = match col_width_mode {
                 ColumnWidthMode::AutoVisible => rows_all
                     .iter()
                     .enumerate()
                     .skip(start_idx)
                     .take(visible_items)
-                    .map(|(_, row)| {
-                        let mut spans = row.name_prefix_spans.clone();
-                        spans.push(row.name.clone().into());
-                        if row.disabled_reason.is_some() {
-                            spans.push(" (disabled)".dim());
-                        }
-                        Line::from(spans).width()
-                    })
+                    .map(|(_, row)| name_width(row))
                     .max()
                     .unwrap_or(0),
-                ColumnWidthMode::AutoAllRows => rows_all
-                    .iter()
-                    .map(|row| {
-                        let mut spans = row.name_prefix_spans.clone();
-                        spans.push(row.name.clone().into());
-                        if row.disabled_reason.is_some() {
-                            spans.push(" (disabled)".dim());
-                        }
-                        Line::from(spans).width()
-                    })
-                    .max()
-                    .unwrap_or(0),
+                ColumnWidthMode::AutoAllRows => rows_all.iter().map(name_width).max().unwrap_or(0),
                 ColumnWidthMode::Fixed => 0,
             };
 

@@ -37,6 +37,16 @@ impl fmt::Display for Utf8StreamParserError {
 
 impl Error for Utf8StreamParserError {}
 
+fn error_at_eof(err: std::str::Utf8Error) -> Utf8StreamParserError {
+    if let Some(error_len) = err.error_len() {
+        return Utf8StreamParserError::InvalidUtf8 {
+            valid_up_to: err.valid_up_to(),
+            error_len,
+        };
+    }
+    Utf8StreamParserError::IncompleteUtf8AtEof
+}
+
 /// Wraps a [`StreamTextParser`] and accepts raw bytes, buffering partial UTF-8 code points.
 ///
 /// This is useful when upstream data arrives as `&[u8]` and a code point may be split across
@@ -112,15 +122,7 @@ where
         if !self.pending_utf8.is_empty() {
             match std::str::from_utf8(&self.pending_utf8) {
                 Ok(_) => {}
-                Err(err) => {
-                    if let Some(error_len) = err.error_len() {
-                        return Err(Utf8StreamParserError::InvalidUtf8 {
-                            valid_up_to: err.valid_up_to(),
-                            error_len,
-                        });
-                    }
-                    return Err(Utf8StreamParserError::IncompleteUtf8AtEof);
-                }
+                Err(err) => return Err(error_at_eof(err)),
             }
         }
 
@@ -157,15 +159,7 @@ where
         }
         match std::str::from_utf8(&self.pending_utf8) {
             Ok(_) => Ok(self.inner),
-            Err(err) => {
-                if let Some(error_len) = err.error_len() {
-                    return Err(Utf8StreamParserError::InvalidUtf8 {
-                        valid_up_to: err.valid_up_to(),
-                        error_len,
-                    });
-                }
-                Err(Utf8StreamParserError::IncompleteUtf8AtEof)
-            }
+            Err(err) => Err(error_at_eof(err)),
         }
     }
 

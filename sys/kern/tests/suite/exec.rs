@@ -1,15 +1,16 @@
+use chaos_kern::test_support::text_input;
+use core_test_support::user_turn;
+use core_test_support::wait_for_completion;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
 
 use anyhow::Context;
 use anyhow::Result;
-use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::ExecCommandSource;
 use chaos_ipc::protocol::Op;
 use chaos_ipc::protocol::SandboxPolicy;
-use chaos_ipc::user_input::UserInput;
 use chaos_test_fixtures::TEST_MODEL;
 
 use core_test_support::assert_regex_match;
@@ -172,23 +173,12 @@ async fn exec_intercepts_apply_patch_exec_command() -> Result<()> {
     let session_model = test.session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "apply patch via exec".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
+        .submit(user_turn(
+            text_input("apply patch via exec"),
             cwd,
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     let mut saw_patch_begin = false;
@@ -299,23 +289,12 @@ async fn exec_emits_exec_command_begin_event() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "emit begin event".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("emit begin event"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     let begin_event = wait_for_event_match(&chaos, |msg| match msg {
@@ -328,7 +307,7 @@ async fn exec_emits_exec_command_begin_event() -> Result<()> {
 
     assert_eq!(begin_event.cwd, cwd.path());
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     Ok(())
 }
@@ -376,23 +355,12 @@ async fn exec_resolves_relative_workdir() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "run relative workdir test".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("run relative workdir test"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     let begin_event = wait_for_event_match(&chaos, |msg| match msg {
@@ -407,7 +375,7 @@ async fn exec_resolves_relative_workdir() -> Result<()> {
         "exec_command cwd should resolve relative workdir against turn cwd",
     );
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     Ok(())
 }
@@ -456,23 +424,12 @@ async fn exec_respects_workdir_override() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "run workdir test".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("run workdir test"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     let begin_event = wait_for_event_match(&chaos, |msg| match msg {
@@ -486,7 +443,7 @@ async fn exec_respects_workdir_override() -> Result<()> {
         "exec_command cwd should reflect the requested workdir override"
     );
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let requests = request_log.requests();
     assert!(!requests.is_empty(), "expected at least one POST request");
@@ -548,23 +505,12 @@ async fn exec_emits_exec_command_end_event() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "emit end event".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("emit end event"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     let end_event = wait_for_event_match(&chaos, |msg| match msg {
@@ -579,7 +525,7 @@ async fn exec_emits_exec_command_end_event() -> Result<()> {
         "expected aggregated output to contain marker"
     );
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
     Ok(())
 }
 
@@ -622,23 +568,12 @@ async fn exec_emits_output_delta_for_exec_command() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "emit delta".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("emit delta"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     let event = wait_for_event_match(&chaos, |msg| match msg {
@@ -653,7 +588,7 @@ async fn exec_emits_output_delta_for_exec_command() -> Result<()> {
         "delta chunk missing expected text: {text:?}",
     );
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
     Ok(())
 }
 
@@ -697,23 +632,12 @@ async fn exec_full_lifecycle_with_background_end_event() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "exercise full exec lifecycle".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("exercise full exec lifecycle"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     let mut begin_event = None;
@@ -826,23 +750,12 @@ async fn exec_emits_terminal_interaction_for_write_stdin() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "stdin delta".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("stdin delta"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     let mut terminal_interaction = None;
@@ -974,23 +887,12 @@ async fn exec_terminal_interaction_captures_delayed_output() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "delayed terminal interaction output".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("delayed terminal interaction output"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     let mut begin_event = None;
@@ -1132,23 +1034,12 @@ async fn exec_emits_one_begin_and_one_end_event() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "check poll event behavior".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("check poll event behavior"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     let mut begin_events = Vec::new();
@@ -1230,26 +1121,15 @@ async fn exec_command_reports_chunk_and_exit_metadata() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "run metadata test".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("run metadata test"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let requests = request_log.requests();
     assert!(!requests.is_empty(), "expected at least one POST request");
@@ -1340,26 +1220,15 @@ async fn exec_defaults_to_pipe() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "check default pipe mode".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("check default pipe mode"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let requests = request_log.requests();
     assert!(!requests.is_empty(), "expected at least one POST request");
@@ -1422,26 +1291,15 @@ async fn exec_can_enable_tty() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "check tty enabled".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("check tty enabled"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let requests = request_log.requests();
     assert!(!requests.is_empty(), "expected at least one POST request");
@@ -1503,26 +1361,15 @@ async fn exec_respects_early_exit_notifications() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "watch early exit timing".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("watch early exit timing"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let requests = request_log.requests();
     assert!(!requests.is_empty(), "expected at least one POST request");
@@ -1634,26 +1481,15 @@ async fn write_stdin_returns_exit_metadata_and_clears_session() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "test write_stdin exit behavior".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("test write_stdin exit behavior"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let requests = request_log.requests();
     assert!(!requests.is_empty(), "expected at least one POST request");
@@ -1801,23 +1637,12 @@ async fn exec_emits_end_event_when_session_dies_via_stdin() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "end on exit".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("end on exit"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     // We expect the ExecCommandEnd event to match the initial exec_command call_id.
@@ -1829,7 +1654,7 @@ async fn exec_emits_end_event_when_session_dies_via_stdin() -> Result<()> {
 
     assert_eq!(end_event.exit_code, 0);
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
     Ok(())
 }
 
@@ -1877,23 +1702,12 @@ async fn exec_keeps_long_running_session_after_turn_end() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "keep exec process after turn end".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("keep exec process after turn end"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     let begin_event = wait_for_event_match(&chaos, |msg| match msg {
@@ -1913,7 +1727,7 @@ async fn exec_keeps_long_running_session_after_turn_end() -> Result<()> {
         "expected numeric pid, got {pid:?}"
     );
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     assert!(
         process_is_alive(&pid)?,
@@ -1964,23 +1778,12 @@ async fn exec_interrupt_preserves_long_running_session() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "interrupt long-running exec".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("interrupt long-running exec"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     let _begin_event = wait_for_event_match(&chaos, |msg| match msg {
@@ -2068,26 +1871,15 @@ async fn exec_reuses_session_via_stdin() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "run exec".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("run exec"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let requests = request_log.requests();
     assert!(!requests.is_empty(), "expected at least one POST request");
@@ -2198,23 +1990,12 @@ fixture.sleep(0.2)
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "exercise lag handling".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("exercise lag handling"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
     // This is a worst case scenario for the truncate logic.
     wait_for_event_with_timeout(
@@ -2298,26 +2079,15 @@ async fn exec_formats_large_output_summary() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "summarize large output".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("summarize large output"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let requests = request_log.requests();
     assert!(!requests.is_empty(), "expected at least one POST request");
@@ -2394,26 +2164,15 @@ async fn exec_runs_under_sandbox() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "summarize large output".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("summarize large output"),
+            cwd.path(),
+            &SandboxPolicy::new_read_only_policy(),
+            session_model,
+        ))
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let requests = request_log.requests();
     assert!(!requests.is_empty(), "expected at least one POST request");
@@ -2490,26 +2249,15 @@ async fn exec_repl_prompt_under_seatbelt() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "start repl under seatbelt".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("start repl under seatbelt"),
+            cwd.path(),
+            &SandboxPolicy::new_read_only_policy(),
+            session_model,
+        ))
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let requests = request_log.requests();
     assert!(!requests.is_empty(), "expected at least one POST request");
@@ -2584,26 +2332,15 @@ async fn exec_runs_on_all_platforms() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "summarize large output".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("summarize large output"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let requests = request_log.requests();
     assert!(!requests.is_empty(), "expected at least one POST request");
@@ -2718,26 +2455,15 @@ async fn exec_prunes_exited_sessions_first() -> Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "fill session cache".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("fill session cache"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let requests = response_mock.requests();
     assert!(

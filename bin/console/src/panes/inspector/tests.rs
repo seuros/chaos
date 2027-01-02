@@ -14,6 +14,13 @@ impl std::fmt::Debug for Update {
     }
 }
 
+fn content_request(text: &'static str) -> PendingRequest {
+    PendingRequest::spawn(
+        async move { Update::Content(text.into(), None) },
+        FrameRequester::test_dummy(),
+    )
+}
+
 fn image_resource(width: u32, height: u32) -> ResourceContents {
     png_resource(image::RgbaImage::from_pixel(
         width,
@@ -166,10 +173,7 @@ async fn inspector_resource_navigation_does_not_retain_another_sessions_content(
     pane.sync_mcp_servers(1, &servers);
     assert_eq!(pane.content, "cached preview");
     assert!(!pane.needs_poll(), "unchanged registry must not reread");
-    pane.pending = Some(PendingRequest::spawn(
-        async { Update::Content("stale before reset".into(), None) },
-        FrameRequester::test_dummy(),
-    ));
+    pane.pending = Some(content_request("stale before reset"));
     tokio::task::yield_now().await;
     pane.sync_mcp_servers(2, &servers); // reset with unchanged names
     pane.poll_request();
@@ -182,10 +186,7 @@ async fn inspector_resource_navigation_does_not_retain_another_sessions_content(
     assert!(!pane.tree.opened().contains(&vec!["a".into()]));
 
     // A reply already queued before a selection change must also be discarded.
-    pane.pending = Some(PendingRequest::spawn(
-        async { Update::Content("stale".into(), None) },
-        FrameRequester::test_dummy(),
-    ));
+    pane.pending = Some(content_request("stale"));
     tokio::task::yield_now().await;
     key(&mut pane, KeyCode::Left);
     pane.poll_request();
@@ -217,10 +218,7 @@ async fn inspector_resource_navigation_does_not_retain_another_sessions_content(
     });
     tokio::task::yield_now().await;
     assert!(sender.send(()).is_err());
-    state.borrow_mut().pending = Some(PendingRequest::spawn(
-        async { Update::Content("reply from the previous process".into(), None) },
-        FrameRequester::test_dummy(),
-    ));
+    state.borrow_mut().pending = Some(content_request("reply from the previous process"));
     tokio::task::yield_now().await;
     let mut pane = state.borrow_mut();
     pane.content = "private session data".into();

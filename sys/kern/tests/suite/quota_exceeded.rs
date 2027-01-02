@@ -1,6 +1,6 @@
 use anyhow::Result;
 use chaos_ipc::protocol::EventMsg;
-use chaos_ipc::user_input::UserInput;
+use chaos_kern::test_support::text_input;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::sse;
@@ -39,17 +39,7 @@ async fn quota_exceeded_emits_single_error_event() -> Result<()> {
     let test = builder.build(&server).await?;
 
     test.process
-        .submit(
-            test.process
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "quota?".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
+        .submit(test.process.user_turn(text_input("quota?"), None).await)
         .await
         .unwrap();
 

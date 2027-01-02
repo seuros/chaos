@@ -53,16 +53,6 @@ async fn registration_fixture(
     (chaos, process_id, watch, rx_sub)
 }
 
-fn table() -> ProcessTable {
-    ProcessTable::with_models_provider_for_tests(
-        ChaosAuth::from_api_key("unused"),
-        crate::model_provider_info::create_oss_provider_with_base_url(
-            "http://127.0.0.1:1",
-            crate::WireApi::Responses,
-        ),
-    )
-}
-
 #[tokio::test]
 async fn cancelled_registration_waiting_for_history_never_publishes_process() {
     let table = table();

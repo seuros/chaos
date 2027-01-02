@@ -21,6 +21,77 @@ fn suggestion_target() -> AppLinkElicitationTarget {
     }
 }
 
+fn notion_view(url: &str, tx: AppEventSender) -> AppLinkView {
+    AppLinkView::new(
+        AppLinkViewParams {
+            app_id: "connector_1".to_string(),
+            title: "Notion".to_string(),
+            description: None,
+            instructions: "Manage app".to_string(),
+            url: url.to_string(),
+            is_installed: true,
+            is_enabled: true,
+            suggest_reason: None,
+            suggestion_type: None,
+            elicitation_target: None,
+        },
+        tx,
+    )
+}
+
+fn calendar_suggestion_view(
+    description: Option<&str>,
+    suggestion_type: AppLinkSuggestionType,
+    tx: AppEventSender,
+) -> AppLinkView {
+    let (instructions, is_installed) = match suggestion_type {
+        AppLinkSuggestionType::Install => {
+            ("Install this app in your browser, then return here.", false)
+        }
+        AppLinkSuggestionType::Enable => {
+            ("Enable this app to use it for the current request.", true)
+        }
+    };
+    AppLinkView::new(
+        AppLinkViewParams {
+            app_id: "connector_google_calendar".to_string(),
+            title: "Google Calendar".to_string(),
+            description: description.map(str::to_string),
+            instructions: instructions.to_string(),
+            url: "https://example.test/google-calendar".to_string(),
+            is_installed,
+            is_enabled: false,
+            suggest_reason: Some("Plan and reference events from your calendar".to_string()),
+            suggestion_type: Some(suggestion_type),
+            elicitation_target: Some(suggestion_target()),
+        },
+        tx,
+    )
+}
+
+fn assert_resolves_elicitation(
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
+    decision: ElicitationAction,
+) {
+    match rx.try_recv() {
+        Ok(AppEvent::SubmitProcessOp { process_id, op }) => {
+            assert_eq!(process_id, suggestion_target().process_id);
+            assert_eq!(
+                op,
+                Op::ResolveElicitation {
+                    server_name: "codex_apps".to_string(),
+                    request_id: McpRequestId::String("request-1".to_string()),
+                    decision,
+                    content: None,
+                    meta: None,
+                }
+            );
+        }
+        Ok(other) => panic!("unexpected app event: {other:?}"),
+        Err(err) => panic!("missing app event: {err}"),
+    }
+}
+
 pub(crate) fn app_link_view_suite() {
     installed_app_toggle_action_updates_labels();
     install_confirmation_keeps_url_like_tokens_and_long_url_tail_visible();
@@ -30,21 +101,7 @@ pub(crate) fn app_link_view_suite() {
 
 fn installed_app_toggle_action_updates_labels() {
     let (tx, _rx) = make_app_event_sender_with_rx();
-    let mut view = AppLinkView::new(
-        AppLinkViewParams {
-            app_id: "connector_1".to_string(),
-            title: "Notion".to_string(),
-            description: None,
-            instructions: "Manage app".to_string(),
-            url: "https://example.test/notion".to_string(),
-            is_installed: true,
-            is_enabled: true,
-            suggest_reason: None,
-            suggestion_type: None,
-            elicitation_target: None,
-        },
-        tx,
-    );
+    let mut view = notion_view("https://example.test/notion", tx);
     assert_eq!(
         view.action_labels(),
         vec!["Manage on ChatGPT", "Disable app", "Back"]
@@ -61,21 +118,7 @@ fn installed_app_toggle_action_updates_labels() {
 fn install_confirmation_keeps_url_like_tokens_and_long_url_tail_visible() {
     let tx = crate::test_support::make_app_event_sender();
     let url_like = "example.test/api/v1/projects/alpha-team/releases/2026-02-17/builds/1234567890";
-    let mut view = AppLinkView::new(
-        AppLinkViewParams {
-            app_id: "connector_1".to_string(),
-            title: "Notion".to_string(),
-            description: None,
-            instructions: "Manage app".to_string(),
-            url: url_like.to_string(),
-            is_installed: true,
-            is_enabled: true,
-            suggest_reason: None,
-            suggestion_type: None,
-            elicitation_target: None,
-        },
-        tx,
-    );
+    let mut view = notion_view(url_like, tx);
     view.screen = AppLinkScreen::InstallConfirmation;
 
     let rendered: Vec<String> = view
@@ -100,21 +143,7 @@ fn install_confirmation_keeps_url_like_tokens_and_long_url_tail_visible() {
 
     let tx = crate::test_support::make_app_event_sender();
     let url = "https://example.test/api/v1/projects/alpha-team/releases/2026-02-17/builds/1234567890/artifacts/reports/performance/summary/detail/with/a/very/long/path/tail42";
-    let mut view = AppLinkView::new(
-        AppLinkViewParams {
-            app_id: "connector_1".to_string(),
-            title: "Notion".to_string(),
-            description: None,
-            instructions: "Manage app".to_string(),
-            url: url.to_string(),
-            is_installed: true,
-            is_enabled: true,
-            suggest_reason: None,
-            suggestion_type: None,
-            elicitation_target: None,
-        },
-        tx,
-    );
+    let mut view = notion_view(url, tx);
     view.screen = AppLinkScreen::InstallConfirmation;
 
     let width: u16 = 36;
@@ -129,19 +158,9 @@ fn install_confirmation_keeps_url_like_tokens_and_long_url_tail_visible() {
 
 fn tool_suggestions_resolve_install_decline_and_enable_paths() {
     let (tx, mut rx) = make_app_event_sender_with_rx();
-    let mut view = AppLinkView::new(
-        AppLinkViewParams {
-            app_id: "connector_google_calendar".to_string(),
-            title: "Google Calendar".to_string(),
-            description: Some("Plan events and schedules.".to_string()),
-            instructions: "Install this app in your browser, then return here.".to_string(),
-            url: "https://example.test/google-calendar".to_string(),
-            is_installed: false,
-            is_enabled: false,
-            suggest_reason: Some("Plan and reference events from your calendar".to_string()),
-            suggestion_type: Some(AppLinkSuggestionType::Install),
-            elicitation_target: Some(suggestion_target()),
-        },
+    let mut view = calendar_suggestion_view(
+        Some("Plan events and schedules."),
+        AppLinkSuggestionType::Install,
         tx,
     );
 
@@ -156,117 +175,35 @@ fn tool_suggestions_resolve_install_decline_and_enable_paths() {
     assert_eq!(view.screen, AppLinkScreen::InstallConfirmation);
 
     view.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match rx.try_recv() {
-        Ok(AppEvent::SubmitProcessOp { process_id, op }) => {
-            assert_eq!(process_id, suggestion_target().process_id);
-            assert_eq!(
-                op,
-                Op::ResolveElicitation {
-                    server_name: "codex_apps".to_string(),
-                    request_id: McpRequestId::String("request-1".to_string()),
-                    decision: ElicitationAction::Accept,
-                    content: None,
-                    meta: None,
-                }
-            );
-        }
-        Ok(other) => panic!("unexpected app event: {other:?}"),
-        Err(err) => panic!("missing app event: {err}"),
-    }
+    assert_resolves_elicitation(&mut rx, ElicitationAction::Accept);
     assert!(view.is_complete());
 
     let (tx, mut rx) = make_app_event_sender_with_rx();
-    let mut view = AppLinkView::new(
-        AppLinkViewParams {
-            app_id: "connector_google_calendar".to_string(),
-            title: "Google Calendar".to_string(),
-            description: None,
-            instructions: "Install this app in your browser, then return here.".to_string(),
-            url: "https://example.test/google-calendar".to_string(),
-            is_installed: false,
-            is_enabled: false,
-            suggest_reason: Some("Plan and reference events from your calendar".to_string()),
-            suggestion_type: Some(AppLinkSuggestionType::Install),
-            elicitation_target: Some(suggestion_target()),
-        },
+    let mut view = calendar_suggestion_view(None, AppLinkSuggestionType::Install, tx);
+
+    view.handle_key_event(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+
+    assert_resolves_elicitation(&mut rx, ElicitationAction::Decline);
+    assert!(view.is_complete());
+
+    let (tx, mut rx) = make_app_event_sender_with_rx();
+    let mut view = calendar_suggestion_view(
+        Some("Plan events and schedules."),
+        AppLinkSuggestionType::Enable,
         tx,
     );
 
     view.handle_key_event(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
 
-    match rx.try_recv() {
-        Ok(AppEvent::SubmitProcessOp { process_id, op }) => {
-            assert_eq!(process_id, suggestion_target().process_id);
-            assert_eq!(
-                op,
-                Op::ResolveElicitation {
-                    server_name: "codex_apps".to_string(),
-                    request_id: McpRequestId::String("request-1".to_string()),
-                    decision: ElicitationAction::Decline,
-                    content: None,
-                    meta: None,
-                }
-            );
-        }
-        Ok(other) => panic!("unexpected app event: {other:?}"),
-        Err(err) => panic!("missing app event: {err}"),
-    }
-    assert!(view.is_complete());
-
-    let (tx, mut rx) = make_app_event_sender_with_rx();
-    let mut view = AppLinkView::new(
-        AppLinkViewParams {
-            app_id: "connector_google_calendar".to_string(),
-            title: "Google Calendar".to_string(),
-            description: Some("Plan events and schedules.".to_string()),
-            instructions: "Enable this app to use it for the current request.".to_string(),
-            url: "https://example.test/google-calendar".to_string(),
-            is_installed: true,
-            is_enabled: false,
-            suggest_reason: Some("Plan and reference events from your calendar".to_string()),
-            suggestion_type: Some(AppLinkSuggestionType::Enable),
-            elicitation_target: Some(suggestion_target()),
-        },
-        tx,
-    );
-
-    view.handle_key_event(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
-
-    match rx.try_recv() {
-        Ok(AppEvent::SubmitProcessOp { process_id, op }) => {
-            assert_eq!(process_id, suggestion_target().process_id);
-            assert_eq!(
-                op,
-                Op::ResolveElicitation {
-                    server_name: "codex_apps".to_string(),
-                    request_id: McpRequestId::String("request-1".to_string()),
-                    decision: ElicitationAction::Accept,
-                    content: None,
-                    meta: None,
-                }
-            );
-        }
-        Ok(other) => panic!("unexpected app event: {other:?}"),
-        Err(err) => panic!("missing app event: {err}"),
-    }
+    assert_resolves_elicitation(&mut rx, ElicitationAction::Accept);
     assert!(view.is_complete());
 }
 
 fn suggestion_with_reason_snapshots() {
     let tx = crate::test_support::make_app_event_sender();
-    let view = AppLinkView::new(
-        AppLinkViewParams {
-            app_id: "connector_google_calendar".to_string(),
-            title: "Google Calendar".to_string(),
-            description: Some("Plan events and schedules.".to_string()),
-            instructions: "Install this app in your browser, then return here.".to_string(),
-            url: "https://example.test/google-calendar".to_string(),
-            is_installed: false,
-            is_enabled: false,
-            suggest_reason: Some("Plan and reference events from your calendar".to_string()),
-            suggestion_type: Some(AppLinkSuggestionType::Install),
-            elicitation_target: Some(suggestion_target()),
-        },
+    let view = calendar_suggestion_view(
+        Some("Plan events and schedules."),
+        AppLinkSuggestionType::Install,
         tx,
     );
 
@@ -276,19 +213,9 @@ fn suggestion_with_reason_snapshots() {
     );
 
     let tx = crate::test_support::make_app_event_sender();
-    let view = AppLinkView::new(
-        AppLinkViewParams {
-            app_id: "connector_google_calendar".to_string(),
-            title: "Google Calendar".to_string(),
-            description: Some("Plan events and schedules.".to_string()),
-            instructions: "Enable this app to use it for the current request.".to_string(),
-            url: "https://example.test/google-calendar".to_string(),
-            is_installed: true,
-            is_enabled: false,
-            suggest_reason: Some("Plan and reference events from your calendar".to_string()),
-            suggestion_type: Some(AppLinkSuggestionType::Enable),
-            elicitation_target: Some(suggestion_target()),
-        },
+    let view = calendar_suggestion_view(
+        Some("Plan events and schedules."),
+        AppLinkSuggestionType::Enable,
         tx,
     );
 

@@ -141,11 +141,7 @@ impl Request {
             .await
             .map_err(|error| invalid(error.to_string()))?;
         if self.closed.is_cancelled() || self.reply.is_closed() {
-            let _ = session
-                .permission_actor
-                .remove_turn(turn.sub_id.clone())
-                .await;
-            turn.turn_metadata_state.cancel_git_enrichment_task();
+            release_turn(session, &turn).await;
             return Err(invalid("workflow admission was abandoned"));
         }
         // Background tool completion is data for the external host, never
@@ -156,21 +152,13 @@ impl Request {
             .set_policy(WakePolicy::Interrupted)
             .await;
         if let Err(error) = session.checkpoint_background_tasks().await {
-            let _ = session
-                .permission_actor
-                .remove_turn(turn.sub_id.clone())
-                .await;
-            turn.turn_metadata_state.cancel_git_enrichment_task();
+            release_turn(session, &turn).await;
             return Err(invalid(format!(
                 "workflow journal admission failed: {error}"
             )));
         }
         if self.closed.is_cancelled() || self.reply.is_closed() {
-            let _ = session
-                .permission_actor
-                .remove_turn(turn.sub_id.clone())
-                .await;
-            turn.turn_metadata_state.cancel_git_enrichment_task();
+            release_turn(session, &turn).await;
             return Err(invalid("workflow admission was abandoned"));
         }
         session
@@ -243,6 +231,14 @@ impl SessionTask for Operation {
         self.closed.cancel();
         Box::pin(async {})
     }
+}
+
+async fn release_turn(session: &Session, turn: &TurnContext) {
+    let _ = session
+        .permission_actor
+        .remove_turn(turn.sub_id.clone())
+        .await;
+    turn.turn_metadata_state.cancel_git_enrichment_task();
 }
 
 fn invalid(message: impl Into<String>) -> ChaosErr {

@@ -111,11 +111,7 @@ impl ToolHandler for SessionHistoryHandler {
         } = invocation;
         let arguments = extract_function_arguments(payload, &tool_name)?;
 
-        let recorder = {
-            let guard = session.services.rollout.lock().await;
-            guard.clone()
-        }
-        .ok_or_else(|| {
+        let recorder = session.rollout_recorder().await.ok_or_else(|| {
             FunctionCallError::RespondToModel(
                 "this session has no persisted journal to inspect".to_string(),
             )

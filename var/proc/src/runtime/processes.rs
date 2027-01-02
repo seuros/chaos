@@ -3,6 +3,7 @@ use super::{
     QueryBuilder, RolloutItem, Row, SortKey, Sqlite, StateRuntime, Value, anchor_from_item,
     apply_rollout_item, datetime_to_epoch_seconds,
 };
+use chaos_ipc::protocol::SessionMetaLine;
 use tracing::warn;
 
 fn serialize_process_source_json(source: &str) -> String {
@@ -449,9 +450,9 @@ ON CONFLICT(process_id, position) DO NOTHING
     }
 }
 
-pub(super) fn extract_dynamic_tools(items: &[RolloutItem]) -> Option<Option<Vec<DynamicToolSpec>>> {
-    items.iter().find_map(|item| match item {
-        RolloutItem::SessionMeta(meta_line) => Some(meta_line.meta.dynamic_tools.clone()),
+fn session_meta(item: &RolloutItem) -> Option<&SessionMetaLine> {
+    match item {
+        RolloutItem::SessionMeta(meta_line) => Some(meta_line),
         RolloutItem::ResponseItem(_)
         | RolloutItem::GoalCheckpoint(_)
         | RolloutItem::ObservedModelContextWindow(_)
@@ -460,21 +461,22 @@ pub(super) fn extract_dynamic_tools(items: &[RolloutItem]) -> Option<Option<Vec<
         | RolloutItem::CompactionControl(_)
         | RolloutItem::TurnContext(_)
         | RolloutItem::EventMsg(_) => None,
-    })
+    }
+}
+
+pub(super) fn extract_dynamic_tools(items: &[RolloutItem]) -> Option<Option<Vec<DynamicToolSpec>>> {
+    items
+        .iter()
+        .find_map(session_meta)
+        .map(|meta_line| meta_line.meta.dynamic_tools.clone())
 }
 
 pub(super) fn extract_memory_mode(items: &[RolloutItem]) -> Option<String> {
-    items.iter().rev().find_map(|item| match item {
-        RolloutItem::SessionMeta(meta_line) => meta_line.meta.memory_mode.clone(),
-        RolloutItem::ResponseItem(_)
-        | RolloutItem::GoalCheckpoint(_)
-        | RolloutItem::ObservedModelContextWindow(_)
-        | RolloutItem::Compacted(_)
-        | RolloutItem::BackgroundTask(_)
-        | RolloutItem::CompactionControl(_)
-        | RolloutItem::TurnContext(_)
-        | RolloutItem::EventMsg(_) => None,
-    })
+    items
+        .iter()
+        .rev()
+        .filter_map(session_meta)
+        .find_map(|meta_line| meta_line.meta.memory_mode.clone())
 }
 
 pub(super) fn push_process_filters<'a>(

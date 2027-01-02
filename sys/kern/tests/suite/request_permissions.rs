@@ -11,11 +11,10 @@ use super::request_permissions_test_support::normalized_directory_write_permissi
 use super::request_permissions_test_support::parse_result;
 use super::request_permissions_test_support::request_permissions_tool_event;
 use super::request_permissions_test_support::requested_directory_write_permissions;
+use super::request_permissions_test_support::respond_to_permissions_request;
 use super::request_permissions_test_support::shell_command_event;
 use super::request_permissions_test_support::shell_event_with_raw_request_permissions;
 use super::request_permissions_test_support::shell_event_with_request_permissions;
-use super::request_permissions_test_support::submit_turn;
-use super::request_permissions_test_support::wait_for_completion;
 use super::request_permissions_test_support::wait_for_exec_approval_or_completion;
 use super::request_permissions_test_support::workspace_write_excluding_tmp;
 use anyhow::Result;
@@ -29,8 +28,6 @@ use chaos_ipc::protocol::ReviewDecision;
 use chaos_ipc::protocol::SandboxPolicy;
 use chaos_ipc::request_permissions::PermissionGrantScope;
 use chaos_ipc::request_permissions::RequestPermissionProfile;
-use chaos_ipc::request_permissions::RequestPermissionsResponse;
-use chaos_kern::config::Constrained;
 use chaos_realpath::AbsolutePathBuf;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
@@ -42,7 +39,9 @@ use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_sandbox;
 use core_test_support::skip_if_sandbox_unenforceable;
+use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
+use core_test_support::wait_for_completion;
 use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -64,6 +63,20 @@ fn assert_linux_split_filesystem_rejection(
     );
 }
 
+async fn approve_exec_if_requested(test: &TestChaos) -> Result<()> {
+    if let Some(approval) = wait_for_exec_approval_or_completion(test).await {
+        test.process
+            .submit(Op::ExecApproval {
+                id: approval.effective_approval_id(),
+                turn_id: None,
+                decision: ReviewDecision::Approved,
+            })
+            .await?;
+        wait_for_completion(&test.process).await;
+    }
+    Ok(())
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn with_additional_permissions_requires_approval_under_on_request() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -75,10 +88,7 @@ async fn with_additional_permissions_requires_approval_under_on_request() -> Res
     let sandbox_policy = SandboxPolicy::new_read_only_policy();
     let sandbox_policy_for_config = sandbox_policy.clone();
 
-    let mut builder = test_chaos().with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy_for_config);
-    });
+    let mut builder = test_chaos().with_policies(approval_policy, sandbox_policy_for_config);
     let test = builder.build(&server).await?;
 
     let requested_dir = test.workspace_path("requested-dir");
@@ -115,7 +125,8 @@ async fn with_additional_permissions_requires_approval_under_on_request() -> Res
     )
     .await;
 
-    submit_turn(&test, call_id, approval_policy, sandbox_policy.clone()).await?;
+    test.start_turn_with_policies(call_id, approval_policy, sandbox_policy.clone())
+        .await?;
     let approval = expect_exec_approval(&test, command).await;
     assert_eq!(
         approval.additional_permissions,
@@ -128,7 +139,7 @@ async fn with_additional_permissions_requires_approval_under_on_request() -> Res
             decision: ReviewDecision::Approved,
         })
         .await?;
-    wait_for_completion(&test).await;
+    wait_for_completion(&test.process).await;
 
     let result = parse_result(&results.single_request().function_call_output(call_id));
     if cfg!(target_os = "linux") {
@@ -165,10 +176,7 @@ async fn request_permissions_tool_is_auto_denied_when_granular_request_permissio
     let sandbox_policy = SandboxPolicy::new_read_only_policy();
     let sandbox_policy_for_config = sandbox_policy.clone();
 
-    let mut builder = test_chaos().with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy_for_config);
-    });
+    let mut builder = test_chaos().with_policies(approval_policy, sandbox_policy_for_config);
     let test = builder.build(&server).await?;
 
     let requested_dir = test.workspace_path("request-permissions-reject");
@@ -199,8 +207,7 @@ async fn request_permissions_tool_is_auto_denied_when_granular_request_permissio
     )
     .await;
 
-    submit_turn(
-        &test,
+    test.start_turn_with_policies(
         "request permissions under granular.request_permissions = false",
         approval_policy,
         sandbox_policy,
@@ -238,10 +245,7 @@ async fn relative_additional_permissions_resolve_against_tool_workdir() -> Resul
     let sandbox_policy = SandboxPolicy::new_read_only_policy();
     let sandbox_policy_for_config = sandbox_policy.clone();
 
-    let mut builder = test_chaos().with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy_for_config);
-    });
+    let mut builder = test_chaos().with_policies(approval_policy, sandbox_policy_for_config);
     let test = builder.build(&server).await?;
 
     let nested_dir = test.workspace_path("nested");
@@ -288,7 +292,8 @@ async fn relative_additional_permissions_resolve_against_tool_workdir() -> Resul
     )
     .await;
 
-    submit_turn(&test, call_id, approval_policy, sandbox_policy.clone()).await?;
+    test.start_turn_with_policies(call_id, approval_policy, sandbox_policy.clone())
+        .await?;
 
     let approval = expect_exec_approval(&test, command).await;
     assert_eq!(
@@ -302,7 +307,7 @@ async fn relative_additional_permissions_resolve_against_tool_workdir() -> Resul
             decision: ReviewDecision::Approved,
         })
         .await?;
-    wait_for_completion(&test).await;
+    wait_for_completion(&test.process).await;
 
     let result = parse_result(&results.single_request().function_call_output(call_id));
     if cfg!(target_os = "linux") {
@@ -335,10 +340,7 @@ async fn read_only_with_additional_permissions_does_not_widen_to_unrequested_cwd
     let sandbox_policy = SandboxPolicy::new_read_only_policy();
     let sandbox_policy_for_config = sandbox_policy.clone();
 
-    let mut builder = test_chaos().with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy_for_config);
-    });
+    let mut builder = test_chaos().with_policies(approval_policy, sandbox_policy_for_config);
     let test = builder.build(&server).await?;
 
     let requested_write = test.workspace_path("requested-only-cwd.txt");
@@ -378,7 +380,8 @@ async fn read_only_with_additional_permissions_does_not_widen_to_unrequested_cwd
     )
     .await;
 
-    submit_turn(&test, call_id, approval_policy, sandbox_policy.clone()).await?;
+    test.start_turn_with_policies(call_id, approval_policy, sandbox_policy.clone())
+        .await?;
 
     let approval = expect_exec_approval(&test, &command).await;
     assert_eq!(
@@ -392,7 +395,7 @@ async fn read_only_with_additional_permissions_does_not_widen_to_unrequested_cwd
             decision: ReviewDecision::Approved,
         })
         .await?;
-    wait_for_completion(&test).await;
+    wait_for_completion(&test.process).await;
 
     let result = parse_result(&results.single_request().function_call_output(call_id));
     assert!(
@@ -427,10 +430,7 @@ async fn read_only_with_additional_permissions_does_not_widen_to_unrequested_tmp
     let sandbox_policy = SandboxPolicy::new_read_only_policy();
     let sandbox_policy_for_config = sandbox_policy.clone();
 
-    let mut builder = test_chaos().with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy_for_config);
-    });
+    let mut builder = test_chaos().with_policies(approval_policy, sandbox_policy_for_config);
     let test = builder.build(&server).await?;
 
     let requested_write = test.workspace_path("requested-only-tmp.txt");
@@ -471,7 +471,8 @@ async fn read_only_with_additional_permissions_does_not_widen_to_unrequested_tmp
     )
     .await;
 
-    submit_turn(&test, call_id, approval_policy, sandbox_policy.clone()).await?;
+    test.start_turn_with_policies(call_id, approval_policy, sandbox_policy.clone())
+        .await?;
 
     let approval = expect_exec_approval(&test, &command).await;
     assert_eq!(
@@ -485,7 +486,7 @@ async fn read_only_with_additional_permissions_does_not_widen_to_unrequested_tmp
             decision: ReviewDecision::Approved,
         })
         .await?;
-    wait_for_completion(&test).await;
+    wait_for_completion(&test.process).await;
 
     let result = parse_result(&results.single_request().function_call_output(call_id));
     assert!(
@@ -519,10 +520,7 @@ async fn workspace_write_with_additional_permissions_can_write_outside_cwd() -> 
     let sandbox_policy = workspace_write_excluding_tmp();
     let sandbox_policy_for_config = sandbox_policy.clone();
 
-    let mut builder = test_chaos().with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy_for_config);
-    });
+    let mut builder = test_chaos().with_policies(approval_policy, sandbox_policy_for_config);
     let test = builder.build(&server).await?;
 
     let outside_dir = tempfile::tempdir()?;
@@ -572,7 +570,8 @@ async fn workspace_write_with_additional_permissions_can_write_outside_cwd() -> 
     )
     .await;
 
-    submit_turn(&test, call_id, approval_policy, sandbox_policy.clone()).await?;
+    test.start_turn_with_policies(call_id, approval_policy, sandbox_policy.clone())
+        .await?;
 
     let approval = expect_exec_approval(&test, &command).await;
     assert_eq!(
@@ -586,7 +585,7 @@ async fn workspace_write_with_additional_permissions_can_write_outside_cwd() -> 
             decision: ReviewDecision::Approved,
         })
         .await?;
-    wait_for_completion(&test).await;
+    wait_for_completion(&test.process).await;
 
     let result = parse_result(&results.single_request().function_call_output(call_id));
     assert!(
@@ -615,10 +614,7 @@ async fn with_additional_permissions_denied_approval_blocks_execution() -> Resul
     let sandbox_policy = workspace_write_excluding_tmp();
     let sandbox_policy_for_config = sandbox_policy.clone();
 
-    let mut builder = test_chaos().with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy_for_config);
-    });
+    let mut builder = test_chaos().with_policies(approval_policy, sandbox_policy_for_config);
     let test = builder.build(&server).await?;
 
     let outside_dir = tempfile::tempdir()?;
@@ -666,7 +662,8 @@ async fn with_additional_permissions_denied_approval_blocks_execution() -> Resul
     )
     .await;
 
-    submit_turn(&test, call_id, approval_policy, sandbox_policy.clone()).await?;
+    test.start_turn_with_policies(call_id, approval_policy, sandbox_policy.clone())
+        .await?;
 
     let approval = expect_exec_approval(&test, &command).await;
     assert_eq!(
@@ -680,7 +677,7 @@ async fn with_additional_permissions_denied_approval_blocks_execution() -> Resul
             decision: ReviewDecision::Denied,
         })
         .await?;
-    wait_for_completion(&test).await;
+    wait_for_completion(&test.process).await;
 
     let result = parse_result(&results.single_request().function_call_output(call_id));
     assert_ne!(
@@ -708,10 +705,7 @@ async fn request_permissions_grants_apply_to_later_exec_command_calls() -> Resul
     let sandbox_policy = workspace_write_excluding_tmp();
     let sandbox_policy_for_config = sandbox_policy.clone();
 
-    let mut builder = test_chaos().with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy_for_config);
-    });
+    let mut builder = test_chaos().with_policies(approval_policy, sandbox_policy_for_config);
     let test = builder.build(&server).await?;
 
     let outside_dir = tempfile::tempdir()?;
@@ -762,8 +756,7 @@ async fn request_permissions_grants_apply_to_later_exec_command_calls() -> Resul
     )
     .await;
 
-    submit_turn(
-        &test,
+    test.start_turn_with_policies(
         "write outside the workspace",
         approval_policy,
         sandbox_policy,
@@ -775,15 +768,12 @@ async fn request_permissions_grants_apply_to_later_exec_command_calls() -> Resul
         granted_permissions,
         normalized_requested_permissions.clone()
     );
-    test.process
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
-                permissions: normalized_requested_permissions.clone(),
-                scope: PermissionGrantScope::Turn,
-            },
-        })
-        .await?;
+    respond_to_permissions_request(
+        &test,
+        normalized_requested_permissions.clone(),
+        PermissionGrantScope::Turn,
+    )
+    .await?;
 
     if let Some(approval) = wait_for_exec_approval_or_completion(&test).await {
         assert_eq!(
@@ -797,7 +787,7 @@ async fn request_permissions_grants_apply_to_later_exec_command_calls() -> Resul
                 decision: ReviewDecision::Approved,
             })
             .await?;
-        wait_for_completion(&test).await;
+        wait_for_completion(&test.process).await;
     }
 
     let exec_output = responses
@@ -824,10 +814,7 @@ async fn request_permissions_preapprove_explicit_exec_permissions_outside_on_req
     let sandbox_policy = workspace_write_excluding_tmp();
     let sandbox_policy_for_config = sandbox_policy.clone();
 
-    let mut builder = test_chaos().with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy_for_config);
-    });
+    let mut builder = test_chaos().with_policies(approval_policy, sandbox_policy_for_config);
     let test = builder.build(&server).await?;
 
     let outside_dir = tempfile::tempdir()?;
@@ -869,8 +856,7 @@ async fn request_permissions_preapprove_explicit_exec_permissions_outside_on_req
     )
     .await;
 
-    submit_turn(
-        &test,
+    test.start_turn_with_policies(
         "write outside the workspace",
         approval_policy,
         sandbox_policy,
@@ -882,26 +868,14 @@ async fn request_permissions_preapprove_explicit_exec_permissions_outside_on_req
         granted_permissions,
         normalized_requested_permissions.clone()
     );
-    test.process
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
-                permissions: normalized_requested_permissions,
-                scope: PermissionGrantScope::Turn,
-            },
-        })
-        .await?;
+    respond_to_permissions_request(
+        &test,
+        normalized_requested_permissions,
+        PermissionGrantScope::Turn,
+    )
+    .await?;
 
-    if let Some(approval) = wait_for_exec_approval_or_completion(&test).await {
-        test.process
-            .submit(Op::ExecApproval {
-                id: approval.effective_approval_id(),
-                turn_id: None,
-                decision: ReviewDecision::Approved,
-            })
-            .await?;
-        wait_for_completion(&test).await;
-    }
+    approve_exec_if_requested(&test).await?;
 
     let exec_output = responses
         .function_call_output_text("exec-call")
@@ -935,10 +909,7 @@ async fn request_permissions_grants_apply_to_later_shell_command_calls_without_i
     let sandbox_policy = workspace_write_excluding_tmp();
     let sandbox_policy_for_config = sandbox_policy.clone();
 
-    let mut builder = test_chaos().with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy_for_config);
-    });
+    let mut builder = test_chaos().with_policies(approval_policy, sandbox_policy_for_config);
     let test = builder.build(&server).await?;
 
     let outside_dir = tempfile::tempdir()?;
@@ -978,8 +949,7 @@ async fn request_permissions_grants_apply_to_later_shell_command_calls_without_i
     )
     .await;
 
-    submit_turn(
-        &test,
+    test.start_turn_with_policies(
         "write outside the workspace without inline permission approval",
         approval_policy,
         sandbox_policy,
@@ -991,26 +961,14 @@ async fn request_permissions_grants_apply_to_later_shell_command_calls_without_i
         granted_permissions,
         normalized_requested_permissions.clone()
     );
-    test.process
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
-                permissions: normalized_requested_permissions.clone(),
-                scope: PermissionGrantScope::Turn,
-            },
-        })
-        .await?;
+    respond_to_permissions_request(
+        &test,
+        normalized_requested_permissions.clone(),
+        PermissionGrantScope::Turn,
+    )
+    .await?;
 
-    if let Some(approval) = wait_for_exec_approval_or_completion(&test).await {
-        test.process
-            .submit(Op::ExecApproval {
-                id: approval.effective_approval_id(),
-                turn_id: None,
-                decision: ReviewDecision::Approved,
-            })
-            .await?;
-        wait_for_completion(&test).await;
-    }
+    approve_exec_if_requested(&test).await?;
 
     let shell_output = responses
         .function_call_output_text("shell-call")
@@ -1043,10 +1001,7 @@ async fn partial_request_permissions_grants_do_not_preapprove_new_permissions() 
     let sandbox_policy = workspace_write_excluding_tmp();
     let sandbox_policy_for_config = sandbox_policy.clone();
 
-    let mut builder = test_chaos().with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy_for_config);
-    });
+    let mut builder = test_chaos().with_policies(approval_policy, sandbox_policy_for_config);
     let test = builder.build(&server).await?;
 
     let first_dir = tempfile::tempdir()?;
@@ -1120,8 +1075,7 @@ async fn partial_request_permissions_grants_do_not_preapprove_new_permissions() 
     )
     .await;
 
-    submit_turn(
-        &test,
+    test.start_turn_with_policies(
         "write outside the workspace",
         approval_policy,
         sandbox_policy,
@@ -1130,15 +1084,12 @@ async fn partial_request_permissions_grants_do_not_preapprove_new_permissions() 
 
     let initial_request = expect_request_permissions_event(&test, "permissions-call").await;
     assert_eq!(initial_request, normalized_requested_permissions);
-    test.process
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
-                permissions: granted_permissions.clone(),
-                scope: PermissionGrantScope::Turn,
-            },
-        })
-        .await?;
+    respond_to_permissions_request(
+        &test,
+        granted_permissions.clone(),
+        PermissionGrantScope::Turn,
+    )
+    .await?;
 
     let approval = expect_exec_approval(&test, &command).await;
     let approval_permissions = approval
@@ -1171,7 +1122,7 @@ async fn partial_request_permissions_grants_do_not_preapprove_new_permissions() 
             decision: ReviewDecision::Approved,
         })
         .await?;
-    wait_for_completion(&test).await;
+    wait_for_completion(&test.process).await;
 
     let exec_output = responses
         .function_call_output_text("exec-call")
@@ -1195,10 +1146,7 @@ async fn request_permissions_grants_do_not_carry_across_turns() -> Result<()> {
     let sandbox_policy = workspace_write_excluding_tmp();
     let sandbox_policy_for_config = sandbox_policy.clone();
 
-    let mut builder = test_chaos().with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy_for_config);
-    });
+    let mut builder = test_chaos().with_policies(approval_policy, sandbox_policy_for_config);
     let test = builder.build(&server).await?;
 
     let outside_dir = tempfile::tempdir()?;
@@ -1227,8 +1175,7 @@ async fn request_permissions_grants_do_not_carry_across_turns() -> Result<()> {
     )
     .await;
 
-    submit_turn(
-        &test,
+    test.start_turn_with_policies(
         "request permissions for later use",
         approval_policy,
         sandbox_policy.clone(),
@@ -1240,16 +1187,13 @@ async fn request_permissions_grants_do_not_carry_across_turns() -> Result<()> {
         granted_permissions,
         normalized_requested_permissions.clone()
     );
-    test.process
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
-                permissions: normalized_requested_permissions,
-                scope: PermissionGrantScope::Turn,
-            },
-        })
-        .await?;
-    wait_for_completion(&test).await;
+    respond_to_permissions_request(
+        &test,
+        normalized_requested_permissions,
+        PermissionGrantScope::Turn,
+    )
+    .await?;
+    wait_for_completion(&test.process).await;
 
     let second_turn = mount_sse_sequence(
         &server,
@@ -1271,14 +1215,13 @@ async fn request_permissions_grants_do_not_carry_across_turns() -> Result<()> {
     )
     .await;
 
-    submit_turn(
-        &test,
+    test.start_turn_with_policies(
         "try to reuse permissions in a later turn",
         approval_policy,
         sandbox_policy,
     )
     .await?;
-    wait_for_completion(&test).await;
+    wait_for_completion(&test.process).await;
 
     let output = second_turn
         .function_call_output_text("exec-call")
@@ -1302,10 +1245,7 @@ async fn request_permissions_session_grants_carry_across_turns() -> Result<()> {
     let sandbox_policy = workspace_write_excluding_tmp();
     let sandbox_policy_for_config = sandbox_policy.clone();
 
-    let mut builder = test_chaos().with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy_for_config);
-    });
+    let mut builder = test_chaos().with_policies(approval_policy, sandbox_policy_for_config);
     let test = builder.build(&server).await?;
 
     let outside_dir = tempfile::tempdir()?;
@@ -1339,8 +1279,7 @@ async fn request_permissions_session_grants_carry_across_turns() -> Result<()> {
     )
     .await;
 
-    submit_turn(
-        &test,
+    test.start_turn_with_policies(
         "request session permissions for later use",
         approval_policy,
         sandbox_policy.clone(),
@@ -1352,16 +1291,13 @@ async fn request_permissions_session_grants_carry_across_turns() -> Result<()> {
         granted_permissions,
         normalized_requested_permissions.clone()
     );
-    test.process
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
-                permissions: normalized_requested_permissions,
-                scope: PermissionGrantScope::Session,
-            },
-        })
-        .await?;
-    wait_for_completion(&test).await;
+    respond_to_permissions_request(
+        &test,
+        normalized_requested_permissions,
+        PermissionGrantScope::Session,
+    )
+    .await?;
+    wait_for_completion(&test.process).await;
 
     let second_turn = mount_sse_sequence(
         &server,
@@ -1380,8 +1316,7 @@ async fn request_permissions_session_grants_carry_across_turns() -> Result<()> {
     )
     .await;
 
-    submit_turn(
-        &test,
+    test.start_turn_with_policies(
         "reuse session permissions in a later turn",
         approval_policy,
         sandbox_policy,
@@ -1403,7 +1338,7 @@ async fn request_permissions_session_grants_carry_across_turns() -> Result<()> {
                 decision: ReviewDecision::Approved,
             })
             .await?;
-        wait_for_completion(&test).await;
+        wait_for_completion(&test.process).await;
     }
 
     let exec_output = second_turn

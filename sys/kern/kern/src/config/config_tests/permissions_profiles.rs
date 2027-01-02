@@ -67,40 +67,20 @@ allowed_domains = ["openai.com"]
 
 #[test]
 fn permissions_profiles_network_populates_runtime_network_proxy_spec() -> std::io::Result<()> {
-    let chaos_home = TempDir::new()?;
-    let cwd = TempDir::new()?;
-    std::fs::write(cwd.path().join(".git"), "gitdir: nowhere")?;
-
-    let config = Config::load_from_base_config_with_overrides(
-        ConfigToml {
-            default_permissions: Some("workspace".to_string()),
-            permissions: Some(PermissionsToml {
-                entries: BTreeMap::from([(
-                    "workspace".to_string(),
-                    PermissionProfileToml {
-                        filesystem: Some(FilesystemPermissionsToml {
-                            entries: BTreeMap::from([(
-                                ":minimal".to_string(),
-                                FilesystemPermissionToml::Access(VfsAccessMode::Read),
-                            )]),
-                        }),
-                        network: Some(NetworkToml {
-                            enabled: Some(true),
-                            proxy_url: Some("http://127.0.0.1:43128".to_string()),
-                            enable_socks5: Some(false),
-                            ..Default::default()
-                        }),
-                    },
-                )]),
-            }),
+    let config = load_workspace_permission_profile(PermissionProfileToml {
+        filesystem: Some(FilesystemPermissionsToml {
+            entries: BTreeMap::from([(
+                ":minimal".to_string(),
+                FilesystemPermissionToml::Access(VfsAccessMode::Read),
+            )]),
+        }),
+        network: Some(NetworkToml {
+            enabled: Some(true),
+            proxy_url: Some("http://127.0.0.1:43128".to_string()),
+            enable_socks5: Some(false),
             ..Default::default()
-        },
-        ConfigOverrides {
-            cwd: Some(cwd.path().to_path_buf()),
-            ..Default::default()
-        },
-        chaos_home.path().to_path_buf(),
-    )?;
+        }),
+    })?;
     let network = config
         .permissions
         .network
@@ -114,38 +94,18 @@ fn permissions_profiles_network_populates_runtime_network_proxy_spec() -> std::i
 
 #[test]
 fn permissions_profiles_network_disabled_by_default_does_not_start_proxy() -> std::io::Result<()> {
-    let chaos_home = TempDir::new()?;
-    let cwd = TempDir::new()?;
-    std::fs::write(cwd.path().join(".git"), "gitdir: nowhere")?;
-
-    let config = Config::load_from_base_config_with_overrides(
-        ConfigToml {
-            default_permissions: Some("workspace".to_string()),
-            permissions: Some(PermissionsToml {
-                entries: BTreeMap::from([(
-                    "workspace".to_string(),
-                    PermissionProfileToml {
-                        filesystem: Some(FilesystemPermissionsToml {
-                            entries: BTreeMap::from([(
-                                ":minimal".to_string(),
-                                FilesystemPermissionToml::Access(VfsAccessMode::Read),
-                            )]),
-                        }),
-                        network: Some(NetworkToml {
-                            allowed_domains: Some(vec!["openai.com".to_string()]),
-                            ..Default::default()
-                        }),
-                    },
-                )]),
-            }),
+    let config = load_workspace_permission_profile(PermissionProfileToml {
+        filesystem: Some(FilesystemPermissionsToml {
+            entries: BTreeMap::from([(
+                ":minimal".to_string(),
+                FilesystemPermissionToml::Access(VfsAccessMode::Read),
+            )]),
+        }),
+        network: Some(NetworkToml {
+            allowed_domains: Some(vec!["openai.com".to_string()]),
             ..Default::default()
-        },
-        ConfigOverrides {
-            cwd: Some(cwd.path().to_path_buf()),
-            ..Default::default()
-        },
-        chaos_home.path().to_path_buf(),
-    )?;
+        }),
+    })?;
 
     assert!(config.permissions.network.is_none());
     Ok(())
@@ -298,36 +258,17 @@ fn permissions_profiles_require_default_permissions() -> std::io::Result<()> {
 
 #[test]
 fn permissions_profiles_reject_writes_outside_workspace_root() -> std::io::Result<()> {
-    let chaos_home = TempDir::new()?;
-    let cwd = TempDir::new()?;
-    std::fs::write(cwd.path().join(".git"), "gitdir: nowhere")?;
     let external_write_path = "/tmp";
 
-    let err = Config::load_from_base_config_with_overrides(
-        ConfigToml {
-            default_permissions: Some("workspace".to_string()),
-            permissions: Some(PermissionsToml {
-                entries: BTreeMap::from([(
-                    "workspace".to_string(),
-                    PermissionProfileToml {
-                        filesystem: Some(FilesystemPermissionsToml {
-                            entries: BTreeMap::from([(
-                                external_write_path.to_string(),
-                                FilesystemPermissionToml::Access(VfsAccessMode::Write),
-                            )]),
-                        }),
-                        network: None,
-                    },
-                )]),
-            }),
-            ..Default::default()
-        },
-        ConfigOverrides {
-            cwd: Some(cwd.path().to_path_buf()),
-            ..Default::default()
-        },
-        chaos_home.path().to_path_buf(),
-    )
+    let err = load_workspace_permission_profile(PermissionProfileToml {
+        filesystem: Some(FilesystemPermissionsToml {
+            entries: BTreeMap::from([(
+                external_write_path.to_string(),
+                FilesystemPermissionToml::Access(VfsAccessMode::Write),
+            )]),
+        }),
+        network: None,
+    })
     .expect_err("writes outside the workspace root should be rejected");
 
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
@@ -341,39 +282,8 @@ fn permissions_profiles_reject_writes_outside_workspace_root() -> std::io::Resul
 
 #[test]
 fn permissions_profiles_reject_nested_entries_for_non_project_roots() -> std::io::Result<()> {
-    let chaos_home = TempDir::new()?;
-    let cwd = TempDir::new()?;
-    std::fs::write(cwd.path().join(".git"), "gitdir: nowhere")?;
-
-    let err = Config::load_from_base_config_with_overrides(
-        ConfigToml {
-            default_permissions: Some("workspace".to_string()),
-            permissions: Some(PermissionsToml {
-                entries: BTreeMap::from([(
-                    "workspace".to_string(),
-                    PermissionProfileToml {
-                        filesystem: Some(FilesystemPermissionsToml {
-                            entries: BTreeMap::from([(
-                                ":minimal".to_string(),
-                                FilesystemPermissionToml::Scoped(BTreeMap::from([(
-                                    "docs".to_string(),
-                                    VfsAccessMode::Read,
-                                )])),
-                            )]),
-                        }),
-                        network: None,
-                    },
-                )]),
-            }),
-            ..Default::default()
-        },
-        ConfigOverrides {
-            cwd: Some(cwd.path().to_path_buf()),
-            ..Default::default()
-        },
-        chaos_home.path().to_path_buf(),
-    )
-    .expect_err("nested entries outside :project_roots should be rejected");
+    let err = load_workspace_permission_profile(scoped_read_profile(":minimal", "docs"))
+        .expect_err("nested entries outside :project_roots should be rejected");
 
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
     assert_eq!(
@@ -381,6 +291,21 @@ fn permissions_profiles_reject_nested_entries_for_non_project_roots() -> std::io
         "filesystem path `:minimal` does not support nested entries"
     );
     Ok(())
+}
+
+fn scoped_read_profile(path: &str, subpath: &str) -> PermissionProfileToml {
+    PermissionProfileToml {
+        filesystem: Some(FilesystemPermissionsToml {
+            entries: BTreeMap::from([(
+                path.to_string(),
+                FilesystemPermissionToml::Scoped(BTreeMap::from([(
+                    subpath.to_string(),
+                    VfsAccessMode::Read,
+                )])),
+            )]),
+        }),
+        network: None,
+    }
 }
 
 fn load_workspace_permission_profile(profile: PermissionProfileToml) -> std::io::Result<Config> {
@@ -447,18 +372,8 @@ fn permissions_profiles_allow_unknown_special_paths() -> std::io::Result<()> {
 
 #[test]
 fn permissions_profiles_allow_unknown_special_paths_with_nested_entries() -> std::io::Result<()> {
-    let config = load_workspace_permission_profile(PermissionProfileToml {
-        filesystem: Some(FilesystemPermissionsToml {
-            entries: BTreeMap::from([(
-                ":future_special_path".to_string(),
-                FilesystemPermissionToml::Scoped(BTreeMap::from([(
-                    "docs".to_string(),
-                    VfsAccessMode::Read,
-                )])),
-            )]),
-        }),
-        network: None,
-    })?;
+    let config =
+        load_workspace_permission_profile(scoped_read_profile(":future_special_path", "docs"))?;
 
     assert_eq!(
         config.permissions.vfs_policy,
@@ -535,39 +450,9 @@ fn permissions_profiles_allow_empty_filesystem_with_warning() -> std::io::Result
 
 #[test]
 fn permissions_profiles_reject_project_root_parent_traversal() -> std::io::Result<()> {
-    let chaos_home = TempDir::new()?;
-    let cwd = TempDir::new()?;
-    std::fs::write(cwd.path().join(".git"), "gitdir: nowhere")?;
-
-    let err = Config::load_from_base_config_with_overrides(
-        ConfigToml {
-            default_permissions: Some("workspace".to_string()),
-            permissions: Some(PermissionsToml {
-                entries: BTreeMap::from([(
-                    "workspace".to_string(),
-                    PermissionProfileToml {
-                        filesystem: Some(FilesystemPermissionsToml {
-                            entries: BTreeMap::from([(
-                                ":project_roots".to_string(),
-                                FilesystemPermissionToml::Scoped(BTreeMap::from([(
-                                    "../sibling".to_string(),
-                                    VfsAccessMode::Read,
-                                )])),
-                            )]),
-                        }),
-                        network: None,
-                    },
-                )]),
-            }),
-            ..Default::default()
-        },
-        ConfigOverrides {
-            cwd: Some(cwd.path().to_path_buf()),
-            ..Default::default()
-        },
-        chaos_home.path().to_path_buf(),
-    )
-    .expect_err("parent traversal should be rejected for project root subpaths");
+    let err =
+        load_workspace_permission_profile(scoped_read_profile(":project_roots", "../sibling"))
+            .expect_err("parent traversal should be rejected for project root subpaths");
 
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
     assert_eq!(
@@ -579,38 +464,18 @@ fn permissions_profiles_reject_project_root_parent_traversal() -> std::io::Resul
 
 #[test]
 fn permissions_profiles_allow_network_enablement() -> std::io::Result<()> {
-    let chaos_home = TempDir::new()?;
-    let cwd = TempDir::new()?;
-    std::fs::write(cwd.path().join(".git"), "gitdir: nowhere")?;
-
-    let config = Config::load_from_base_config_with_overrides(
-        ConfigToml {
-            default_permissions: Some("workspace".to_string()),
-            permissions: Some(PermissionsToml {
-                entries: BTreeMap::from([(
-                    "workspace".to_string(),
-                    PermissionProfileToml {
-                        filesystem: Some(FilesystemPermissionsToml {
-                            entries: BTreeMap::from([(
-                                ":minimal".to_string(),
-                                FilesystemPermissionToml::Access(VfsAccessMode::Read),
-                            )]),
-                        }),
-                        network: Some(NetworkToml {
-                            enabled: Some(true),
-                            ..Default::default()
-                        }),
-                    },
-                )]),
-            }),
+    let config = load_workspace_permission_profile(PermissionProfileToml {
+        filesystem: Some(FilesystemPermissionsToml {
+            entries: BTreeMap::from([(
+                ":minimal".to_string(),
+                FilesystemPermissionToml::Access(VfsAccessMode::Read),
+            )]),
+        }),
+        network: Some(NetworkToml {
+            enabled: Some(true),
             ..Default::default()
-        },
-        ConfigOverrides {
-            cwd: Some(cwd.path().to_path_buf()),
-            ..Default::default()
-        },
-        chaos_home.path().to_path_buf(),
-    )?;
+        }),
+    })?;
 
     assert!(
         config.permissions.socket_policy.is_enabled(),

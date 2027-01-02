@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::user_msg;
 use chaos_ipc::models::ContentItem;
 use pretty_assertions::assert_eq;
 
@@ -33,15 +34,7 @@ async fn process_compacted_history_replaces_developer_messages() {
             end_turn: None,
             phase: None,
         },
-        ResponseItem::Message {
-            id: None,
-            role: "user".to_string(),
-            content: vec![ContentItem::InputText {
-                text: "summary".to_string(),
-            }],
-            end_turn: None,
-            phase: None,
-        },
+        user_msg("summary"),
         ResponseItem::Message {
             id: None,
             role: "system".to_string(),
@@ -54,40 +47,16 @@ async fn process_compacted_history_replaces_developer_messages() {
     ];
     let (refreshed, mut expected) =
         process_compacted_history_with_test_session(compacted_history, None).await;
-    expected.push(ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "summary".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    });
+    expected.push(user_msg("summary"));
     assert_eq!(refreshed, expected);
 }
 
 #[tokio::test]
 async fn process_compacted_history_reinjects_full_initial_context() {
-    let compacted_history = vec![ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "summary".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    }];
+    let compacted_history = vec![user_msg("summary")];
     let (refreshed, mut expected) =
         process_compacted_history_with_test_session(compacted_history, None).await;
-    expected.push(ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "summary".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    });
+    expected.push(user_msg("summary"));
     assert_eq!(refreshed, expected);
 }
 
@@ -120,15 +89,7 @@ async fn process_compacted_history_drops_non_user_content_messages() {
             end_turn: None,
             phase: None,
         },
-        ResponseItem::Message {
-            id: None,
-            role: "user".to_string(),
-            content: vec![ContentItem::InputText {
-                text: "summary".to_string(),
-            }],
-            end_turn: None,
-            phase: None,
-        },
+        user_msg("summary"),
         ResponseItem::Message {
             id: None,
             role: "system".to_string(),
@@ -141,30 +102,14 @@ async fn process_compacted_history_drops_non_user_content_messages() {
     ];
     let (refreshed, mut expected) =
         process_compacted_history_with_test_session(compacted_history, None).await;
-    expected.push(ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "summary".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    });
+    expected.push(user_msg("summary"));
     assert_eq!(refreshed, expected);
 }
 
 #[tokio::test]
 async fn process_compacted_history_inserts_context_before_last_real_user_message_only() {
     let compacted_history = vec![
-        ResponseItem::Message {
-            id: None,
-            role: "user".to_string(),
-            content: vec![ContentItem::InputText {
-                text: "older user".to_string(),
-            }],
-            end_turn: None,
-            phase: None,
-        },
+        user_msg("older user"),
         ResponseItem::Message {
             id: None,
             role: "user".to_string(),
@@ -174,29 +119,13 @@ async fn process_compacted_history_inserts_context_before_last_real_user_message
             end_turn: None,
             phase: None,
         },
-        ResponseItem::Message {
-            id: None,
-            role: "user".to_string(),
-            content: vec![ContentItem::InputText {
-                text: "latest user".to_string(),
-            }],
-            end_turn: None,
-            phase: None,
-        },
+        user_msg("latest user"),
     ];
 
     let (refreshed, initial_context) =
         process_compacted_history_with_test_session(compacted_history, None).await;
     let mut expected = vec![
-        ResponseItem::Message {
-            id: None,
-            role: "user".to_string(),
-            content: vec![ContentItem::InputText {
-                text: "older user".to_string(),
-            }],
-            end_turn: None,
-            phase: None,
-        },
+        user_msg("older user"),
         ResponseItem::Message {
             id: None,
             role: "user".to_string(),
@@ -208,29 +137,13 @@ async fn process_compacted_history_inserts_context_before_last_real_user_message
         },
     ];
     expected.extend(initial_context);
-    expected.push(ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "latest user".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    });
+    expected.push(user_msg("latest user"));
     assert_eq!(refreshed, expected);
 }
 
 #[tokio::test]
 async fn process_compacted_history_reinjects_model_switch_message() {
-    let compacted_history = vec![ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "summary".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    }];
+    let compacted_history = vec![user_msg("summary")];
     let previous_turn_settings = PreviousTurnSettings {
         model: "previous-regular-model".to_string(),
     };
@@ -251,14 +164,6 @@ async fn process_compacted_history_reinjects_model_switch_message() {
     assert!(text.contains("<model_switch>"));
 
     let mut expected = initial_context;
-    expected.push(ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "summary".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    });
+    expected.push(user_msg("summary"));
     assert_eq!(refreshed, expected);
 }

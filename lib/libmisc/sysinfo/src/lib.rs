@@ -173,26 +173,24 @@ pub(crate) fn detect_timezone() -> String {
         .to_owned()
 }
 
-/// Hostname via libc `uname`.
-pub(crate) fn detect_hostname() -> String {
+fn uname_field(field: fn(&libc::utsname) -> &[libc::c_char]) -> String {
     let mut buf: libc::utsname = unsafe { std::mem::zeroed() };
     if unsafe { libc::uname(&mut buf) } == 0 {
-        let c_str = unsafe { std::ffi::CStr::from_ptr(buf.nodename.as_ptr()) };
+        let c_str = unsafe { std::ffi::CStr::from_ptr(field(&buf).as_ptr()) };
         c_str.to_string_lossy().into_owned()
     } else {
         "unknown".into()
     }
 }
 
+/// Hostname via libc `uname`.
+pub(crate) fn detect_hostname() -> String {
+    uname_field(|buf| &buf.nodename)
+}
+
 /// OS version from libc `uname` release field.
 pub(crate) fn detect_os_version() -> String {
-    let mut buf: libc::utsname = unsafe { std::mem::zeroed() };
-    if unsafe { libc::uname(&mut buf) } == 0 {
-        let c_str = unsafe { std::ffi::CStr::from_ptr(buf.release.as_ptr()) };
-        c_str.to_string_lossy().into_owned()
-    } else {
-        "unknown".into()
-    }
+    uname_field(|buf| &buf.release)
 }
 
 /// Check if a non-loopback network interface appears to be up.

@@ -1,4 +1,3 @@
-use super::request_permissions_test_support::wait_for_completion;
 use chaos_ipc::protocol::EventMsg;
 use chaos_kern::test_support::text_input;
 use chaos_test_fixtures::TEST_MODEL;
@@ -12,6 +11,7 @@ use core_test_support::streaming_sse::StreamingSseServer;
 use core_test_support::streaming_sse::start_streaming_sse_server;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
+use core_test_support::wait_for_completion;
 use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
@@ -129,7 +129,7 @@ async fn injected_user_input_triggers_follow_up_request_with_deltas() {
 
     let _ = gate_completed_tx.send(());
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let requests = server.requests().await;
     assert_eq!(requests.len(), 2);
@@ -296,7 +296,7 @@ async fn user_input_submitted_during_finishing_over_the_limit_is_answered_after_
     .await;
     let release_path = hold_finishing_with_stop_hook(&test).await;
     steer_second_prompt_during_finishing(&test, &release_path).await;
-    wait_for_completion(&test).await;
+    wait_for_completion(&test.process).await;
 
     let requests = mock.requests();
     assert_eq!(requests.len(), 3, "reply, compaction, reply");

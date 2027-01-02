@@ -48,6 +48,30 @@ fn postgres_home(_url: &str, installation_from: Option<&Path>) -> tempfile::Temp
     home
 }
 
+async fn blocked_on_project_trust<T>(
+    pool: &sqlx::PgPool,
+    writer: i32,
+    task: &tokio::task::JoinHandle<T>,
+) -> sqlx::Result<bool> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE $1 = ANY(pg_blocking_pids(pid)) AND query LIKE '%project_trust%'",
+        )
+        .bind(writer)
+        .fetch_one(pool)
+        .await?;
+        if waiting > 0 {
+            return Ok(true);
+        }
+        if task.is_finished() || tokio::time::Instant::now() >= deadline {
+            return Ok(false);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
 #[tokio::test]
 async fn set_and_revoke_are_compare_and_set() -> anyhow::Result<()> {
     let home = sqlite_home().await;
@@ -295,23 +319,7 @@ async fn postgres_unchanged_entry_is_locked_against_concurrent_change() -> anyho
     // Positive evidence, not a sleep: a backend running a project_trust query is
     // blocked by exactly this writer. Without the row lock the batch never
     // blocks, so this wait fails regardless of scheduling.
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-    let blocked = loop {
-        let waiting: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_stat_activity \
-             WHERE $1 = ANY(pg_blocking_pids(pid)) AND query LIKE '%project_trust%'",
-        )
-        .bind(writer)
-        .fetch_one(&pool)
-        .await?;
-        if waiting > 0 {
-            break true;
-        }
-        if commit.is_finished() || tokio::time::Instant::now() >= deadline {
-            break false;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    };
+    let blocked = blocked_on_project_trust(&pool, writer, &commit).await?;
     let cleanup = || async {
         sqlx::query("DELETE FROM project_trust WHERE project_path = ANY($1)")
             .bind(vec![key(&a), key(&b)])
@@ -921,23 +929,7 @@ async fn postgres_onboarding_audits_the_decision_it_replaced() -> anyhow::Result
         })
     };
 
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-    let blocked = loop {
-        let waiting: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_stat_activity \
-             WHERE $1 = ANY(pg_blocking_pids(pid)) AND query LIKE '%project_trust%'",
-        )
-        .bind(writer)
-        .fetch_one(&pool)
-        .await?;
-        if waiting > 0 {
-            break true;
-        }
-        if onboarding.is_finished() || tokio::time::Instant::now() >= deadline {
-            break false;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    };
+    let blocked = blocked_on_project_trust(&pool, writer, &onboarding).await?;
     let cleanup = || async {
         sqlx::query("DELETE FROM project_trust WHERE project_path = $1")
             .bind(&path)

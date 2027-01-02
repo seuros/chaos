@@ -122,19 +122,23 @@ fn inventory_catalog_tools() -> Vec<(String, chaos_traits::catalog::CatalogTool)
         .collect()
 }
 
-fn capability_group_test_config() -> ToolsConfig {
-    let config = test_config();
-    let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
+fn cli_tools_config(model_info: &ModelInfo, web_search_mode: WebSearchMode) -> ToolsConfig {
     let available_models = Vec::new();
     ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
+        model_info,
         available_models: &available_models,
         approval_policy: ApprovalPolicy::Interactive,
         minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
+        web_search_mode: Some(web_search_mode),
         session_source: SessionSource::Cli,
         collab_enabled: true,
     })
+}
+
+fn capability_group_test_config() -> ToolsConfig {
+    let config = test_config();
+    let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
+    cli_tools_config(&model_info, WebSearchMode::Cached)
 }
 
 #[test]
@@ -509,16 +513,7 @@ fn annotations_are_destructive_applies_mcp_defaults() {
 fn plan_mode_hides_destructive_mcp_tools_using_spec_defaults() {
     let config = test_config();
     let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let tools_config = cli_tools_config(&model_info, WebSearchMode::Cached);
 
     let schema = serde_json::json!({
         "type": "object",
@@ -578,17 +573,7 @@ fn plan_mode_hides_destructive_mcp_tools_using_spec_defaults() {
 fn non_mutating_mode_hides_mutating_tools_but_keeps_mode_switching() {
     let config = test_config();
     let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    })
-    .with_mode_policy(
+    let tools_config = cli_tools_config(&model_info, WebSearchMode::Cached).with_mode_policy(
         crate::modes::ModeCapabilities {
             mutation: false,
             request_user_input: true,
@@ -956,16 +941,7 @@ fn test_full_toolset_specs_for_codex_style_exec_web_search_model() {
     // tool capability mix (exec + apply_patch + live web search), not OpenAI branding.
     let model_info = model_info_from_models_json(REPRESENTATIVE_CODE_EDIT_MODEL_SLUG);
 
-    let available_models = Vec::new();
-    let config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Live),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let config = cli_tools_config(&model_info, WebSearchMode::Live);
     let (tools, _) = build_specs(&config, None, None, &[]).build();
 
     // Build actual map name -> spec
@@ -1093,16 +1069,7 @@ fn test_full_toolset_specs_for_codex_style_exec_web_search_model() {
 #[test]
 fn dynamic_parent_effort_tool_is_opt_in() {
     let model_info = model_info_from_models_json(REPRESENTATIVE_CODE_EDIT_MODEL_SLUG);
-    let available_models = Vec::new();
-    let base = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Disabled),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let base = cli_tools_config(&model_info, WebSearchMode::Disabled);
 
     let (tools, _) = build_specs(&base, None, None, &[]).build();
     assert_lacks_tool_name(&tools, "set_parent_effort");
@@ -1137,16 +1104,7 @@ fn subagents_cannot_receive_dynamic_parent_effort_tool() {
 fn arsenal_tools_keep_closed_object_schemas() {
     let config = test_config();
     let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let tools_config = cli_tools_config(&model_info, WebSearchMode::Cached);
     let (tools, _) = build_specs(&tools_config, None, None, &[]).build();
 
     for name in ["read_file", "grep_files", "list_dir"] {
@@ -1167,16 +1125,7 @@ fn arsenal_tools_keep_closed_object_schemas() {
 fn arsenal_read_file_preserves_indentation_object_schema() {
     let config = test_config();
     let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let tools_config = cli_tools_config(&model_info, WebSearchMode::Cached);
     let (tools, _) = build_specs(&tools_config, None, None, &[]).build();
 
     let ToolSpec::Function(ResponsesApiTool { parameters, .. }) =
@@ -1199,16 +1148,7 @@ fn arsenal_read_file_preserves_indentation_object_schema() {
 fn test_build_specs_collab_tools_enabled() {
     let config = test_config();
     let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let tools_config = cli_tools_config(&model_info, WebSearchMode::Cached);
     let (tools, _) = build_specs(&tools_config, None, None, &[]).build();
     assert_contains_tool_names(
         &tools,
@@ -1230,16 +1170,7 @@ fn test_build_specs_collab_tools_enabled() {
 fn attested_review_tools_follow_verdict_capability_and_mode() {
     let config = test_config();
     let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let tools_config = cli_tools_config(&model_info, WebSearchMode::Cached);
     let verdict_tools = HashMap::from([(
         "mcp__review_service__submit_review_verdict".to_string(),
         mcp_tool(
@@ -1309,16 +1240,7 @@ fn view_image_tool_includes_detail_with_original_detail_feature() {
     let config = test_config();
     let mut model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
     model_info.supports_image_detail_original = true;
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let tools_config = cli_tools_config(&model_info, WebSearchMode::Cached);
     let (tools, _) = build_specs(&tools_config, None, None, &[]).build();
     let view_image = find_tool(&tools, VIEW_IMAGE_TOOL_NAME);
     let ToolSpec::Function(ResponsesApiTool { parameters, .. }) = &view_image.spec else {
@@ -1389,16 +1311,7 @@ fn test_build_specs_minion_job_worker_tools_enabled() {
 fn request_user_input_description_reflects_default_mode_feature_flag() {
     let config = test_config();
     let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let tools_config = cli_tools_config(&model_info, WebSearchMode::Cached);
     let (tools, _) = build_specs(&tools_config, None, None, &[]).build();
     let request_user_input_tool = find_tool(&tools, "request_user_input");
     assert_eq!(
@@ -1427,16 +1340,7 @@ fn request_permissions_requires_advertised_approval_policy() {
     let (tools, _) = build_specs(&tools_config, None, None, &[]).build();
     assert_lacks_tool_name(&tools, "request_permissions");
 
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let tools_config = cli_tools_config(&model_info, WebSearchMode::Cached);
     let (tools, _) = build_specs(&tools_config, None, None, &[]).build();
     let request_permissions_tool = find_tool(&tools, "request_permissions");
     assert_eq!(
@@ -1629,18 +1533,9 @@ fn web_search_mode_controls_external_web_access() {
     let config = test_config();
     let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
 
-    let available_models = Vec::new();
     for (mode, external_web_access) in [(WebSearchMode::Cached, false), (WebSearchMode::Live, true)]
     {
-        let tools_config = ToolsConfig::new(&ToolsConfigParams {
-            model_info: &model_info,
-            available_models: &available_models,
-            approval_policy: ApprovalPolicy::Interactive,
-            minion_jobs_allowed: false,
-            web_search_mode: Some(mode),
-            session_source: SessionSource::Cli,
-            collab_enabled: true,
-        });
+        let tools_config = cli_tools_config(&model_info, mode);
         let (tools, _) = build_specs(&tools_config, None, None, &[]).build();
         assert_eq!(
             find_tool(&tools, "web_search").spec,
@@ -1673,17 +1568,8 @@ fn web_search_config_is_forwarded_to_tool_spec() {
         search_context_size: Some(chaos_ipc::config_types::WebSearchContextSize::High),
     };
 
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Live),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    })
-    .with_web_search_config(Some(web_search_config.clone()));
+    let tools_config = cli_tools_config(&model_info, WebSearchMode::Live)
+        .with_web_search_config(Some(web_search_config.clone()));
     let (tools, _) = build_specs(&tools_config, None, None, &[]).build();
 
     let tool = find_tool(&tools, "web_search");
@@ -1709,16 +1595,7 @@ fn web_search_tool_type_text_and_image_sets_search_content_types() {
     let mut model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
     model_info.web_search_tool_type = WebSearchToolType::TextAndImage;
 
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Live),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let tools_config = cli_tools_config(&model_info, WebSearchMode::Live);
     let (tools, _) = build_specs(&tools_config, None, None, &[]).build();
 
     let tool = find_tool(&tools, "web_search");
@@ -1743,16 +1620,7 @@ fn web_search_tool_type_text_and_image_sets_search_content_types() {
 fn internal_resource_tools_are_available_without_mcp_servers() {
     let config = test_config();
     let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let tools_config = cli_tools_config(&model_info, WebSearchMode::Cached);
     let (tools, _) = build_specs(&tools_config, None, None, &[]).build();
 
     for name in [
@@ -1769,16 +1637,7 @@ fn internal_resource_tools_are_available_without_mcp_servers() {
 fn compaction_control_tool_is_opt_in() {
     let config = test_config();
     let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
-    let available_models = Vec::new();
-    let base = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let base = cli_tools_config(&model_info, WebSearchMode::Cached);
     let (disabled, _) = build_specs(&base, None, None, &[]).build();
     assert!(
         !disabled
@@ -1799,16 +1658,7 @@ fn compaction_control_tool_is_opt_in() {
 fn session_title_tool_is_opt_in() {
     let config = test_config();
     let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
-    let available_models = Vec::new();
-    let base = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let base = cli_tools_config(&model_info, WebSearchMode::Cached);
     let (disabled, _) = build_specs(&base, None, None, &[]).build();
     assert!(
         !disabled
@@ -1851,16 +1701,7 @@ fn session_title_tool_is_opt_in() {
 fn mcp_resource_tools_are_included_when_mcp_servers_are_present() {
     let config = test_config();
     let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let tools_config = cli_tools_config(&model_info, WebSearchMode::Cached);
     let (tools, _) = build_specs(&tools_config, Some(HashMap::new()), None, &[]).build();
 
     assert_contains_tool_names(
@@ -1880,16 +1721,7 @@ fn mcp_resource_tools_are_included_when_mcp_servers_are_present() {
 fn spawn_agent_tool_description_uses_current_role_names() {
     let config = test_config();
     let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let tools_config = cli_tools_config(&model_info, WebSearchMode::Cached);
 
     let ToolSpec::Function(ResponsesApiTool {
         description,
@@ -1917,16 +1749,7 @@ fn spawn_agent_tool_description_uses_current_role_names() {
 fn run_synopsis_tool_exposes_agent_jobs_and_control_flow_modes() {
     let config = test_config();
     let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let tools_config = cli_tools_config(&model_info, WebSearchMode::Cached);
 
     let ToolSpec::Function(ResponsesApiTool {
         description,
@@ -2026,16 +1849,7 @@ fn test_build_specs_default_shell_present() {
     let config = test_config();
     let model_info = ModelsManager::construct_model_info_offline_for_tests("o3", &config);
 
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Live),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let tools_config = cli_tools_config(&model_info, WebSearchMode::Live);
     let (tools, _) = build_specs(&tools_config, Some(HashMap::new()), None, &[]).build();
 
     // Only check the shell variant and a couple of core tools.
@@ -2051,16 +1865,7 @@ fn test_parallel_support_flags() {
     let config = test_config();
     let model_info = ModelsManager::construct_model_info_offline_for_tests(TEST_MODEL, &config);
 
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let tools_config = cli_tools_config(&model_info, WebSearchMode::Cached);
     let (tools, _) = build_specs(&tools_config, None, None, &[]).build();
 
     assert!(find_tool(&tools, "exec_command").supports_parallel_tool_calls);
@@ -2082,16 +1887,7 @@ fn test_test_model_info_includes_sync_tool() {
         "grep_files".to_string(),
         "list_dir".to_string(),
     ];
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let tools_config = cli_tools_config(&model_info, WebSearchMode::Cached);
     let (tools, _) = build_specs(&tools_config, None, None, &[]).build();
 
     assert!(
@@ -2170,16 +1966,7 @@ fn mcp_tools_keep_the_published_parameter_document() -> crate::error::Result<()>
 fn test_build_specs_mcp_tools_sorted_by_name() {
     let config = test_config();
     let model_info = ModelsManager::construct_model_info_offline_for_tests("o3", &config);
-    let available_models = Vec::new();
-    let tools_config = ToolsConfig::new(&ToolsConfigParams {
-        model_info: &model_info,
-        available_models: &available_models,
-        approval_policy: ApprovalPolicy::Interactive,
-        minion_jobs_allowed: false,
-        web_search_mode: Some(WebSearchMode::Cached),
-        session_source: SessionSource::Cli,
-        collab_enabled: true,
-    });
+    let tools_config = cli_tools_config(&model_info, WebSearchMode::Cached);
 
     // Intentionally construct a map with keys that would sort alphabetically.
     let tools_map: HashMap<String, chaos_mcp_runtime::manager::McpToolInfo> = HashMap::from([

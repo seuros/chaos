@@ -242,20 +242,7 @@ fn auth_request_telemetry_context_tracks_attached_auth_and_retry_phase() {
 fn resolve_anthropic_auth_uses_bearer_token_from_provider_config() {
     let mut provider = test_anthropic_provider();
     provider.experimental_bearer_token = Some("anthropic-bearer".to_string());
-    let client = ModelClient::new(
-        None,
-        ProcessId::new(),
-        "anthropic".to_string(),
-        provider,
-        SessionSource::Cli,
-        ApprovalPolicy::Interactive,
-        None,
-        false,
-        None,
-        false,
-        crate::config::ClampSettings::default(),
-    );
-    let session = client.new_session();
+    let session = anthropic_session(provider);
 
     let auth = session
         .resolve_anthropic_auth(None)
@@ -269,20 +256,7 @@ fn resolve_anthropic_auth_uses_bearer_token_from_provider_config() {
 
 #[test]
 fn resolve_anthropic_auth_errors_when_provider_has_no_static_auth() {
-    let client = ModelClient::new(
-        None,
-        ProcessId::new(),
-        "anthropic".to_string(),
-        test_anthropic_provider(),
-        SessionSource::Cli,
-        ApprovalPolicy::Interactive,
-        None,
-        false,
-        None,
-        false,
-        crate::config::ClampSettings::default(),
-    );
-    let session = client.new_session();
+    let session = anthropic_session(test_anthropic_provider());
 
     let err = session
         .resolve_anthropic_auth(None)
@@ -293,23 +267,9 @@ fn resolve_anthropic_auth_errors_when_provider_has_no_static_auth() {
 
 #[test]
 fn resolve_anthropic_auth_uses_the_stored_account_key() {
-    let client = ModelClient::new(
-        None,
-        ProcessId::new(),
-        "anthropic".to_string(),
-        test_anthropic_provider(),
-        SessionSource::Cli,
-        ApprovalPolicy::Interactive,
-        None,
-        false,
-        None,
-        false,
-        crate::config::ClampSettings::default(),
-    );
     let stored = crate::auth::ChaosAuth::from_api_key("sk-ant-usr-stored-key");
 
-    let auth = client
-        .new_session()
+    let auth = anthropic_session(test_anthropic_provider())
         .resolve_anthropic_auth(Some(&stored))
         .expect("a key stored with `chaos accounts` should resolve");
 

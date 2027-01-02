@@ -12,8 +12,34 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 
-fn setup_tag_collector() -> Arc<Mutex<BTreeMap<String, String>>> {
-    Arc::new(Mutex::new(BTreeMap::new()))
+fn install_tag_collector() -> (
+    Arc<Mutex<BTreeMap<String, String>>>,
+    tracing::subscriber::DefaultGuard,
+) {
+    let tags = Arc::new(Mutex::new(BTreeMap::new()));
+    let guard = tracing_subscriber::registry()
+        .with(TagCollectorLayer { tags: tags.clone() })
+        .set_default();
+    (tags, guard)
+}
+
+fn recovered_request_tags() -> FeedbackRequestTags<'static> {
+    FeedbackRequestTags {
+        endpoint: "/responses",
+        auth_header_attached: true,
+        auth_header_name: Some("authorization"),
+        auth_mode: Some("chatgpt"),
+        auth_retry_after_unauthorized: Some(false),
+        auth_recovery_mode: Some("managed"),
+        auth_recovery_phase: Some("refresh_token"),
+        auth_connection_reused: Some(true),
+        auth_request_id: Some("req-123"),
+        auth_cf_ray: Some("ray-123"),
+        auth_error: Some("missing_authorization_header"),
+        auth_error_code: Some("token_expired"),
+        auth_recovery_followup_success: Some(true),
+        auth_recovery_followup_status: Some(200),
+    }
 }
 
 #[test]
@@ -83,27 +109,9 @@ where
 
 #[test]
 fn emit_feedback_request_tags_records_sentry_feedback_fields() {
-    let tags = setup_tag_collector();
-    let _guard = tracing_subscriber::registry()
-        .with(TagCollectorLayer { tags: tags.clone() })
-        .set_default();
+    let (tags, _guard) = install_tag_collector();
 
-    emit_feedback_request_tags(&FeedbackRequestTags {
-        endpoint: "/responses",
-        auth_header_attached: true,
-        auth_header_name: Some("authorization"),
-        auth_mode: Some("chatgpt"),
-        auth_retry_after_unauthorized: Some(false),
-        auth_recovery_mode: Some("managed"),
-        auth_recovery_phase: Some("refresh_token"),
-        auth_connection_reused: Some(true),
-        auth_request_id: Some("req-123"),
-        auth_cf_ray: Some("ray-123"),
-        auth_error: Some("missing_authorization_header"),
-        auth_error_code: Some("token_expired"),
-        auth_recovery_followup_success: Some(true),
-        auth_recovery_followup_status: Some(200),
-    });
+    emit_feedback_request_tags(&recovered_request_tags());
 
     let tags = tags.lock().unwrap().clone();
     assert_eq!(
@@ -143,10 +151,7 @@ fn feedback_tags_records_debug_only_values() {
     #[derive(Debug)]
     struct OnlyDebug;
 
-    let tags = setup_tag_collector();
-    let _guard = tracing_subscriber::registry()
-        .with(TagCollectorLayer { tags: tags.clone() })
-        .set_default();
+    let (tags, _guard) = install_tag_collector();
     feedback_tags!(model = "serpent", cached = true, debug_only = OnlyDebug);
     let tags = tags.lock().unwrap();
     assert_eq!(
@@ -157,10 +162,7 @@ fn feedback_tags_records_debug_only_values() {
 
 #[test]
 fn emit_feedback_auth_recovery_tags_preserves_401_specific_fields() {
-    let tags = setup_tag_collector();
-    let _guard = tracing_subscriber::registry()
-        .with(TagCollectorLayer { tags: tags.clone() })
-        .set_default();
+    let (tags, _guard) = install_tag_collector();
 
     emit_feedback_auth_recovery_tags(
         "managed",
@@ -193,10 +195,7 @@ fn emit_feedback_auth_recovery_tags_preserves_401_specific_fields() {
 
 #[test]
 fn emit_feedback_auth_recovery_tags_clears_stale_401_fields() {
-    let tags = setup_tag_collector();
-    let _guard = tracing_subscriber::registry()
-        .with(TagCollectorLayer { tags: tags.clone() })
-        .set_default();
+    let (tags, _guard) = install_tag_collector();
 
     emit_feedback_auth_recovery_tags(
         "managed",
@@ -235,10 +234,7 @@ fn emit_feedback_auth_recovery_tags_clears_stale_401_fields() {
 
 #[test]
 fn emit_feedback_request_tags_preserves_latest_auth_fields_after_unauthorized() {
-    let tags = setup_tag_collector();
-    let _guard = tracing_subscriber::registry()
-        .with(TagCollectorLayer { tags: tags.clone() })
-        .set_default();
+    let (tags, _guard) = install_tag_collector();
 
     emit_feedback_request_tags(&FeedbackRequestTags {
         endpoint: "/responses",
@@ -283,27 +279,9 @@ fn emit_feedback_request_tags_preserves_latest_auth_fields_after_unauthorized() 
 
 #[test]
 fn emit_feedback_request_tags_clears_stale_latest_auth_fields() {
-    let tags = setup_tag_collector();
-    let _guard = tracing_subscriber::registry()
-        .with(TagCollectorLayer { tags: tags.clone() })
-        .set_default();
+    let (tags, _guard) = install_tag_collector();
 
-    emit_feedback_request_tags(&FeedbackRequestTags {
-        endpoint: "/responses",
-        auth_header_attached: true,
-        auth_header_name: Some("authorization"),
-        auth_mode: Some("chatgpt"),
-        auth_retry_after_unauthorized: Some(false),
-        auth_recovery_mode: Some("managed"),
-        auth_recovery_phase: Some("refresh_token"),
-        auth_connection_reused: Some(true),
-        auth_request_id: Some("req-123"),
-        auth_cf_ray: Some("ray-123"),
-        auth_error: Some("missing_authorization_header"),
-        auth_error_code: Some("token_expired"),
-        auth_recovery_followup_success: Some(true),
-        auth_recovery_followup_status: Some(200),
-    });
+    emit_feedback_request_tags(&recovered_request_tags());
     emit_feedback_request_tags(&FeedbackRequestTags {
         endpoint: "/responses",
         auth_header_attached: true,

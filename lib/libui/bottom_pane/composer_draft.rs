@@ -13,6 +13,19 @@ pub(super) struct ComposerDraft {
 }
 
 impl ComposerDraft {
+    pub(super) fn capture(composer: &ChatComposer) -> Self {
+        Self {
+            text: composer.current_text(),
+            text_elements: composer.text_elements(),
+            local_image_paths: composer
+                .local_images()
+                .into_iter()
+                .map(|img| img.path)
+                .collect(),
+            pending_pastes: composer.pending_pastes(),
+        }
+    }
+
     pub(super) fn text_with_pending(&self) -> String {
         if self.pending_pastes.is_empty() {
             return self.text.clone();

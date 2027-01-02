@@ -1,4 +1,7 @@
 use super::*;
+use chaos_kern::test_support::text_input;
+use core_test_support::user_turn;
+use core_test_support::wait_for_completion;
 
 static OPENAI_PNG: LazyLock<String> = LazyLock::new(|| {
     let png = include_bytes!("../../fixtures/openai.png");
@@ -41,11 +44,11 @@ async fn stdio_image_responses_round_trip() -> anyhow::Result<()> {
 
     let fixture = test_chaos()
         .with_config(move |config| {
-            let mut servers = config.mcp_servers.get().clone();
-            servers.insert(
-                server_name.to_string(),
-                McpServerConfig {
-                    transport: McpServerTransportConfig::Stdio {
+            insert_mcp_server(
+                config,
+                server_name,
+                mcp_server_config(
+                    McpServerTransportConfig::Stdio {
                         command: mcp_test_test_server_bin,
                         args: Vec::new(),
                         env: Some(HashMap::from([(
@@ -55,23 +58,9 @@ async fn stdio_image_responses_round_trip() -> anyhow::Result<()> {
                         env_vars: Vec::new(),
                         cwd: None,
                     },
-                    enabled: true,
-                    required: false,
-                    disabled_reason: None,
-                    startup_timeout_sec: Some(Duration::from_secs(10)),
-                    tool_timeout_sec: None,
-                    enabled_tools: None,
-                    disabled_tools: None,
-                    scopes: None,
-                    oauth_resource: None,
-                    r#type: None,
-                    oauth: None,
-                },
+                    Duration::from_secs(10),
+                ),
             );
-            config
-                .mcp_servers
-                .set(servers)
-                .expect("test mcp servers should accept any configuration");
         })
         .build(&server)
         .await?;
@@ -102,23 +91,12 @@ async fn stdio_image_responses_round_trip() -> anyhow::Result<()> {
 
     fixture
         .process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "call the mcp_test image tool".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: fixture.cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("call the mcp_test image tool"),
+            fixture.cwd.path(),
+            &SandboxPolicy::new_read_only_policy(),
+            session_model,
+        ))
         .await?;
 
     // Wait for tool begin/end and final completion.
@@ -170,10 +148,7 @@ async fn stdio_image_responses_round_trip() -> anyhow::Result<()> {
     assert_eq!(entry.get("mimeType"), Some(&json!("image/png")));
     assert_eq!(entry.get("data"), Some(&json!(base64_only)));
 
-    wait_for_event(&fixture.process, |ev| {
-        matches!(ev, EventMsg::TurnComplete(_))
-    })
-    .await;
+    wait_for_completion(&fixture.process).await;
 
     let output_item = final_mock.single_request().function_call_output(call_id);
     assert_eq!(
@@ -269,11 +244,11 @@ async fn stdio_image_responses_are_sanitized_for_text_only_model() -> anyhow::Re
     let fixture = test_chaos()
         .with_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing())
         .with_config(move |config| {
-            let mut servers = config.mcp_servers.get().clone();
-            servers.insert(
-                server_name.to_string(),
-                McpServerConfig {
-                    transport: McpServerTransportConfig::Stdio {
+            insert_mcp_server(
+                config,
+                server_name,
+                mcp_server_config(
+                    McpServerTransportConfig::Stdio {
                         command: mcp_test_test_server_bin,
                         args: Vec::new(),
                         env: Some(HashMap::from([(
@@ -283,23 +258,9 @@ async fn stdio_image_responses_are_sanitized_for_text_only_model() -> anyhow::Re
                         env_vars: Vec::new(),
                         cwd: None,
                     },
-                    enabled: true,
-                    required: false,
-                    disabled_reason: None,
-                    startup_timeout_sec: Some(Duration::from_secs(10)),
-                    tool_timeout_sec: None,
-                    enabled_tools: None,
-                    disabled_tools: None,
-                    scopes: None,
-                    oauth_resource: None,
-                    r#type: None,
-                    oauth: None,
-                },
+                    Duration::from_secs(10),
+                ),
             );
-            config
-                .mcp_servers
-                .set(servers)
-                .expect("test mcp servers should accept any configuration");
         })
         .build(&server)
         .await?;
@@ -313,23 +274,12 @@ async fn stdio_image_responses_are_sanitized_for_text_only_model() -> anyhow::Re
 
     fixture
         .process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "call the mcp_test image tool".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: fixture.cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: text_only_model_slug.to_string(),
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("call the mcp_test image tool"),
+            fixture.cwd.path(),
+            &SandboxPolicy::new_read_only_policy(),
+            text_only_model_slug.to_string(),
+        ))
         .await?;
 
     wait_for_event(&fixture.process, |ev| {
@@ -340,10 +290,7 @@ async fn stdio_image_responses_are_sanitized_for_text_only_model() -> anyhow::Re
         matches!(ev, EventMsg::McpToolCallEnd(_))
     })
     .await;
-    wait_for_event(&fixture.process, |ev| {
-        matches!(ev, EventMsg::TurnComplete(_))
-    })
-    .await;
+    wait_for_completion(&fixture.process).await;
 
     let output_item = final_mock.single_request().function_call_output(call_id);
     let output_text = output_item

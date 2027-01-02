@@ -43,6 +43,14 @@ fn run_probe(envs: &[(&str, &Path)]) -> std::process::Output {
         .unwrap_or_else(|error| panic!("failed to run custom_ca_probe: {error}"))
 }
 
+fn assert_probe_succeeded(output: &std::process::Output) {
+    assert!(
+        output.status.success(),
+        "custom_ca_probe failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn uses_ssl_cert_file() {
     let temp_dir = TempDir::new().expect("tempdir");
@@ -50,11 +58,7 @@ fn uses_ssl_cert_file() {
 
     let output = run_probe(&[(SSL_CERT_FILE_ENV, cert_path.as_path())]);
 
-    assert!(
-        output.status.success(),
-        "custom_ca_probe failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert_probe_succeeded(&output);
 }
 
 #[test]
@@ -65,11 +69,7 @@ fn handles_multi_certificate_bundle() {
 
     let output = run_probe(&[(SSL_CERT_FILE_ENV, cert_path.as_path())]);
 
-    assert!(
-        output.status.success(),
-        "custom_ca_probe failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert_probe_succeeded(&output);
 }
 
 #[test]
@@ -109,11 +109,7 @@ fn accepts_openssl_trusted_certificate() {
 
     let output = run_probe(&[(SSL_CERT_FILE_ENV, cert_path.as_path())]);
 
-    assert!(
-        output.status.success(),
-        "custom_ca_probe failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert_probe_succeeded(&output);
 }
 
 #[test]
@@ -125,9 +121,5 @@ fn accepts_bundle_with_crl() {
 
     let output = run_probe(&[(SSL_CERT_FILE_ENV, cert_path.as_path())]);
 
-    assert!(
-        output.status.success(),
-        "custom_ca_probe failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert_probe_succeeded(&output);
 }

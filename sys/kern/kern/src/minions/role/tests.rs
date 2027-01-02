@@ -35,6 +35,32 @@ async fn write_role_config(home: &TempDir, name: &str, contents: &str) -> PathBu
     role_path
 }
 
+fn insert_custom_role_file(config: &mut Config, role_path: PathBuf) {
+    config.agent_roles.insert(
+        "custom".to_string(),
+        AgentRoleConfig {
+            description: None,
+            source: Some(AgentRoleSource::File(role_path)),
+            nickname_candidates: None,
+            topics: None,
+            catchphrases: None,
+        },
+    );
+}
+
+async fn base_profile_config(home: &TempDir) -> Config {
+    ConfigBuilder::default()
+        .chaos_home(home.path().to_path_buf())
+        .harness_overrides(ConfigOverrides {
+            config_profile: Some("base-profile".to_string()),
+            ..Default::default()
+        })
+        .fallback_cwd(Some(home.path().to_path_buf()))
+        .build()
+        .await
+        .expect("load config")
+}
+
 fn session_flags_layer_count(config: &Config) -> usize {
     config
         .config_layer_stack
@@ -288,18 +314,7 @@ async fn applying_a_stored_role_keeps_stored_roles_for_nested_agents() -> anyhow
 #[tokio::test]
 async fn apply_role_returns_unavailable_for_missing_user_role_file() {
     let (_home, mut config) = test_config_with_cli_overrides(Vec::new()).await;
-    config.agent_roles.insert(
-        "custom".to_string(),
-        AgentRoleConfig {
-            description: None,
-            source: Some(AgentRoleSource::File(PathBuf::from(
-                "/path/does/not/exist.toml",
-            ))),
-            nickname_candidates: None,
-            topics: None,
-            catchphrases: None,
-        },
-    );
+    insert_custom_role_file(&mut config, PathBuf::from("/path/does/not/exist.toml"));
 
     let err = apply_role_to_config(&mut config, Some("custom"))
         .await
@@ -312,16 +327,7 @@ async fn apply_role_returns_unavailable_for_missing_user_role_file() {
 async fn apply_role_returns_unavailable_for_invalid_user_role_toml() {
     let (home, mut config) = test_config_with_cli_overrides(Vec::new()).await;
     let role_path = write_role_config(&home, "invalid-role.toml", "model = [").await;
-    config.agent_roles.insert(
-        "custom".to_string(),
-        AgentRoleConfig {
-            description: None,
-            source: Some(AgentRoleSource::File(role_path)),
-            nickname_candidates: None,
-            topics: None,
-            catchphrases: None,
-        },
-    );
+    insert_custom_role_file(&mut config, role_path);
 
     let err = apply_role_to_config(&mut config, Some("custom"))
         .await
@@ -454,16 +460,7 @@ model_provider = "test-provider"
         "developer_instructions = \"Stay focused\"",
     )
     .await;
-    config.agent_roles.insert(
-        "custom".to_string(),
-        AgentRoleConfig {
-            description: None,
-            source: Some(AgentRoleSource::File(role_path)),
-            nickname_candidates: None,
-            topics: None,
-            catchphrases: None,
-        },
-    );
+    insert_custom_role_file(&mut config, role_path);
 
     apply_role_to_config(&mut config, Some("custom"))
         .await
@@ -490,16 +487,7 @@ model_verbosity = "low"
     )
     .await
     .expect("seed settings");
-    let mut config = ConfigBuilder::default()
-        .chaos_home(home.path().to_path_buf())
-        .harness_overrides(ConfigOverrides {
-            config_profile: Some("base-profile".to_string()),
-            ..Default::default()
-        })
-        .fallback_cwd(Some(home.path().to_path_buf()))
-        .build()
-        .await
-        .expect("load config");
+    let mut config = base_profile_config(&home).await;
     let role_path = write_role_config(
         &home,
         "top-level-profile-settings-role.toml",
@@ -511,16 +499,7 @@ model_verbosity = "high"
 "#,
     )
     .await;
-    config.agent_roles.insert(
-        "custom".to_string(),
-        AgentRoleConfig {
-            description: None,
-            source: Some(AgentRoleSource::File(role_path)),
-            nickname_candidates: None,
-            topics: None,
-            catchphrases: None,
-        },
-    );
+    insert_custom_role_file(&mut config, role_path);
 
     apply_role_to_config(&mut config, Some("custom"))
         .await
@@ -563,32 +542,14 @@ model_provider = "role-provider"
     )
     .await
     .expect("seed settings");
-    let mut config = ConfigBuilder::default()
-        .chaos_home(home.path().to_path_buf())
-        .harness_overrides(ConfigOverrides {
-            config_profile: Some("base-profile".to_string()),
-            ..Default::default()
-        })
-        .fallback_cwd(Some(home.path().to_path_buf()))
-        .build()
-        .await
-        .expect("load config");
+    let mut config = base_profile_config(&home).await;
     let role_path = write_role_config(
         &home,
         "profile-role.toml",
         "developer_instructions = \"Stay focused\"\nprofile = \"role-profile\"",
     )
     .await;
-    config.agent_roles.insert(
-        "custom".to_string(),
-        AgentRoleConfig {
-            description: None,
-            source: Some(AgentRoleSource::File(role_path)),
-            nickname_candidates: None,
-            topics: None,
-            catchphrases: None,
-        },
-    );
+    insert_custom_role_file(&mut config, role_path);
 
     apply_role_to_config(&mut config, Some("custom"))
         .await
@@ -623,32 +584,14 @@ model_provider = "base-provider"
     )
     .await
     .expect("seed settings");
-    let mut config = ConfigBuilder::default()
-        .chaos_home(home.path().to_path_buf())
-        .harness_overrides(ConfigOverrides {
-            config_profile: Some("base-profile".to_string()),
-            ..Default::default()
-        })
-        .fallback_cwd(Some(home.path().to_path_buf()))
-        .build()
-        .await
-        .expect("load config");
+    let mut config = base_profile_config(&home).await;
     let role_path = write_role_config(
         &home,
         "provider-role.toml",
         "developer_instructions = \"Stay focused\"\nmodel_provider = \"role-provider\"",
     )
     .await;
-    config.agent_roles.insert(
-        "custom".to_string(),
-        AgentRoleConfig {
-            description: None,
-            source: Some(AgentRoleSource::File(role_path)),
-            nickname_candidates: None,
-            topics: None,
-            catchphrases: None,
-        },
-    );
+    insert_custom_role_file(&mut config, role_path);
 
     apply_role_to_config(&mut config, Some("custom"))
         .await
@@ -684,16 +627,7 @@ model_reasoning_effort = "low"
     )
     .await
     .expect("seed settings");
-    let mut config = ConfigBuilder::default()
-        .chaos_home(home.path().to_path_buf())
-        .harness_overrides(ConfigOverrides {
-            config_profile: Some("base-profile".to_string()),
-            ..Default::default()
-        })
-        .fallback_cwd(Some(home.path().to_path_buf()))
-        .build()
-        .await
-        .expect("load config");
+    let mut config = base_profile_config(&home).await;
     let role_path = write_role_config(
         &home,
         "profile-edit-role.toml",
@@ -705,16 +639,7 @@ model_reasoning_effort = "high"
 "#,
     )
     .await;
-    config.agent_roles.insert(
-        "custom".to_string(),
-        AgentRoleConfig {
-            description: None,
-            source: Some(AgentRoleSource::File(role_path)),
-            nickname_candidates: None,
-            topics: None,
-            catchphrases: None,
-        },
-    );
+    insert_custom_role_file(&mut config, role_path);
 
     apply_role_to_config(&mut config, Some("custom"))
         .await
@@ -740,16 +665,7 @@ writable_roots = ["./sandbox-root"]
 "#,
     )
     .await;
-    config.agent_roles.insert(
-        "custom".to_string(),
-        AgentRoleConfig {
-            description: None,
-            source: Some(AgentRoleSource::File(role_path)),
-            nickname_candidates: None,
-            topics: None,
-            catchphrases: None,
-        },
-    );
+    insert_custom_role_file(&mut config, role_path);
 
     assert!(
         apply_role_to_config(&mut config, Some("custom"))
@@ -773,16 +689,7 @@ async fn apply_role_takes_precedence_over_existing_session_flags_for_same_key() 
         "developer_instructions = \"Stay focused\"\nmodel = \"role-model\"",
     )
     .await;
-    config.agent_roles.insert(
-        "custom".to_string(),
-        AgentRoleConfig {
-            description: None,
-            source: Some(AgentRoleSource::File(role_path)),
-            nickname_candidates: None,
-            topics: None,
-            catchphrases: None,
-        },
-    );
+    insert_custom_role_file(&mut config, role_path);
 
     apply_role_to_config(&mut config, Some("custom"))
         .await

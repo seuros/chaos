@@ -16,27 +16,36 @@ fn test_key() -> MemorySource {
 #[path = "../../test_support/auth_fixtures.rs"]
 mod auth_test_fixtures;
 
+fn provider_api_key_auth(
+    provider: &str,
+    credential_subject: &str,
+    api_key: &str,
+    last_refresh: Option<Timestamp>,
+) -> AuthDotJson {
+    AuthDotJson {
+        providers: [(
+            provider.to_string(),
+            ProviderAuthRecord {
+                credential_subject: Some(credential_subject.to_string()),
+                auth_mode: Some(AuthMode::ApiKey),
+                api_key: Some(api_key.to_string()),
+                tokens: None,
+                last_refresh,
+            },
+        )]
+        .into_iter()
+        .collect(),
+        ..Default::default()
+    }
+}
+
 fn normalized(auth: &AuthDotJson) -> AuthDotJson {
     auth.normalized()
 }
 
 #[test]
 fn normalized_auth_serialization_omits_legacy_openai_api_key_when_none() {
-    let auth = AuthDotJson {
-        providers: [(
-            "zai-coding".to_string(),
-            ProviderAuthRecord {
-                credential_subject: Some("zai-test-subject".to_string()),
-                auth_mode: Some(AuthMode::ApiKey),
-                api_key: Some("test-key".to_string()),
-                tokens: None,
-                last_refresh: None,
-            },
-        )]
-        .into_iter()
-        .collect(),
-        ..Default::default()
-    };
+    let auth = provider_api_key_auth("zai-coding", "zai-test-subject", "test-key", None);
 
     let serialized = serde_json::to_value(auth.normalized()).expect("serialize normalized auth");
     let object = serialized
@@ -169,21 +178,12 @@ fn replacing_provider_credentials_preserves_local_subject() {
 async fn file_storage_load_returns_auth_dot_json() -> anyhow::Result<()> {
     let chaos_home = tempdir()?;
     let storage = FileAuthStorage::new(chaos_home.path().to_path_buf());
-    let auth_dot_json = AuthDotJson {
-        providers: [(
-            "openai".to_string(),
-            ProviderAuthRecord {
-                credential_subject: Some("openai-load-subject".to_string()),
-                auth_mode: Some(AuthMode::ApiKey),
-                api_key: Some("test-key".to_string()),
-                tokens: None,
-                last_refresh: Some(Timestamp::now()),
-            },
-        )]
-        .into_iter()
-        .collect(),
-        ..Default::default()
-    };
+    let auth_dot_json = provider_api_key_auth(
+        "openai",
+        "openai-load-subject",
+        "test-key",
+        Some(Timestamp::now()),
+    );
 
     storage
         .save(&auth_dot_json)
@@ -198,21 +198,12 @@ async fn file_storage_load_returns_auth_dot_json() -> anyhow::Result<()> {
 async fn file_storage_save_persists_auth_dot_json() -> anyhow::Result<()> {
     let chaos_home = tempdir()?;
     let storage = FileAuthStorage::new(chaos_home.path().to_path_buf());
-    let auth_dot_json = AuthDotJson {
-        providers: [(
-            "openai".to_string(),
-            ProviderAuthRecord {
-                credential_subject: Some("openai-save-subject".to_string()),
-                auth_mode: Some(AuthMode::ApiKey),
-                api_key: Some("test-key".to_string()),
-                tokens: None,
-                last_refresh: Some(Timestamp::now()),
-            },
-        )]
-        .into_iter()
-        .collect(),
-        ..Default::default()
-    };
+    let auth_dot_json = provider_api_key_auth(
+        "openai",
+        "openai-save-subject",
+        "test-key",
+        Some(Timestamp::now()),
+    );
 
     let file = get_auth_file(chaos_home.path());
     storage
@@ -257,21 +248,8 @@ async fn file_storage_save_is_atomic_and_leaves_no_temp_files() -> anyhow::Resul
 #[test]
 fn file_storage_delete_removes_auth_file() -> anyhow::Result<()> {
     let dir = tempdir()?;
-    let auth_dot_json = AuthDotJson {
-        providers: [(
-            "openai".to_string(),
-            ProviderAuthRecord {
-                credential_subject: Some("openai-delete-subject".to_string()),
-                auth_mode: Some(AuthMode::ApiKey),
-                api_key: Some("sk-test-key".to_string()),
-                tokens: None,
-                last_refresh: None,
-            },
-        )]
-        .into_iter()
-        .collect(),
-        ..Default::default()
-    };
+    let auth_dot_json =
+        provider_api_key_auth("openai", "openai-delete-subject", "sk-test-key", None);
     let storage = create_auth_storage_at(dir.path().to_path_buf(), AuthCredentialsStoreMode::File);
     storage.save(&auth_dot_json)?;
     assert!(dir.path().join("auth.json").exists());
@@ -289,21 +267,12 @@ fn ephemeral_storage_save_load_delete_is_in_memory_only() -> anyhow::Result<()> 
         dir.path().to_path_buf(),
         AuthCredentialsStoreMode::Ephemeral,
     );
-    let auth_dot_json = AuthDotJson {
-        providers: [(
-            "openai".to_string(),
-            ProviderAuthRecord {
-                credential_subject: Some("openai-ephemeral-subject".to_string()),
-                auth_mode: Some(AuthMode::ApiKey),
-                api_key: Some("sk-ephemeral".to_string()),
-                tokens: None,
-                last_refresh: Some(Timestamp::now()),
-            },
-        )]
-        .into_iter()
-        .collect(),
-        ..Default::default()
-    };
+    let auth_dot_json = provider_api_key_auth(
+        "openai",
+        "openai-ephemeral-subject",
+        "sk-ephemeral",
+        Some(Timestamp::now()),
+    );
 
     storage.save(&auth_dot_json)?;
     let loaded = storage.load()?;
@@ -344,21 +313,7 @@ fn auth_with_prefix(prefix: &str) -> AuthDotJson {
 fn keyring_auth_storage_load_returns_deserialized_auth() -> anyhow::Result<()> {
     let chaos_home = tempdir()?;
     let storage = VaultAuthStorage::new(chaos_home.path().to_path_buf(), &test_key());
-    let expected = AuthDotJson {
-        providers: [(
-            "openai".to_string(),
-            ProviderAuthRecord {
-                credential_subject: Some("openai-keyring-load-subject".to_string()),
-                auth_mode: Some(AuthMode::ApiKey),
-                api_key: Some("sk-test".to_string()),
-                tokens: None,
-                last_refresh: None,
-            },
-        )]
-        .into_iter()
-        .collect(),
-        ..Default::default()
-    };
+    let expected = provider_api_key_auth("openai", "openai-keyring-load-subject", "sk-test", None);
     storage.save(&expected)?;
 
     let loaded = storage.load()?;

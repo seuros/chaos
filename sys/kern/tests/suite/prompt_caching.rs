@@ -5,12 +5,11 @@ use chaos_ipc::config_types::ReasoningSummary;
 use chaos_ipc::openai_models::ReasoningEffort;
 use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::ENVIRONMENT_CONTEXT_OPEN_TAG;
-use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::Op;
 use chaos_ipc::protocol::SandboxPolicy;
-use chaos_ipc::user_input::UserInput;
 use chaos_kern::shell::Shell;
 use chaos_kern::shell::default_user_shell;
+use chaos_kern::test_support::text_input;
 use chaos_realpath::AbsolutePathBuf;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_response_created;
@@ -20,7 +19,7 @@ use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
-use core_test_support::wait_for_event;
+use core_test_support::wait_for_completion;
 use tempfile::TempDir;
 
 fn text_user_input(text: String) -> serde_json::Value {
@@ -150,34 +149,14 @@ async fn prefixes_context_and_instructions_once_and_consistently_across_requests
         .await?;
 
     chaos
-        .submit(
-            chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "hello 1".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
+        .submit(chaos.user_turn(text_input("hello 1"), None).await)
         .await?;
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     chaos
-        .submit(
-            chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "hello 2".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
+        .submit(chaos.user_turn(text_input("hello 2"), None).await)
         .await?;
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let (body1, body2) = without_runtime_guidance(
         req1.single_request().body_json(),
@@ -258,19 +237,9 @@ async fn overrides_turn_context_but_keeps_cached_prefix_and_key_constant() -> an
 
     // First turn
     chaos
-        .submit(
-            chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "hello 1".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
+        .submit(chaos.user_turn(text_input("hello 1"), None).await)
         .await?;
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let writable = TempDir::new().unwrap();
     let new_policy = SandboxPolicy::WorkspaceWrite {
@@ -304,19 +273,9 @@ async fn overrides_turn_context_but_keeps_cached_prefix_and_key_constant() -> an
     .await?;
 
     chaos
-        .submit(
-            chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "hello 2".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
+        .submit(chaos.user_turn(text_input("hello 2"), None).await)
         .await?;
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let request1 = req1.single_request();
     let request2 = req2.single_request();
@@ -382,19 +341,9 @@ async fn per_turn_overrides_keep_cached_prefix_and_key_constant() -> anyhow::Res
 
     // First turn
     chaos
-        .submit(
-            chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "hello 1".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
+        .submit(chaos.user_turn(text_input("hello 1"), None).await)
         .await?;
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     // Second turn using per-turn overrides via UserTurn
     let new_cwd = TempDir::new().unwrap();
@@ -408,10 +357,7 @@ async fn per_turn_overrides_keep_cached_prefix_and_key_constant() -> anyhow::Res
     };
     chaos
         .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "hello 2".into(),
-                text_elements: Vec::new(),
-            }],
+            items: text_input("hello 2"),
             cwd: new_cwd.path().to_path_buf(),
             approval_policy: ApprovalPolicy::Headless,
             vfs_policy: chaos_ipc::permissions::VfsPolicy::from_sandbox_policy(
@@ -428,7 +374,7 @@ async fn per_turn_overrides_keep_cached_prefix_and_key_constant() -> anyhow::Res
             personality: None,
         })
         .await?;
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let request1 = req1.single_request();
     let request2 = req2.single_request();
@@ -525,10 +471,7 @@ async fn send_user_turn_with_no_changes_does_not_send_environment_context() -> a
 
     chaos
         .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "hello 1".into(),
-                text_elements: Vec::new(),
-            }],
+            items: text_input("hello 1"),
             cwd: default_cwd.clone(),
             approval_policy: default_approval_policy,
             vfs_policy: config.permissions.vfs_policy.clone(),
@@ -542,14 +485,11 @@ async fn send_user_turn_with_no_changes_does_not_send_environment_context() -> a
             personality: None,
         })
         .await?;
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     chaos
         .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "hello 2".into(),
-                text_elements: Vec::new(),
-            }],
+            items: text_input("hello 2"),
             cwd: default_cwd.clone(),
             approval_policy: default_approval_policy,
             vfs_policy: config.permissions.vfs_policy.clone(),
@@ -563,7 +503,7 @@ async fn send_user_turn_with_no_changes_does_not_send_environment_context() -> a
             personality: None,
         })
         .await?;
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let request1 = req1.single_request();
     let request2 = req2.single_request();
@@ -646,10 +586,7 @@ async fn send_user_turn_with_changes_sends_environment_context() -> anyhow::Resu
 
     chaos
         .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "hello 1".into(),
-                text_elements: Vec::new(),
-            }],
+            items: text_input("hello 1"),
             cwd: default_cwd.clone(),
             approval_policy: default_approval_policy,
             vfs_policy: config.permissions.vfs_policy.clone(),
@@ -663,14 +600,11 @@ async fn send_user_turn_with_changes_sends_environment_context() -> anyhow::Resu
             personality: None,
         })
         .await?;
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     chaos
         .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "hello 2".into(),
-                text_elements: Vec::new(),
-            }],
+            items: text_input("hello 2"),
             cwd: default_cwd.clone(),
             approval_policy: ApprovalPolicy::Headless,
             vfs_policy: (&SandboxPolicy::RootAccess).into(),
@@ -684,7 +618,7 @@ async fn send_user_turn_with_changes_sends_environment_context() -> anyhow::Resu
             personality: None,
         })
         .await?;
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let request1 = req1.single_request();
     let request2 = req2.single_request();

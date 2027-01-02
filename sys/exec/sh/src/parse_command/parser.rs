@@ -302,6 +302,25 @@ fn cd_target(args: &[String]) -> Option<String> {
     target
 }
 
+fn search_or_list_files(
+    main_cmd: &[String],
+    query: Option<String>,
+    path: Option<String>,
+) -> ParsedCommand {
+    if query.is_some() {
+        ParsedCommand::Search {
+            cmd: shlex_join(main_cmd),
+            query,
+            path,
+        }
+    } else {
+        ParsedCommand::ListFiles {
+            cmd: shlex_join(main_cmd),
+            path,
+        }
+    }
+}
+
 fn parse_fd_query_and_path(tail: &[String]) -> (Option<String>, Option<String>) {
     let args_no_connector = trim_at_connector(tail);
     // fd has several flags that take values (e.g., -t/--type, -e/--extension).
@@ -504,17 +523,9 @@ pub fn is_small_formatting_command(tokens: &[String]) -> bool {
                 // `tail <file>` or `tail -n30`/`tail -n+10`
                 [_, arg] => arg.starts_with('-'),
                 // `tail -n 30` / `tail -n +10` (no file operand)
-                [_, flag, count]
-                    if flag == "-n"
-                        && (count.chars().all(|c| c.is_ascii_digit())
-                            || (count.starts_with('+')
-                                && count[1..].chars().all(|c| c.is_ascii_digit()))) =>
-                {
-                    true
-                }
                 // `tail -c 100` / `tail -c +10` (no file operand)
                 [_, flag, count]
-                    if flag == "-c"
+                    if (flag == "-n" || flag == "-c")
                         && (count.chars().all(|c| c.is_ascii_digit())
                             || (count.starts_with('+')
                                 && count[1..].chars().all(|c| c.is_ascii_digit()))) =>
@@ -584,6 +595,40 @@ fn xargs_has_in_place_flag(tokens: &[String]) -> bool {
 fn drop_small_formatting_commands(mut commands: Vec<Vec<String>>) -> Vec<Vec<String>> {
     commands.retain(|tokens| !is_small_formatting_command(tokens));
     commands
+}
+
+fn read_after_line_count(
+    main_cmd: &[String],
+    tail: &[String],
+    is_count: fn(&str) -> bool,
+) -> ParsedCommand {
+    let has_valid_n = match tail.split_first() {
+        Some((first, rest)) if first == "-n" => rest.first().is_some_and(|n| is_count(n)),
+        Some((first, _)) if first.starts_with("-n") => is_count(&first[2..]),
+        _ => false,
+    };
+    if has_valid_n {
+        // Build candidates skipping the numeric value consumed by `-n` when separated.
+        let mut candidates: Vec<&String> = Vec::new();
+        let mut i = 0;
+        while i < tail.len() {
+            if i == 0 && tail[i] == "-n" && i + 1 < tail.len() && is_count(&tail[i + 1]) {
+                i += 2;
+                continue;
+            }
+            candidates.push(&tail[i]);
+            i += 1;
+        }
+        if let Some(p) = candidates.into_iter().find(|p| !p.starts_with('-')) {
+            return read_command(main_cmd, p.clone());
+        }
+    }
+    if let [path] = tail
+        && !path.starts_with('-')
+    {
+        return read_command(main_cmd, path.clone());
+    }
+    unknown_for_main_cmd(main_cmd)
 }
 
 pub fn summarize_main_tokens(main_cmd: &[String]) -> ParsedCommand {
@@ -704,34 +749,12 @@ pub fn summarize_main_tokens(main_cmd: &[String]) -> ParsedCommand {
         },
         Some((head, tail)) if head == "fd" => {
             let (query, path) = parse_fd_query_and_path(tail);
-            if query.is_some() {
-                ParsedCommand::Search {
-                    cmd: shlex_join(main_cmd),
-                    query,
-                    path,
-                }
-            } else {
-                ParsedCommand::ListFiles {
-                    cmd: shlex_join(main_cmd),
-                    path,
-                }
-            }
+            search_or_list_files(main_cmd, query, path)
         }
         Some((head, tail)) if head == "find" => {
             // Basic find support: capture path and common name filter
             let (query, path) = parse_find_query_and_path(tail);
-            if query.is_some() {
-                ParsedCommand::Search {
-                    cmd: shlex_join(main_cmd),
-                    query,
-                    path,
-                }
-            } else {
-                ParsedCommand::ListFiles {
-                    cmd: shlex_join(main_cmd),
-                    path,
-                }
-            }
+            search_or_list_files(main_cmd, query, path)
         }
         Some((head, tail)) if matches!(head.as_str(), "grep" | "egrep" | "fgrep") => {
             parse_grep_like(main_cmd, tail)
@@ -803,81 +826,14 @@ pub fn summarize_main_tokens(main_cmd: &[String]) -> ParsedCommand {
         }
         Some((head, tail)) if head == "head" => {
             // Support `head -n 50 file` and `head -n50 file` forms.
-            let has_valid_n = match tail.split_first() {
-                Some((first, rest)) if first == "-n" => rest
-                    .first()
-                    .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit())),
-                Some((first, _)) if first.starts_with("-n") => {
-                    first[2..].chars().all(|c| c.is_ascii_digit())
-                }
-                _ => false,
-            };
-            if has_valid_n {
-                // Build candidates skipping the numeric value consumed by `-n` when separated.
-                let mut candidates: Vec<&String> = Vec::new();
-                let mut i = 0;
-                while i < tail.len() {
-                    if i == 0 && tail[i] == "-n" && i + 1 < tail.len() {
-                        let n = &tail[i + 1];
-                        if n.chars().all(|c| c.is_ascii_digit()) {
-                            i += 2;
-                            continue;
-                        }
-                    }
-                    candidates.push(&tail[i]);
-                    i += 1;
-                }
-                if let Some(p) = candidates.into_iter().find(|p| !p.starts_with('-')) {
-                    return read_command(main_cmd, p.clone());
-                }
-            }
-            if let [path] = tail
-                && !path.starts_with('-')
-            {
-                return read_command(main_cmd, path.clone());
-            }
-            unknown_for_main_cmd(main_cmd)
+            read_after_line_count(main_cmd, tail, |n| n.chars().all(|c| c.is_ascii_digit()))
         }
         Some((head, tail)) if head == "tail" => {
             // Support `tail -n +10 file` and `tail -n+10 file` forms.
-            let has_valid_n = match tail.split_first() {
-                Some((first, rest)) if first == "-n" => rest.first().is_some_and(|n| {
-                    let s = n.strip_prefix('+').unwrap_or(n);
-                    !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
-                }),
-                Some((first, _)) if first.starts_with("-n") => {
-                    let v = &first[2..];
-                    let s = v.strip_prefix('+').unwrap_or(v);
-                    !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
-                }
-                _ => false,
-            };
-            if has_valid_n {
-                // Build candidates skipping the numeric value consumed by `-n` when separated.
-                let mut candidates: Vec<&String> = Vec::new();
-                let mut i = 0;
-                while i < tail.len() {
-                    if i == 0 && tail[i] == "-n" && i + 1 < tail.len() {
-                        let n = &tail[i + 1];
-                        let s = n.strip_prefix('+').unwrap_or(n);
-                        if !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()) {
-                            i += 2;
-                            continue;
-                        }
-                    }
-                    candidates.push(&tail[i]);
-                    i += 1;
-                }
-                if let Some(p) = candidates.into_iter().find(|p| !p.starts_with('-')) {
-                    return read_command(main_cmd, p.clone());
-                }
-            }
-            if let [path] = tail
-                && !path.starts_with('-')
-            {
-                return read_command(main_cmd, path.clone());
-            }
-            unknown_for_main_cmd(main_cmd)
+            read_after_line_count(main_cmd, tail, |n| {
+                let s = n.strip_prefix('+').unwrap_or(n);
+                !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
+            })
         }
         Some((head, tail)) if head == "awk" => {
             read_command_or_unknown(main_cmd, awk_data_file_operand_inner(tail))

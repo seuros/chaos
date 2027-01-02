@@ -868,26 +868,31 @@ fn parse_xai_usage(payload: &AccountUsagePayload) -> anyhow::Result<AccountUsage
     })
 }
 
+fn grpc_web_frame(data: &[u8], index: usize) -> Option<(u8, &[u8], usize)> {
+    let flags = data[index];
+    let length = u32::from_be_bytes([
+        data[index + 1],
+        data[index + 2],
+        data[index + 3],
+        data[index + 4],
+    ]) as usize;
+    let start = index + 5;
+    let end = start.checked_add(length)?;
+    if end > data.len() {
+        return None;
+    }
+    Some((flags, &data[start..end], end))
+}
+
 fn grpc_web_data_frames(data: &[u8]) -> Vec<Vec<u8>> {
     let mut frames = Vec::new();
     let mut index = 0;
     while index + 5 <= data.len() {
-        let flags = data[index];
-        let length = u32::from_be_bytes([
-            data[index + 1],
-            data[index + 2],
-            data[index + 3],
-            data[index + 4],
-        ]) as usize;
-        let start = index + 5;
-        let Some(end) = start.checked_add(length) else {
+        let Some((flags, payload, end)) = grpc_web_frame(data, index) else {
             return Vec::new();
         };
-        if end > data.len() {
-            return Vec::new();
-        }
         if flags & 0x80 == 0 {
-            frames.push(data[start..end].to_vec());
+            frames.push(payload.to_vec());
         }
         index = end;
     }
@@ -897,20 +902,9 @@ fn grpc_web_data_frames(data: &[u8]) -> Vec<Vec<u8>> {
 fn grpc_web_status(data: &[u8]) -> Option<u8> {
     let mut index = 0;
     while index + 5 <= data.len() {
-        let flags = data[index];
-        let length = u32::from_be_bytes([
-            data[index + 1],
-            data[index + 2],
-            data[index + 3],
-            data[index + 4],
-        ]) as usize;
-        let start = index + 5;
-        let end = start.checked_add(length)?;
-        if end > data.len() {
-            return None;
-        }
+        let (flags, payload, end) = grpc_web_frame(data, index)?;
         if flags & 0x80 != 0 {
-            let trailers = std::str::from_utf8(&data[start..end]).ok()?;
+            let trailers = std::str::from_utf8(payload).ok()?;
             for line in trailers.lines() {
                 if let Some(value) = line
                     .strip_prefix("grpc-status:")

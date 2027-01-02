@@ -35,12 +35,11 @@ fn normalize_diff_for_test(input: &str, root: &Path) -> String {
     out
 }
 
-#[test]
-fn accumulates_add_and_update() {
+fn assert_add_then_update(name: &str, appended: &str) {
     let mut acc = TurnDiffTracker::new();
 
     let dir = tempdir().unwrap();
-    let file = dir.path().join("a.txt");
+    let file = dir.path().join(name);
 
     // First patch: add file (baseline should be /dev/null).
     let add_changes = HashMap::from([(
@@ -59,11 +58,11 @@ fn accumulates_add_and_update() {
         let mode = file_mode_for_path(&file).unwrap_or(FileMode::Regular);
         let right_oid = git_blob_sha1_hex("foo\n");
         format!(
-            r#"diff --git a/<TMP>/a.txt b/<TMP>/a.txt
+            r#"diff --git a/<TMP>/{name} b/<TMP>/{name}
 new file mode {mode}
 index {ZERO_OID}..{right_oid}
 --- {DEV_NULL}
-+++ b/<TMP>/a.txt
++++ b/<TMP>/{name}
 @@ -0,0 +1 @@
 +foo
 "#,
@@ -82,25 +81,31 @@ index {ZERO_OID}..{right_oid}
     acc.on_patch_begin(&update_changes);
 
     // Simulate apply: append a new line.
-    fs::write(&file, "foo\nbar\n").unwrap();
+    let updated = format!("foo\n{appended}\n");
+    fs::write(&file, &updated).unwrap();
     let combined = acc.get_unified_diff().unwrap().unwrap();
     let combined = normalize_diff_for_test(&combined, dir.path());
     let expected_combined = {
         let mode = file_mode_for_path(&file).unwrap_or(FileMode::Regular);
-        let right_oid = git_blob_sha1_hex("foo\nbar\n");
+        let right_oid = git_blob_sha1_hex(&updated);
         format!(
-            r#"diff --git a/<TMP>/a.txt b/<TMP>/a.txt
+            r#"diff --git a/<TMP>/{name} b/<TMP>/{name}
 new file mode {mode}
 index {ZERO_OID}..{right_oid}
 --- {DEV_NULL}
-+++ b/<TMP>/a.txt
++++ b/<TMP>/{name}
 @@ -0,0 +1,2 @@
 +foo
-+bar
++{appended}
 "#,
         )
     };
     assert_eq!(combined, expected_combined);
+}
+
+#[test]
+fn accumulates_add_and_update() {
+    assert_add_then_update("a.txt", "bar");
 }
 
 #[test]
@@ -360,68 +365,5 @@ Binary files differ
 
 #[test]
 fn filenames_with_spaces_add_and_update() {
-    let mut acc = TurnDiffTracker::new();
-
-    let dir = tempdir().unwrap();
-    let file = dir.path().join("name with spaces.txt");
-
-    // First patch: add file (baseline should be /dev/null).
-    let add_changes = HashMap::from([(
-        file.clone(),
-        FileChange::Add {
-            content: "foo\n".to_string(),
-        },
-    )]);
-    acc.on_patch_begin(&add_changes);
-
-    // Simulate apply: create the file on disk.
-    fs::write(&file, "foo\n").unwrap();
-    let first = acc.get_unified_diff().unwrap().unwrap();
-    let first = normalize_diff_for_test(&first, dir.path());
-    let expected_first = {
-        let mode = file_mode_for_path(&file).unwrap_or(FileMode::Regular);
-        let right_oid = git_blob_sha1_hex("foo\n");
-        format!(
-            r#"diff --git a/<TMP>/name with spaces.txt b/<TMP>/name with spaces.txt
-new file mode {mode}
-index {ZERO_OID}..{right_oid}
---- {DEV_NULL}
-+++ b/<TMP>/name with spaces.txt
-@@ -0,0 +1 @@
-+foo
-"#,
-        )
-    };
-    assert_eq!(first, expected_first);
-
-    // Second patch: update the file on disk.
-    let update_changes = HashMap::from([(
-        file.clone(),
-        FileChange::Update {
-            unified_diff: "".to_owned(),
-            move_path: None,
-        },
-    )]);
-    acc.on_patch_begin(&update_changes);
-
-    // Simulate apply: append a new line with a space.
-    fs::write(&file, "foo\nbar baz\n").unwrap();
-    let combined = acc.get_unified_diff().unwrap().unwrap();
-    let combined = normalize_diff_for_test(&combined, dir.path());
-    let expected_combined = {
-        let mode = file_mode_for_path(&file).unwrap_or(FileMode::Regular);
-        let right_oid = git_blob_sha1_hex("foo\nbar baz\n");
-        format!(
-            r#"diff --git a/<TMP>/name with spaces.txt b/<TMP>/name with spaces.txt
-new file mode {mode}
-index {ZERO_OID}..{right_oid}
---- {DEV_NULL}
-+++ b/<TMP>/name with spaces.txt
-@@ -0,0 +1,2 @@
-+foo
-+bar baz
-"#,
-        )
-    };
-    assert_eq!(combined, expected_combined);
+    assert_add_then_update("name with spaces.txt", "bar baz");
 }

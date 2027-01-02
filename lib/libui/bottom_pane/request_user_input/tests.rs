@@ -70,25 +70,8 @@ fn question_with_options(id: &str, header: &str) -> RequestUserInputQuestion {
 
 fn question_with_options_and_other(id: &str, header: &str) -> RequestUserInputQuestion {
     RequestUserInputQuestion {
-        id: id.to_string(),
-        header: header.to_string(),
-        question: "Choose an option.".to_string(),
         is_other: true,
-        is_secret: false,
-        options: Some(vec![
-            RequestUserInputQuestionOption {
-                label: "Option 1".to_string(),
-                description: "First choice.".to_string(),
-            },
-            RequestUserInputQuestionOption {
-                label: "Option 2".to_string(),
-                description: "Second choice.".to_string(),
-            },
-            RequestUserInputQuestionOption {
-                label: "Option 3".to_string(),
-                description: "Third choice.".to_string(),
-            },
-        ]),
+        ..question_with_options(id, header)
     }
 }
 
@@ -172,6 +155,42 @@ fn question_with_long_scroll_options(id: &str, header: &str) -> RequestUserInput
         }
 }
 
+fn next_step_question() -> RequestUserInputQuestion {
+    RequestUserInputQuestion {
+        id: "q1".to_string(),
+        header: "Next Step".to_string(),
+        question: "What would you like to do next?".to_string(),
+        is_other: false,
+        is_secret: false,
+        options: Some(vec![
+            RequestUserInputQuestionOption {
+                label: "Discuss a code change (Recommended)".to_string(),
+                description: "Walk through a plan and edit code together.".to_string(),
+            },
+            RequestUserInputQuestionOption {
+                label: "Run tests".to_string(),
+                description: "Pick a crate and run its tests.".to_string(),
+            },
+            RequestUserInputQuestionOption {
+                label: "Review a diff".to_string(),
+                description: "Summarize or review current changes.".to_string(),
+            },
+            RequestUserInputQuestionOption {
+                label: "Refactor".to_string(),
+                description: "Tighten structure and remove dead code.".to_string(),
+            },
+            RequestUserInputQuestionOption {
+                label: "Ship it".to_string(),
+                description: "Finalize and open a PR.".to_string(),
+            },
+        ]),
+    }
+}
+
+fn test_overlay(event: RequestUserInputEvent, tx: AppEventSender) -> RequestUserInputOverlay {
+    RequestUserInputOverlay::new(event, tx, true, false, false)
+}
+
 fn question_without_options(id: &str, header: &str) -> RequestUserInputQuestion {
     RequestUserInputQuestion {
         id: id.to_string(),
@@ -248,12 +267,9 @@ pub(crate) fn request_user_input_suite() {
 
 fn queued_requests_are_fifo() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "First")]),
         tx,
-        true,
-        false,
-        false,
     );
     overlay.try_consume_user_input_request(request_event(
         "turn-2",
@@ -286,12 +302,9 @@ fn queued_requests_are_fifo() {
 
 fn interrupt_discards_queued_requests_and_emits_interrupt() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "First")]),
         tx,
-        true,
-        false,
-        false,
     );
     overlay.try_consume_user_input_request(RequestUserInputEvent {
         call_id: "call-2".to_string(),
@@ -312,12 +325,9 @@ fn interrupt_discards_queued_requests_and_emits_interrupt() {
 
 fn options_can_submit_empty_when_unanswered() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
         tx,
-        true,
-        false,
-        false,
     );
 
     overlay.submit_answers();
@@ -333,12 +343,9 @@ fn options_can_submit_empty_when_unanswered() {
 
 fn enter_commits_default_selection_on_last_option_question() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
         tx,
-        true,
-        false,
-        false,
     );
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Enter));
@@ -353,7 +360,7 @@ fn enter_commits_default_selection_on_last_option_question() {
 
 fn enter_commits_default_selection_on_non_last_option_question() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -362,9 +369,6 @@ fn enter_commits_default_selection_on_non_last_option_question() {
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Enter));
@@ -400,12 +404,9 @@ fn enter_commits_default_selection_on_non_last_option_question() {
 
 fn number_keys_select_and_submit_options() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
         tx,
-        true,
-        false,
-        false,
     );
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Char('2')));
@@ -420,12 +421,9 @@ fn number_keys_select_and_submit_options() {
 
 fn vim_keys_move_option_selection() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
         tx,
-        true,
-        false,
-        false,
     );
     let answer = overlay.current_answer().expect("answer missing");
     assert_eq!(answer.options_state.selected_idx, Some(0));
@@ -441,7 +439,7 @@ fn vim_keys_move_option_selection() {
 
 fn typing_in_options_does_not_open_notes() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -450,9 +448,6 @@ fn typing_in_options_does_not_open_notes() {
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
 
     assert_eq!(overlay.current_index(), 0);
@@ -466,7 +461,7 @@ fn typing_in_options_does_not_open_notes() {
 
 fn h_l_move_between_questions_in_options() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -475,9 +470,6 @@ fn h_l_move_between_questions_in_options() {
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
 
     assert_eq!(overlay.current_index(), 0);
@@ -489,7 +481,7 @@ fn h_l_move_between_questions_in_options() {
 
 fn left_right_move_between_questions_in_options() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -498,9 +490,6 @@ fn left_right_move_between_questions_in_options() {
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
 
     assert_eq!(overlay.current_index(), 0);
@@ -512,7 +501,7 @@ fn left_right_move_between_questions_in_options() {
 
 fn options_notes_focus_hides_question_navigation_tip() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -521,9 +510,6 @@ fn options_notes_focus_hides_question_navigation_tip() {
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
     let tips = overlay.footer_tips();
     let tip_texts = tips.iter().map(|tip| tip.text.as_str()).collect::<Vec<_>>();
@@ -548,7 +534,7 @@ fn options_notes_focus_hides_question_navigation_tip() {
 
 fn freeform_shows_ctrl_p_and_ctrl_n_question_navigation_tip() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -557,9 +543,6 @@ fn freeform_shows_ctrl_p_and_ctrl_n_question_navigation_tip() {
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
     overlay.move_question(true);
 
@@ -577,12 +560,9 @@ fn freeform_shows_ctrl_p_and_ctrl_n_question_navigation_tip() {
 
 fn tab_opens_notes_when_option_selected() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
         tx,
-        true,
-        false,
-        false,
     );
     let answer = overlay.current_answer_mut().expect("answer missing");
     answer.options_state.selected_idx = Some(1);
@@ -595,7 +575,7 @@ fn tab_opens_notes_when_option_selected() {
 
 fn switching_to_options_resets_notes_focus_when_notes_hidden() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -604,9 +584,6 @@ fn switching_to_options_resets_notes_focus_when_notes_hidden() {
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
 
     std::assert_matches!(overlay.focus(), Focus::Notes);
@@ -618,7 +595,7 @@ fn switching_to_options_resets_notes_focus_when_notes_hidden() {
 
 fn switching_from_freeform_with_text_resets_focus_and_keeps_last_option_empty() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -627,9 +604,6 @@ fn switching_from_freeform_with_text_resets_focus_and_keeps_last_option_empty() 
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
 
     overlay
@@ -663,12 +637,9 @@ fn switching_from_freeform_with_text_resets_focus_and_keeps_last_option_empty() 
 
 fn esc_in_notes_mode_without_options_interrupts() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_without_options("q1", "Notes")]),
         tx,
-        true,
-        false,
-        false,
     );
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Esc));
@@ -679,12 +650,9 @@ fn esc_in_notes_mode_without_options_interrupts() {
 
 fn esc_in_options_mode_interrupts() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
         tx,
-        true,
-        false,
-        false,
     );
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Esc));
@@ -695,12 +663,9 @@ fn esc_in_options_mode_interrupts() {
 
 fn esc_in_notes_mode_clears_notes_and_hides_ui() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
         tx,
-        true,
-        false,
-        false,
     );
     let answer = overlay.current_answer_mut().expect("answer missing");
     answer.options_state.selected_idx = Some(0);
@@ -722,12 +687,9 @@ fn esc_in_notes_mode_clears_notes_and_hides_ui() {
 
 fn esc_in_notes_mode_with_text_clears_notes_and_hides_ui() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
         tx,
-        true,
-        false,
-        false,
     );
     let answer = overlay.current_answer_mut().expect("answer missing");
     answer.options_state.selected_idx = Some(0);
@@ -750,7 +712,7 @@ fn esc_in_notes_mode_with_text_clears_notes_and_hides_ui() {
 
 fn esc_drops_committed_answers() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -759,9 +721,6 @@ fn esc_drops_committed_answers() {
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Enter));
@@ -777,12 +736,9 @@ fn esc_drops_committed_answers() {
 
 fn backspace_in_options_clears_selection() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
         tx,
-        true,
-        false,
-        false,
     );
     let answer = overlay.current_answer_mut().expect("answer missing");
     answer.options_state.selected_idx = Some(1);
@@ -797,12 +753,9 @@ fn backspace_in_options_clears_selection() {
 
 fn backspace_on_empty_notes_closes_notes_ui() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
         tx,
-        true,
-        false,
-        false,
     );
     let answer = overlay.current_answer_mut().expect("answer missing");
     answer.options_state.selected_idx = Some(0);
@@ -822,12 +775,9 @@ fn backspace_on_empty_notes_closes_notes_ui() {
 
 fn tab_in_notes_clears_notes_and_hides_ui() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
         tx,
-        true,
-        false,
-        false,
     );
     let answer = overlay.current_answer_mut().expect("answer missing");
     answer.options_state.selected_idx = Some(0);
@@ -850,12 +800,9 @@ fn tab_in_notes_clears_notes_and_hides_ui() {
 
 fn skipped_option_questions_count_as_unanswered() {
     let (tx, _rx) = test_sender();
-    let overlay = RequestUserInputOverlay::new(
+    let overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
         tx,
-        true,
-        false,
-        false,
     );
 
     assert_eq!(overlay.unanswered_count(), 1);
@@ -863,12 +810,9 @@ fn skipped_option_questions_count_as_unanswered() {
 
 fn highlighted_option_questions_are_unanswered() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
         tx,
-        true,
-        false,
-        false,
     );
     let answer = overlay.current_answer_mut().expect("answer missing");
     answer.options_state.selected_idx = Some(0);
@@ -878,7 +822,7 @@ fn highlighted_option_questions_are_unanswered() {
 
 fn freeform_requires_enter_with_text_to_mark_answered() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -887,9 +831,6 @@ fn freeform_requires_enter_with_text_to_mark_answered() {
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
 
     overlay
@@ -906,7 +847,7 @@ fn freeform_requires_enter_with_text_to_mark_answered() {
 
 fn freeform_enter_with_empty_text_is_unanswered() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -915,9 +856,6 @@ fn freeform_enter_with_empty_text_is_unanswered() {
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Enter));
@@ -928,12 +866,9 @@ fn freeform_enter_with_empty_text_is_unanswered() {
 
 fn freeform_questions_submit_empty_when_empty() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_without_options("q1", "Notes")]),
         tx,
-        true,
-        false,
-        false,
     );
 
     overlay.submit_answers();
@@ -948,12 +883,9 @@ fn freeform_questions_submit_empty_when_empty() {
 
 fn freeform_draft_is_not_submitted_without_enter() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_without_options("q1", "Notes")]),
         tx,
-        true,
-        false,
-        false,
     );
     overlay
         .composer
@@ -972,7 +904,7 @@ fn freeform_draft_is_not_submitted_without_enter() {
 
 fn freeform_commit_resets_when_draft_changes() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -981,9 +913,6 @@ fn freeform_commit_resets_when_draft_changes() {
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
 
     overlay
@@ -1014,12 +943,9 @@ fn freeform_commit_resets_when_draft_changes() {
 
 fn notes_are_captured_for_selected_option() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
         tx,
-        true,
-        false,
-        false,
     );
 
     {
@@ -1055,7 +981,7 @@ fn notes_are_captured_for_selected_option() {
 
 fn notes_submission_commits_selected_option() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -1064,9 +990,6 @@ fn notes_submission_commits_selected_option() {
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Down));
@@ -1086,15 +1009,12 @@ fn notes_submission_commits_selected_option() {
 
 fn is_other_adds_none_of_the_above_and_submits_it() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![question_with_options_and_other("q1", "Pick one")],
         ),
         tx,
-        true,
-        false,
-        false,
     );
 
     let rows = overlay.option_rows();
@@ -1138,7 +1058,7 @@ fn is_other_adds_none_of_the_above_and_submits_it() {
 
 fn large_paste_is_preserved_when_switching_questions() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -1147,9 +1067,6 @@ fn large_paste_is_preserved_when_switching_questions() {
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
 
     let large = "x".repeat(1_500);
@@ -1165,7 +1082,7 @@ fn large_paste_is_preserved_when_switching_questions() {
 
 fn pending_paste_placeholder_survives_submission_and_back_navigation() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -1174,9 +1091,6 @@ fn pending_paste_placeholder_survives_submission_and_back_navigation() {
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
 
     let large = "x".repeat(1_200);
@@ -1195,12 +1109,9 @@ fn pending_paste_placeholder_survives_submission_and_back_navigation() {
 
 fn request_user_input_options_snapshot() {
     let (tx, _rx) = test_sender();
-    let overlay = RequestUserInputOverlay::new(
+    let overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "Area")]),
         tx,
-        true,
-        false,
-        false,
     );
     assert_snapshot!(
         "request_user_input_options",
@@ -1210,12 +1121,9 @@ fn request_user_input_options_snapshot() {
 
 fn request_user_input_options_notes_visible_snapshot() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "Area")]),
         tx,
-        true,
-        false,
-        false,
     );
     {
         let answer = overlay.current_answer_mut().expect("answer missing");
@@ -1231,12 +1139,9 @@ fn request_user_input_options_notes_visible_snapshot() {
 
 fn request_user_input_tight_height_snapshot() {
     let (tx, _rx) = test_sender();
-    let overlay = RequestUserInputOverlay::new(
+    let overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "Area")]),
         tx,
-        true,
-        false,
-        false,
     );
     assert_snapshot!(
         "request_user_input_tight_height",
@@ -1246,15 +1151,12 @@ fn request_user_input_tight_height_snapshot() {
 
 fn layout_allocates_all_wrapped_options_when_space_allows() {
     let (tx, _rx) = test_sender();
-    let overlay = RequestUserInputOverlay::new(
+    let overlay = test_overlay(
         request_event(
             "turn-1",
             vec![question_with_wrapped_options("q1", "Next Step")],
         ),
         tx,
-        true,
-        false,
-        false,
     );
 
     let width = 48u16;
@@ -1273,15 +1175,12 @@ fn layout_allocates_all_wrapped_options_when_space_allows() {
 
 fn desired_height_keeps_spacers_and_preferred_options_visible() {
     let (tx, _rx) = test_sender();
-    let overlay = RequestUserInputOverlay::new(
+    let overlay = test_overlay(
         request_event(
             "turn-1",
             vec![question_with_wrapped_options("q1", "Next Step")],
         ),
         tx,
-        true,
-        false,
-        false,
     );
 
     let width = 110u16;
@@ -1301,7 +1200,7 @@ fn desired_height_keeps_spacers_and_preferred_options_visible() {
 
 fn footer_wraps_tips_without_splitting_individual_tips() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -1310,9 +1209,6 @@ fn footer_wraps_tips_without_splitting_individual_tips() {
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
     let answer = overlay.current_answer_mut().expect("answer missing");
     answer.options_state.selected_idx = Some(0);
@@ -1337,15 +1233,12 @@ fn footer_wraps_tips_without_splitting_individual_tips() {
 
 fn request_user_input_wrapped_options_snapshot() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![question_with_wrapped_options("q1", "Next Step")],
         ),
         tx,
-        true,
-        false,
-        false,
     );
 
     {
@@ -1368,15 +1261,12 @@ fn request_user_input_wrapped_options_snapshot() {
 
 fn request_user_input_long_option_text_snapshot() {
     let (tx, _rx) = test_sender();
-    let overlay = RequestUserInputOverlay::new(
+    let overlay = test_overlay(
         request_event(
             "turn-1",
             vec![question_with_very_long_option_text("q1", "Status")],
         ),
         tx,
-        true,
-        false,
-        false,
     );
     assert_snapshot!(
         "request_user_input_long_option_text",
@@ -1386,15 +1276,12 @@ fn request_user_input_long_option_text_snapshot() {
 
 fn selected_long_wrapped_option_stays_visible() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![question_with_long_scroll_options("q1", "Scroll")],
         ),
         tx,
-        true,
-        false,
-        false,
     );
     let answer = overlay.current_answer_mut().expect("answer missing");
     answer.options_state.selected_idx = Some(2);
@@ -1408,7 +1295,7 @@ fn selected_long_wrapped_option_stays_visible() {
 
 fn request_user_input_footer_wrap_snapshot() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -1417,9 +1304,6 @@ fn request_user_input_footer_wrap_snapshot() {
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
     let answer = overlay.current_answer_mut().expect("answer missing");
     answer.options_state.selected_idx = Some(1);
@@ -1434,44 +1318,7 @@ fn request_user_input_footer_wrap_snapshot() {
 
 fn request_user_input_scroll_options_snapshot() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
-        request_event(
-            "turn-1",
-            vec![RequestUserInputQuestion {
-                id: "q1".to_string(),
-                header: "Next Step".to_string(),
-                question: "What would you like to do next?".to_string(),
-                is_other: false,
-                is_secret: false,
-                options: Some(vec![
-                    RequestUserInputQuestionOption {
-                        label: "Discuss a code change (Recommended)".to_string(),
-                        description: "Walk through a plan and edit code together.".to_string(),
-                    },
-                    RequestUserInputQuestionOption {
-                        label: "Run tests".to_string(),
-                        description: "Pick a crate and run its tests.".to_string(),
-                    },
-                    RequestUserInputQuestionOption {
-                        label: "Review a diff".to_string(),
-                        description: "Summarize or review current changes.".to_string(),
-                    },
-                    RequestUserInputQuestionOption {
-                        label: "Refactor".to_string(),
-                        description: "Tighten structure and remove dead code.".to_string(),
-                    },
-                    RequestUserInputQuestionOption {
-                        label: "Ship it".to_string(),
-                        description: "Finalize and open a PR.".to_string(),
-                    },
-                ]),
-            }],
-        ),
-        tx,
-        true,
-        false,
-        false,
-    );
+    let mut overlay = test_overlay(request_event("turn-1", vec![next_step_question()]), tx);
     {
         let answer = overlay.current_answer_mut().expect("answer missing");
         answer.options_state.selected_idx = Some(3);
@@ -1484,44 +1331,7 @@ fn request_user_input_scroll_options_snapshot() {
 
 fn request_user_input_hidden_options_footer_snapshot() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
-        request_event(
-            "turn-1",
-            vec![RequestUserInputQuestion {
-                id: "q1".to_string(),
-                header: "Next Step".to_string(),
-                question: "What would you like to do next?".to_string(),
-                is_other: false,
-                is_secret: false,
-                options: Some(vec![
-                    RequestUserInputQuestionOption {
-                        label: "Discuss a code change (Recommended)".to_string(),
-                        description: "Walk through a plan and edit code together.".to_string(),
-                    },
-                    RequestUserInputQuestionOption {
-                        label: "Run tests".to_string(),
-                        description: "Pick a crate and run its tests.".to_string(),
-                    },
-                    RequestUserInputQuestionOption {
-                        label: "Review a diff".to_string(),
-                        description: "Summarize or review current changes.".to_string(),
-                    },
-                    RequestUserInputQuestionOption {
-                        label: "Refactor".to_string(),
-                        description: "Tighten structure and remove dead code.".to_string(),
-                    },
-                    RequestUserInputQuestionOption {
-                        label: "Ship it".to_string(),
-                        description: "Finalize and open a PR.".to_string(),
-                    },
-                ]),
-            }],
-        ),
-        tx,
-        true,
-        false,
-        false,
-    );
+    let mut overlay = test_overlay(request_event("turn-1", vec![next_step_question()]), tx);
     {
         let answer = overlay.current_answer_mut().expect("answer missing");
         answer.options_state.selected_idx = Some(3);
@@ -1534,12 +1344,9 @@ fn request_user_input_hidden_options_footer_snapshot() {
 
 fn request_user_input_freeform_snapshot() {
     let (tx, _rx) = test_sender();
-    let overlay = RequestUserInputOverlay::new(
+    let overlay = test_overlay(
         request_event("turn-1", vec![question_without_options("q1", "Goal")]),
         tx,
-        true,
-        false,
-        false,
     );
     assert_snapshot!(
         "request_user_input_freeform",
@@ -1549,7 +1356,7 @@ fn request_user_input_freeform_snapshot() {
 
 fn request_user_input_multi_question_first_snapshot() {
     let (tx, _rx) = test_sender();
-    let overlay = RequestUserInputOverlay::new(
+    let overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -1558,9 +1365,6 @@ fn request_user_input_multi_question_first_snapshot() {
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
     assert_snapshot!(
         "request_user_input_multi_question_first",
@@ -1570,7 +1374,7 @@ fn request_user_input_multi_question_first_snapshot() {
 
 fn request_user_input_multi_question_last_snapshot() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -1579,9 +1383,6 @@ fn request_user_input_multi_question_last_snapshot() {
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
     overlay.move_question(true);
     assert_snapshot!(
@@ -1592,7 +1393,7 @@ fn request_user_input_multi_question_last_snapshot() {
 
 fn request_user_input_unanswered_confirmation_snapshot() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event(
             "turn-1",
             vec![
@@ -1601,9 +1402,6 @@ fn request_user_input_unanswered_confirmation_snapshot() {
             ],
         ),
         tx,
-        true,
-        false,
-        false,
     );
 
     overlay.open_unanswered_confirmation();
@@ -1616,12 +1414,9 @@ fn request_user_input_unanswered_confirmation_snapshot() {
 
 fn options_scroll_while_editing_notes() {
     let (tx, _rx) = test_sender();
-    let mut overlay = RequestUserInputOverlay::new(
+    let mut overlay = test_overlay(
         request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
         tx,
-        true,
-        false,
-        false,
     );
     overlay.select_current_option(false);
     overlay.focus_notes();

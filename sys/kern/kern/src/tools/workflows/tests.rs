@@ -142,10 +142,7 @@ pub(super) async fn fixture() -> (
     )
 }
 
-#[tokio::test]
-async fn native_ask_uses_turn_input_and_validates_answer() -> anyhow::Result<()> {
-    use chaos_ipc::request_user_input::{RequestUserInputAnswer, RequestUserInputResponse};
-    let (session, turn, tracker) = fixture().await;
+fn enable_workflow_and_session_groups(session: &crate::chaos::Session) -> anyhow::Result<()> {
     session.services.tool_group_catalog.set_groups_enabled(
         &session.services.tool_group_state,
         [
@@ -154,6 +151,32 @@ async fn native_ask_uses_turn_input_and_validates_answer() -> anyhow::Result<()>
         ],
         true,
     )?;
+    Ok(())
+}
+
+async fn take_pending_user_input(
+    state: &tokio::sync::Mutex<crate::state::TurnState>,
+    turn_id: &str,
+) -> Result<
+    tokio::sync::oneshot::Sender<chaos_ipc::request_user_input::RequestUserInputResponse>,
+    tokio::time::error::Elapsed,
+> {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(sender) = state.lock().await.remove_pending_user_input(turn_id) {
+                break sender;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+}
+
+#[tokio::test]
+async fn native_ask_uses_turn_input_and_validates_answer() -> anyhow::Result<()> {
+    use chaos_ipc::request_user_input::{RequestUserInputAnswer, RequestUserInputResponse};
+    let (session, turn, tracker) = fixture().await;
+    enable_workflow_and_session_groups(&session)?;
     let active = crate::state::ActiveTurn::default();
     let state = active.turn_state.clone();
     *session.active_turn.lock().await = Some(active);
@@ -179,15 +202,7 @@ async fn native_ask_uses_turn_input_and_validates_answer() -> anyhow::Result<()>
             ))
             .await
     }));
-    let sender = tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            if let Some(sender) = state.lock().await.remove_pending_user_input(&turn_id) {
-                break sender;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await?;
+    let sender = take_pending_user_input(&state, &turn_id).await?;
     sender
         .send(RequestUserInputResponse {
             answers: std::collections::HashMap::from([(
@@ -215,14 +230,7 @@ async fn native_ask_uses_turn_input_and_validates_answer() -> anyhow::Result<()>
 #[tokio::test]
 async fn native_ask_timeout_closes_pending_input() -> anyhow::Result<()> {
     let (session, turn, tracker) = fixture().await;
-    session.services.tool_group_catalog.set_groups_enabled(
-        &session.services.tool_group_state,
-        [
-            crate::tools::groups::WORKFLOWS,
-            crate::tools::groups::SESSION,
-        ],
-        true,
-    )?;
+    enable_workflow_and_session_groups(&session)?;
     let active = crate::state::ActiveTurn::default();
     let state = active.turn_state.clone();
     *session.active_turn.lock().await = Some(active);
@@ -239,15 +247,7 @@ async fn native_ask_timeout_closes_pending_input() -> anyhow::Result<()> {
             .await
     }));
     // Retain the sender, so the interaction cannot finish on a closed channel.
-    let sender = tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            if let Some(sender) = state.lock().await.remove_pending_user_input(&turn_id) {
-                break sender;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await?;
+    let sender = take_pending_user_input(&state, &turn_id).await?;
     let output = tokio::time::timeout(Duration::from_secs(5), task).await???;
     let snapshot: Value = serde_json::from_str(&output.into_text())?;
     assert_eq!(snapshot["status"]["outcome"], "timed_out", "{snapshot}");
@@ -346,14 +346,7 @@ async fn native_ask_rechecks_mode_after_waiting_for_dispatch() -> anyhow::Result
     let (session, turn) = crate::chaos::make_session_and_context_with_home(home.path()).await;
     let (session, turn) = (Arc::new(session), Arc::new(turn));
     let tracker = Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new()));
-    session.services.tool_group_catalog.set_groups_enabled(
-        &session.services.tool_group_state,
-        [
-            crate::tools::groups::WORKFLOWS,
-            crate::tools::groups::SESSION,
-        ],
-        true,
-    )?;
+    enable_workflow_and_session_groups(&session)?;
     let held = session.services.tool_scheduler.acquire(false).await?;
     let mut execution = Box::pin(WorkflowHandler.handle(invocation(
         session.clone(),

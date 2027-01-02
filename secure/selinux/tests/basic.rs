@@ -60,6 +60,13 @@ enum RuleSnapshot {
     Prefix(PrefixRule),
 }
 
+fn parse_error(policy_src: &str) -> Error {
+    let mut parser = PolicyParser::new();
+    parser
+        .parse("test.rules", policy_src)
+        .expect_err("expected parse error")
+}
+
 fn rule_snapshots(rules: &[RuleRef]) -> Vec<RuleSnapshot> {
     rules
         .iter()
@@ -695,10 +702,7 @@ fn host_executable_rejects_non_absolute_path() {
     let policy_src = r#"
 host_executable {name = "git", paths = {"git"}}
 "#;
-    let mut parser = PolicyParser::new();
-    let err = parser
-        .parse("test.rules", policy_src)
-        .expect_err("expected parse error");
+    let err = parse_error(policy_src);
     assert!(
         err.to_string()
             .contains("host_executable paths must be absolute")
@@ -712,10 +716,7 @@ fn host_executable_rejects_name_with_path_separator() {
     let policy_src = format!(
         r#"host_executable {{name = "{git_path_literal}", paths = {{"{git_path_literal}"}}}}"#
     );
-    let mut parser = PolicyParser::new();
-    let err = parser
-        .parse("test.rules", &policy_src)
-        .expect_err("expected parse error");
+    let err = parse_error(&policy_src);
     assert!(
         err.to_string()
             .contains("host_executable name must be a bare executable name")
@@ -728,10 +729,7 @@ fn host_executable_rejects_path_with_wrong_basename() {
     let rg_path_literal = lua_string(&rg_path);
     let policy_src =
         format!(r#"host_executable {{name = "git", paths = {{"{rg_path_literal}"}}}}"#);
-    let mut parser = PolicyParser::new();
-    let err = parser
-        .parse("test.rules", &policy_src)
-        .expect_err("expected parse error");
+    let err = parse_error(&policy_src);
     assert!(err.to_string().contains("must have basename `git`"));
 }
 

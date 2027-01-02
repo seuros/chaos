@@ -1,18 +1,6 @@
 use super::*;
+use crate::test_support::plain_line_strings;
 use pretty_assertions::assert_eq;
-use ratatui::text::Line;
-
-fn lines_to_strings(lines: &[Line<'static>]) -> Vec<String> {
-    lines
-        .iter()
-        .map(|l| {
-            l.spans
-                .iter()
-                .map(|s| s.content.clone())
-                .collect::<String>()
-        })
-        .collect()
-}
 
 pub(crate) fn markdown_suite() {
     citations_render_as_plain_text();
@@ -26,7 +14,7 @@ fn citations_render_as_plain_text() {
     let src = "Before 【F:/x.rs†L1】\nAfter 【F:/x.rs†L3】\n";
     let mut out = Vec::new();
     append_markdown(src, None, None, &mut out);
-    let rendered = lines_to_strings(&out);
+    let rendered = plain_line_strings(&out);
     assert_eq!(
         rendered,
         vec![
@@ -42,7 +30,7 @@ fn indented_code_blocks_preserve_leading_whitespace() {
     let src = "Before\n\n    code 1\n\nAfter\n";
     let mut out = Vec::new();
     append_markdown(src, None, None, &mut out);
-    let lines = lines_to_strings(&out);
+    let lines = plain_line_strings(&out);
     assert_eq!(lines, vec!["Before", "", "    code 1", "", "After"]);
 }
 
@@ -72,7 +60,7 @@ fn append_markdown_preserves_full_text_line() {
 fn append_markdown_matches_tui_markdown_for_ordered_item() {
     let mut out = Vec::new();
     append_markdown("1. Tight item\n", None, None, &mut out);
-    let lines = lines_to_strings(&out);
+    let lines = plain_line_strings(&out);
     assert_eq!(lines, vec!["1. Tight item".to_string()]);
 }
 
@@ -82,7 +70,7 @@ fn append_markdown_keeps_ordered_list_line_unsplit_in_context() {
     let mut out = Vec::new();
     append_markdown(src, None, None, &mut out);
 
-    let lines = lines_to_strings(&out);
+    let lines = plain_line_strings(&out);
 
     // Expect to find the ordered list line rendered as a single line,
     // not split into a marker-only line followed by the text.

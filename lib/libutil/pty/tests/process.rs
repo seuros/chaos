@@ -7,6 +7,7 @@ use pretty_assertions::assert_eq;
 
 use chaos_pty::combine_output_receivers;
 use chaos_pty::pipe::spawn_process_no_stdin_with_inherited_fds;
+use chaos_pty::pty::set_cloexec;
 use chaos_pty::pty::spawn_process_with_inherited_fds;
 use chaos_pty::spawn_pipe_process;
 use chaos_pty::spawn_pipe_process_no_stdin;
@@ -37,18 +38,6 @@ fn shell_command(program: &str) -> (String, Vec<String>) {
 
 fn split_stdout_stderr_command() -> String {
     "printf 'split-out\\n'; printf 'split-err\\n' >&2".to_string()
-}
-
-fn set_cloexec_for_test(fd: std::os::fd::RawFd) -> std::io::Result<()> {
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-    if flags == -1 {
-        return Err(std::io::Error::last_os_error());
-    }
-    let result = unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
-    if result == -1 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
 }
 
 async fn collect_split_output(mut output_rx: tokio::sync::mpsc::Receiver<Vec<u8>>) -> Vec<u8> {
@@ -153,6 +142,20 @@ fn process_exists(pid: i32) -> anyhow::Result<bool> {
         Some(libc::ESRCH) => Ok(false),
         Some(libc::EPERM) => Ok(true),
         _ => Err(err.into()),
+    }
+}
+
+async fn marker_pid_or_terminate(
+    session: &chaos_pty::ProcessHandle,
+    output_rx: &mut tokio::sync::broadcast::Receiver<Vec<u8>>,
+    marker: &str,
+) -> anyhow::Result<i32> {
+    match wait_for_marker_pid(output_rx, marker, 2_000).await {
+        Ok(pid) => Ok(pid),
+        Err(err) => {
+            session.terminate();
+            Err(err)
+        }
     }
 }
 
@@ -455,8 +458,8 @@ async fn pipe_terminate_aborts_detached_readers() -> anyhow::Result<()> {
     }
     let read_end = unsafe { std::fs::File::from_raw_fd(fds[0]) };
     let release_writer = unsafe { std::fs::File::from_raw_fd(fds[1]) };
-    set_cloexec_for_test(read_end.as_raw_fd())?;
-    set_cloexec_for_test(release_writer.as_raw_fd())?;
+    set_cloexec(read_end.as_raw_fd())?;
+    set_cloexec(release_writer.as_raw_fd())?;
 
     let mut env_map: HashMap<String, String> = std::env::vars().collect();
     env_map.insert("CONTROL_FD".to_string(), read_end.as_raw_fd().to_string());
@@ -504,13 +507,7 @@ async fn pty_terminate_kills_background_children_in_same_process_group() -> anyh
     .await?;
     let (session, mut output_rx, _exit_rx) = combine_spawned_output(spawned);
 
-    let bg_pid = match wait_for_marker_pid(&mut output_rx, marker, 2_000).await {
-        Ok(pid) => pid,
-        Err(err) => {
-            session.terminate();
-            return Err(err);
-        }
-    };
+    let bg_pid = marker_pid_or_terminate(&session, &mut output_rx, marker).await?;
     assert!(
         process_exists(bg_pid)?,
         "expected background child pid {bg_pid} to exist before terminate"
@@ -570,7 +567,7 @@ async fn pty_spawn_can_preserve_inherited_fds() -> anyhow::Result<()> {
 
     let mut read_end = unsafe { std::fs::File::from_raw_fd(fds[0]) };
     let write_end = unsafe { std::fs::File::from_raw_fd(fds[1]) };
-    set_cloexec_for_test(write_end.as_raw_fd())?;
+    set_cloexec(write_end.as_raw_fd())?;
 
     let mut env_map: HashMap<String, String> = std::env::vars().collect();
     env_map.insert(
@@ -655,13 +652,7 @@ async fn pty_preserving_inherited_fds_keeps_repl_running() -> anyhow::Result<()>
         .send(format!("print('{marker}' .. fixture.pid()){newline}").into_bytes())
         .await?;
 
-    let fixture_pid = match wait_for_marker_pid(&mut output_rx, marker, 2_000).await {
-        Ok(pid) => pid,
-        Err(err) => {
-            session.terminate();
-            return Err(err);
-        }
-    };
+    let fixture_pid = marker_pid_or_terminate(&session, &mut output_rx, marker).await?;
     assert!(
         process_exists(fixture_pid)?,
         "expected fixture pid {fixture_pid} to stay alive after prompt output"
@@ -796,7 +787,7 @@ async fn pipe_spawn_no_stdin_can_preserve_inherited_fds() -> anyhow::Result<()> 
 
     let mut read_end = unsafe { std::fs::File::from_raw_fd(fds[0]) };
     let write_end = unsafe { std::fs::File::from_raw_fd(fds[1]) };
-    set_cloexec_for_test(write_end.as_raw_fd())?;
+    set_cloexec(write_end.as_raw_fd())?;
 
     let mut env_map: HashMap<String, String> = std::env::vars().collect();
     env_map.insert(

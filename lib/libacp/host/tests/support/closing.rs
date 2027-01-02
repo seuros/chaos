@@ -18,11 +18,7 @@ async fn close_cancels_pending_prompt_joins_once_and_releases_admission() {
     );
     let id = session(&connection).await;
     let client = connection.client();
-    let pending = {
-        let client = client.clone();
-        let id = id.clone();
-        tokio::spawn(async move { client.request(prompt(&id, "wait")).await })
-    };
+    let pending = spawn_prompt(&client, &id, "wait");
     updates.recv().await.unwrap();
     let stale = observations.context.lock().unwrap().clone().unwrap();
     client
@@ -50,11 +46,7 @@ async fn close_gates_new_work_until_cancellation_has_joined() {
     observations.slow_cancel.store(true, Ordering::SeqCst);
     let id = session(&connection).await;
     let client = connection.client();
-    let pending = {
-        let client = client.clone();
-        let id = id.clone();
-        tokio::spawn(async move { client.request(prompt(&id, "wait")).await })
-    };
+    let pending = spawn_prompt(&client, &id, "wait");
     updates.recv().await.unwrap();
     let closing = {
         let client = client.clone();

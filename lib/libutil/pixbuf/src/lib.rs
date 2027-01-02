@@ -159,6 +159,22 @@ fn read_file_bytes(path: &Path, path_for_error: &Path) -> Result<Vec<u8>, ImageP
     }
 }
 
+fn write_rgba8(
+    encoder: impl ImageEncoder,
+    image: &DynamicImage,
+    format: ImageFormat,
+) -> Result<(), ImageProcessingError> {
+    let rgba = image.to_rgba8();
+    encoder
+        .write_image(
+            rgba.as_raw(),
+            image.width(),
+            image.height(),
+            ColorType::Rgba8.into(),
+        )
+        .map_err(|source| ImageProcessingError::Encode { format, source })
+}
+
 fn encode_image(
     image: &DynamicImage,
     preferred_format: ImageFormat,
@@ -173,19 +189,7 @@ fn encode_image(
 
     match target_format {
         ImageFormat::Png => {
-            let rgba = image.to_rgba8();
-            let encoder = PngEncoder::new(&mut buffer);
-            encoder
-                .write_image(
-                    rgba.as_raw(),
-                    image.width(),
-                    image.height(),
-                    ColorType::Rgba8.into(),
-                )
-                .map_err(|source| ImageProcessingError::Encode {
-                    format: target_format,
-                    source,
-                })?;
+            write_rgba8(PngEncoder::new(&mut buffer), image, target_format)?;
         }
         ImageFormat::Jpeg => {
             let mut encoder = JpegEncoder::new_with_quality(&mut buffer, 85);
@@ -197,19 +201,7 @@ fn encode_image(
                 })?;
         }
         ImageFormat::WebP => {
-            let rgba = image.to_rgba8();
-            let encoder = WebPEncoder::new_lossless(&mut buffer);
-            encoder
-                .write_image(
-                    rgba.as_raw(),
-                    image.width(),
-                    image.height(),
-                    ColorType::Rgba8.into(),
-                )
-                .map_err(|source| ImageProcessingError::Encode {
-                    format: target_format,
-                    source,
-                })?;
+            write_rgba8(WebPEncoder::new_lossless(&mut buffer), image, target_format)?;
         }
         _ => unreachable!("unsupported target_format should have been handled earlier"),
     }

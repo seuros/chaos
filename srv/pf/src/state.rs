@@ -106,6 +106,49 @@ pub fn validate_policy_against_constraints(
         validator(&candidate)
     }
 
+    fn lowercase_set(entries: &[String]) -> HashSet<String> {
+        entries
+            .iter()
+            .map(|entry| entry.to_ascii_lowercase())
+            .collect()
+    }
+
+    fn require_managed_entries(
+        field_name: &'static str,
+        missing_message: &'static str,
+        required_set: &HashSet<String>,
+        candidate: &[String],
+    ) -> Result<(), NetworkProxyConstraintError> {
+        let candidate_set = lowercase_set(candidate);
+        let missing: Vec<String> = required_set
+            .iter()
+            .filter(|entry| !candidate_set.contains(*entry))
+            .cloned()
+            .collect();
+        if missing.is_empty() {
+            Ok(())
+        } else {
+            Err(invalid_value(
+                field_name,
+                missing_message,
+                format!("{missing:?}"),
+            ))
+        }
+    }
+
+    fn require_exact_entries(
+        field_name: &'static str,
+        allowed: &'static str,
+        required_set: &HashSet<String>,
+        candidate: &[String],
+    ) -> Result<(), NetworkProxyConstraintError> {
+        if lowercase_set(candidate) == *required_set {
+            Ok(())
+        } else {
+            Err(invalid_value(field_name, format!("{candidate:?}"), allowed))
+        }
+    }
+
     let enabled = config.network.enabled;
     validate_domain_patterns("network.allowed_domains", &config.network.allowed_domains)?;
     validate_domain_patterns("network.denied_domains", &config.network.denied_domains)?;
@@ -210,53 +253,18 @@ pub fn validate_policy_against_constraints(
     if let Some(allowed_domains) = &constraints.allowed_domains {
         validate_domain_patterns("network.allowed_domains", allowed_domains)?;
         match constraints.allowlist_expansion_enabled {
-            Some(true) => {
-                let required_set: HashSet<String> = allowed_domains
-                    .iter()
-                    .map(|entry| entry.to_ascii_lowercase())
-                    .collect();
-                validate(config.network.allowed_domains.clone(), move |candidate| {
-                    let candidate_set: HashSet<String> = candidate
-                        .iter()
-                        .map(|entry| entry.to_ascii_lowercase())
-                        .collect();
-                    let missing: Vec<String> = required_set
-                        .iter()
-                        .filter(|entry| !candidate_set.contains(*entry))
-                        .cloned()
-                        .collect();
-                    if missing.is_empty() {
-                        Ok(())
-                    } else {
-                        Err(invalid_value(
-                            "network.allowed_domains",
-                            "missing managed allowed_domains entries",
-                            format!("{missing:?}"),
-                        ))
-                    }
-                })?;
-            }
-            Some(false) => {
-                let required_set: HashSet<String> = allowed_domains
-                    .iter()
-                    .map(|entry| entry.to_ascii_lowercase())
-                    .collect();
-                validate(config.network.allowed_domains.clone(), move |candidate| {
-                    let candidate_set: HashSet<String> = candidate
-                        .iter()
-                        .map(|entry| entry.to_ascii_lowercase())
-                        .collect();
-                    if candidate_set == required_set {
-                        Ok(())
-                    } else {
-                        Err(invalid_value(
-                            "network.allowed_domains",
-                            format!("{candidate:?}"),
-                            "must match managed allowed_domains",
-                        ))
-                    }
-                })?;
-            }
+            Some(true) => require_managed_entries(
+                "network.allowed_domains",
+                "missing managed allowed_domains entries",
+                &lowercase_set(allowed_domains),
+                &config.network.allowed_domains,
+            )?,
+            Some(false) => require_exact_entries(
+                "network.allowed_domains",
+                "must match managed allowed_domains",
+                &lowercase_set(allowed_domains),
+                &config.network.allowed_domains,
+            )?,
             None => {
                 let managed_patterns: Vec<DomainPattern> = allowed_domains
                     .iter()
@@ -289,56 +297,25 @@ pub fn validate_policy_against_constraints(
 
     if let Some(denied_domains) = &constraints.denied_domains {
         validate_domain_patterns("network.denied_domains", denied_domains)?;
-        let required_set: HashSet<String> = denied_domains
-            .iter()
-            .map(|s| s.to_ascii_lowercase())
-            .collect();
+        let required_set = lowercase_set(denied_domains);
         match constraints.denylist_expansion_enabled {
-            Some(false) => {
-                validate(config.network.denied_domains.clone(), move |candidate| {
-                    let candidate_set: HashSet<String> = candidate
-                        .iter()
-                        .map(|entry| entry.to_ascii_lowercase())
-                        .collect();
-                    if candidate_set == required_set {
-                        Ok(())
-                    } else {
-                        Err(invalid_value(
-                            "network.denied_domains",
-                            format!("{candidate:?}"),
-                            "must match managed denied_domains",
-                        ))
-                    }
-                })?;
-            }
-            Some(true) | None => {
-                validate(config.network.denied_domains.clone(), move |candidate| {
-                    let candidate_set: HashSet<String> =
-                        candidate.iter().map(|s| s.to_ascii_lowercase()).collect();
-                    let missing: Vec<String> = required_set
-                        .iter()
-                        .filter(|entry| !candidate_set.contains(*entry))
-                        .cloned()
-                        .collect();
-                    if missing.is_empty() {
-                        Ok(())
-                    } else {
-                        Err(invalid_value(
-                            "network.denied_domains",
-                            "missing managed denied_domains entries",
-                            format!("{missing:?}"),
-                        ))
-                    }
-                })?;
-            }
+            Some(false) => require_exact_entries(
+                "network.denied_domains",
+                "must match managed denied_domains",
+                &required_set,
+                &config.network.denied_domains,
+            )?,
+            Some(true) | None => require_managed_entries(
+                "network.denied_domains",
+                "missing managed denied_domains entries",
+                &required_set,
+                &config.network.denied_domains,
+            )?,
         }
     }
 
     if let Some(allow_unix_sockets) = &constraints.allow_unix_sockets {
-        let allowed_set: HashSet<String> = allow_unix_sockets
-            .iter()
-            .map(|s| s.to_ascii_lowercase())
-            .collect();
+        let allowed_set = lowercase_set(allow_unix_sockets);
         validate(
             config.network.allow_unix_sockets.clone(),
             move |candidate| {

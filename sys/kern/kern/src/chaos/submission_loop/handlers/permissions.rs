@@ -1,7 +1,5 @@
 use crate::chaos::{Session, SessionSettingsUpdate};
-use chaos_ipc::protocol::{
-    ChaosErrorInfo, ErrorEvent, Event, EventMsg, PermissionGrantUpdate, PermissionUpdateScope,
-};
+use chaos_ipc::protocol::{Event, EventMsg, PermissionGrantUpdate, PermissionUpdateScope};
 
 #[allow(clippy::too_many_arguments)]
 pub async fn update_permissions(
@@ -31,41 +29,21 @@ pub async fn update_permissions(
                 Ok(next) => (state.session_configuration.cwd.clone(), Some(next), None),
                 Err(err) => {
                     drop(state);
-                    sess.send_event_raw(Event {
-                        id: sub_id,
-                        msg: EventMsg::Error(ErrorEvent {
-                            message: err.to_string(),
-                            chaos_error_info: Some(ChaosErrorInfo::BadRequest),
-                        }),
-                    })
-                    .await;
+                    sess.send_bad_request(sub_id, err.to_string()).await;
                     return;
                 }
             }
         }
         PermissionUpdateScope::ActiveTurn { turn_id } => {
             let Some(turn) = sess.turn_context_for_sub_id(turn_id).await else {
-                sess.send_event_raw(Event {
-                    id: sub_id,
-                    msg: EventMsg::Error(ErrorEvent {
-                        message: format!("active turn `{turn_id}` was not found"),
-                        chaos_error_info: Some(ChaosErrorInfo::BadRequest),
-                    }),
-                })
-                .await;
+                sess.send_bad_request(sub_id, format!("active turn `{turn_id}` was not found"))
+                    .await;
                 return;
             };
             if let Some(requested_approval_policy) = approval_policy {
                 let mut constrained = turn.approval_policy.clone();
                 if let Err(err) = constrained.set(requested_approval_policy) {
-                    sess.send_event_raw(Event {
-                        id: sub_id,
-                        msg: EventMsg::Error(ErrorEvent {
-                            message: err.to_string(),
-                            chaos_error_info: Some(ChaosErrorInfo::BadRequest),
-                        }),
-                    })
-                    .await;
+                    sess.send_bad_request(sub_id, err.to_string()).await;
                     return;
                 }
             }
@@ -157,14 +135,7 @@ pub async fn update_permissions(
             .await;
         }
         Err(err) => {
-            sess.send_event_raw(Event {
-                id: sub_id,
-                msg: EventMsg::Error(ErrorEvent {
-                    message: err.to_string(),
-                    chaos_error_info: Some(ChaosErrorInfo::BadRequest),
-                }),
-            })
-            .await;
+            sess.send_bad_request(sub_id, err.to_string()).await;
         }
     }
 }

@@ -121,15 +121,21 @@ fn write_spans_skips_osc8_when_disabled() {
 }
 
 #[cfg(feature = "vt100-tests")]
-fn vt100_blockquote_line_emits_green_fg() {
-    // Set up a small off-screen terminal
-    let width: u16 = 40;
-    let height: u16 = 10;
+fn history_terminal(width: u16, height: u16) -> crate::custom_terminal::Terminal<VT100Backend> {
     let backend = VT100Backend::new(width, height);
     let mut term = crate::custom_terminal::Terminal::with_options(backend).expect("terminal");
     // Place viewport on the last line so history inserts scroll upward
     let viewport = Rect::new(0, height - 1, width, 1);
     term.set_viewport_area(viewport);
+    term
+}
+
+#[cfg(feature = "vt100-tests")]
+fn vt100_blockquote_line_emits_green_fg() {
+    // Set up a small off-screen terminal
+    let width: u16 = 40;
+    let height: u16 = 10;
+    let mut term = history_terminal(width, height);
 
     // Build a blockquote-like line: apply line-level green style and prefix "> "
     let mut line: Line<'static> = Line::from(vec!["> ".into(), "Hello world".into()]);
@@ -159,11 +165,7 @@ fn vt100_blockquote_wrap_preserves_color_on_all_wrapped_lines() {
     // Force wrapping by using a narrow viewport width and a long blockquote line.
     let width: u16 = 20;
     let height: u16 = 8;
-    let backend = VT100Backend::new(width, height);
-    let mut term = crate::custom_terminal::Terminal::with_options(backend).expect("terminal");
-    // Viewport is the last line so history goes directly above it.
-    let viewport = Rect::new(0, height - 1, width, 1);
-    term.set_viewport_area(viewport);
+    let mut term = history_terminal(width, height);
 
     // Create a long blockquote with a distinct prefix and enough text to wrap.
     let mut line: Line<'static> = Line::from(vec![
@@ -223,10 +225,7 @@ fn vt100_blockquote_wrap_preserves_color_on_all_wrapped_lines() {
 fn vt100_colored_prefix_then_plain_text_resets_color() {
     let width: u16 = 40;
     let height: u16 = 6;
-    let backend = VT100Backend::new(width, height);
-    let mut term = crate::custom_terminal::Terminal::with_options(backend).expect("terminal");
-    let viewport = Rect::new(0, height - 1, width, 1);
-    term.set_viewport_area(viewport);
+    let mut term = history_terminal(width, height);
 
     // First span colored, rest plain.
     let line: Line<'static> = Line::from(vec![
@@ -288,10 +287,7 @@ fn vt100_deep_nested_mixed_list_third_level_marker_is_colored() {
 
     let width: u16 = 60;
     let height: u16 = 12;
-    let backend = VT100Backend::new(width, height);
-    let mut term = crate::custom_terminal::Terminal::with_options(backend).expect("terminal");
-    let viewport = ratatui::layout::Rect::new(0, height - 1, width, 1);
-    term.set_viewport_area(viewport);
+    let mut term = history_terminal(width, height);
 
     insert_history_lines(&mut term, lines).expect("Failed to insert history lines in test");
 
@@ -331,24 +327,20 @@ fn vt100_deep_nested_mixed_list_third_level_marker_is_colored() {
 }
 
 #[cfg(feature = "vt100-tests")]
-fn vt100_prefixed_url_keeps_prefix_and_url_on_same_row() {
+fn assert_prefixed_token_stays_on_prefix_row(token: &'static str, first_row: &str, what: &str) {
     let width: u16 = 48;
     let height: u16 = 8;
-    let backend = VT100Backend::new(width, height);
-    let mut term = crate::custom_terminal::Terminal::with_options(backend).expect("terminal");
-    let viewport = Rect::new(0, height - 1, width, 1);
-    term.set_viewport_area(viewport);
+    let mut term = history_terminal(width, height);
 
-    let url = "http://a-long-url.com/this/that/blablablab/new.aspx/many_people_like_how";
-    let line: Line<'static> = Line::from(vec!["  │ ".into(), url.into()]);
+    let line: Line<'static> = Line::from(vec!["  │ ".into(), token.into()]);
 
     insert_history_lines(&mut term, vec![line]).expect("insert history");
 
     let rows: Vec<String> = term.backend().vt100().screen().rows(0, width).collect();
 
     assert!(
-        rows.iter().any(|r| r.contains("│ http://a-long-url.com")),
-        "expected prefix and URL on same row, rows: {rows:?}"
+        rows.iter().any(|r| r.contains(first_row)),
+        "expected prefix and {what} on same row, rows: {rows:?}"
     );
     assert!(
         !rows.iter().any(|r| r.trim_end() == "│"),
@@ -357,29 +349,20 @@ fn vt100_prefixed_url_keeps_prefix_and_url_on_same_row() {
 }
 
 #[cfg(feature = "vt100-tests")]
-fn vt100_prefixed_url_like_without_scheme_keeps_prefix_and_token_on_same_row() {
-    let width: u16 = 48;
-    let height: u16 = 8;
-    let backend = VT100Backend::new(width, height);
-    let mut term = crate::custom_terminal::Terminal::with_options(backend).expect("terminal");
-    let viewport = Rect::new(0, height - 1, width, 1);
-    term.set_viewport_area(viewport);
-
-    let url_like = "example.test/api/v1/projects/alpha-team/releases/2026-02-17/builds/1234567890";
-    let line: Line<'static> = Line::from(vec!["  │ ".into(), url_like.into()]);
-
-    insert_history_lines(&mut term, vec![line]).expect("insert history");
-
-    let rows: Vec<String> = term.backend().vt100().screen().rows(0, width).collect();
-
-    assert!(
-        rows.iter()
-            .any(|r| r.contains("│ example.test/api/v1/projects")),
-        "expected prefix and URL-like token on same row, rows: {rows:?}"
+fn vt100_prefixed_url_keeps_prefix_and_url_on_same_row() {
+    assert_prefixed_token_stays_on_prefix_row(
+        "http://a-long-url.com/this/that/blablablab/new.aspx/many_people_like_how",
+        "│ http://a-long-url.com",
+        "URL",
     );
-    assert!(
-        !rows.iter().any(|r| r.trim_end() == "│"),
-        "unexpected orphan prefix row, rows: {rows:?}"
+}
+
+#[cfg(feature = "vt100-tests")]
+fn vt100_prefixed_url_like_without_scheme_keeps_prefix_and_token_on_same_row() {
+    assert_prefixed_token_stays_on_prefix_row(
+        "example.test/api/v1/projects/alpha-team/releases/2026-02-17/builds/1234567890",
+        "│ example.test/api/v1/projects",
+        "URL-like token",
     );
 }
 
@@ -387,10 +370,7 @@ fn vt100_prefixed_url_like_without_scheme_keeps_prefix_and_token_on_same_row() {
 fn vt100_prefixed_mixed_url_line_wraps_suffix_words_together() {
     let width: u16 = 24;
     let height: u16 = 10;
-    let backend = VT100Backend::new(width, height);
-    let mut term = crate::custom_terminal::Terminal::with_options(backend).expect("terminal");
-    let viewport = Rect::new(0, height - 1, width, 1);
-    term.set_viewport_area(viewport);
+    let mut term = history_terminal(width, height);
 
     let url = "https://example.test/path/abcdef12345";
     let line: Line<'static> = Line::from(vec![
@@ -417,10 +397,7 @@ fn vt100_prefixed_mixed_url_line_wraps_suffix_words_together() {
 fn vt100_unwrapped_url_like_clears_continuation_rows() {
     let width: u16 = 20;
     let height: u16 = 10;
-    let backend = VT100Backend::new(width, height);
-    let mut term = crate::custom_terminal::Terminal::with_options(backend).expect("terminal");
-    let viewport = Rect::new(0, height - 1, width, 1);
-    term.set_viewport_area(viewport);
+    let mut term = history_terminal(width, height);
 
     let filler_line: Line<'static> = Line::from(vec![
         "  │ ".into(),
@@ -457,10 +434,7 @@ fn vt100_unwrapped_url_like_clears_continuation_rows() {
 fn vt100_long_unwrapped_url_does_not_insert_extra_blank_gap_before_content() {
     let width: u16 = 56;
     let height: u16 = 24;
-    let backend = VT100Backend::new(width, height);
-    let mut term = crate::custom_terminal::Terminal::with_options(backend).expect("terminal");
-    let viewport = Rect::new(0, height - 1, width, 1);
-    term.set_viewport_area(viewport);
+    let mut term = history_terminal(width, height);
 
     let prompt = "Write a long URL as output for testing";
     insert_history_lines(&mut term, vec![Line::from(prompt)]).expect("insert prompt line");

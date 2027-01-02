@@ -12,8 +12,10 @@ use rama::telemetry::opentelemetry::logs::AnyValue;
 use rama::telemetry::opentelemetry::sdk::logs::InMemoryLogExporter;
 use rama::telemetry::opentelemetry::sdk::logs::SdkLogRecord;
 use rama::telemetry::opentelemetry::sdk::logs::SdkLoggerProvider;
+use rama::telemetry::opentelemetry::sdk::logs::in_memory_exporter::LogDataWithResource;
 use rama::telemetry::opentelemetry::sdk::trace::InMemorySpanExporter;
 use rama::telemetry::opentelemetry::sdk::trace::SdkTracerProvider;
+use rama::telemetry::opentelemetry::sdk::trace::SpanData;
 use rama::telemetry::opentelemetry::trace::TracerProvider as _;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -56,9 +58,9 @@ fn any_value_to_string(value: &AnyValue) -> String {
 }
 
 fn find_log_by_event_name<'a>(
-    logs: &'a [rama::telemetry::opentelemetry::sdk::logs::in_memory_exporter::LogDataWithResource],
+    logs: &'a [LogDataWithResource],
     event_name: &str,
-) -> &'a rama::telemetry::opentelemetry::sdk::logs::in_memory_exporter::LogDataWithResource {
+) -> &'a LogDataWithResource {
     logs.iter()
         .find(|log| {
             log_attributes(&log.record)
@@ -82,8 +84,10 @@ fn find_span_event_by_name_attr<'a>(
         .unwrap_or_else(|| panic!("missing span event: {event_name}"))
 }
 
-#[test]
-fn otel_export_routing_policy_routes_user_prompt_log_and_trace_events() {
+fn capture_routed_events(
+    auth_mode: TelemetryAuthMode,
+    emit: impl FnOnce(&SessionTelemetry),
+) -> (Vec<LogDataWithResource>, Vec<SpanData>) {
     let log_exporter = InMemoryLogExporter::default();
     let logger_provider = SdkLoggerProvider::builder()
         .with_simple_exporter(log_exporter.clone())
@@ -113,7 +117,7 @@ fn otel_export_routing_policy_routes_user_prompt_log_and_trace_events() {
             ProcessId::new(),
             TEST_MODEL,
             TEST_MODEL,
-            Some(TelemetryAuthMode::ApiKey),
+            Some(auth_mode),
             "chaos_fork".to_string(),
             true,
             "tty".to_string(),
@@ -121,6 +125,21 @@ fn otel_export_routing_policy_routes_user_prompt_log_and_trace_events() {
         );
         let root_span = tracing::info_span!("root");
         let _root_guard = root_span.enter();
+        emit(&manager);
+    });
+
+    logger_provider.force_flush().expect("flush logs");
+    tracer_provider.force_flush().expect("flush traces");
+
+    (
+        log_exporter.get_emitted_logs().expect("log export"),
+        span_exporter.get_finished_spans().expect("span export"),
+    )
+}
+
+#[test]
+fn otel_export_routing_policy_routes_user_prompt_log_and_trace_events() {
+    let (logs, spans) = capture_routed_events(TelemetryAuthMode::ApiKey, |manager| {
         manager.user_prompt(&[
             UserInput::Text {
                 text: "super secret prompt".to_string(),
@@ -134,11 +153,6 @@ fn otel_export_routing_policy_routes_user_prompt_log_and_trace_events() {
             },
         ]);
     });
-
-    logger_provider.force_flush().expect("flush logs");
-    tracer_provider.force_flush().expect("flush traces");
-
-    let logs = log_exporter.get_emitted_logs().expect("log export");
     assert!(
         logs.iter()
             .all(|log| { log.record.target().map(Cow::as_ref) == Some("chaos_snitch.log_only") })
@@ -151,7 +165,6 @@ fn otel_export_routing_policy_routes_user_prompt_log_and_trace_events() {
         Some("super secret prompt")
     );
 
-    let spans = span_exporter.get_finished_spans().expect("span export");
     assert_eq!(spans.len(), 1);
     let span_events = &spans[0].events.events;
     assert_eq!(span_events.len(), 1);
@@ -185,43 +198,7 @@ fn otel_export_routing_policy_routes_user_prompt_log_and_trace_events() {
 
 #[test]
 fn otel_export_routing_policy_routes_tool_result_log_and_trace_events() {
-    let log_exporter = InMemoryLogExporter::default();
-    let logger_provider = SdkLoggerProvider::builder()
-        .with_simple_exporter(log_exporter.clone())
-        .build();
-    let span_exporter = InMemorySpanExporter::default();
-    let tracer_provider = SdkTracerProvider::builder()
-        .with_simple_exporter(span_exporter.clone())
-        .build();
-    let tracer = tracer_provider.tracer("sink-split-test");
-
-    let subscriber = tracing_subscriber::registry()
-        .with(
-            opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge::new(
-                &logger_provider,
-            )
-            .with_filter(filter_fn(OtelProvider::log_export_filter)),
-        )
-        .with(
-            tracing_opentelemetry::layer()
-                .with_tracer(tracer)
-                .with_filter(filter_fn(OtelProvider::trace_export_filter)),
-        );
-
-    tracing::dispatcher::with_default(&tracing::Dispatch::new(subscriber), || {
-        tracing::callsite::rebuild_interest_cache();
-        let manager = SessionTelemetry::new(
-            ProcessId::new(),
-            TEST_MODEL,
-            TEST_MODEL,
-            Some(TelemetryAuthMode::ApiKey),
-            "chaos_fork".to_string(),
-            true,
-            "tty".to_string(),
-            SessionSource::Cli,
-        );
-        let root_span = tracing::info_span!("root");
-        let _root_guard = root_span.enter();
+    let (logs, spans) = capture_routed_events(TelemetryAuthMode::ApiKey, |manager| {
         manager.tool_result_with_tags(
             "shell",
             "call-1",
@@ -234,11 +211,6 @@ fn otel_export_routing_policy_routes_tool_result_log_and_trace_events() {
             Some("stdio"),
         );
     });
-
-    logger_provider.force_flush().expect("flush logs");
-    tracer_provider.force_flush().expect("flush traces");
-
-    let logs = log_exporter.get_emitted_logs().expect("log export");
     assert!(
         logs.iter()
             .all(|log| { log.record.target().map(Cow::as_ref) == Some("chaos_snitch.log_only") })
@@ -259,7 +231,6 @@ fn otel_export_routing_policy_routes_tool_result_log_and_trace_events() {
         Some("internal-mcp")
     );
 
-    let spans = span_exporter.get_finished_spans().expect("span export");
     assert_eq!(spans.len(), 1);
     let span_events = &spans[0].events.events;
     assert_eq!(span_events.len(), 1);
@@ -296,43 +267,7 @@ fn otel_export_routing_policy_routes_tool_result_log_and_trace_events() {
 
 #[test]
 fn otel_export_routing_policy_routes_auth_recovery_log_and_trace_events() {
-    let log_exporter = InMemoryLogExporter::default();
-    let logger_provider = SdkLoggerProvider::builder()
-        .with_simple_exporter(log_exporter.clone())
-        .build();
-    let span_exporter = InMemorySpanExporter::default();
-    let tracer_provider = SdkTracerProvider::builder()
-        .with_simple_exporter(span_exporter.clone())
-        .build();
-    let tracer = tracer_provider.tracer("sink-split-test");
-
-    let subscriber = tracing_subscriber::registry()
-        .with(
-            opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge::new(
-                &logger_provider,
-            )
-            .with_filter(filter_fn(OtelProvider::log_export_filter)),
-        )
-        .with(
-            tracing_opentelemetry::layer()
-                .with_tracer(tracer)
-                .with_filter(filter_fn(OtelProvider::trace_export_filter)),
-        );
-
-    tracing::dispatcher::with_default(&tracing::Dispatch::new(subscriber), || {
-        tracing::callsite::rebuild_interest_cache();
-        let manager = SessionTelemetry::new(
-            ProcessId::new(),
-            TEST_MODEL,
-            TEST_MODEL,
-            Some(TelemetryAuthMode::Chatgpt),
-            "chaos_fork".to_string(),
-            true,
-            "tty".to_string(),
-            SessionSource::Cli,
-        );
-        let root_span = tracing::info_span!("root");
-        let _root_guard = root_span.enter();
+    let (logs, spans) = capture_routed_events(TelemetryAuthMode::Chatgpt, |manager| {
         manager.record_auth_recovery(
             "managed",
             "reload",
@@ -345,11 +280,6 @@ fn otel_export_routing_policy_routes_auth_recovery_log_and_trace_events() {
             Some(true),
         );
     });
-
-    logger_provider.force_flush().expect("flush logs");
-    tracer_provider.force_flush().expect("flush traces");
-
-    let logs = log_exporter.get_emitted_logs().expect("log export");
     let recovery_log = find_log_by_event_name(&logs, "chaos.auth_recovery");
     let recovery_log_attrs = log_attributes(&recovery_log.record);
     assert_eq!(
@@ -391,7 +321,6 @@ fn otel_export_routing_policy_routes_auth_recovery_log_and_trace_events() {
         Some("true")
     );
 
-    let spans = span_exporter.get_finished_spans().expect("span export");
     assert_eq!(spans.len(), 1);
     let span_events = &spans[0].events.events;
     assert_eq!(span_events.len(), 1);
@@ -440,43 +369,7 @@ fn otel_export_routing_policy_routes_auth_recovery_log_and_trace_events() {
 
 #[test]
 fn otel_export_routing_policy_routes_api_request_auth_observability() {
-    let log_exporter = InMemoryLogExporter::default();
-    let logger_provider = SdkLoggerProvider::builder()
-        .with_simple_exporter(log_exporter.clone())
-        .build();
-    let span_exporter = InMemorySpanExporter::default();
-    let tracer_provider = SdkTracerProvider::builder()
-        .with_simple_exporter(span_exporter.clone())
-        .build();
-    let tracer = tracer_provider.tracer("sink-split-test");
-
-    let subscriber = tracing_subscriber::registry()
-        .with(
-            opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge::new(
-                &logger_provider,
-            )
-            .with_filter(filter_fn(OtelProvider::log_export_filter)),
-        )
-        .with(
-            tracing_opentelemetry::layer()
-                .with_tracer(tracer)
-                .with_filter(filter_fn(OtelProvider::trace_export_filter)),
-        );
-
-    tracing::dispatcher::with_default(&tracing::Dispatch::new(subscriber), || {
-        tracing::callsite::rebuild_interest_cache();
-        let manager = SessionTelemetry::new(
-            ProcessId::new(),
-            TEST_MODEL,
-            TEST_MODEL,
-            Some(TelemetryAuthMode::Chatgpt),
-            "chaos_fork".to_string(),
-            true,
-            "tty".to_string(),
-            SessionSource::Cli,
-        );
-        let root_span = tracing::info_span!("root");
-        let _root_guard = root_span.enter();
+    let (logs, spans) = capture_routed_events(TelemetryAuthMode::Chatgpt, |manager| {
         manager.record_api_request(
             1,
             Some(401),
@@ -494,11 +387,6 @@ fn otel_export_routing_policy_routes_api_request_auth_observability() {
             Some("token_expired"),
         );
     });
-
-    logger_provider.force_flush().expect("flush logs");
-    tracer_provider.force_flush().expect("flush traces");
-
-    let logs = log_exporter.get_emitted_logs().expect("log export");
     let request_log = find_log_by_event_name(&logs, "chaos.api_request");
     let request_log_attrs = log_attributes(&request_log.record);
     assert_eq!(
@@ -540,7 +428,6 @@ fn otel_export_routing_policy_routes_api_request_auth_observability() {
         Some("missing_authorization_header")
     );
 
-    let spans = span_exporter.get_finished_spans().expect("span export");
     let request_trace_event =
         find_span_event_by_name_attr(&spans[0].events.events, "chaos.api_request");
     let request_trace_attrs = span_event_attributes(request_trace_event);

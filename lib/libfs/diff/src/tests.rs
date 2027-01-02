@@ -26,6 +26,29 @@ fn wrap_patch(body: &str) -> String {
     format!("*** Begin Patch\n{body}\n*** End Patch")
 }
 
+fn apply_patch_reporting(patch: &str, status: &str, path: &Path) {
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    apply_patch(patch, &mut stdout, &mut stderr).unwrap();
+    let stdout_str = String::from_utf8(stdout).unwrap();
+    let stderr_str = String::from_utf8(stderr).unwrap();
+    let expected_out = format!(
+        "Success. Updated the following files:\n{status} {}\n",
+        path.display()
+    );
+    assert_eq!(stdout_str, expected_out);
+    assert_eq!(stderr_str, "");
+}
+
+fn unified_diff_for(patch: &str, path: &Path) -> ApplyPatchFileUpdate {
+    let patch = parse_patch(patch).unwrap();
+    let chunks = match patch.hunks.as_slice() {
+        [Hunk::UpdateFile { chunks, .. }] => chunks,
+        _ => panic!("Expected a single UpdateFile hunk"),
+    };
+    unified_diff_from_chunks(path, chunks).unwrap()
+}
+
 #[test]
 fn test_add_file_hunk_creates_file_with_contents() {
     let dir = tempdir().unwrap();
@@ -36,18 +59,8 @@ fn test_add_file_hunk_creates_file_with_contents() {
 +cd"#,
         path.display()
     ));
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    apply_patch(&patch, &mut stdout, &mut stderr).unwrap();
     // Verify expected stdout and stderr outputs.
-    let stdout_str = String::from_utf8(stdout).unwrap();
-    let stderr_str = String::from_utf8(stderr).unwrap();
-    let expected_out = format!(
-        "Success. Updated the following files:\nA {}\n",
-        path.display()
-    );
-    assert_eq!(stdout_str, expected_out);
-    assert_eq!(stderr_str, "");
+    apply_patch_reporting(&patch, "A", &path);
     let contents = fs::read_to_string(path).unwrap();
     assert_eq!(contents, "ab\ncd\n");
 }
@@ -58,17 +71,7 @@ fn test_delete_file_hunk_removes_file() {
     let path = dir.path().join("del.txt");
     fs::write(&path, "x").unwrap();
     let patch = wrap_patch(&format!("*** Delete File: {}", path.display()));
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    apply_patch(&patch, &mut stdout, &mut stderr).unwrap();
-    let stdout_str = String::from_utf8(stdout).unwrap();
-    let stderr_str = String::from_utf8(stderr).unwrap();
-    let expected_out = format!(
-        "Success. Updated the following files:\nD {}\n",
-        path.display()
-    );
-    assert_eq!(stdout_str, expected_out);
-    assert_eq!(stderr_str, "");
+    apply_patch_reporting(&patch, "D", &path);
     assert!(!path.exists());
 }
 
@@ -85,18 +88,8 @@ fn test_update_file_hunk_modifies_content() {
 +baz"#,
         path.display()
     ));
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    apply_patch(&patch, &mut stdout, &mut stderr).unwrap();
     // Validate modified file contents and expected stdout/stderr.
-    let stdout_str = String::from_utf8(stdout).unwrap();
-    let stderr_str = String::from_utf8(stderr).unwrap();
-    let expected_out = format!(
-        "Success. Updated the following files:\nM {}\n",
-        path.display()
-    );
-    assert_eq!(stdout_str, expected_out);
-    assert_eq!(stderr_str, "");
+    apply_patch_reporting(&patch, "M", &path);
     let contents = fs::read_to_string(&path).unwrap();
     assert_eq!(contents, "foo\nbaz\n");
 }
@@ -116,18 +109,8 @@ fn test_update_file_hunk_can_move_file() {
         src.display(),
         dest.display()
     ));
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    apply_patch(&patch, &mut stdout, &mut stderr).unwrap();
     // Validate move semantics and expected stdout/stderr.
-    let stdout_str = String::from_utf8(stdout).unwrap();
-    let stderr_str = String::from_utf8(stderr).unwrap();
-    let expected_out = format!(
-        "Success. Updated the following files:\nM {}\n",
-        dest.display()
-    );
-    assert_eq!(stdout_str, expected_out);
-    assert_eq!(stderr_str, "");
+    apply_patch_reporting(&patch, "M", &dest);
     assert!(!src.exists());
     let contents = fs::read_to_string(&dest).unwrap();
     assert_eq!(contents, "line2\n");
@@ -156,17 +139,7 @@ fn test_multiple_update_chunks_apply_to_single_file() {
 +QUX"#,
         path.display()
     ));
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    apply_patch(&patch, &mut stdout, &mut stderr).unwrap();
-    let stdout_str = String::from_utf8(stdout).unwrap();
-    let stderr_str = String::from_utf8(stderr).unwrap();
-    let expected_out = format!(
-        "Success. Updated the following files:\nM {}\n",
-        path.display()
-    );
-    assert_eq!(stdout_str, expected_out);
-    assert_eq!(stderr_str, "");
+    apply_patch_reporting(&patch, "M", &path);
     let contents = fs::read_to_string(&path).unwrap();
     assert_eq!(contents, "foo\nBAR\nbaz\nQUX\n");
 }
@@ -205,19 +178,7 @@ fn test_update_file_hunk_interleaved_changes() {
         path.display()
     ));
 
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    apply_patch(&patch, &mut stdout, &mut stderr).unwrap();
-
-    let stdout_str = String::from_utf8(stdout).unwrap();
-    let stderr_str = String::from_utf8(stderr).unwrap();
-
-    let expected_out = format!(
-        "Success. Updated the following files:\nM {}\n",
-        path.display()
-    );
-    assert_eq!(stdout_str, expected_out);
-    assert_eq!(stderr_str, "");
+    apply_patch_reporting(&patch, "M", &path);
 
     let contents = fs::read_to_string(&path).unwrap();
     assert_eq!(contents, "a\nB\nc\nd\nE\nf\ng\n");
@@ -274,25 +235,13 @@ fn test_update_line_with_unicode_dash() {
         path.display()
     ));
 
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    apply_patch(&patch, &mut stdout, &mut stderr).unwrap();
+    // Ensure success summary lists the file as modified. No stderr expected.
+    apply_patch_reporting(&patch, "M", &path);
 
     // File should now contain the replaced comment.
     let expected = "import asyncio  # HELLO\n";
     let contents = std::fs::read_to_string(&path).unwrap();
     assert_eq!(contents, expected);
-
-    // Ensure success summary lists the file as modified.
-    let stdout_str = String::from_utf8(stdout).unwrap();
-    let expected_out = format!(
-        "Success. Updated the following files:\nM {}\n",
-        path.display()
-    );
-    assert_eq!(stdout_str, expected_out);
-
-    // No stderr expected.
-    assert_eq!(String::from_utf8(stderr).unwrap(), "");
 }
 
 #[test]
@@ -313,13 +262,7 @@ fn test_unified_diff() {
 +QUX"#,
         path.display()
     ));
-    let patch = parse_patch(&patch).unwrap();
-
-    let update_file_chunks = match patch.hunks.as_slice() {
-        [Hunk::UpdateFile { chunks, .. }] => chunks,
-        _ => panic!("Expected a single UpdateFile hunk"),
-    };
-    let diff = unified_diff_from_chunks(&path, update_file_chunks).unwrap();
+    let diff = unified_diff_for(&patch, &path);
     let expected_diff = r#"@@ -1,4 +1,4 @@
  foo
 -bar
@@ -352,13 +295,7 @@ fn test_unified_diff_first_line_replacement() {
         path.display()
     ));
 
-    let patch = parse_patch(&patch).unwrap();
-    let chunks = match patch.hunks.as_slice() {
-        [Hunk::UpdateFile { chunks, .. }] => chunks,
-        _ => panic!("Expected a single UpdateFile hunk"),
-    };
-
-    let diff = unified_diff_from_chunks(&path, chunks).unwrap();
+    let diff = unified_diff_for(&patch, &path);
     let expected_diff = r#"@@ -1,2 +1,2 @@
 -foo
 +FOO
@@ -389,13 +326,7 @@ fn test_unified_diff_last_line_replacement() {
         path.display()
     ));
 
-    let patch = parse_patch(&patch).unwrap();
-    let chunks = match patch.hunks.as_slice() {
-        [Hunk::UpdateFile { chunks, .. }] => chunks,
-        _ => panic!("Expected a single UpdateFile hunk"),
-    };
-
-    let diff = unified_diff_from_chunks(&path, chunks).unwrap();
+    let diff = unified_diff_for(&patch, &path);
     let expected_diff = r#"@@ -2,2 +2,2 @@
  bar
 -baz
@@ -424,13 +355,7 @@ fn test_unified_diff_insert_at_eof() {
         path.display()
     ));
 
-    let patch = parse_patch(&patch).unwrap();
-    let chunks = match patch.hunks.as_slice() {
-        [Hunk::UpdateFile { chunks, .. }] => chunks,
-        _ => panic!("Expected a single UpdateFile hunk"),
-    };
-
-    let diff = unified_diff_from_chunks(&path, chunks).unwrap();
+    let diff = unified_diff_for(&patch, &path);
     let expected_diff = r#"@@ -3 +3,2 @@
  baz
 +quux
@@ -470,13 +395,7 @@ fn test_unified_diff_interleaved_changes() {
     let patch = wrap_patch(&patch_body);
 
     // Extract chunks then build the unified diff.
-    let parsed = parse_patch(&patch).unwrap();
-    let chunks = match parsed.hunks.as_slice() {
-        [Hunk::UpdateFile { chunks, .. }] => chunks,
-        _ => panic!("Expected a single UpdateFile hunk"),
-    };
-
-    let diff = unified_diff_from_chunks(&path, chunks).unwrap();
+    let diff = unified_diff_for(&patch, &path);
 
     let expected_diff = r#"@@ -1,6 +1,7 @@
  a

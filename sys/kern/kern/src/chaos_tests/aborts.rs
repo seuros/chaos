@@ -87,15 +87,7 @@ async fn task_finish_emits_turn_item_lifecycle_for_leftover_pending_user_input()
     sess.on_task_finished(Arc::clone(&tc), None).await;
 
     let history = sess.clone_history().await;
-    let expected = ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "late pending input".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    };
+    let expected = user_msg("late pending input");
     assert!(
         history.raw_items().iter().any(|item| item == &expected),
         "expected pending input to be persisted into history on turn completion"

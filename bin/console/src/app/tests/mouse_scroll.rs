@@ -17,10 +17,14 @@ impl std::fmt::Debug for Overlay {
 }
 
 fn wheel(kind: MouseEventKind) -> TuiEvent {
+    wheel_at(kind, 10, 10)
+}
+
+fn wheel_at(kind: MouseEventKind, column: u16, row: u16) -> TuiEvent {
     TuiEvent::Mouse(MouseEvent {
         kind,
-        column: 10,
-        row: 10,
+        column,
+        row,
         modifiers: KeyModifiers::NONE,
     })
 }
@@ -259,12 +263,7 @@ async fn mouse_scroll_does_not_open_an_empty_thread_or_scroll_past_live_end() {
     let rect = app.tile_manager.pane_rect(inspector).unwrap();
     app.handle_tui_event(
         &mut tui,
-        TuiEvent::Mouse(MouseEvent {
-            kind: MouseEventKind::ScrollUp,
-            column: rect.x + 1,
-            row: rect.y + 1,
-            modifiers: KeyModifiers::NONE,
-        }),
+        wheel_at(MouseEventKind::ScrollUp, rect.x + 1, rect.y + 1),
     )
     .await
     .unwrap();
@@ -408,12 +407,7 @@ async fn scrollback_stays_inside_chat_when_tiled() {
     let inspector_rect = app.tile_manager.pane_rect(inspector).unwrap();
     app.handle_tui_event(
         &mut tui,
-        TuiEvent::Mouse(MouseEvent {
-            kind: MouseEventKind::ScrollUp,
-            column: chat.x + 1,
-            row: chat.y + 1,
-            modifiers: KeyModifiers::NONE,
-        }),
+        wheel_at(MouseEventKind::ScrollUp, chat.x + 1, chat.y + 1),
     )
     .await
     .unwrap();

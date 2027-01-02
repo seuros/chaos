@@ -69,20 +69,7 @@ impl WorkflowOwner {
 
     fn snapshot(&self, ctx: ExecutionContext<'_>, cancel: bool) -> Result<ToolOutput, ToolError> {
         self.check(&ctx)?;
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Args {
-            run_id: RunId,
-        }
-        let args: Args = serde_json::from_value(ctx.params)
-            .map_err(|error| ToolError::InvalidArguments(error.to_string()))?;
-        let snapshot = if cancel {
-            self.0.registry.cancel(args.run_id)
-        } else {
-            self.0.registry.status(args.run_id)
-        }
-        .map_err(|error| ToolError::Execution(error.to_string()))?;
-        ToolOutput::structured(snapshot).map_err(|error| ToolError::Internal(error.to_string()))
+        run_snapshot(&self.0.registry, ctx.params, cancel)
     }
 
     /// A bounded metadata-only dashboard page; payload details require status.

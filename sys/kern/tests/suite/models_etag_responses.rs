@@ -1,11 +1,11 @@
+use chaos_ipc::protocol::SandboxPolicy;
+use chaos_kern::test_support::text_input;
+use core_test_support::user_turn;
 use std::sync::Arc;
 
 use anyhow::Result;
 use chaos_ipc::openai_models::ModelsResponse;
-use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::EventMsg;
-use chaos_ipc::protocol::Op;
-use chaos_ipc::user_input::UserInput;
 use chaos_kern::ChaosAuth;
 use chaos_test_fixtures::TEST_MODEL;
 use core_test_support::responses;
@@ -92,23 +92,12 @@ async fn refresh_models_on_models_etag_mismatch_and_avoid_duplicate_models_fetch
     .await;
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "please run a tool".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("please run a tool"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     let _ = wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;

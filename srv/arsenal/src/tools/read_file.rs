@@ -248,6 +248,29 @@ fn format_line(bytes: &[u8]) -> String {
     }
 }
 
+async fn read_line(
+    reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
+    buffer: &mut Vec<u8>,
+) -> Result<bool, String> {
+    use tokio::io::AsyncBufReadExt;
+
+    buffer.clear();
+    let bytes_read = reader
+        .read_until(b'\n', buffer)
+        .await
+        .map_err(|err| format!("failed to read file: {err}"))?;
+    if bytes_read == 0 {
+        return Ok(false);
+    }
+    if buffer.last() == Some(&b'\n') {
+        buffer.pop();
+        if buffer.last() == Some(&b'\r') {
+            buffer.pop();
+        }
+    }
+    Ok(true)
+}
+
 fn trim_empty_lines(out: &mut VecDeque<&LineRecord>) {
     while matches!(out.front(), Some(line) if line.raw.trim().is_empty()) {
         out.pop_front();
@@ -272,11 +295,11 @@ pub mod indentation_mode {
     use super::IndentationParams;
     use super::LineRecord;
     use super::TAB_WIDTH;
+    use super::read_line;
     use super::trim_empty_lines;
     use std::collections::VecDeque;
     use std::path::Path;
     use tokio::fs::File;
-    use tokio::io::AsyncBufReadExt;
     use tokio::io::BufReader;
 
     pub async fn read_block(
@@ -327,7 +350,8 @@ pub mod indentation_mode {
         if final_limit == 1 {
             return Ok(vec![format!(
                 "L{}: {}",
-                collected[anchor_index].number, collected[anchor_index].display()
+                collected[anchor_index].number,
+                collected[anchor_index].display()
             )]);
         }
 
@@ -413,24 +437,7 @@ pub mod indentation_mode {
         let mut lines = Vec::new();
         let mut number = 0usize;
 
-        loop {
-            buffer.clear();
-            let bytes_read = reader
-                .read_until(b'\n', &mut buffer)
-                .await
-                .map_err(|err| format!("failed to read file: {err}"))?;
-
-            if bytes_read == 0 {
-                break;
-            }
-
-            if buffer.last() == Some(&b'\n') {
-                buffer.pop();
-                if buffer.last() == Some(&b'\r') {
-                    buffer.pop();
-                }
-            }
-
+        while read_line(&mut reader, &mut buffer).await? {
             number += 1;
             let raw = String::from_utf8_lossy(&buffer).into_owned();
             let indent = measure_indent(&raw);

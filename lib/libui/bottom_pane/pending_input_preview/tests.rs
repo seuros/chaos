@@ -22,6 +22,13 @@ pub(crate) fn pending_input_preview_suite() {
     render_multiline_pending_steer_uses_single_prefix_and_truncates();
 }
 
+fn render_debug(queue: &PendingInputPreview, width: u16) -> String {
+    let height = queue.desired_height(width);
+    let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
+    queue.render(Rect::new(0, 0, width, height), &mut buf);
+    format!("{buf:?}")
+}
+
 fn desired_height_empty() {
     let queue = PendingInputPreview::new();
     assert_eq!(queue.desired_height(40), 0);
@@ -36,11 +43,7 @@ fn desired_height_one_message() {
 fn render_one_message() {
     let mut queue = PendingInputPreview::new();
     queue.queued_messages.push("Hello, world!".to_string());
-    let width = 40;
-    let height = queue.desired_height(width);
-    let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
-    queue.render(Rect::new(0, 0, width, height), &mut buf);
-    assert_snapshot!("render_one_message", format!("{buf:?}"));
+    assert_snapshot!("render_one_message", render_debug(&queue, 40));
 }
 
 fn render_two_messages() {
@@ -49,11 +52,7 @@ fn render_two_messages() {
     queue
         .queued_messages
         .push("This is another message".to_string());
-    let width = 40;
-    let height = queue.desired_height(width);
-    let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
-    queue.render(Rect::new(0, 0, width, height), &mut buf);
-    assert_snapshot!("render_two_messages", format!("{buf:?}"));
+    assert_snapshot!("render_two_messages", render_debug(&queue, 40));
 }
 
 fn render_more_than_three_messages() {
@@ -68,11 +67,7 @@ fn render_more_than_three_messages() {
     queue
         .queued_messages
         .push("This is a fourth message".to_string());
-    let width = 40;
-    let height = queue.desired_height(width);
-    let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
-    queue.render(Rect::new(0, 0, width, height), &mut buf);
-    assert_snapshot!("render_more_than_three_messages", format!("{buf:?}"));
+    assert_snapshot!("render_more_than_three_messages", render_debug(&queue, 40));
 }
 
 fn render_wrapped_message() {
@@ -83,11 +78,7 @@ fn render_wrapped_message() {
     queue
         .queued_messages
         .push("This is another message".to_string());
-    let width = 40;
-    let height = queue.desired_height(width);
-    let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
-    queue.render(Rect::new(0, 0, width, height), &mut buf);
-    assert_snapshot!("render_wrapped_message", format!("{buf:?}"));
+    assert_snapshot!("render_wrapped_message", render_debug(&queue, 40));
 }
 
 fn render_many_line_message() {
@@ -95,11 +86,7 @@ fn render_many_line_message() {
     queue
         .queued_messages
         .push("This is\na message\nwith many\nlines".to_string());
-    let width = 40;
-    let height = queue.desired_height(width);
-    let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
-    queue.render(Rect::new(0, 0, width, height), &mut buf);
-    assert_snapshot!("render_many_line_message", format!("{buf:?}"));
+    assert_snapshot!("render_many_line_message", render_debug(&queue, 40));
 }
 
 fn long_url_like_message_does_not_expand_into_wrapped_ellipsis_rows() {
@@ -136,11 +123,7 @@ fn long_url_like_message_does_not_expand_into_wrapped_ellipsis_rows() {
 fn render_one_pending_steer() {
     let mut queue = PendingInputPreview::new();
     queue.pending_steers.push("Please continue.".to_string());
-    let width = 48;
-    let height = queue.desired_height(width);
-    let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
-    queue.render(Rect::new(0, 0, width, height), &mut buf);
-    assert_snapshot!("render_one_pending_steer", format!("{buf:?}"));
+    assert_snapshot!("render_one_pending_steer", render_debug(&queue, 48));
 }
 
 fn render_pending_steers_above_queued_messages() {
@@ -152,13 +135,9 @@ fn render_pending_steers_above_queued_messages() {
     queue
         .queued_messages
         .push("Queued follow-up question".to_string());
-    let width = 52;
-    let height = queue.desired_height(width);
-    let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
-    queue.render(Rect::new(0, 0, width, height), &mut buf);
     assert_snapshot!(
         "render_pending_steers_above_queued_messages",
-        format!("{buf:?}")
+        render_debug(&queue, 52)
     );
 }
 
@@ -167,12 +146,8 @@ fn render_multiline_pending_steer_uses_single_prefix_and_truncates() {
     queue
         .pending_steers
         .push("First line\nSecond line\nThird line\nFourth line".to_string());
-    let width = 48;
-    let height = queue.desired_height(width);
-    let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
-    queue.render(Rect::new(0, 0, width, height), &mut buf);
     assert_snapshot!(
         "render_multiline_pending_steer_uses_single_prefix_and_truncates",
-        format!("{buf:?}")
+        render_debug(&queue, 48)
     );
 }

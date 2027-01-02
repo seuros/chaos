@@ -57,6 +57,15 @@ fn is_chaos_self_reference_matches_exact_path_with_mcp_arg() {
     ));
 }
 
+fn restore_env(name: &str, saved: Option<impl AsRef<std::ffi::OsStr>>) {
+    unsafe {
+        match saved {
+            Some(value) => std::env::set_var(name, value),
+            None => std::env::remove_var(name),
+        }
+    }
+}
+
 fn is_chaos_self_reference_matches_basename_when_path_unresolved() {
     let _env_lock = ENV_LOCK.lock().unwrap();
     let saved_path = std::env::var_os("PATH");
@@ -67,12 +76,7 @@ fn is_chaos_self_reference_matches_basename_when_path_unresolved() {
     // Bare `chaos` with no PATH resolution available — basename fallback hits.
     let entry = stdio_server("chaos", &["mcp", "serve"]);
     let is_self = is_chaos_self_reference(&entry, Some(exe.as_path()), Some("chaos"));
-    unsafe {
-        match saved_path {
-            Some(path) => std::env::set_var("PATH", path),
-            None => std::env::remove_var("PATH"),
-        }
-    }
+    restore_env("PATH", saved_path);
     assert!(is_self);
 }
 
@@ -95,12 +99,7 @@ fn is_chaos_self_reference_matches_resolved_path_on_path() {
     let entry = stdio_server("chaos", &["mcp", "serve"]);
     let is_self = is_chaos_self_reference(&entry, Some(self_exe.as_path()), Some("chaos"));
 
-    unsafe {
-        match saved_path {
-            Some(path) => std::env::set_var("PATH", path),
-            None => std::env::remove_var("PATH"),
-        }
-    }
+    restore_env("PATH", saved_path);
     assert!(is_self);
 }
 
@@ -124,12 +123,7 @@ fn is_chaos_self_reference_ignores_different_chaos_on_path() {
     let entry = stdio_server("chaos", &["mcp", "serve"]);
     let is_self = is_chaos_self_reference(&entry, Some(self_exe.as_path()), Some("chaos"));
 
-    unsafe {
-        match saved_path {
-            Some(path) => std::env::set_var("PATH", path),
-            None => std::env::remove_var("PATH"),
-        }
-    }
+    restore_env("PATH", saved_path);
     assert!(!is_self);
 }
 
@@ -185,12 +179,7 @@ fn guard_against_recursive_mcpd_allows_first_nested_level() {
         std::env::var(CHAOS_MCPD_DEPTH_ENV),
         Ok((CHAOS_MCPD_MAX_DEPTH + 1).to_string())
     );
-    unsafe {
-        match saved {
-            Some(v) => std::env::set_var(CHAOS_MCPD_DEPTH_ENV, v),
-            None => std::env::remove_var(CHAOS_MCPD_DEPTH_ENV),
-        }
-    }
+    restore_env(CHAOS_MCPD_DEPTH_ENV, saved);
 }
 
 fn guard_against_recursive_mcpd_refuses_beyond_max_depth() {
@@ -202,10 +191,5 @@ fn guard_against_recursive_mcpd_refuses_beyond_max_depth() {
     let result = guard_against_recursive_mcpd();
     assert!(result.is_err(), "expected recursion guard to trip");
     assert_eq!(result.err().unwrap().kind(), ErrorKind::WouldBlock);
-    unsafe {
-        match saved {
-            Some(v) => std::env::set_var(CHAOS_MCPD_DEPTH_ENV, v),
-            None => std::env::remove_var(CHAOS_MCPD_DEPTH_ENV),
-        }
-    }
+    restore_env(CHAOS_MCPD_DEPTH_ENV, saved);
 }

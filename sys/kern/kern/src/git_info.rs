@@ -269,37 +269,21 @@ async fn branch_remote_and_distance(
 
     // Compute distance as the number of commits HEAD is ahead of the branch.
     // Prefer local branch name if it exists; otherwise fall back to the remote ref (if any).
-    let count_output = if let Some(local_count) =
-        run_git_command_with_timeout(&["rev-list", "--count", &format!("{branch}..HEAD")], cwd)
-            .await
+    let count_output = match run_git_command_with_timeout(
+        &["rev-list", "--count", &format!("{branch}..HEAD")],
+        cwd,
+    )
+    .await
     {
-        if local_count.status.success() {
-            local_count
-        } else if let Some(remote_ref) = &found_remote_ref {
-            match run_git_command_with_timeout(
+        Some(local_count) if local_count.status.success() => local_count,
+        _ => {
+            let remote_ref = found_remote_ref.as_ref()?;
+            run_git_command_with_timeout(
                 &["rev-list", "--count", &format!("{remote_ref}..HEAD")],
                 cwd,
             )
-            .await
-            {
-                Some(remote_count) => remote_count,
-                None => return None,
-            }
-        } else {
-            return None;
+            .await?
         }
-    } else if let Some(remote_ref) = &found_remote_ref {
-        match run_git_command_with_timeout(
-            &["rev-list", "--count", &format!("{remote_ref}..HEAD")],
-            cwd,
-        )
-        .await
-        {
-            Some(remote_count) => remote_count,
-            None => return None,
-        }
-    } else {
-        return None;
     };
 
     if !count_output.status.success() {

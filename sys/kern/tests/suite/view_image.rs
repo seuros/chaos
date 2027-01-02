@@ -9,12 +9,11 @@ use chaos_ipc::openai_models::ModelsResponse;
 use chaos_ipc::openai_models::ReasoningEffort;
 use chaos_ipc::openai_models::ReasoningEffortPreset;
 use chaos_ipc::openai_models::TruncationPolicyConfig;
-use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::EventMsg;
-use chaos_ipc::protocol::Op;
 use chaos_ipc::protocol::SandboxPolicy;
 use chaos_ipc::user_input::UserInput;
 use chaos_kern::ChaosAuth;
+use chaos_kern::test_support::text_input;
 use core_test_support::responses;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
@@ -26,7 +25,8 @@ use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
-use core_test_support::wait_for_event;
+use core_test_support::user_turn;
+use core_test_support::wait_for_completion;
 use core_test_support::wait_for_event_with_timeout;
 use image::GenericImageView;
 use image::ImageBuffer;
@@ -103,22 +103,14 @@ async fn user_turn_with_local_image_attaches_image() -> anyhow::Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::LocalImage {
+        .submit(user_turn(
+            vec![UserInput::LocalImage {
                 path: abs_path.clone(),
             }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     wait_for_event_with_timeout(
@@ -207,23 +199,12 @@ async fn view_image_tool_attaches_local_image() -> anyhow::Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "please add the screenshot".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("please add the screenshot"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     let mut tool_event = None;
@@ -335,26 +316,15 @@ async fn view_image_tool_errors_clearly_for_unsupported_detail_values() -> anyho
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "please attach the image at low detail".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            service_tier: None,
-            summary: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("please attach the image at low detail"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let req = mock.single_request();
     let body_with_tool_output = req.body_json();
@@ -418,26 +388,15 @@ async fn view_image_tool_treats_null_detail_as_omitted() -> anyhow::Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "please attach the image with a null detail".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            service_tier: None,
-            summary: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("please attach the image with a null detail"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let req = mock.single_request();
     let function_output = req.function_call_output(call_id);
@@ -511,23 +470,12 @@ async fn view_image_tool_resizes_when_model_lacks_original_detail_support() -> a
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "please add the screenshot".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            service_tier: None,
-            summary: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("please add the screenshot"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     wait_for_event_with_timeout(
@@ -613,23 +561,12 @@ async fn view_image_tool_does_not_force_original_resolution_with_capability_feat
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "please add the screenshot".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            service_tier: None,
-            summary: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("please add the screenshot"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     wait_for_event_with_timeout(
@@ -705,26 +642,15 @@ async fn view_image_tool_errors_when_path_is_directory() -> anyhow::Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "please attach the folder".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("please attach the folder"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let req = mock.single_request();
     let body_with_tool_output = req.body_json();
@@ -783,26 +709,15 @@ async fn view_image_tool_placeholder_for_non_image_files() -> anyhow::Result<()>
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "please use the view_image tool to read the json file".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("please use the view_image tool to read the json file"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let request = mock.single_request();
     assert!(
@@ -864,26 +779,15 @@ async fn view_image_tool_errors_when_file_missing() -> anyhow::Result<()> {
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "please attach the missing image".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("please attach the missing image"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let req = mock.single_request();
     let body_with_tool_output = req.body_json();
@@ -997,26 +901,15 @@ async fn view_image_tool_returns_unsupported_message_for_text_only_model() -> an
     let mock = responses::mount_sse_once(&server, second_response).await;
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "please attach the image".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: model_slug.to_string(),
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("please attach the image"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            model_slug.to_string(),
+        ))
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let output_text = mock
         .single_request()
@@ -1077,25 +970,17 @@ async fn replaces_invalid_local_image_after_bad_request() -> anyhow::Result<()> 
     let session_model = session_configured.model.clone();
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::LocalImage {
+        .submit(user_turn(
+            vec![UserInput::LocalImage {
                 path: abs_path.clone(),
             }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::RootAccess).into(),
-            socket_policy: (&SandboxPolicy::RootAccess).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let first_body = invalid_image_mock.single_request().body_json();
     assert!(

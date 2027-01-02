@@ -1,3 +1,4 @@
+use crate::test_support::assistant_msg;
 use chaos_ipc::items::AgentMessageItem;
 use chaos_ipc::items::TurnItem;
 use chaos_ipc::models::ContentItem;
@@ -95,15 +96,7 @@ fn response_item_records_turn_ttft_for_first_output_signals() {
             input: "echo hi".to_string(),
         }
     ));
-    assert!(response_item_records_turn_ttft(&ResponseItem::Message {
-        id: None,
-        role: "assistant".to_string(),
-        content: vec![ContentItem::OutputText {
-            text: "hello".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    }));
+    assert!(response_item_records_turn_ttft(&assistant_msg("hello")));
 }
 
 #[test]

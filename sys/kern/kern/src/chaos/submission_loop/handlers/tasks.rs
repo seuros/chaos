@@ -35,58 +35,51 @@ pub async fn compact(sess: &Arc<Session>, sub_id: String) {
     .await;
 }
 
+async fn send_rollback_failed(sess: &Session, id: String, message: String) {
+    sess.send_event_raw(Event {
+        id,
+        msg: EventMsg::Error(ErrorEvent {
+            message,
+            chaos_error_info: Some(ChaosErrorInfo::ProcessRollbackFailed),
+        }),
+    })
+    .await;
+}
+
 pub async fn process_rollback(sess: &Arc<Session>, sub_id: String, num_turns: u32) {
     if num_turns == 0 {
-        sess.send_event_raw(Event {
-            id: sub_id,
-            msg: EventMsg::Error(ErrorEvent {
-                message: "num_turns must be >= 1".to_string(),
-                chaos_error_info: Some(ChaosErrorInfo::ProcessRollbackFailed),
-            }),
-        })
-        .await;
+        send_rollback_failed(sess, sub_id, "num_turns must be >= 1".to_string()).await;
         return;
     }
 
     let has_active_turn = { sess.active_turn.lock().await.is_some() };
     if has_active_turn {
-        sess.send_event_raw(Event {
-            id: sub_id,
-            msg: EventMsg::Error(ErrorEvent {
-                message: "Cannot rollback while a turn is in progress.".to_string(),
-                chaos_error_info: Some(ChaosErrorInfo::ProcessRollbackFailed),
-            }),
-        })
+        send_rollback_failed(
+            sess,
+            sub_id,
+            "Cannot rollback while a turn is in progress.".to_string(),
+        )
         .await;
         return;
     }
 
     let turn_context = sess.new_default_turn_with_sub_id(sub_id).await;
-    let recorder = {
-        let guard = sess.services.rollout.lock().await;
-        guard.clone()
-    };
+    let recorder = sess.rollout_recorder().await;
     let Some(recorder) = recorder else {
-        sess.send_event_raw(Event {
-            id: turn_context.sub_id.clone(),
-            msg: EventMsg::Error(ErrorEvent {
-                message: "thread rollback requires persisted session history".to_string(),
-                chaos_error_info: Some(ChaosErrorInfo::ProcessRollbackFailed),
-            }),
-        })
+        send_rollback_failed(
+            sess,
+            turn_context.sub_id.clone(),
+            "thread rollback requires persisted session history".to_string(),
+        )
         .await;
         return;
     };
     if let Err(err) = recorder.flush().await {
-        sess.send_event_raw(Event {
-            id: turn_context.sub_id.clone(),
-            msg: EventMsg::Error(ErrorEvent {
-                message: format!(
-                    "failed to flush persisted session history for rollback replay: {err}"
-                ),
-                chaos_error_info: Some(ChaosErrorInfo::ProcessRollbackFailed),
-            }),
-        })
+        send_rollback_failed(
+            sess,
+            turn_context.sub_id.clone(),
+            format!("failed to flush persisted session history for rollback replay: {err}"),
+        )
         .await;
         return;
     }
@@ -101,15 +94,11 @@ pub async fn process_rollback(sess: &Arc<Session>, sub_id: String, num_turns: u3
         Err(err) => {
             let live_rollout_items = recorder.snapshot_rollout_items();
             if live_rollout_items.is_empty() {
-                sess.send_event_raw(Event {
-                    id: turn_context.sub_id.clone(),
-                    msg: EventMsg::Error(ErrorEvent {
-                        message: format!(
-                            "failed to load persisted session history for rollback replay: {err}"
-                        ),
-                        chaos_error_info: Some(ChaosErrorInfo::ProcessRollbackFailed),
-                    }),
-                })
+                send_rollback_failed(
+                    sess,
+                    turn_context.sub_id.clone(),
+                    format!("failed to load persisted session history for rollback replay: {err}"),
+                )
                 .await;
                 return;
             }
@@ -216,10 +205,7 @@ pub(crate) async fn persist_process_name(
     name: String,
     source: process_names::ProcessNameSource,
 ) -> Result<(), String> {
-    let recorder = {
-        let rollout = sess.services.rollout.lock().await;
-        rollout.clone()
-    };
+    let recorder = sess.rollout_recorder().await;
     let Some(recorder) = recorder else {
         return Err("Session persistence is disabled; cannot rename process.".to_string());
     };

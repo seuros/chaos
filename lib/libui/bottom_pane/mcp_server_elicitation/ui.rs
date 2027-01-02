@@ -146,20 +146,6 @@ impl McpServerElicitationOverlay {
             .set_text_content(String::new(), Vec::new(), Vec::new());
     }
 
-    fn capture_composer_draft(&self) -> ComposerDraft {
-        ComposerDraft {
-            text: self.composer.current_text(),
-            text_elements: self.composer.text_elements(),
-            local_image_paths: self
-                .composer
-                .local_images()
-                .into_iter()
-                .map(|img| img.path)
-                .collect(),
-            pending_pastes: self.composer.pending_pastes(),
-        }
-    }
-
     pub(super) fn restore_current_draft(&mut self) {
         self.composer
             .set_placeholder_text(self.answer_placeholder().to_string());
@@ -185,7 +171,7 @@ impl McpServerElicitationOverlay {
         if self.current_field_is_select() {
             return;
         }
-        let draft = self.capture_composer_draft();
+        let draft = ComposerDraft::capture(&self.composer);
         if let Some(answer) = self.current_answer_mut() {
             if answer.answer_committed && answer.draft != draft {
                 answer.answer_committed = false;
@@ -296,15 +282,7 @@ impl McpServerElicitationOverlay {
     fn footer_tips(&self) -> Vec<FooterTip> {
         let mut tips = Vec::new();
         let is_last_field = self.current_index().saturating_add(1) >= self.field_count();
-        if self.current_field_is_select() {
-            if self.field_count() == 1 {
-                tips.push(FooterTip::highlighted("enter to submit"));
-            } else if is_last_field {
-                tips.push(FooterTip::highlighted("enter to submit all"));
-            } else {
-                tips.push(FooterTip::new("enter to submit answer"));
-            }
-        } else if self.field_count() == 1 {
+        if self.field_count() == 1 {
             tips.push(FooterTip::highlighted("enter to submit"));
         } else if is_last_field {
             tips.push(FooterTip::highlighted("enter to submit all"));
@@ -871,13 +849,13 @@ impl BottomPaneView for McpServerElicitationOverlay {
             return;
         }
 
-        let before = self.capture_composer_draft();
+        let before = ComposerDraft::capture(&self.composer);
         let (result, _) = self.composer.handle_key_event(key_event);
         let submitted = self.handle_composer_input_result(result);
         if submitted {
             return;
         }
-        let after = self.capture_composer_draft();
+        let after = ComposerDraft::capture(&self.composer);
         if before != after {
             self.validation_error = None;
             if let Some(answer) = self.current_answer_mut() {

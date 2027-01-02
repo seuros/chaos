@@ -85,15 +85,7 @@ pub fn kill_process_group_by_pid(pid: u32) -> io::Result<()> {
         return Ok(());
     }
 
-    let result = unsafe { libc::killpg(pgid, libc::SIGKILL) };
-    if result == -1 {
-        let err = io::Error::last_os_error();
-        if err.kind() != ErrorKind::NotFound {
-            return Err(err);
-        }
-    }
-
-    Ok(())
+    kill_process_group(pgid as u32)
 }
 
 /// Send SIGTERM to a specific process group ID (best-effort).

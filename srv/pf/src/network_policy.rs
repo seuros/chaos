@@ -137,8 +137,11 @@ impl NetworkDecision {
         Self::ask_with_source(reason, NetworkDecisionSource::Decider)
     }
 
-    pub fn deny_with_source(reason: impl Into<String>, source: NetworkDecisionSource) -> Self {
-        let reason = reason.into();
+    fn denied(
+        reason: String,
+        source: NetworkDecisionSource,
+        decision: NetworkPolicyDecision,
+    ) -> Self {
         let reason = if reason.is_empty() {
             REASON_POLICY_DENIED.to_string()
         } else {
@@ -147,22 +150,16 @@ impl NetworkDecision {
         Self::Deny {
             reason,
             source,
-            decision: NetworkPolicyDecision::Deny,
+            decision,
         }
     }
 
+    pub fn deny_with_source(reason: impl Into<String>, source: NetworkDecisionSource) -> Self {
+        Self::denied(reason.into(), source, NetworkPolicyDecision::Deny)
+    }
+
     pub fn ask_with_source(reason: impl Into<String>, source: NetworkDecisionSource) -> Self {
-        let reason = reason.into();
-        let reason = if reason.is_empty() {
-            REASON_POLICY_DENIED.to_string()
-        } else {
-            reason
-        };
-        Self::Deny {
-            reason,
-            source,
-            decision: NetworkPolicyDecision::Ask,
-        }
+        Self::denied(reason.into(), source, NetworkPolicyDecision::Ask)
     }
 }
 

@@ -45,6 +45,18 @@ fn absolute_path(path: &str) -> AbsolutePathBuf {
     AbsolutePathBuf::from_absolute_path(Path::new(path)).expect("absolute path")
 }
 
+fn bin_true_args(policy: &VfsPolicy, cwd: &Path) -> Vec<String> {
+    create_seatbelt_command_args(
+        vec!["/bin/true".to_string()],
+        policy,
+        SocketPolicy::Restricted,
+        cwd,
+        false,
+        None,
+        &MacOsSeatbeltProfileExtensions::default(),
+    )
+}
+
 fn seatbelt_policy_arg(args: &[String]) -> &str {
     let policy_index = args
         .iter()
@@ -117,15 +129,7 @@ fn explicit_unreadable_paths_are_excluded_from_full_disk_read_and_write_access()
         },
     ]);
 
-    let args = create_seatbelt_command_args(
-        vec!["/bin/true".to_string()],
-        &file_system_policy,
-        SocketPolicy::Restricted,
-        Path::new("/"),
-        false,
-        None,
-        &MacOsSeatbeltProfileExtensions::default(),
-    );
+    let args = bin_true_args(&file_system_policy, Path::new("/"));
 
     let policy = seatbelt_policy_arg(&args);
     let unreadable_roots = file_system_policy.get_unreadable_roots_with_cwd(Path::new("/"));
@@ -165,15 +169,7 @@ fn explicit_unreadable_paths_are_excluded_from_readable_roots() {
         },
     ]);
 
-    let args = create_seatbelt_command_args(
-        vec!["/bin/true".to_string()],
-        &file_system_policy,
-        SocketPolicy::Restricted,
-        Path::new("/"),
-        false,
-        None,
-        &MacOsSeatbeltProfileExtensions::default(),
-    );
+    let args = bin_true_args(&file_system_policy, Path::new("/"));
 
     let policy = seatbelt_policy_arg(&args);
     let readable_roots = file_system_policy.get_readable_roots_with_cwd(Path::new("/"));
@@ -329,15 +325,7 @@ fn seatbelt_workspace_write_nested_readable_root_stays_writable() {
         },
         cwd.as_path(),
     );
-    let args = create_seatbelt_command_args(
-        vec!["/bin/true".to_string()],
-        &policy,
-        SocketPolicy::Restricted,
-        cwd.as_path(),
-        false,
-        None,
-        &MacOsSeatbeltProfileExtensions::default(),
-    );
+    let args = bin_true_args(&policy, cwd.as_path());
 
     let docs_param = format!("-DWRITABLE_ROOT_0_RO_0={}", docs.as_path().display());
     assert!(

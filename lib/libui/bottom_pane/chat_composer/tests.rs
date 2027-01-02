@@ -165,13 +165,7 @@ pub(crate) fn chat_composer_prompt_suite() {
 
 fn footer_hint_row_is_separated_from_composer() {
     let sender = make_app_event_sender();
-    let composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let composer = default_composer(sender);
 
     let area = Rect::new(0, 0, 40, 6);
     let buf = renderable_buffer(&composer, area);
@@ -208,13 +202,7 @@ fn footer_hint_row_is_separated_from_composer() {
 
 fn footer_flash_overrides_footer_hint_override() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
     composer.set_footer_hint_override(Some(vec![("K".to_string(), "label".to_string())]));
     composer.show_footer_flash(Line::from("FLASH"), Duration::from_secs(10));
 
@@ -233,13 +221,7 @@ fn footer_flash_overrides_footer_hint_override() {
 
 fn footer_flash_expires_and_falls_back_to_hint_override() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
     composer.set_footer_hint_override(Some(vec![("K".to_string(), "label".to_string())]));
     composer.show_footer_flash(Line::from("FLASH"), Duration::from_secs(10));
     composer.footer_flash.as_mut().unwrap().expires_at = Instant::now() - Duration::from_secs(1);
@@ -255,6 +237,51 @@ fn footer_flash_expires_and_falls_back_to_hint_override() {
         !bottom_row.contains("FLASH"),
         "expected expired flash to be hidden, saw: {bottom_row:?}",
     );
+}
+
+fn custom_prompt(name: &str, content: &str) -> CustomPrompt {
+    CustomPrompt {
+        name: name.to_string(),
+        path: format!("/tmp/{name}.md").into(),
+        content: content.to_string(),
+        description: None,
+        argument_hint: None,
+    }
+}
+
+fn first_history_cell_text(
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
+) -> Option<String> {
+    while let Ok(event) = rx.try_recv() {
+        if let AppEvent::InsertHistoryCell(cell) = event {
+            return Some(
+                cell.display_lines(80)
+                    .into_iter()
+                    .map(|line| line.to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        }
+    }
+    None
+}
+
+fn assert_no_app_event(rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>) {
+    match rx.try_recv() {
+        Ok(event) => panic!("unexpected event: {event:?}"),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {}
+        Err(err) => panic!("unexpected channel state: {err:?}"),
+    }
+}
+
+fn default_composer(sender: AppEventSender) -> ChatComposer {
+    ChatComposer::new(
+        true,
+        sender,
+        false,
+        "Ask FreeChaOS to do anything".to_string(),
+        false,
+    )
 }
 
 fn snapshot_composer_state_with_width<F>(
@@ -425,13 +452,7 @@ fn base_footer_mode_tracks_empty_state_after_quit_hint_expires() {
     use crossterm::event::KeyCode;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     type_chars_humanlike(&mut composer, &['d']);
     composer.show_quit_shortcut_hint(key_hint::ctrl(KeyCode::Char('c')), true);
@@ -507,13 +528,7 @@ fn base_footer_mode_tracks_empty_state_after_quit_hint_expires() {
 
 fn clear_for_ctrl_c_records_cleared_draft() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     composer.set_text_content("draft text".to_string(), Vec::new(), Vec::new());
     assert_eq!(composer.clear_for_ctrl_c(), Some("draft text".to_string()));
@@ -531,13 +546,7 @@ fn clear_for_ctrl_c_preserves_pending_paste_history_entry() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let large = "x".repeat(LARGE_PASTE_CHAR_THRESHOLD + 5);
     composer.handle_paste(large.clone());
@@ -591,13 +600,7 @@ fn clear_for_ctrl_c_preserves_pending_paste_history_entry() {
 
 fn clear_for_ctrl_c_preserves_image_draft_state() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let path = PathBuf::from("example.png");
     composer.attach_image(path.clone());
@@ -632,13 +635,7 @@ fn clear_for_ctrl_c_preserves_image_draft_state() {
 
 fn clear_for_ctrl_c_preserves_remote_offset_image_labels() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
     let remote_image_url = "https://example.com/one.png".to_string();
     composer.set_remote_image_urls(vec![remote_image_url.clone()]);
     let text = "[Image #2] draft".to_string();
@@ -672,13 +669,7 @@ fn clear_for_ctrl_c_preserves_remote_offset_image_labels() {
 
 fn apply_history_entry_preserves_local_placeholders_after_remote_prefix() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let remote_image_url = "https://example.com/one.png".to_string();
     let local_image_path = PathBuf::from("/tmp/local-draft.png");
@@ -713,13 +704,7 @@ fn question_mark_only_toggles_on_first_char() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let (result, needs_redraw) =
         composer.handle_key_event(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
@@ -753,13 +738,7 @@ fn question_mark_does_not_toggle_during_paste_burst() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     // Force an active paste burst so this test doesn't depend on tight timing.
     composer
@@ -784,13 +763,7 @@ fn shortcut_overlay_persists_while_task_running() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let _ = composer.handle_key_event(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
     assert_eq!(composer.footer_mode, FooterMode::ShortcutOverlay);
@@ -933,13 +906,7 @@ fn enter_submits_when_file_popup_has_no_selection() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let input = "npx -y @kaeawc/auto-mobile@latest";
     composer.textarea.insert_str(input);
@@ -974,13 +941,7 @@ fn paste_burst_handles_non_ascii_immediate_input_and_buffered_unicode_payloads()
 白云千载 青山依旧\n\
 程序员 与 Unicode 同行";
 
-    let mut composer = ChatComposer::new(
-        true,
-        make_app_event_sender(),
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(make_app_event_sender());
     let _ = composer.handle_key_event(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
     assert!(composer.is_in_paste_burst());
     let _ = composer.handle_key_event(KeyEvent::new(KeyCode::Char('あ'), KeyModifiers::NONE));
@@ -990,13 +951,7 @@ fn paste_burst_handles_non_ascii_immediate_input_and_buffered_unicode_payloads()
         _ => panic!("expected Submitted"),
     }
 
-    let mut composer = ChatComposer::new(
-        true,
-        make_app_event_sender(),
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(make_app_event_sender());
     let _ = composer.handle_key_event(KeyEvent::new(KeyCode::Char('あ'), KeyModifiers::NONE));
     assert_eq!(composer.textarea.text(), "あ");
     assert!(!composer.is_in_paste_burst());
@@ -1005,13 +960,7 @@ fn paste_burst_handles_non_ascii_immediate_input_and_buffered_unicode_payloads()
         (&['你', '好', '\n', 'h', 'i'][..], "你好\nhi"),
         (&['你', '　', '好', '\n', 'h', 'i'][..], "你　好\nhi"),
     ] {
-        let mut composer = ChatComposer::new(
-            true,
-            make_app_event_sender(),
-            false,
-            "Ask FreeChaOS to do anything".to_string(),
-            false,
-        );
+        let mut composer = default_composer(make_app_event_sender());
         composer
             .paste_burst
             .begin_with_retro_grabbed(String::new(), Instant::now());
@@ -1028,13 +977,7 @@ fn paste_burst_handles_non_ascii_immediate_input_and_buffered_unicode_payloads()
         assert_eq!(composer.textarea.text(), expected);
     }
 
-    let mut composer = ChatComposer::new(
-        true,
-        make_app_event_sender(),
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(make_app_event_sender());
     composer
         .paste_burst
         .begin_with_retro_grabbed(String::new(), Instant::now());
@@ -1061,13 +1004,7 @@ fn ascii_burst_treats_enter_as_newline() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let mut now = Instant::now();
     let step = Duration::from_millis(1);
@@ -1110,13 +1047,7 @@ fn slash_context_enter_ignores_paste_burst_enter_suppression() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     composer.textarea.set_text_clearing_elements("/diff");
     composer.textarea.set_cursor("/diff".len());
@@ -1136,13 +1067,7 @@ fn non_char_key_flushes_active_burst_before_input() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     // Force an active burst so we can deterministically buffer characters without relying on
     // timing.
@@ -1169,13 +1094,7 @@ fn disable_paste_burst_flushes_pending_first_char_and_inserts_immediately() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     // First ASCII char is normally held briefly. Flip the config mid-stream and ensure the
     // held char is not dropped.
@@ -1200,13 +1119,7 @@ fn handle_paste_small_inserts_text() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let needs_redraw = composer.handle_paste("hello".to_string());
     assert!(needs_redraw);
@@ -1226,13 +1139,7 @@ fn empty_enter_returns_none() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     // Ensure composer is empty and press Enter.
     assert!(composer.textarea.text().is_empty());
@@ -1253,13 +1160,7 @@ fn handle_paste_large_uses_placeholder_and_replaces_on_submit() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let large = "x".repeat(LARGE_PASTE_CHAR_THRESHOLD + 10);
     let needs_redraw = composer.handle_paste(large.clone());
@@ -1284,13 +1185,7 @@ fn submit_at_character_limit_succeeds() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
     let input = "x".repeat(MAX_USER_INPUT_TEXT_CHARS);
     composer.textarea.set_text_clearing_elements(&input);
 
@@ -1309,13 +1204,7 @@ fn oversized_submit_reports_error_and_restores_draft() {
     use crossterm::event::KeyModifiers;
 
     let (sender, mut rx) = make_app_event_sender_with_rx();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
     let input = "x".repeat(MAX_USER_INPUT_TEXT_CHARS + 1);
     composer.textarea.set_text_clearing_elements(&input);
 
@@ -1325,21 +1214,9 @@ fn oversized_submit_reports_error_and_restores_draft() {
     assert_eq!(InputResult::None, result);
     assert_eq!(composer.textarea.text(), input);
 
-    let mut found_error = false;
-    while let Ok(event) = rx.try_recv() {
-        if let AppEvent::InsertHistoryCell(cell) = event {
-            let message = cell
-                .display_lines(80)
-                .into_iter()
-                .map(|line| line.to_string())
-                .collect::<Vec<_>>()
-                .join("\n");
-            assert!(message.contains(&user_input_too_large_message(input.chars().count())));
-            found_error = true;
-            break;
-        }
-    }
-    assert!(found_error, "expected oversized-input error history cell");
+    let message =
+        first_history_cell_text(&mut rx).expect("expected oversized-input error history cell");
+    assert!(message.contains(&user_input_too_large_message(input.chars().count())));
 }
 
 fn oversized_queued_submission_reports_error_and_restores_draft() {
@@ -1348,13 +1225,7 @@ fn oversized_queued_submission_reports_error_and_restores_draft() {
     use crossterm::event::KeyModifiers;
 
     let (sender, mut rx) = make_app_event_sender_with_rx();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
     composer.set_task_running(true);
     let input = "x".repeat(MAX_USER_INPUT_TEXT_CHARS + 1);
     composer.textarea.set_text_clearing_elements(&input);
@@ -1365,21 +1236,9 @@ fn oversized_queued_submission_reports_error_and_restores_draft() {
     assert_eq!(InputResult::None, result);
     assert_eq!(composer.textarea.text(), input);
 
-    let mut found_error = false;
-    while let Ok(event) = rx.try_recv() {
-        if let AppEvent::InsertHistoryCell(cell) = event {
-            let message = cell
-                .display_lines(80)
-                .into_iter()
-                .map(|line| line.to_string())
-                .collect::<Vec<_>>()
-                .join("\n");
-            assert!(message.contains(&user_input_too_large_message(input.chars().count())));
-            found_error = true;
-            break;
-        }
-    }
-    assert!(found_error, "expected oversized-input error history cell");
+    let message =
+        first_history_cell_text(&mut rx).expect("expected oversized-input error history cell");
+    assert!(message.contains(&user_input_too_large_message(input.chars().count())));
 }
 
 /// Behavior: editing that removes a paste placeholder should also clear the associated
@@ -1391,13 +1250,7 @@ fn edit_clears_pending_paste() {
 
     let large = "y".repeat(LARGE_PASTE_CHAR_THRESHOLD + 1);
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     composer.handle_paste(large);
     assert_eq!(composer.pending_pastes.len(), 1);
@@ -1430,13 +1283,7 @@ fn ui_snapshots() {
 
     for (name, input) in test_cases {
         // Create a fresh composer for each test case
-        let mut composer = ChatComposer::new(
-            true,
-            sender.clone(),
-            false,
-            "Ask FreeChaOS to do anything".to_string(),
-            false,
-        );
+        let mut composer = default_composer(sender.clone());
 
         if let Some(text) = input {
             composer.handle_paste(text);
@@ -1518,13 +1365,7 @@ fn slash_popup_model_first_for_mo_ui() {
 
     let sender = make_app_event_sender();
 
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     // Type "/mo" humanlike so paste-burst doesn’t interfere.
     type_chars_humanlike(&mut composer, &['/', 'm', 'o']);
@@ -1541,30 +1382,28 @@ fn slash_popup_model_first_for_mo_ui() {
     insta::assert_snapshot!("slash_popup_mo", terminal.backend());
 }
 
-fn slash_popup_model_first_for_mo_logic() {
+fn assert_slash_popup_selects(chars: &[char], typed: &str, expected: &str) {
     use super::super::command_popup::CommandItem;
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
-    type_chars_humanlike(&mut composer, &['/', 'm', 'o']);
+    let mut composer = default_composer(sender);
+    type_chars_humanlike(&mut composer, chars);
 
     match &composer.active_popup {
         ActivePopup::Command(popup) => match popup.selected_item() {
             Some(CommandItem::Builtin(cmd)) => {
-                assert_eq!(cmd.as_ref(), "model")
+                assert_eq!(cmd.as_ref(), expected)
             }
             Some(CommandItem::UserPrompt(_)) => {
-                panic!("unexpected prompt selected for '/mo'")
+                panic!("unexpected prompt selected for '{typed}'")
             }
-            None => panic!("no selected command for '/mo'"),
+            None => panic!("no selected command for '{typed}'"),
         },
-        _ => panic!("slash popup not active after typing '/mo'"),
+        _ => panic!("slash popup not active after typing '{typed}'"),
     }
+}
+
+fn slash_popup_model_first_for_mo_logic() {
+    assert_slash_popup_selects(&['/', 'm', 'o'], "/mo", "model");
 }
 
 fn slash_popup_resume_for_res_ui() {
@@ -1573,13 +1412,7 @@ fn slash_popup_resume_for_res_ui() {
 
     let sender = make_app_event_sender();
 
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     // Type "/res" humanlike so paste-burst doesn’t interfere.
     type_chars_humanlike(&mut composer, &['/', 'r', 'e', 's']);
@@ -1594,29 +1427,7 @@ fn slash_popup_resume_for_res_ui() {
 }
 
 fn slash_popup_resume_for_res_logic() {
-    use super::super::command_popup::CommandItem;
-    let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
-    type_chars_humanlike(&mut composer, &['/', 'r', 'e', 's']);
-
-    match &composer.active_popup {
-        ActivePopup::Command(popup) => match popup.selected_item() {
-            Some(CommandItem::Builtin(cmd)) => {
-                assert_eq!(cmd.as_ref(), "resume")
-            }
-            Some(CommandItem::UserPrompt(_)) => {
-                panic!("unexpected prompt selected for '/res'")
-            }
-            None => panic!("no selected command for '/res'"),
-        },
-        _ => panic!("slash popup not active after typing '/res'"),
-    }
+    assert_slash_popup_selects(&['/', 'r', 'e', 's'], "/res", "resume");
 }
 
 fn flush_after_paste_burst(composer: &mut ChatComposer) -> bool {
@@ -1644,19 +1455,31 @@ fn type_chars_humanlike(composer: &mut ChatComposer, chars: &[char]) {
     }
 }
 
+fn assert_dispatched_command(result: InputResult, name: &str) {
+    match result {
+        InputResult::Command(cmd) => {
+            assert_eq!(cmd.as_ref(), name);
+        }
+        InputResult::CommandWithArgs(_, _, _) => {
+            panic!("expected command dispatch without args for '/{name}'")
+        }
+        InputResult::Submitted { text, .. } => {
+            panic!("expected command dispatch, but composer submitted literal text: {text}")
+        }
+        InputResult::Queued { .. } => {
+            panic!("expected command dispatch, but composer queued literal text")
+        }
+        InputResult::None => panic!("expected Command result for '/{name}'"),
+    }
+}
+
 fn slash_command_dispatches_and_does_not_submit_literal_text() {
     use crossterm::event::KeyCode;
     use crossterm::event::KeyEvent;
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     // Type a slash command that exists in the enum. /model is a stable
     // built-in and not in ALIAS_COMMANDS, so it behaves the same as any
@@ -1669,21 +1492,7 @@ fn slash_command_dispatches_and_does_not_submit_literal_text() {
 
     // When a slash command is dispatched, the composer should return a
     // Command result (not submit literal text) and clear its textarea.
-    match result {
-        InputResult::Command(cmd) => {
-            assert_eq!(cmd.as_ref(), "model");
-        }
-        InputResult::CommandWithArgs(_, _, _) => {
-            panic!("expected command dispatch without args for '/model'")
-        }
-        InputResult::Submitted { text, .. } => {
-            panic!("expected command dispatch, but composer submitted literal text: {text}")
-        }
-        InputResult::Queued { .. } => {
-            panic!("expected command dispatch, but composer queued literal text")
-        }
-        InputResult::None => panic!("expected Command result for '/model'"),
-    }
+    assert_dispatched_command(result, "model");
     assert!(composer.textarea.is_empty(), "composer should be cleared");
 }
 
@@ -1693,13 +1502,7 @@ fn kill_buffer_persists_after_submit() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
     composer.textarea.insert_str("restore me");
     composer.textarea.set_cursor(0);
 
@@ -1724,13 +1527,7 @@ fn kill_buffer_persists_after_slash_command_dispatch() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
     composer.textarea.insert_str("restore me");
     composer.textarea.set_cursor(0);
 
@@ -1760,13 +1557,7 @@ fn slash_command_disabled_while_task_running_keeps_text() {
     use crossterm::event::KeyModifiers;
 
     let (sender, mut rx) = make_app_event_sender_with_rx();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
     composer.set_task_running(true);
     composer
         .textarea
@@ -1778,21 +1569,8 @@ fn slash_command_disabled_while_task_running_keeps_text() {
     assert_eq!(InputResult::None, result);
     assert_eq!("/review these changes", composer.textarea.text());
 
-    let mut found_error = false;
-    while let Ok(event) = rx.try_recv() {
-        if let AppEvent::InsertHistoryCell(cell) = event {
-            let message = cell
-                .display_lines(80)
-                .into_iter()
-                .map(|line| line.to_string())
-                .collect::<Vec<_>>()
-                .join("\n");
-            assert!(message.contains("disabled while a task is in progress"));
-            found_error = true;
-            break;
-        }
-    }
-    assert!(found_error, "expected error history cell to be sent");
+    let message = first_history_cell_text(&mut rx).expect("expected error history cell to be sent");
+    assert!(message.contains("disabled while a task is in progress"));
 }
 
 fn extract_args_supports_quoted_paths_single_arg() {
@@ -1834,13 +1612,7 @@ fn slash_tab_completion_moves_cursor_to_end() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     type_chars_humanlike(&mut composer, &['/', 'c', 'o', 'm']);
 
@@ -1853,13 +1625,7 @@ fn slash_tab_completion_moves_cursor_to_end() {
 
 fn slash_tab_then_enter_dispatches_builtin_command() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     // Type a prefix and complete with Tab, which inserts a trailing space
     // and moves the cursor beyond the '/name' token (hides the popup).
@@ -1889,13 +1655,7 @@ fn slash_tab_then_enter_dispatches_builtin_command() {
 
 fn slash_command_elementizes_on_space() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
     composer.set_collaboration_modes_enabled(true);
 
     type_chars_humanlike(&mut composer, &['/', 'p', 'l', 'a', 'n', ' ']);
@@ -1909,13 +1669,7 @@ fn slash_command_elementizes_on_space() {
 
 fn slash_command_elementizes_only_known_commands() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
     composer.set_collaboration_modes_enabled(true);
 
     type_chars_humanlike(&mut composer, &['/', 'U', 's', 'e', 'r', 's', ' ']);
@@ -1928,13 +1682,7 @@ fn slash_command_elementizes_only_known_commands() {
 
 fn slash_command_element_removed_when_not_at_start() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     type_chars_humanlike(&mut composer, &['/', 'r', 'e', 'v', 'i', 'e', 'w', ' ']);
 
@@ -1958,13 +1706,7 @@ fn tab_submits_when_no_task_running() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     type_chars_humanlike(&mut composer, &['h', 'i']);
 
@@ -1984,13 +1726,7 @@ fn tab_does_not_submit_for_bang_shell_command() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
     composer.set_task_running(false);
 
     type_chars_humanlike(&mut composer, &['!', 'l', 's']);
@@ -2011,34 +1747,14 @@ fn slash_mention_dispatches_command_and_inserts_at() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     type_chars_humanlike(&mut composer, &['/', 'm', 'e', 'n', 't', 'i', 'o', 'n']);
 
     let (result, _needs_redraw) =
         composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
-    match result {
-        InputResult::Command(cmd) => {
-            assert_eq!(cmd.as_ref(), "mention");
-        }
-        InputResult::CommandWithArgs(_, _, _) => {
-            panic!("expected command dispatch without args for '/mention'")
-        }
-        InputResult::Submitted { text, .. } => {
-            panic!("expected command dispatch, but composer submitted literal text: {text}")
-        }
-        InputResult::Queued { .. } => {
-            panic!("expected command dispatch, but composer queued literal text")
-        }
-        InputResult::None => panic!("expected Command result for '/mention'"),
-    }
+    assert_dispatched_command(result, "mention");
     assert!(composer.textarea.is_empty(), "composer should be cleared");
     composer.insert_str("@");
     assert_eq!(composer.textarea.text(), "@");
@@ -2050,13 +1766,7 @@ fn slash_plan_args_preserve_text_elements() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
     composer.set_collaboration_modes_enabled(true);
 
     type_chars_humanlike(&mut composer, &['/', 'p', 'l', 'a', 'n', ' ']);
@@ -2102,13 +1812,7 @@ fn file_completion_preserves_large_paste_placeholder_elements() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let large = "x".repeat(LARGE_PASTE_CHAR_THRESHOLD + 5);
     let placeholder = format!("[Pasted Content {} chars]", large.chars().count());
@@ -2157,13 +1861,7 @@ fn test_multiple_pastes_submission() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     // Define test cases: (paste content, is_large)
     let test_cases = [
@@ -2233,13 +1931,7 @@ fn test_placeholder_deletion() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     // Define test cases: (content, is_large)
     let test_cases = [
@@ -2305,13 +1997,7 @@ fn deleting_duplicate_length_pastes_removes_only_target() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let paste = "x".repeat(LARGE_PASTE_CHAR_THRESHOLD + 4);
     let placeholder_base = format!("[Pasted Content {} chars]", paste.chars().count());
@@ -2342,13 +2028,7 @@ fn large_paste_numbering_does_not_reuse_after_deletion() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let paste = "x".repeat(LARGE_PASTE_CHAR_THRESHOLD + 4);
     let base = format!("[Pasted Content {} chars]", paste.chars().count());
@@ -2380,13 +2060,7 @@ fn test_partial_placeholder_deletion() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     // Define test cases: (cursor_position_from_end, expected_pending_count)
     let test_cases = [
@@ -2426,13 +2100,7 @@ fn test_partial_placeholder_deletion() {
 // --- Image attachment tests ---
 fn attach_image_and_submit_includes_local_image_paths() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
     let path = PathBuf::from("/tmp/image1.png");
     composer.attach_image(path.clone());
     composer.handle_paste(" hi".into());
@@ -2461,13 +2129,7 @@ fn attach_image_and_submit_includes_local_image_paths() {
 
 fn submit_captures_recent_mention_bindings_before_clearing_textarea() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let mention_bindings = vec![MentionBinding {
         mention: "figma".to_string(),
@@ -2491,13 +2153,7 @@ fn submit_captures_recent_mention_bindings_before_clearing_textarea() {
 
 fn history_navigation_restores_remote_and_local_image_attachments() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
     let remote_image_url = "https://example.com/remote.png".to_string();
     composer.set_remote_image_urls(vec![remote_image_url.clone()]);
     let path = PathBuf::from("/tmp/image1.png");
@@ -2523,13 +2179,7 @@ fn history_navigation_restores_remote_and_local_image_attachments() {
 
 fn history_navigation_restores_remote_only_submissions() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
     let remote_image_urls = vec![
         "https://example.com/one.png".to_string(),
         "https://example.com/two.png".to_string(),
@@ -2553,13 +2203,7 @@ fn history_navigation_restores_remote_only_submissions() {
 
 fn history_navigation_leaves_cursor_at_end_of_line() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     type_chars_humanlike(&mut composer, &['f', 'i', 'r', 's', 't']);
     let (result, _needs_redraw) =
@@ -2594,13 +2238,7 @@ fn history_navigation_leaves_cursor_at_end_of_line() {
 
 fn set_text_content_reattaches_images_without_placeholder_metadata() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let placeholder = local_image_label_text(1);
     let text = format!("{placeholder} restored");
@@ -2614,13 +2252,7 @@ fn set_text_content_reattaches_images_without_placeholder_metadata() {
 
 fn large_paste_preserves_image_text_elements_on_submit() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let large_content = "x".repeat(LARGE_PASTE_CHAR_THRESHOLD + 5);
     composer.handle_paste(large_content.clone());
@@ -2654,13 +2286,7 @@ fn large_paste_preserves_image_text_elements_on_submit() {
 
 fn large_paste_with_leading_whitespace_trims_and_shifts_elements() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let large_content = format!("  {}", "x".repeat(LARGE_PASTE_CHAR_THRESHOLD + 5));
     composer.handle_paste(large_content.clone());
@@ -2694,13 +2320,7 @@ fn large_paste_with_leading_whitespace_trims_and_shifts_elements() {
 
 fn pasted_crlf_normalizes_newlines_for_elements() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let pasted = "line1\r\nline2\r\n".to_string();
     composer.handle_paste(pasted);
@@ -2734,13 +2354,7 @@ fn pasted_crlf_normalizes_newlines_for_elements() {
 
 fn suppressed_submission_restores_pending_paste_payload() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     composer.textarea.set_text_clearing_elements("/unknown ");
     composer.textarea.set_cursor("/unknown ".len());
@@ -2776,13 +2390,7 @@ fn suppressed_submission_restores_pending_paste_payload() {
 
 fn attach_image_without_text_submits_empty_text_and_images() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
     let path = PathBuf::from("/tmp/image2.png");
     composer.attach_image(path.clone());
     let (result, _) = composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -2812,13 +2420,7 @@ fn attach_image_without_text_submits_empty_text_and_images() {
 
 fn duplicate_image_placeholders_get_suffix() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
     let path = PathBuf::from("/tmp/image_dup.png");
     composer.attach_image(path.clone());
     composer.handle_paste(" ".into());
@@ -2833,13 +2435,7 @@ fn duplicate_image_placeholders_get_suffix() {
 
 fn image_placeholder_backspace_behaves_like_text_placeholder() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
     let path = PathBuf::from("/tmp/image3.png");
     composer.attach_image(path.clone());
     let placeholder = composer.attached_images[0].placeholder.clone();
@@ -2871,13 +2467,7 @@ fn backspace_with_multibyte_text_before_placeholder_does_not_panic() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     // Insert an image placeholder at the start
     let path = PathBuf::from("/tmp/image_multibyte.png");
@@ -2895,13 +2485,7 @@ fn backspace_with_multibyte_text_before_placeholder_does_not_panic() {
 
 fn deleting_one_of_duplicate_image_placeholders_removes_one_entry() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let path1 = PathBuf::from("/tmp/image_dup1.png");
     let path2 = PathBuf::from("/tmp/image_dup2.png");
@@ -2953,13 +2537,7 @@ fn deleting_reordered_image_one_renumbers_text_in_place() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let path1 = PathBuf::from("/tmp/image_first.png");
     let path2 = PathBuf::from("/tmp/image_second.png");
@@ -3014,13 +2592,7 @@ fn deleting_first_text_element_renumbers_following_text_element() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let path1 = PathBuf::from("/tmp/image_first.png");
     let path2 = PathBuf::from("/tmp/image_second.png");
@@ -3050,13 +2622,7 @@ fn pasting_filepath_attaches_image() {
     img.save(&tmp_path).expect("failed to write temp png");
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let needs_redraw = composer.handle_paste(tmp_path.to_string_lossy().to_string());
     assert!(needs_redraw);
@@ -3070,22 +2636,10 @@ fn selecting_custom_prompt_without_args_submits_content() {
     let prompt_text = "Hello from saved prompt";
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     // Inject prompts as if received via event.
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: prompt_text.to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
+    composer.set_custom_prompts(vec![custom_prompt("my-prompt", prompt_text)]);
 
     composer
         .textarea
@@ -3102,103 +2656,41 @@ fn selecting_custom_prompt_without_args_submits_content() {
     assert!(composer.textarea.is_empty());
 }
 
-fn custom_prompt_submission_expands_arguments() {
+fn assert_custom_prompt_submits(prompt: CustomPrompt, input: &str, expected: &str) {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: "Review $USER changes on $BRANCH".to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
+    composer.set_custom_prompts(vec![prompt]);
 
-    composer
-        .textarea
-        .set_text_clearing_elements("/prompts:my-prompt USER=Alice BRANCH=main");
+    composer.textarea.set_text_clearing_elements(input);
 
     let (result, _needs_redraw) =
         composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
     std::assert_matches!(
         result,
-        InputResult::Submitted { text, .. }
-            if text == "Review Alice changes on main"
+        InputResult::Submitted { text, .. } if text == expected
     );
     assert!(composer.textarea.is_empty());
+}
+
+fn custom_prompt_submission_expands_arguments() {
+    assert_custom_prompt_submits(
+        custom_prompt("my-prompt", "Review $USER changes on $BRANCH"),
+        "/prompts:my-prompt USER=Alice BRANCH=main",
+        "Review Alice changes on main",
+    );
 }
 
 fn custom_prompt_submission_accepts_quoted_values() {
-    let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
+    assert_custom_prompt_submits(
+        custom_prompt("my-prompt", "Pair $USER with $BRANCH"),
+        "/prompts:my-prompt USER=\"Alice Smith\" BRANCH=dev-main",
+        "Pair Alice Smith with dev-main",
     );
-
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: "Pair $USER with $BRANCH".to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
-
-    composer
-        .textarea
-        .set_text_clearing_elements("/prompts:my-prompt USER=\"Alice Smith\" BRANCH=dev-main");
-
-    let (result, _needs_redraw) =
-        composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-
-    std::assert_matches!(
-        result,
-        InputResult::Submitted { text, .. }
-            if text == "Pair Alice Smith with dev-main"
-    );
-    assert!(composer.textarea.is_empty());
 }
 
-fn custom_prompt_submission_preserves_image_placeholder_unquoted() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
-    let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
-
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: "Review $IMG".to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
-
-    composer
-        .textarea
-        .set_text_clearing_elements("/prompts:my-prompt IMG=");
-    composer.textarea.set_cursor(composer.textarea.text().len());
-    let path = PathBuf::from("/tmp/image_prompt.png");
-    composer.attach_image(path);
-
-    let (result, _needs_redraw) =
-        composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+fn assert_submitted_review_with_image_placeholder(result: InputResult) {
     match result {
         InputResult::Submitted {
             text,
@@ -3221,27 +2713,37 @@ fn custom_prompt_submission_preserves_image_placeholder_unquoted() {
     }
 }
 
+fn custom_prompt_submission_preserves_image_placeholder_unquoted() {
+    use crossterm::event::KeyCode;
+    use crossterm::event::KeyEvent;
+    use crossterm::event::KeyModifiers;
+
+    let sender = make_app_event_sender();
+    let mut composer = default_composer(sender);
+
+    composer.set_custom_prompts(vec![custom_prompt("my-prompt", "Review $IMG")]);
+
+    composer
+        .textarea
+        .set_text_clearing_elements("/prompts:my-prompt IMG=");
+    composer.textarea.set_cursor(composer.textarea.text().len());
+    let path = PathBuf::from("/tmp/image_prompt.png");
+    composer.attach_image(path);
+
+    let (result, _needs_redraw) =
+        composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_submitted_review_with_image_placeholder(result);
+}
+
 fn custom_prompt_submission_preserves_image_placeholder_quoted() {
     use crossterm::event::KeyCode;
     use crossterm::event::KeyEvent;
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: "Review $IMG".to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
+    composer.set_custom_prompts(vec![custom_prompt("my-prompt", "Review $IMG")]);
 
     composer
         .textarea
@@ -3253,26 +2755,7 @@ fn custom_prompt_submission_preserves_image_placeholder_quoted() {
 
     let (result, _needs_redraw) =
         composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match result {
-        InputResult::Submitted {
-            text,
-            text_elements,
-        } => {
-            let placeholder = local_image_label_text(1);
-            assert_eq!(text, format!("Review {placeholder}"));
-            assert_eq!(
-                text_elements,
-                vec![TextElement::new(
-                    ByteRange {
-                        start: "Review ".len(),
-                        end: "Review ".len() + placeholder.len(),
-                    },
-                    Some(placeholder),
-                )]
-            );
-        }
-        _ => panic!("expected Submitted"),
-    }
+    assert_submitted_review_with_image_placeholder(result);
 }
 
 fn custom_prompt_submission_drops_unused_image_arg() {
@@ -3281,21 +2764,9 @@ fn custom_prompt_submission_drops_unused_image_arg() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: "Review changes".to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
+    composer.set_custom_prompts(vec![custom_prompt("my-prompt", "Review changes")]);
 
     composer
         .textarea
@@ -3327,22 +2798,13 @@ fn custom_prompt_with_large_paste_expands_correctly() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     // Create a custom prompt with positional args (no named args like $USER)
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "code-review".to_string(),
-        path: "/tmp/code-review.md".to_string().into(),
-        content: "Please review the following code:\n\n$1".to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
+    composer.set_custom_prompts(vec![custom_prompt(
+        "code-review",
+        "Please review the following code:\n\n$1",
+    )]);
 
     // Type the slash command
     let command_text = "/prompts:code-review ";
@@ -3389,21 +2851,9 @@ fn custom_prompt_with_large_paste_and_image_preserves_elements() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: "Review $IMG\n\n$CODE".to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
+    composer.set_custom_prompts(vec![custom_prompt("my-prompt", "Review $IMG\n\n$CODE")]);
 
     composer
         .textarea
@@ -3439,91 +2889,43 @@ fn custom_prompt_with_large_paste_and_image_preserves_elements() {
     }
 }
 
-fn slash_path_input_submits_without_command_error() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
+fn assert_submits_as_text_without_events(input: &str, expected: &str) {
     let (sender, mut rx) = make_app_event_sender_with_rx();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
-    composer
-        .textarea
-        .set_text_clearing_elements("/Users/example/project/src/main.rs");
+    composer.textarea.set_text_clearing_elements(input);
 
     let (result, _needs_redraw) =
         composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
     if let InputResult::Submitted { text, .. } = result {
-        assert_eq!(text, "/Users/example/project/src/main.rs");
+        assert_eq!(text, expected);
     } else {
         panic!("expected Submitted");
     }
     assert!(composer.textarea.is_empty());
-    match rx.try_recv() {
-        Ok(event) => panic!("unexpected event: {event:?}"),
-        Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {}
-        Err(err) => panic!("unexpected channel state: {err:?}"),
-    }
+    assert_no_app_event(&mut rx);
+}
+
+fn slash_path_input_submits_without_command_error() {
+    assert_submits_as_text_without_events(
+        "/Users/example/project/src/main.rs",
+        "/Users/example/project/src/main.rs",
+    );
 }
 
 fn slash_with_leading_space_submits_as_text() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
-    let (sender, mut rx) = make_app_event_sender_with_rx();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
+    assert_submits_as_text_without_events(
+        " /this-looks-like-a-command",
+        "/this-looks-like-a-command",
     );
-
-    composer
-        .textarea
-        .set_text_clearing_elements(" /this-looks-like-a-command");
-
-    let (result, _needs_redraw) =
-        composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-
-    if let InputResult::Submitted { text, .. } = result {
-        assert_eq!(text, "/this-looks-like-a-command");
-    } else {
-        panic!("expected Submitted");
-    }
-    assert!(composer.textarea.is_empty());
-    match rx.try_recv() {
-        Ok(event) => panic!("unexpected event: {event:?}"),
-        Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {}
-        Err(err) => panic!("unexpected channel state: {err:?}"),
-    }
 }
 
 fn custom_prompt_invalid_args_reports_error() {
     let (sender, mut rx) = make_app_event_sender_with_rx();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: "Review $USER changes".to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
+    composer.set_custom_prompts(vec![custom_prompt("my-prompt", "Review $USER changes")]);
 
     composer
         .textarea
@@ -3538,40 +2940,18 @@ fn custom_prompt_invalid_args_reports_error() {
         composer.textarea.text()
     );
 
-    let mut found_error = false;
-    while let Ok(event) = rx.try_recv() {
-        if let AppEvent::InsertHistoryCell(cell) = event {
-            let message = cell
-                .display_lines(80)
-                .into_iter()
-                .map(|line| line.to_string())
-                .collect::<Vec<_>>()
-                .join("\n");
-            assert!(message.contains("expected key=value"));
-            found_error = true;
-            break;
-        }
-    }
-    assert!(found_error, "expected error history cell to be sent");
+    let message = first_history_cell_text(&mut rx).expect("expected error history cell to be sent");
+    assert!(message.contains("expected key=value"));
 }
 
 fn custom_prompt_missing_required_args_reports_error() {
     let (sender, mut rx) = make_app_event_sender_with_rx();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: "Review $USER changes on $BRANCH".to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
+    composer.set_custom_prompts(vec![custom_prompt(
+        "my-prompt",
+        "Review $USER changes on $BRANCH",
+    )]);
 
     // Provide only one of the required args
     composer
@@ -3584,25 +2964,10 @@ fn custom_prompt_missing_required_args_reports_error() {
     assert_eq!(InputResult::None, result);
     assert_eq!("/prompts:my-prompt USER=Alice", composer.textarea.text());
 
-    let mut found_error = false;
-    while let Ok(event) = rx.try_recv() {
-        if let AppEvent::InsertHistoryCell(cell) = event {
-            let message = cell
-                .display_lines(80)
-                .into_iter()
-                .map(|line| line.to_string())
-                .collect::<Vec<_>>()
-                .join("\n");
-            assert!(message.to_lowercase().contains("missing required args"));
-            assert!(message.contains("BRANCH"));
-            found_error = true;
-            break;
-        }
-    }
-    assert!(
-        found_error,
-        "expected missing args error history cell to be sent"
-    );
+    let message = first_history_cell_text(&mut rx)
+        .expect("expected missing args error history cell to be sent");
+    assert!(message.to_lowercase().contains("missing required args"));
+    assert!(message.contains("BRANCH"));
 }
 
 fn selecting_custom_prompt_with_args_expands_placeholders() {
@@ -3610,21 +2975,9 @@ fn selecting_custom_prompt_with_args_expands_placeholders() {
     let prompt_text = "Header: $1\nArgs: $ARGUMENTS\nNinth: $9\n";
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: prompt_text.to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
+    composer.set_custom_prompts(vec![custom_prompt("my-prompt", prompt_text)]);
 
     composer
         .textarea
@@ -3642,21 +2995,9 @@ fn selecting_custom_prompt_with_args_expands_placeholders() {
 
 fn popup_prompt_submission_prunes_unused_image_attachments() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: "Hello".to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
+    composer.set_custom_prompts(vec![custom_prompt("my-prompt", "Hello")]);
 
     composer.attach_image(PathBuf::from("/tmp/unused.png"));
     composer.textarea.set_cursor(0);
@@ -3678,21 +3019,9 @@ fn popup_prompt_submission_prunes_unused_image_attachments() {
 
 fn numeric_prompt_auto_submit_prunes_unused_image_attachments() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: "Hello $1".to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
+    composer.set_custom_prompts(vec![custom_prompt("my-prompt", "Hello $1")]);
 
     composer
         .textarea
@@ -3716,21 +3045,9 @@ fn numeric_prompt_auto_submit_prunes_unused_image_attachments() {
 
 fn numeric_prompt_auto_submit_expands_pending_pastes() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: "Echo: $1".to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
+    composer.set_custom_prompts(vec![custom_prompt("my-prompt", "Echo: $1")]);
 
     composer
         .textarea
@@ -3754,21 +3071,9 @@ fn numeric_prompt_auto_submit_expands_pending_pastes() {
 
 fn queued_prompt_submission_prunes_unused_image_attachments() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: "Hello $1".to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
+    composer.set_custom_prompts(vec![custom_prompt("my-prompt", "Hello $1")]);
 
     composer
         .textarea
@@ -3793,21 +3098,9 @@ fn queued_prompt_submission_prunes_unused_image_attachments() {
 
 fn prompt_expansion_over_character_limit_reports_error_and_restores_draft() {
     let (sender, mut rx) = make_app_event_sender_with_rx();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: "Echo: $1".to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
+    composer.set_custom_prompts(vec![custom_prompt("my-prompt", "Echo: $1")]);
 
     let oversized_arg = "x".repeat(MAX_USER_INPUT_TEXT_CHARS);
     let original_input = format!("/prompts:my-prompt {oversized_arg}");
@@ -3822,33 +3115,15 @@ fn prompt_expansion_over_character_limit_reports_error_and_restores_draft() {
     assert_eq!(composer.textarea.text(), original_input);
 
     let actual_chars = format!("Echo: {oversized_arg}").chars().count();
-    let mut found_error = false;
-    while let Ok(event) = rx.try_recv() {
-        if let AppEvent::InsertHistoryCell(cell) = event {
-            let message = cell
-                .display_lines(80)
-                .into_iter()
-                .map(|line| line.to_string())
-                .collect::<Vec<_>>()
-                .join("\n");
-            assert!(message.contains(&user_input_too_large_message(actual_chars)));
-            found_error = true;
-            break;
-        }
-    }
-    assert!(found_error, "expected oversized-input error history cell");
+    let message =
+        first_history_cell_text(&mut rx).expect("expected oversized-input error history cell");
+    assert!(message.contains(&user_input_too_large_message(actual_chars)));
 }
 
 fn selecting_custom_prompt_with_positional_args_submits_numeric_expansion() {
     let prompt_text = "Header: $1\nArgs: $ARGUMENTS\n";
 
-    let prompt = CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: prompt_text.to_string(),
-        description: None,
-        argument_hint: None,
-    };
+    let prompt = custom_prompt("my-prompt", prompt_text);
 
     let action = prompt_selection_action(
         &prompt,
@@ -3871,56 +3146,21 @@ fn selecting_custom_prompt_with_positional_args_submits_numeric_expansion() {
 fn numeric_prompt_positional_args_does_not_error() {
     // Ensure that a prompt with only numeric placeholders does not trigger
     // key=value parsing errors when given positional arguments.
-    let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
-
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "elegant".to_string(),
-        path: "/tmp/elegant.md".to_string().into(),
-        content: "Echo: $ARGUMENTS".to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
-
     // Type positional args; should submit with numeric expansion, no errors.
-    composer
-        .textarea
-        .set_text_clearing_elements("/prompts:elegant hi");
-    let (result, _needs_redraw) =
-        composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-
-    std::assert_matches!(
-        result,
-        InputResult::Submitted { text, .. } if text == "Echo: hi"
+    assert_custom_prompt_submits(
+        custom_prompt("elegant", "Echo: $ARGUMENTS"),
+        "/prompts:elegant hi",
+        "Echo: hi",
     );
-    assert!(composer.textarea.is_empty());
 }
 
 fn selecting_custom_prompt_with_no_args_inserts_template() {
     let prompt_text = "X:$1 Y:$2 All:[$ARGUMENTS]";
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "p".to_string(),
-        path: "/tmp/p.md".to_string().into(),
-        content: prompt_text.to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
+    composer.set_custom_prompts(vec![custom_prompt("p", prompt_text)]);
 
     composer.textarea.set_text_clearing_elements("/prompts:p");
     composer.sync_popups();
@@ -3938,21 +3178,9 @@ fn selecting_custom_prompt_preserves_literal_dollar_dollar() {
     let prompt_text = "Cost: $$ and first: $1";
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "price".to_string(),
-        path: "/tmp/price.md".to_string().into(),
-        content: prompt_text.to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
+    composer.set_custom_prompts(vec![custom_prompt("price", prompt_text)]);
 
     composer
         .textarea
@@ -3972,21 +3200,9 @@ fn custom_prompt_reuses_arguments_join() {
     let prompt_text = "First: $ARGUMENTS\nSecond: $ARGUMENTS";
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
-    composer.set_custom_prompts(vec![CustomPrompt {
-        name: "repeat".to_string(),
-        path: "/tmp/repeat.md".to_string().into(),
-        content: prompt_text.to_string(),
-        description: None,
-        argument_hint: None,
-    }]);
+    composer.set_custom_prompts(vec![custom_prompt("repeat", prompt_text)]);
 
     composer
         .textarea
@@ -4011,13 +3227,7 @@ fn pending_first_ascii_char_flushes_as_typed() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let _ = composer.handle_key_event(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
     assert!(composer.is_in_paste_burst());
@@ -4038,13 +3248,7 @@ fn burst_paste_fast_small_buffers_and_flushes_on_stop() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let count = 32;
     let mut now = Instant::now();
@@ -4083,13 +3287,7 @@ fn burst_paste_fast_small_buffers_and_flushes_on_stop() {
 /// the payload is large, it should insert a placeholder and defer the full text until submit.
 fn burst_paste_fast_large_inserts_placeholder_on_flush() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let count = LARGE_PASTE_CHAR_THRESHOLD + 1; // > threshold to trigger placeholder
     let mut now = Instant::now();
@@ -4120,13 +3318,7 @@ fn burst_paste_fast_large_inserts_placeholder_on_flush() {
 /// burst. Characters should appear immediately and should not trigger a paste placeholder.
 fn humanlike_typing_1000_chars_appears_live_no_placeholder() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     let count = LARGE_PASTE_CHAR_THRESHOLD; // 1000 in current config
     let chars: Vec<char> = vec!['z'; count];
@@ -4142,13 +3334,7 @@ fn slash_popup_not_activated_for_slash_space_text_history_like_input() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     // Simulate history-like content: "/ test"
     composer.set_text_content("/ test".to_string(), Vec::new(), Vec::new());
@@ -4170,13 +3356,7 @@ fn slash_popup_activated_for_bare_slash_and_valid_prefixes() {
     // use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     // Case 1: bare "/"
     composer.set_text_content("/".to_string(), Vec::new(), Vec::new());
@@ -4214,13 +3394,7 @@ fn slash_popup_activated_for_bare_slash_and_valid_prefixes() {
 }
 
 fn external_edit_rebuilds_attachments_and_pending_placeholder_state() {
-    let mut composer = ChatComposer::new(
-        true,
-        make_app_event_sender(),
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(make_app_event_sender());
     let placeholder = local_image_label_text(1);
     composer.textarea.insert_element(&placeholder);
     composer.attached_images.push(AttachedImage {
@@ -4242,13 +3416,7 @@ fn external_edit_rebuilds_attachments_and_pending_placeholder_state() {
     assert_eq!(composer.attached_images[0].placeholder, placeholder);
     assert_eq!(composer.textarea.cursor(), composer.current_text().len());
 
-    let mut composer = ChatComposer::new(
-        true,
-        make_app_event_sender(),
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(make_app_event_sender());
     let placeholder = local_image_label_text(1);
     composer.textarea.insert_element(&placeholder);
     composer.attached_images.push(AttachedImage {
@@ -4259,13 +3427,7 @@ fn external_edit_rebuilds_attachments_and_pending_placeholder_state() {
     assert_eq!(composer.current_text(), "No images here".to_string());
     assert!(composer.attached_images.is_empty());
 
-    let mut composer = ChatComposer::new(
-        true,
-        make_app_event_sender(),
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(make_app_event_sender());
     let first_path = PathBuf::from("img1.png");
     let second_path = PathBuf::from("img2.png");
     composer.attach_image(first_path);
@@ -4279,13 +3441,7 @@ fn external_edit_rebuilds_attachments_and_pending_placeholder_state() {
     assert_eq!(composer.local_image_paths(), vec![second_path]);
     assert_eq!(composer.textarea.element_payloads(), vec![placeholder1]);
 
-    let mut composer = ChatComposer::new(
-        true,
-        make_app_event_sender(),
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(make_app_event_sender());
     let placeholder = "[Pasted Content 5 chars]".to_string();
     composer.textarea.insert_element(&placeholder);
     composer
@@ -4297,13 +3453,7 @@ fn external_edit_rebuilds_attachments_and_pending_placeholder_state() {
         "placeholder should expand to actual text"
     );
 
-    let mut composer = ChatComposer::new(
-        true,
-        make_app_event_sender(),
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(make_app_event_sender());
     let placeholder = local_image_label_text(1);
     composer.textarea.insert_element(&placeholder);
     composer.attached_images.push(AttachedImage {
@@ -4320,13 +3470,7 @@ fn external_edit_rebuilds_attachments_and_pending_placeholder_state() {
 
 fn remote_images_do_not_modify_textarea_text_or_elements() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     composer.set_remote_image_urls(vec![
         "https://example.com/one.png".to_string(),
@@ -4339,13 +3483,7 @@ fn remote_images_do_not_modify_textarea_text_or_elements() {
 
 fn attach_image_after_remote_prefix_uses_offset_label() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     composer.set_remote_image_urls(vec![
         "https://example.com/one.png".to_string(),
@@ -4359,13 +3497,7 @@ fn attach_image_after_remote_prefix_uses_offset_label() {
 
 fn prepare_submission_keeps_remote_offset_local_placeholder_numbering() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     composer.set_remote_image_urls(vec!["https://example.com/one.png".to_string()]);
     let base_text = "[Image #2] hello".to_string();
@@ -4394,13 +3526,7 @@ fn prepare_submission_keeps_remote_offset_local_placeholder_numbering() {
 
 fn prepare_submission_with_only_remote_images_returns_empty_text() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     composer.set_remote_image_urls(vec!["https://example.com/one.png".to_string()]);
     let (submitted_text, submitted_elements) = composer
@@ -4412,13 +3538,7 @@ fn prepare_submission_with_only_remote_images_returns_empty_text() {
 
 fn delete_selected_remote_image_relabels_local_placeholders() {
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     composer.set_remote_image_urls(vec![
         "https://example.com/one.png".to_string(),
@@ -4449,13 +3569,7 @@ fn input_disabled_ignores_keypresses_and_hides_cursor() {
     use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
-    let mut composer = ChatComposer::new(
-        true,
-        sender,
-        false,
-        "Ask FreeChaOS to do anything".to_string(),
-        false,
-    );
+    let mut composer = default_composer(sender);
 
     composer.set_text_content("hello".to_string(), Vec::new(), Vec::new());
     composer.set_input_enabled(false, Some("Input disabled for test.".to_string()));

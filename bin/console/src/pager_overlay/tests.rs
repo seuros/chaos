@@ -306,7 +306,7 @@ fn transcript_overlay_apply_patch_scroll_vt100_clears_previous_page() {
     assert_snapshot!("transcript_overlay_apply_patch_scroll_vt100", snapshot);
 }
 
-fn transcript_overlay_keeps_scroll_pinned_at_bottom() {
+fn drawn_twenty_line_overlay() -> TranscriptOverlay {
     let mut overlay = TranscriptOverlay::new(
         (0..20)
             .map(|i| {
@@ -319,6 +319,11 @@ fn transcript_overlay_keeps_scroll_pinned_at_bottom() {
     let mut term = Terminal::new(TestBackend::new(40, 12)).expect("term");
     term.draw(|f| overlay.render(f.area(), f.buffer_mut()))
         .expect("draw");
+    overlay
+}
+
+fn transcript_overlay_keeps_scroll_pinned_at_bottom() {
+    let mut overlay = drawn_twenty_line_overlay();
 
     assert!(
         overlay.view.is_scrolled_to_bottom(),
@@ -333,18 +338,7 @@ fn transcript_overlay_keeps_scroll_pinned_at_bottom() {
 }
 
 fn transcript_overlay_preserves_manual_scroll_position() {
-    let mut overlay = TranscriptOverlay::new(
-        (0..20)
-            .map(|i| {
-                Arc::new(TestCell {
-                    lines: vec![Line::from(format!("line{i}"))],
-                }) as Arc<dyn HistoryCell>
-            })
-            .collect(),
-    );
-    let mut term = Terminal::new(TestBackend::new(40, 12)).expect("term");
-    term.draw(|f| overlay.render(f.area(), f.buffer_mut()))
-        .expect("draw");
+    let mut overlay = drawn_twenty_line_overlay();
 
     overlay.view.scroll_offset = 0;
 

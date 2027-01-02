@@ -3,13 +3,13 @@
 use anyhow::Result;
 use chaos_ipc::models::FileSystemPermissions;
 use chaos_ipc::protocol::ApplyPatchApprovalRequestEvent;
-use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::ExecApprovalRequestEvent;
 use chaos_ipc::protocol::Op;
 use chaos_ipc::protocol::SandboxPolicy;
+use chaos_ipc::request_permissions::PermissionGrantScope;
 use chaos_ipc::request_permissions::RequestPermissionProfile;
-use chaos_ipc::user_input::UserInput;
+use chaos_ipc::request_permissions::RequestPermissionsResponse;
 use chaos_kern::sandboxing::SandboxPermissions;
 use chaos_realpath::AbsolutePathBuf;
 use core_test_support::responses::ev_function_call;
@@ -164,45 +164,6 @@ pub(crate) fn shell_event_with_raw_request_permissions(
     Ok(ev_function_call(call_id, "shell_command", &args_str))
 }
 
-pub(crate) async fn submit_turn(
-    test: &TestChaos,
-    prompt: &str,
-    approval_policy: ApprovalPolicy,
-    sandbox_policy: SandboxPolicy,
-) -> Result<()> {
-    let session_model = test.session_configured.model.clone();
-    test.process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: prompt.into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd.path().to_path_buf(),
-            approval_policy,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::from_sandbox_policy(
-                &sandbox_policy,
-                test.cwd.path(),
-            ),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::from(&sandbox_policy),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
-        .await?;
-    Ok(())
-}
-
-pub(crate) async fn wait_for_completion(test: &TestChaos) {
-    wait_for_event(&test.process, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-}
-
 pub(crate) async fn wait_for_completion_without_exec_approval(test: &TestChaos) {
     let event = wait_for_event(&test.process, |event| {
         matches!(
@@ -308,6 +269,20 @@ pub(crate) async fn expect_request_permissions_event(
         EventMsg::TurnComplete(_) => panic!("expected request_permissions before completion"),
         other => panic!("unexpected event: {other:?}"),
     }
+}
+
+pub(crate) async fn respond_to_permissions_request(
+    test: &TestChaos,
+    permissions: RequestPermissionProfile,
+    scope: PermissionGrantScope,
+) -> Result<()> {
+    test.process
+        .submit(Op::RequestPermissionsResponse {
+            id: "permissions-call".to_string(),
+            response: RequestPermissionsResponse { permissions, scope },
+        })
+        .await?;
+    Ok(())
 }
 
 pub(crate) fn workspace_write_excluding_tmp() -> SandboxPolicy {

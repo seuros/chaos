@@ -5,22 +5,42 @@ use pretty_assertions::assert_eq;
 use std::net::IpAddr;
 use std::net::Ipv4Addr;
 
-#[tokio::test]
-async fn managed_proxy_builder_uses_loopback_ephemeral_ports() {
-    let state = Arc::new(network_proxy_state_for_policy(
-        NetworkProxySettings::default(),
-    ));
-    let proxy = match NetworkProxy::builder().state(state).build().await {
-        Ok(proxy) => proxy,
+async fn build_managed_proxy(state: Arc<NetworkProxyState>) -> Option<NetworkProxy> {
+    match NetworkProxy::builder().state(state).build().await {
+        Ok(proxy) => Some(proxy),
         Err(err) => {
             if err
                 .chain()
                 .any(|cause| cause.to_string().contains("Operation not permitted"))
             {
-                return;
+                return None;
             }
             panic!("failed to build managed proxy: {err:#}");
         }
+    }
+}
+
+fn apply_localhost_overrides(
+    env: &mut HashMap<String, String>,
+    socks_enabled: bool,
+    allow_local_binding: bool,
+) {
+    apply_proxy_env_overrides(
+        env,
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 3128),
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8081),
+        socks_enabled,
+        allow_local_binding,
+    );
+}
+
+#[tokio::test]
+async fn managed_proxy_builder_uses_loopback_ephemeral_ports() {
+    let state = Arc::new(network_proxy_state_for_policy(
+        NetworkProxySettings::default(),
+    ));
+    let Some(proxy) = build_managed_proxy(state).await else {
+        return;
     };
 
     assert!(proxy.http_addr.ip().is_loopback());
@@ -62,17 +82,8 @@ async fn managed_proxy_builder_does_not_reserve_socks_listener_when_disabled() {
         ..NetworkProxySettings::default()
     };
     let state = Arc::new(network_proxy_state_for_policy(settings));
-    let proxy = match NetworkProxy::builder().state(state).build().await {
-        Ok(proxy) => proxy,
-        Err(err) => {
-            if err
-                .chain()
-                .any(|cause| cause.to_string().contains("Operation not permitted"))
-            {
-                return;
-            }
-            panic!("failed to build managed proxy: {err:#}");
-        }
+    let Some(proxy) = build_managed_proxy(state).await else {
+        return;
     };
 
     assert!(proxy.http_addr.ip().is_loopback());
@@ -126,13 +137,7 @@ fn has_proxy_url_env_vars_detects_websocket_proxy_keys() {
 #[test]
 fn apply_proxy_env_overrides_sets_common_tool_vars() {
     let mut env = HashMap::new();
-    apply_proxy_env_overrides(
-        &mut env,
-        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 3128),
-        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8081),
-        true,
-        false,
-    );
+    apply_localhost_overrides(&mut env, true, false);
 
     assert_eq!(
         env.get("HTTP_PROXY"),
@@ -180,13 +185,7 @@ fn apply_proxy_env_overrides_sets_common_tool_vars() {
 #[test]
 fn apply_proxy_env_overrides_uses_http_for_all_proxy_without_socks() {
     let mut env = HashMap::new();
-    apply_proxy_env_overrides(
-        &mut env,
-        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 3128),
-        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8081),
-        false,
-        true,
-    );
+    apply_localhost_overrides(&mut env, false, true);
 
     assert_eq!(
         env.get("ALL_PROXY"),
@@ -203,13 +202,7 @@ fn apply_proxy_env_overrides_preserves_existing_git_ssh_command() {
         "GIT_SSH_COMMAND".to_string(),
         "ssh -o ProxyCommand='tsh proxy ssh --cluster=dev %r@%h:%p'".to_string(),
     );
-    apply_proxy_env_overrides(
-        &mut env,
-        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 3128),
-        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8081),
-        true,
-        false,
-    );
+    apply_localhost_overrides(&mut env, true, false);
 
     assert_eq!(
         env.get("GIT_SSH_COMMAND"),

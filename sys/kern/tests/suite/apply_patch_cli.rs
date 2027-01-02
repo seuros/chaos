@@ -2,21 +2,21 @@
 
 use anyhow::Result;
 use chaos_check::large_stack_test;
+use chaos_kern::Process;
+use chaos_kern::test_support::text_input;
 use chaos_test_fixtures::TEST_MODEL;
 use core_test_support::responses::ev_apply_patch_call;
 use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_shell_command_call;
 use core_test_support::test_chaos::ApplyPatchModelOutput;
+use core_test_support::user_turn;
 use pretty_assertions::assert_eq;
 use std::fs;
 use std::sync::atomic::AtomicI32;
 use std::sync::atomic::Ordering;
 
-use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::EventMsg;
-use chaos_ipc::protocol::Op;
 use chaos_ipc::protocol::SandboxPolicy;
-use chaos_ipc::user_input::UserInput;
 use core_test_support::assert_regex_match;
 use core_test_support::responses::ev_apply_patch_function_call;
 use core_test_support::responses::ev_assistant_message;
@@ -41,6 +41,20 @@ use wiremock::matchers::path_regex;
 
 pub async fn apply_patch_harness() -> Result<TestChaosHarness> {
     apply_patch_harness_with(|builder| builder).await
+}
+
+async fn last_turn_diff(chaos: &Process) -> Option<String> {
+    let mut last_diff = None;
+    wait_for_event(chaos, |event| match event {
+        EventMsg::TurnDiff(ev) => {
+            last_diff = Some(ev.unified_diff.clone());
+            false
+        }
+        EventMsg::TurnComplete(_) => true,
+        _ => false,
+    })
+    .await;
+    last_diff
 }
 
 async fn apply_patch_harness_with(
@@ -251,23 +265,12 @@ async fn apply_patch_cli_move_without_content_change_has_no_turn_diff(
 
     let model = test.session_configured.model.clone();
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "rename without content change".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
+        .submit(user_turn(
+            text_input("rename without content change"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
             model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        ))
         .await?;
 
     let mut saw_turn_diff = false;
@@ -796,23 +799,12 @@ async fn apply_patch_shell_command_heredoc_with_cd_emits_turn_diff() -> Result<(
 
     let model = test.session_configured.model.clone();
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "apply via shell heredoc with cd".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
+        .submit(user_turn(
+            text_input("apply via shell heredoc with cd"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
             model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        ))
         .await?;
 
     let mut saw_turn_diff = None;
@@ -878,23 +870,12 @@ async fn apply_patch_shell_command_failure_propagates_error_and_skips_diff() -> 
 
     let model = test.session_configured.model.clone();
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "apply patch via shell".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
+        .submit(user_turn(
+            text_input("apply patch via shell"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
             model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        ))
         .await?;
 
     let mut saw_turn_diff = false;
@@ -999,35 +980,15 @@ async fn apply_patch_emits_turn_diff_event_with_unified_diff(
 
     let model = test.session_configured.model.clone();
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "emit diff".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
+        .submit(user_turn(
+            text_input("emit diff"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
             model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        ))
         .await?;
 
-    let mut saw_turn_diff = None;
-    wait_for_event(&chaos, |event| match event {
-        EventMsg::TurnDiff(ev) => {
-            saw_turn_diff = Some(ev.unified_diff.clone());
-            false
-        }
-        EventMsg::TurnComplete(_) => true,
-        _ => false,
-    })
-    .await;
+    let saw_turn_diff = last_turn_diff(&chaos).await;
 
     let diff = saw_turn_diff.expect("expected TurnDiff event");
     // Basic markers of a unified diff with file addition
@@ -1060,35 +1021,15 @@ async fn apply_patch_turn_diff_for_rename_with_content_change(
 
     let model = test.session_configured.model.clone();
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "rename with change".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
+        .submit(user_turn(
+            text_input("rename with change"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
             model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        ))
         .await?;
 
-    let mut last_diff: Option<String> = None;
-    wait_for_event(&chaos, |event| match event {
-        EventMsg::TurnDiff(ev) => {
-            last_diff = Some(ev.unified_diff.clone());
-            false
-        }
-        EventMsg::TurnComplete(_) => true,
-        _ => false,
-    })
-    .await;
+    let last_diff = last_turn_diff(&chaos).await;
 
     let diff = last_diff.expect("expected TurnDiff event after rename");
     // Basic checks: shows old -> new, and the content delta
@@ -1133,35 +1074,15 @@ async fn apply_patch_aggregates_diff_across_multiple_tool_calls() -> Result<()> 
 
     let model = test.session_configured.model.clone();
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "aggregate diffs".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
+        .submit(user_turn(
+            text_input("aggregate diffs"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
             model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        ))
         .await?;
 
-    let mut last_diff: Option<String> = None;
-    wait_for_event(&chaos, |event| match event {
-        EventMsg::TurnDiff(ev) => {
-            last_diff = Some(ev.unified_diff.clone());
-            false
-        }
-        EventMsg::TurnComplete(_) => true,
-        _ => false,
-    })
-    .await;
+    let last_diff = last_turn_diff(&chaos).await;
 
     let diff = last_diff.expect("expected TurnDiff after two patches");
     assert!(diff.contains("agg/a.txt"), "diff missing a.txt");
@@ -1206,35 +1127,15 @@ async fn apply_patch_aggregates_diff_preserves_success_after_failure() -> Result
 
     let model = test.session_configured.model.clone();
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "apply patch twice with failure".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
+        .submit(user_turn(
+            text_input("apply patch twice with failure"),
+            cwd.path(),
+            &SandboxPolicy::RootAccess,
             model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        ))
         .await?;
 
-    let mut last_diff: Option<String> = None;
-    wait_for_event(&chaos, |event| match event {
-        EventMsg::TurnDiff(ev) => {
-            last_diff = Some(ev.unified_diff.clone());
-            false
-        }
-        EventMsg::TurnComplete(_) => true,
-        _ => false,
-    })
-    .await;
+    let last_diff = last_turn_diff(&chaos).await;
 
     let diff = last_diff.expect("expected TurnDiff after failed patch");
     assert!(

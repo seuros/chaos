@@ -19,9 +19,27 @@ use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
+use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
+use core_test_support::wait_for_completion;
 use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
+
+async fn submit_review(test: &TestChaos) {
+    test.process
+        .submit(Op::Review {
+            review_request: ReviewRequest {
+                target: ReviewTarget::Custom {
+                    instructions: "Please review".to_string(),
+                },
+                user_facing_hint: None,
+                reviewer: None,
+                instructions: None,
+            },
+        })
+        .await
+        .expect("submit review");
+}
 
 /// Delegate should surface ExecApprovalRequest from sub-agent and proceed
 /// after parent submits an approval decision.
@@ -71,19 +89,7 @@ async fn codex_delegate_forwards_exec_approval_and_proceeds_on_approval() {
     let test = builder.build(&server).await.expect("build test chaos");
 
     // Kick off review (sub-agent starts internally).
-    test.process
-        .submit(Op::Review {
-            review_request: ReviewRequest {
-                target: ReviewTarget::Custom {
-                    instructions: "Please review".to_string(),
-                },
-                user_facing_hint: None,
-                reviewer: None,
-                instructions: None,
-            },
-        })
-        .await
-        .expect("submit review");
+    submit_review(&test).await;
 
     // Lifecycle: Entered -> ExecApprovalRequest -> Exited(Some) -> TurnComplete.
     wait_for_event(&test.process, |ev| {
@@ -114,7 +120,7 @@ async fn codex_delegate_forwards_exec_approval_and_proceeds_on_approval() {
         matches!(ev, EventMsg::ExitedReviewMode(_))
     })
     .await;
-    wait_for_event(&test.process, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&test.process).await;
 }
 
 /// Delegate should surface ApplyPatchApprovalRequest and honor parent decision
@@ -155,19 +161,7 @@ async fn codex_delegate_forwards_patch_approval_and_proceeds_on_decision() {
     });
     let test = builder.build(&server).await.expect("build test chaos");
 
-    test.process
-        .submit(Op::Review {
-            review_request: ReviewRequest {
-                target: ReviewTarget::Custom {
-                    instructions: "Please review".to_string(),
-                },
-                user_facing_hint: None,
-                reviewer: None,
-                instructions: None,
-            },
-        })
-        .await
-        .expect("submit review");
+    submit_review(&test).await;
 
     wait_for_event(&test.process, |ev| {
         matches!(ev, EventMsg::EnteredReviewMode(_))
@@ -194,7 +188,7 @@ async fn codex_delegate_forwards_patch_approval_and_proceeds_on_decision() {
         matches!(ev, EventMsg::ExitedReviewMode(_))
     })
     .await;
-    wait_for_event(&test.process, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&test.process).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -216,19 +210,7 @@ async fn codex_delegate_ignores_legacy_deltas() {
     let test = builder.build(&server).await.expect("build test chaos");
 
     // Kick off review (delegated).
-    test.process
-        .submit(Op::Review {
-            review_request: ReviewRequest {
-                target: ReviewTarget::Custom {
-                    instructions: "Please review".to_string(),
-                },
-                user_facing_hint: None,
-                reviewer: None,
-                instructions: None,
-            },
-        })
-        .await
-        .expect("submit review");
+    submit_review(&test).await;
 
     let mut reasoning_delta_count = 0;
 

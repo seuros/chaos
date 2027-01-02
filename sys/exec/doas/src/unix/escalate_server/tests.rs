@@ -59,6 +59,28 @@ impl EscalationPolicy for AssertingEscalationPolicy {
     }
 }
 
+fn run_is_unused() -> Pin<Box<dyn Future<Output = anyhow::Result<ExecResult>> + Send>> {
+    Box::pin(async {
+        unreachable!("run() is not used by handle_escalate_session_with_policy() tests")
+    })
+}
+
+fn forwarded_exec(
+    program: &AbsolutePathBuf,
+    argv: &[String],
+    workdir: &AbsolutePathBuf,
+    env: HashMap<String, String>,
+) -> PreparedExec {
+    PreparedExec {
+        command: std::iter::once(program.to_string_lossy().to_string())
+            .chain(argv.iter().skip(1).cloned())
+            .collect(),
+        cwd: workdir.to_path_buf(),
+        env,
+        arg0: argv.first().cloned(),
+    }
+}
+
 struct ForwardingShellCommandExecutor;
 
 impl ShellCommandExecutor for ForwardingShellCommandExecutor {
@@ -70,9 +92,7 @@ impl ShellCommandExecutor for ForwardingShellCommandExecutor {
         _cancel_rx: CancellationToken,
         _after_spawn: Option<Box<dyn FnOnce() + Send>>,
     ) -> Pin<Box<dyn Future<Output = anyhow::Result<ExecResult>> + Send + '_>> {
-        Box::pin(async {
-            unreachable!("run() is not used by handle_escalate_session_with_policy() tests")
-        })
+        run_is_unused()
     }
 
     fn prepare_escalated_exec(
@@ -83,19 +103,8 @@ impl ShellCommandExecutor for ForwardingShellCommandExecutor {
         env: HashMap<String, String>,
         _execution: EscalationExecution,
     ) -> Pin<Box<dyn Future<Output = anyhow::Result<PreparedExec>> + Send + '_>> {
-        let command = std::iter::once(program.to_string_lossy().to_string())
-            .chain(argv.iter().skip(1).cloned())
-            .collect();
-        let cwd = workdir.to_path_buf();
-        let arg0 = argv.first().cloned();
-        Box::pin(async move {
-            Ok(PreparedExec {
-                command,
-                cwd,
-                env,
-                arg0,
-            })
-        })
+        let prepared = forwarded_exec(program, argv, workdir, env);
+        Box::pin(async move { Ok(prepared) })
     }
 }
 
@@ -112,9 +121,7 @@ impl ShellCommandExecutor for PermissionAssertingShellCommandExecutor {
         _cancel_rx: CancellationToken,
         _after_spawn: Option<Box<dyn FnOnce() + Send>>,
     ) -> Pin<Box<dyn Future<Output = anyhow::Result<ExecResult>> + Send + '_>> {
-        Box::pin(async {
-            unreachable!("run() is not used by handle_escalate_session_with_policy() tests")
-        })
+        run_is_unused()
     }
 
     fn prepare_escalated_exec(
@@ -126,24 +133,29 @@ impl ShellCommandExecutor for PermissionAssertingShellCommandExecutor {
         execution: EscalationExecution,
     ) -> Pin<Box<dyn Future<Output = anyhow::Result<PreparedExec>> + Send + '_>> {
         let expected_permissions = self.expected_permissions.clone();
-        let command = std::iter::once(program.to_string_lossy().to_string())
-            .chain(argv.iter().skip(1).cloned())
-            .collect();
-        let cwd = workdir.to_path_buf();
-        let arg0 = argv.first().cloned();
+        let prepared = forwarded_exec(program, argv, workdir, env);
         Box::pin(async move {
             assert_eq!(
                 execution,
                 EscalationExecution::Permissions(expected_permissions)
             );
-            Ok(PreparedExec {
-                command,
-                cwd,
-                env,
-                arg0,
-            })
+            Ok(prepared)
         })
     }
+}
+
+fn spawn_session(
+    server: AsyncSocket,
+    policy: impl EscalationPolicy + 'static,
+    executor: impl ShellCommandExecutor + 'static,
+) -> tokio::task::JoinHandle<anyhow::Result<()>> {
+    tokio::spawn(handle_escalate_session_with_policy(
+        server,
+        Arc::new(policy),
+        Arc::new(executor),
+        CancellationToken::new(),
+        CancellationToken::new(),
+    ))
 }
 
 async fn wait_for_pid_file(pid_file: &std::path::Path) -> anyhow::Result<i32> {
@@ -317,15 +329,13 @@ async fn exec_closes_parent_socket_after_shell_spawn() -> anyhow::Result<()> {
 async fn handle_escalate_session_respects_run_in_sandbox_decision() -> anyhow::Result<()> {
     let _guard = ESCALATE_SERVER_TEST_LOCK.lock().await;
     let (server, client) = AsyncSocket::pair()?;
-    let server_task = tokio::spawn(handle_escalate_session_with_policy(
+    let server_task = spawn_session(
         server,
-        Arc::new(DeterministicEscalationPolicy {
+        DeterministicEscalationPolicy {
             decision: EscalationDecision::run(),
-        }),
-        Arc::new(ForwardingShellCommandExecutor),
-        CancellationToken::new(),
-        CancellationToken::new(),
-    ));
+        },
+        ForwardingShellCommandExecutor,
+    );
 
     let mut env = HashMap::new();
     for i in 0..10 {
@@ -362,16 +372,14 @@ async fn handle_escalate_session_resolves_relative_file_against_request_workdir(
     std::fs::create_dir(&workdir)?;
     let workdir = AbsolutePathBuf::try_from(workdir)?;
     let expected_file = workdir.join("bin/tool");
-    let server_task = tokio::spawn(handle_escalate_session_with_policy(
+    let server_task = spawn_session(
         server,
-        Arc::new(AssertingEscalationPolicy {
+        AssertingEscalationPolicy {
             expected_file,
             expected_workdir: workdir.clone(),
-        }),
-        Arc::new(ForwardingShellCommandExecutor),
-        CancellationToken::new(),
-        CancellationToken::new(),
-    ));
+        },
+        ForwardingShellCommandExecutor,
+    );
 
     client
         .send(EscalateRequest {
@@ -396,15 +404,13 @@ async fn handle_escalate_session_resolves_relative_file_against_request_workdir(
 async fn handle_escalate_session_executes_escalated_command() -> anyhow::Result<()> {
     let _guard = ESCALATE_SERVER_TEST_LOCK.lock().await;
     let (server, client) = AsyncSocket::pair()?;
-    let server_task = tokio::spawn(handle_escalate_session_with_policy(
+    let server_task = spawn_session(
         server,
-        Arc::new(DeterministicEscalationPolicy {
+        DeterministicEscalationPolicy {
             decision: EscalationDecision::escalate(EscalationExecution::Unsandboxed),
-        }),
-        Arc::new(ForwardingShellCommandExecutor),
-        CancellationToken::new(),
-        CancellationToken::new(),
-    ));
+        },
+        ForwardingShellCommandExecutor,
+    );
 
     client
         .send(EscalateRequest {
@@ -505,15 +511,13 @@ async fn handle_escalate_session_accepts_received_fds_that_overlap_destinations(
     // the pre-exec dup2 loop exercises the src_fd == dst_fd case.
     let stdin_restore = RestoredFd::close_temporarily(libc::STDIN_FILENO)?;
     let (server, client) = AsyncSocket::pair()?;
-    let server_task = tokio::spawn(handle_escalate_session_with_policy(
+    let server_task = spawn_session(
         server,
-        Arc::new(DeterministicEscalationPolicy {
+        DeterministicEscalationPolicy {
             decision: EscalationDecision::escalate(EscalationExecution::Unsandboxed),
-        }),
-        Arc::new(ForwardingShellCommandExecutor),
-        CancellationToken::new(),
-        CancellationToken::new(),
-    ));
+        },
+        ForwardingShellCommandExecutor,
+    );
 
     client
         .send(EscalateRequest {
@@ -561,29 +565,23 @@ async fn handle_escalate_session_accepts_received_fds_that_overlap_destinations(
 async fn handle_escalate_session_passes_permissions_to_executor() -> anyhow::Result<()> {
     let _guard = ESCALATE_SERVER_TEST_LOCK.lock().await;
     let (server, client) = AsyncSocket::pair()?;
-    let server_task = tokio::spawn(handle_escalate_session_with_policy(
+    let permissions = EscalationPermissions::PermissionProfile(PermissionProfile {
+        network: Some(NetworkPermissions {
+            enabled: Some(true),
+        }),
+        ..Default::default()
+    });
+    let server_task = spawn_session(
         server,
-        Arc::new(DeterministicEscalationPolicy {
+        DeterministicEscalationPolicy {
             decision: EscalationDecision::escalate(EscalationExecution::Permissions(
-                EscalationPermissions::PermissionProfile(PermissionProfile {
-                    network: Some(NetworkPermissions {
-                        enabled: Some(true),
-                    }),
-                    ..Default::default()
-                }),
+                permissions.clone(),
             )),
-        }),
-        Arc::new(PermissionAssertingShellCommandExecutor {
-            expected_permissions: EscalationPermissions::PermissionProfile(PermissionProfile {
-                network: Some(NetworkPermissions {
-                    enabled: Some(true),
-                }),
-                ..Default::default()
-            }),
-        }),
-        CancellationToken::new(),
-        CancellationToken::new(),
-    ));
+        },
+        PermissionAssertingShellCommandExecutor {
+            expected_permissions: permissions,
+        },
+    );
 
     client
         .send(EscalateRequest {

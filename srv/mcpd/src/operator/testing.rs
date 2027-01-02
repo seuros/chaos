@@ -1,10 +1,25 @@
 use std::sync::Arc;
 
-use mcp_host::{AUTHENTICATED_PRINCIPAL_KEY, AuthenticatedPrincipal};
+use mcp_host::{AUTHENTICATED_PRINCIPAL_KEY, AuthenticatedPrincipal, HTTP_BEARER_PRINCIPAL_SOURCE};
 
 use super::*;
 
 pub(crate) type Handler<S> = for<'a> fn(&'a S, ExecutionContext<'a>) -> Fut<'a>;
+
+/// A chaos home with its runtime database in place.
+pub(crate) fn home() -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    chaos_kern::test_support::bootstrap_sqlite(home.path()).unwrap();
+    home
+}
+
+/// The principal the operator token authenticates as.
+pub(crate) fn operator() -> Option<AuthenticatedPrincipal> {
+    Some(AuthenticatedPrincipal::new(
+        HTTP_BEARER_PRINCIPAL_SOURCE,
+        OPERATOR_PRINCIPAL,
+    ))
+}
 
 /// Run `handler` with the principal a dispatched request would carry.
 pub(crate) async fn call<S>(

@@ -185,20 +185,15 @@ impl ClientSession {
             };
 
             let (_, thread, session_configured) = new_process.into_parts();
-            set_client_name(thread.as_ref(), client_name).await;
-
-            if event_tx
-                .send(Event {
-                    id: String::new(),
-                    msg: EventMsg::SessionConfigured(session_configured),
-                })
-                .is_err()
-            {
-                return;
-            }
-
-            spawn_op_loop(thread.clone(), op_rx, cancel.clone());
-            forward_events(thread, event_tx, cancel).await;
+            pump_session(
+                thread,
+                session_configured,
+                client_name,
+                op_rx,
+                event_tx,
+                cancel,
+            )
+            .await;
         });
 
         Self { op_tx, event_rx }
@@ -220,22 +215,14 @@ impl ClientSession {
 
         let cancel = CancellationToken::new();
 
-        tokio::spawn(async move {
-            set_client_name(process.as_ref(), client_name).await;
-
-            if event_tx
-                .send(Event {
-                    id: String::new(),
-                    msg: EventMsg::SessionConfigured(session_configured),
-                })
-                .is_err()
-            {
-                return;
-            }
-
-            spawn_op_loop(process.clone(), op_rx, cancel.clone());
-            forward_events(process, event_tx, cancel).await;
-        });
+        tokio::spawn(pump_session(
+            process,
+            session_configured,
+            client_name,
+            op_rx,
+            event_tx,
+            cancel,
+        ));
 
         Self { op_tx, event_rx }
     }
@@ -349,6 +336,30 @@ pub fn spawn_op_forwarder(process: Arc<Process>, client_name: Option<String>) ->
         op_tx,
         _shutdown: cancel.drop_guard(),
     }
+}
+
+async fn pump_session(
+    process: Arc<Process>,
+    session_configured: SessionConfiguredEvent,
+    client_name: Option<String>,
+    op_rx: UnboundedReceiver<Op>,
+    event_tx: UnboundedSender<Event>,
+    cancel: CancellationToken,
+) {
+    set_client_name(process.as_ref(), client_name).await;
+
+    if event_tx
+        .send(Event {
+            id: String::new(),
+            msg: EventMsg::SessionConfigured(session_configured),
+        })
+        .is_err()
+    {
+        return;
+    }
+
+    spawn_op_loop(process.clone(), op_rx, cancel.clone());
+    forward_events(process, event_tx, cancel).await;
 }
 
 async fn set_client_name(process: &Process, client_name: Option<String>) {

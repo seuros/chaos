@@ -2,6 +2,7 @@ use super::*;
 use crate::exec_cell::CommandOutput;
 use crate::exec_cell::ExecCall;
 use crate::exec_cell::ExecCell;
+use crate::test_support::plain_line_strings;
 use chaos_ipc::models::WebSearchAction;
 use chaos_ipc::parse_command::ParsedCommand;
 use chaos_ipc::protocol::McpAuthStatus;
@@ -56,20 +57,51 @@ fn test_cwd() -> PathBuf {
     std::env::temp_dir()
 }
 
-fn render_lines(lines: &[Line<'static>]) -> Vec<String> {
-    lines
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>()
+fn first_row_string(buf: &ratatui::buffer::Buffer) -> String {
+    (0..buf.area.width)
+        .map(|x| {
+            let symbol = buf[(x, 0)].symbol();
+            if symbol.is_empty() {
+                ' '
+            } else {
+                symbol.chars().next().unwrap_or(' ')
+            }
         })
-        .collect()
+        .collect::<String>()
+}
+
+fn agent_exec_cell(call_id: &str, command: Vec<String>, parsed: Vec<ParsedCommand>) -> ExecCell {
+    ExecCell::new(
+        ExecCall {
+            call_id: call_id.to_string(),
+            command,
+            parsed,
+            output: None,
+            source: ExecCommandSource::Agent,
+            start_time: Some(Instant::now()),
+            duration: None,
+            interaction_input: None,
+        },
+        true,
+    )
+}
+
+fn read_command(name: &str) -> ParsedCommand {
+    ParsedCommand::Read {
+        name: name.into(),
+        cmd: format!("cat {name}"),
+        path: name.into(),
+    }
+}
+
+fn render_completed_command(command: Vec<String>, width: u16) -> String {
+    let mut cell = agent_exec_cell("c1", command, Vec::new());
+    cell.complete_call("c1", CommandOutput::default(), Duration::from_millis(1));
+    plain_line_strings(&cell.display_lines(width)).join("\n")
 }
 
 fn render_transcript(cell: &dyn HistoryCell) -> Vec<String> {
-    render_lines(&cell.transcript_lines(u16::MAX))
+    plain_line_strings(&cell.transcript_lines(u16::MAX))
 }
 
 fn image_block(data: &str) -> serde_json::Value {
@@ -215,7 +247,7 @@ fn final_message_separator_hides_short_worked_label_and_includes_runtime_metrics
         turn_ttfm_ms: 0,
     };
     let cell = FinalMessageSeparator::new(Some(12), Some(summary));
-    let rendered = render_lines(&cell.display_lines(600));
+    let rendered = plain_line_strings(&cell.display_lines(600));
 
     assert_eq!(rendered.len(), 1);
     assert!(!rendered[0].contains("Worked for"));
@@ -230,7 +262,7 @@ fn final_message_separator_hides_short_worked_label_and_includes_runtime_metrics
 
 fn final_message_separator_includes_worked_label_after_one_minute() {
     let cell = FinalMessageSeparator::new(Some(61), None);
-    let rendered = render_lines(&cell.display_lines(200));
+    let rendered = plain_line_strings(&cell.display_lines(200));
 
     assert_eq!(rendered.len(), 1);
     assert!(rendered[0].contains("Worked for"));
@@ -238,7 +270,7 @@ fn final_message_separator_includes_worked_label_after_one_minute() {
 
 fn ps_output_empty_snapshot() {
     let cell = new_exec_processes_output(Vec::new());
-    let rendered = render_lines(&cell.display_lines(60)).join("\n");
+    let rendered = plain_line_strings(&cell.display_lines(60)).join("\n");
     assert_snapshot!(rendered);
 }
 
@@ -253,7 +285,7 @@ fn ps_output_multiline_snapshot() {
             recent_chunks: vec!["src/main.rs:12:foo".to_string()],
         },
     ]);
-    let rendered = render_lines(&cell.display_lines(40)).join("\n");
+    let rendered = plain_line_strings(&cell.display_lines(40)).join("\n");
     assert_snapshot!(rendered);
 }
 
@@ -264,7 +296,7 @@ fn ps_output_long_command_snapshot() {
         ),
         recent_chunks: vec!["searching...".to_string()],
     }]);
-    let rendered = render_lines(&cell.display_lines(36)).join("\n");
+    let rendered = plain_line_strings(&cell.display_lines(36)).join("\n");
     assert_snapshot!(rendered);
 }
 
@@ -277,7 +309,7 @@ fn ps_output_many_sessions_snapshot() {
             })
             .collect(),
     );
-    let rendered = render_lines(&cell.display_lines(32)).join("\n");
+    let rendered = plain_line_strings(&cell.display_lines(32)).join("\n");
     assert_snapshot!(rendered);
 }
 
@@ -289,7 +321,7 @@ fn ps_output_chunk_leading_whitespace_snapshot() {
             "    more indented".to_string(),
         ],
     }]);
-    let rendered = render_lines(&cell.display_lines(60)).join("\n");
+    let rendered = plain_line_strings(&cell.display_lines(60)).join("\n");
     assert_snapshot!(rendered);
 }
 
@@ -297,7 +329,7 @@ fn error_event_oversized_input_snapshot() {
     let cell = new_error_event(
         "Message exceeds the maximum length of 1048576 characters (1048577 provided).".to_string(),
     );
-    let rendered = render_lines(&cell.display_lines(120)).join("\n");
+    let rendered = plain_line_strings(&cell.display_lines(120)).join("\n");
     assert_snapshot!(rendered);
 }
 
@@ -407,7 +439,7 @@ async fn mcp_tools_output_masks_sensitive_values() {
             servers: HashMap::new(),
         },
     );
-    let rendered = render_lines(&cell.display_lines(120)).join("\n");
+    let rendered = plain_line_strings(&cell.display_lines(120)).join("\n");
 
     assert_snapshot!(rendered);
 }
@@ -458,7 +490,7 @@ async fn mcp_tools_output_uses_runtime_status() {
                 servers: HashMap::new(),
             },
         );
-        render_lines(&cell.display_lines(120)).join("\n")
+        plain_line_strings(&cell.display_lines(120)).join("\n")
     };
     let rendered = render(&server_statuses);
 
@@ -522,7 +554,7 @@ async fn mcp_tools_output_uses_resource_capability() {
                 servers: HashMap::new(),
             },
         );
-        render_lines(&cell.display_lines(120)).join("\n")
+        plain_line_strings(&cell.display_lines(120)).join("\n")
     };
 
     for capabilities in [
@@ -597,7 +629,7 @@ async fn mcp_tools_output_uses_tools_capability_and_version() {
                 servers: HashMap::new(),
             },
         );
-        let rendered = render_lines(&cell.display_lines(120)).join("\n");
+        let rendered = plain_line_strings(&cell.display_lines(120)).join("\n");
         assert!(rendered.contains(&format!("{expected_header}\n    • Status: connected")));
         assert_eq!(rendered.contains("    • Tools: (none)"), shows_tools);
     }
@@ -624,7 +656,7 @@ fn prefixed_wrapped_history_cell_indents_wrapped_lines() {
     ]);
     let cell =
         PrefixedWrappedHistoryCell::new(summary, "✔ ".fg(crate::theme::success_color()), "  ");
-    let rendered = render_lines(&cell.display_lines(24));
+    let rendered = plain_line_strings(&cell.display_lines(24));
     assert_eq!(
         rendered,
         vec![
@@ -644,7 +676,7 @@ fn prefixed_wrapped_history_cell_does_not_split_url_like_token() {
         "✔ ".fg(crate::theme::success_color()),
         "  ",
     );
-    let rendered = render_lines(&cell.display_lines(24));
+    let rendered = plain_line_strings(&cell.display_lines(24));
 
     assert_eq!(
         rendered
@@ -659,7 +691,7 @@ fn prefixed_wrapped_history_cell_does_not_split_url_like_token() {
 fn exec_interaction_cell_does_not_split_url_like_stdin_token() {
     let url_like = "example.test/api/v1/projects/alpha-team/releases/2026-02-17/builds/1234567890";
     let cell = ExecInteractionCell::new(Some("true".to_string()), url_like.to_string());
-    let rendered = render_lines(&cell.display_lines(24));
+    let rendered = plain_line_strings(&cell.display_lines(24));
 
     assert_eq!(
         rendered
@@ -691,16 +723,7 @@ fn prefixed_wrapped_history_cell_height_matches_wrapped_rendering() {
     let mut buf = ratatui::buffer::Buffer::empty(area);
     cell.render(area, &mut buf);
 
-    let first_row = (0..area.width)
-        .map(|x| {
-            let symbol = buf[(x, 0)].symbol();
-            if symbol.is_empty() {
-                ' '
-            } else {
-                symbol.chars().next().unwrap_or(' ')
-            }
-        })
-        .collect::<String>();
+    let first_row = first_row_string(&buf);
     assert!(
         first_row.contains("✔"),
         "expected first rendered row to keep the prefix visible, got: {first_row:?}"
@@ -726,16 +749,7 @@ fn exec_interaction_cell_height_matches_wrapped_rendering() {
     let mut buf = ratatui::buffer::Buffer::empty(area);
     cell.render(area, &mut buf);
 
-    let first_row = (0..area.width)
-        .map(|x| {
-            let symbol = buf[(x, 0)].symbol();
-            if symbol.is_empty() {
-                ' '
-            } else {
-                symbol.chars().next().unwrap_or(' ')
-            }
-        })
-        .collect::<String>();
+    let first_row = first_row_string(&buf);
     assert!(
         first_row.contains("Interacted with"),
         "expected first rendered row to keep the header visible, got: {first_row:?}"
@@ -752,7 +766,7 @@ fn web_search_history_cell_snapshot() {
             queries: None,
         },
     );
-    let rendered = render_lines(&cell.display_lines(64)).join("\n");
+    let rendered = plain_line_strings(&cell.display_lines(64)).join("\n");
 
     assert_snapshot!(rendered);
 }
@@ -767,7 +781,7 @@ fn web_search_history_cell_wraps_with_indented_continuation() {
             queries: None,
         },
     );
-    let rendered = render_lines(&cell.display_lines(64));
+    let rendered = plain_line_strings(&cell.display_lines(64));
 
     assert_eq!(
         rendered,
@@ -788,7 +802,7 @@ fn web_search_history_cell_short_query_does_not_wrap() {
             queries: None,
         },
     );
-    let rendered = render_lines(&cell.display_lines(64));
+    let rendered = plain_line_strings(&cell.display_lines(64));
 
     assert_eq!(rendered, vec!["• Searched short query".to_string()]);
 }
@@ -803,7 +817,7 @@ fn web_search_history_cell_transcript_snapshot() {
             queries: None,
         },
     );
-    let rendered = render_lines(&cell.transcript_lines(64)).join("\n");
+    let rendered = plain_line_strings(&cell.transcript_lines(64)).join("\n");
 
     assert_snapshot!(rendered);
 }
@@ -836,7 +850,7 @@ fn internal_tool_call_has_no_prefix_in_all_states() {
                 _ => {}
             }
             for lines in [cell.display_lines(width), cell.transcript_lines(width)] {
-                let rendered = render_lines(&lines).join("\n");
+                let rendered = plain_line_strings(&lines).join("\n");
                 assert!(rendered.contains("read_mcp_resource"));
                 assert!(!rendered.contains(".read_mcp_resource"));
             }
@@ -855,7 +869,7 @@ fn active_mcp_tool_call_snapshot() {
     };
 
     let cell = new_active_mcp_tool_call("call-1".into(), invocation, true);
-    let rendered = render_lines(&cell.display_lines(80)).join("\n");
+    let rendered = plain_line_strings(&cell.display_lines(80)).join("\n");
 
     assert_snapshot!(rendered);
 }
@@ -883,7 +897,7 @@ fn completed_mcp_tool_call_success_snapshot() {
             .is_none()
     );
 
-    let rendered = render_lines(&cell.display_lines(80)).join("\n");
+    let rendered = plain_line_strings(&cell.display_lines(80)).join("\n");
 
     assert_snapshot!(rendered);
 }
@@ -913,7 +927,7 @@ fn completed_mcp_tool_call_image_after_text_returns_extra_cell() {
         .complete(Duration::from_millis(25), Ok(result))
         .expect("expected image cell");
 
-    let rendered = render_lines(&extra_cell.display_lines(80));
+    let rendered = plain_line_strings(&extra_cell.display_lines(80));
     assert_eq!(rendered, vec!["Image 1×1 · preview", "▀"]);
     let lines = extra_cell.display_lines(80);
     assert_eq!(lines[1].spans[0].style.fg, Some(Color::Rgb(255, 0, 0)));
@@ -923,7 +937,7 @@ fn completed_mcp_tool_call_image_after_text_returns_extra_cell() {
         "the transcript should show the same color preview as chat"
     );
     assert!(
-        render_lines(&cell.display_lines(80))
+        plain_line_strings(&cell.display_lines(80))
             .join("\n")
             .contains("Here is the image:")
     );
@@ -951,7 +965,7 @@ fn completed_mcp_tool_call_accepts_data_url_image_blocks() {
         .complete(Duration::from_millis(25), Ok(result))
         .expect("expected image cell");
 
-    let rendered = render_lines(&extra_cell.display_lines(80));
+    let rendered = plain_line_strings(&extra_cell.display_lines(80));
     assert_eq!(rendered, vec!["Image 1×1 · preview", "▀"]);
 }
 
@@ -976,7 +990,7 @@ fn completed_mcp_tool_call_skips_invalid_image_blocks() {
         .complete(Duration::from_millis(25), Ok(result))
         .expect("expected image cell");
 
-    let rendered = render_lines(&extra_cell.display_lines(80));
+    let rendered = plain_line_strings(&extra_cell.display_lines(80));
     assert_eq!(rendered, vec!["Image 1×1 · preview", "▀"]);
 }
 
@@ -996,7 +1010,7 @@ fn completed_mcp_tool_call_error_snapshot() {
             .is_none()
     );
 
-    let rendered = render_lines(&cell.display_lines(80)).join("\n");
+    let rendered = plain_line_strings(&cell.display_lines(80)).join("\n");
 
     assert_snapshot!(rendered);
 }
@@ -1034,7 +1048,7 @@ fn completed_mcp_tool_call_multiple_outputs_snapshot() {
             .is_none()
     );
 
-    let rendered = render_lines(&cell.display_lines(48)).join("\n");
+    let rendered = plain_line_strings(&cell.display_lines(48)).join("\n");
 
     assert_snapshot!(rendered);
 }
@@ -1064,7 +1078,7 @@ fn completed_mcp_tool_call_wrapped_outputs_snapshot() {
             .is_none()
     );
 
-    let rendered = render_lines(&cell.display_lines(40)).join("\n");
+    let rendered = plain_line_strings(&cell.display_lines(40)).join("\n");
 
     assert_snapshot!(rendered);
 }
@@ -1095,77 +1109,49 @@ fn completed_mcp_tool_call_multiple_outputs_inline_snapshot() {
             .is_none()
     );
 
-    let rendered = render_lines(&cell.display_lines(120)).join("\n");
+    let rendered = plain_line_strings(&cell.display_lines(120)).join("\n");
 
     assert_snapshot!(rendered);
 }
 
 fn coalesces_sequential_reads_within_one_call() {
     let call_id = "c1".to_string();
-    let mut cell = ExecCell::new(
-        ExecCall {
-            call_id: call_id.clone(),
-            command: vec!["bash".into(), "-lc".into(), "echo".into()],
-            parsed: vec![
-                ParsedCommand::Search {
-                    query: Some("shimmer_spans".into()),
-                    path: None,
-                    cmd: "rg shimmer_spans".into(),
-                },
-                ParsedCommand::Read {
-                    name: "shimmer.rs".into(),
-                    cmd: "cat shimmer.rs".into(),
-                    path: "shimmer.rs".into(),
-                },
-                ParsedCommand::Read {
-                    name: "status_indicator_widget.rs".into(),
-                    cmd: "cat status_indicator_widget.rs".into(),
-                    path: "status_indicator_widget.rs".into(),
-                },
-            ],
-            output: None,
-            source: ExecCommandSource::Agent,
-            start_time: Some(Instant::now()),
-            duration: None,
-            interaction_input: None,
-        },
-        true,
+    let mut cell = agent_exec_cell(
+        &call_id,
+        vec!["bash".into(), "-lc".into(), "echo".into()],
+        vec![
+            ParsedCommand::Search {
+                query: Some("shimmer_spans".into()),
+                path: None,
+                cmd: "rg shimmer_spans".into(),
+            },
+            read_command("shimmer.rs"),
+            read_command("status_indicator_widget.rs"),
+        ],
     );
     cell.complete_call(&call_id, CommandOutput::default(), Duration::from_millis(1));
 
     let lines = cell.display_lines(80);
-    let rendered = render_lines(&lines).join("\n");
+    let rendered = plain_line_strings(&lines).join("\n");
     assert_snapshot!(rendered);
 }
 
 fn coalesces_reads_across_multiple_calls() {
-    let mut cell = ExecCell::new(
-        ExecCall {
-            call_id: "c1".to_string(),
-            command: vec!["bash".into(), "-lc".into(), "echo".into()],
-            parsed: vec![ParsedCommand::Search {
-                query: Some("shimmer_spans".into()),
-                path: None,
-                cmd: "rg shimmer_spans".into(),
-            }],
-            output: None,
-            source: ExecCommandSource::Agent,
-            start_time: Some(Instant::now()),
-            duration: None,
-            interaction_input: None,
-        },
-        true,
+    let mut cell = agent_exec_cell(
+        "c1",
+        vec!["bash".into(), "-lc".into(), "echo".into()],
+        vec![ParsedCommand::Search {
+            query: Some("shimmer_spans".into()),
+            path: None,
+            cmd: "rg shimmer_spans".into(),
+        }],
     );
     cell.complete_call("c1", CommandOutput::default(), Duration::from_millis(1));
     cell = cell
         .with_added_call(
             "c2".into(),
             vec!["bash".into(), "-lc".into(), "echo".into()],
-            vec![ParsedCommand::Read {
-                name: "shimmer.rs".into(),
-                cmd: "cat shimmer.rs".into(),
-                path: "shimmer.rs".into(),
-            }],
+            vec![read_command("shimmer.rs")],
             ExecCommandSource::Agent,
             None,
         )
@@ -1175,11 +1161,7 @@ fn coalesces_reads_across_multiple_calls() {
         .with_added_call(
             "c3".into(),
             vec!["bash".into(), "-lc".into(), "echo".into()],
-            vec![ParsedCommand::Read {
-                name: "status_indicator_widget.rs".into(),
-                cmd: "cat status_indicator_widget.rs".into(),
-                path: "status_indicator_widget.rs".into(),
-            }],
+            vec![read_command("status_indicator_widget.rs")],
             ExecCommandSource::Agent,
             None,
         )
@@ -1187,172 +1169,62 @@ fn coalesces_reads_across_multiple_calls() {
     cell.complete_call("c3", CommandOutput::default(), Duration::from_millis(1));
 
     let lines = cell.display_lines(80);
-    let rendered = render_lines(&lines).join("\n");
+    let rendered = plain_line_strings(&lines).join("\n");
     assert_snapshot!(rendered);
 }
 
 fn coalesced_reads_dedupe_names() {
-    let mut cell = ExecCell::new(
-        ExecCall {
-            call_id: "c1".to_string(),
-            command: vec!["bash".into(), "-lc".into(), "echo".into()],
-            parsed: vec![
-                ParsedCommand::Read {
-                    name: "auth.rs".into(),
-                    cmd: "cat auth.rs".into(),
-                    path: "auth.rs".into(),
-                },
-                ParsedCommand::Read {
-                    name: "auth.rs".into(),
-                    cmd: "cat auth.rs".into(),
-                    path: "auth.rs".into(),
-                },
-                ParsedCommand::Read {
-                    name: "shimmer.rs".into(),
-                    cmd: "cat shimmer.rs".into(),
-                    path: "shimmer.rs".into(),
-                },
-            ],
-            output: None,
-            source: ExecCommandSource::Agent,
-            start_time: Some(Instant::now()),
-            duration: None,
-            interaction_input: None,
-        },
-        true,
+    let mut cell = agent_exec_cell(
+        "c1",
+        vec!["bash".into(), "-lc".into(), "echo".into()],
+        vec![
+            read_command("auth.rs"),
+            read_command("auth.rs"),
+            read_command("shimmer.rs"),
+        ],
     );
     cell.complete_call("c1", CommandOutput::default(), Duration::from_millis(1));
     let lines = cell.display_lines(80);
-    let rendered = render_lines(&lines).join("\n");
+    let rendered = plain_line_strings(&lines).join("\n");
     assert_snapshot!(rendered);
 }
 
 fn multiline_command_wraps_with_extra_indent_on_subsequent_lines() {
     let cmd = "set -o pipefail\ncargo test --all-features --quiet".to_string();
-    let call_id = "c1".to_string();
-    let mut cell = ExecCell::new(
-        ExecCall {
-            call_id: call_id.clone(),
-            command: vec!["bash".into(), "-lc".into(), cmd],
-            parsed: Vec::new(),
-            output: None,
-            source: ExecCommandSource::Agent,
-            start_time: Some(Instant::now()),
-            duration: None,
-            interaction_input: None,
-        },
-        true,
-    );
-    cell.complete_call(&call_id, CommandOutput::default(), Duration::from_millis(1));
-
-    let width: u16 = 28;
-    let lines = cell.display_lines(width);
-    let rendered = render_lines(&lines).join("\n");
+    let rendered = render_completed_command(vec!["bash".into(), "-lc".into(), cmd], 28);
     assert_snapshot!(rendered);
 }
 
 fn single_line_command_compact_when_fits() {
-    let call_id = "c1".to_string();
-    let mut cell = ExecCell::new(
-        ExecCall {
-            call_id: call_id.clone(),
-            command: vec!["echo".into(), "ok".into()],
-            parsed: Vec::new(),
-            output: None,
-            source: ExecCommandSource::Agent,
-            start_time: Some(Instant::now()),
-            duration: None,
-            interaction_input: None,
-        },
-        true,
-    );
-    cell.complete_call(&call_id, CommandOutput::default(), Duration::from_millis(1));
-    let lines = cell.display_lines(80);
-    let rendered = render_lines(&lines).join("\n");
+    let rendered = render_completed_command(vec!["echo".into(), "ok".into()], 80);
     assert_snapshot!(rendered);
 }
 
 fn single_line_command_wraps_with_four_space_continuation() {
-    let call_id = "c1".to_string();
     let long = "a_very_long_token_without_spaces_to_force_wrapping".to_string();
-    let mut cell = ExecCell::new(
-        ExecCall {
-            call_id: call_id.clone(),
-            command: vec!["bash".into(), "-lc".into(), long],
-            parsed: Vec::new(),
-            output: None,
-            source: ExecCommandSource::Agent,
-            start_time: Some(Instant::now()),
-            duration: None,
-            interaction_input: None,
-        },
-        true,
-    );
-    cell.complete_call(&call_id, CommandOutput::default(), Duration::from_millis(1));
-    let lines = cell.display_lines(24);
-    let rendered = render_lines(&lines).join("\n");
+    let rendered = render_completed_command(vec!["bash".into(), "-lc".into(), long], 24);
     assert_snapshot!(rendered);
 }
 
 fn multiline_command_without_wrap_uses_branch_then_eight_spaces() {
-    let call_id = "c1".to_string();
     let cmd = "echo one\necho two".to_string();
-    let mut cell = ExecCell::new(
-        ExecCall {
-            call_id: call_id.clone(),
-            command: vec!["bash".into(), "-lc".into(), cmd],
-            parsed: Vec::new(),
-            output: None,
-            source: ExecCommandSource::Agent,
-            start_time: Some(Instant::now()),
-            duration: None,
-            interaction_input: None,
-        },
-        true,
-    );
-    cell.complete_call(&call_id, CommandOutput::default(), Duration::from_millis(1));
-    let lines = cell.display_lines(80);
-    let rendered = render_lines(&lines).join("\n");
+    let rendered = render_completed_command(vec!["bash".into(), "-lc".into(), cmd], 80);
     assert_snapshot!(rendered);
 }
 
 fn multiline_command_both_lines_wrap_with_correct_prefixes() {
-    let call_id = "c1".to_string();
     let cmd =
         "first_token_is_long_enough_to_wrap\nsecond_token_is_also_long_enough_to_wrap".to_string();
-    let mut cell = ExecCell::new(
-        ExecCall {
-            call_id: call_id.clone(),
-            command: vec!["bash".into(), "-lc".into(), cmd],
-            parsed: Vec::new(),
-            output: None,
-            source: ExecCommandSource::Agent,
-            start_time: Some(Instant::now()),
-            duration: None,
-            interaction_input: None,
-        },
-        true,
-    );
-    cell.complete_call(&call_id, CommandOutput::default(), Duration::from_millis(1));
-    let lines = cell.display_lines(28);
-    let rendered = render_lines(&lines).join("\n");
+    let rendered = render_completed_command(vec!["bash".into(), "-lc".into(), cmd], 28);
     assert_snapshot!(rendered);
 }
 
 fn stderr_tail_more_than_five_lines_snapshot() {
     let call_id = "c_err".to_string();
-    let mut cell = ExecCell::new(
-        ExecCall {
-            call_id: call_id.clone(),
-            command: vec!["bash".into(), "-lc".into(), "seq 1 10 1>&2 && false".into()],
-            parsed: Vec::new(),
-            output: None,
-            source: ExecCommandSource::Agent,
-            start_time: Some(Instant::now()),
-            duration: None,
-            interaction_input: None,
-        },
-        true,
+    let mut cell = agent_exec_cell(
+        &call_id,
+        vec!["bash".into(), "-lc".into(), "seq 1 10 1>&2 && false".into()],
+        Vec::new(),
     );
     let stderr: String = (1..=10)
         .map(|n| n.to_string())
@@ -1368,17 +1240,7 @@ fn stderr_tail_more_than_five_lines_snapshot() {
         Duration::from_millis(1),
     );
 
-    let rendered = cell
-        .display_lines(80)
-        .iter()
-        .map(|l| {
-            l.spans
-                .iter()
-                .map(|s| s.content.as_ref())
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let rendered = plain_line_strings(&cell.display_lines(80)).join("\n");
     assert_snapshot!(rendered);
 }
 
@@ -1386,18 +1248,10 @@ fn ran_cell_multiline_with_stderr_snapshot() {
     let call_id = "c_wrap_err".to_string();
     let long_cmd =
         "echo this_is_a_very_long_single_token_that_will_wrap_across_the_available_width";
-    let mut cell = ExecCell::new(
-        ExecCall {
-            call_id: call_id.clone(),
-            command: vec!["bash".into(), "-lc".into(), long_cmd.to_string()],
-            parsed: Vec::new(),
-            output: None,
-            source: ExecCommandSource::Agent,
-            start_time: Some(Instant::now()),
-            duration: None,
-            interaction_input: None,
-        },
-        true,
+    let mut cell = agent_exec_cell(
+        &call_id,
+        vec!["bash".into(), "-lc".into(), long_cmd.to_string()],
+        Vec::new(),
     );
 
     let stderr = "error: first line on stderr\nerror: second line on stderr".to_string();
@@ -1412,17 +1266,7 @@ fn ran_cell_multiline_with_stderr_snapshot() {
     );
 
     let width: u16 = 28;
-    let rendered = cell
-        .display_lines(width)
-        .iter()
-        .map(|l| {
-            l.spans
-                .iter()
-                .map(|s| s.content.as_ref())
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let rendered = plain_line_strings(&cell.display_lines(width)).join("\n");
     assert_snapshot!(rendered);
 }
 
@@ -1437,7 +1281,7 @@ fn user_history_cell_wraps_and_prefixes_each_line_snapshot() {
 
     let width: u16 = 12;
     let lines = cell.display_lines(width);
-    let rendered = render_lines(&lines).join("\n");
+    let rendered = plain_line_strings(&lines).join("\n");
 
     assert_snapshot!(rendered);
 }
@@ -1450,7 +1294,7 @@ fn user_history_cell_renders_remote_image_urls() {
         remote_image_urls: vec!["https://example.com/example.png".to_string()],
     };
 
-    let rendered = render_lines(&cell.display_lines(80)).join("\n");
+    let rendered = plain_line_strings(&cell.display_lines(80)).join("\n");
 
     assert!(rendered.contains("[Image #1]"));
     assert!(rendered.contains("describe these"));
@@ -1465,7 +1309,7 @@ fn user_history_cell_summarizes_inline_data_urls() {
         remote_image_urls: vec!["data:image/png;base64,aGVsbG8=".to_string()],
     };
 
-    let rendered = render_lines(&cell.display_lines(80)).join("\n");
+    let rendered = plain_line_strings(&cell.display_lines(80)).join("\n");
 
     assert!(rendered.contains("[Image #1]"));
     assert!(rendered.contains("describe inline image"));
@@ -1482,7 +1326,7 @@ fn user_history_cell_numbers_multiple_remote_images() {
         ],
     };
 
-    let rendered = render_lines(&cell.display_lines(80)).join("\n");
+    let rendered = plain_line_strings(&cell.display_lines(80)).join("\n");
 
     assert!(rendered.contains("[Image #1]"));
     assert!(rendered.contains("[Image #2]"));
@@ -1518,7 +1362,7 @@ fn user_history_cell_trims_trailing_blank_message_lines() {
         remote_image_urls: vec!["https://example.com/one.png".to_string()],
     };
 
-    let rendered = render_lines(&cell.display_lines(80));
+    let rendered = plain_line_strings(&cell.display_lines(80));
     let trailing_blank_count = rendered
         .iter()
         .rev()
@@ -1541,7 +1385,7 @@ fn user_history_cell_trims_trailing_blank_message_lines_with_text_elements() {
         remote_image_urls: vec!["https://example.com/one.png".to_string()],
     };
 
-    let rendered = render_lines(&cell.display_lines(80));
+    let rendered = plain_line_strings(&cell.display_lines(80));
     let trailing_blank_count = rendered
         .iter()
         .rev()
@@ -1639,7 +1483,7 @@ fn plan_update_with_note_and_wrapping_snapshot() {
 
     let cell = new_plan_update(update);
     let lines = cell.display_lines(32);
-    let rendered = render_lines(&lines).join("\n");
+    let rendered = plain_line_strings(&lines).join("\n");
     assert_snapshot!(rendered);
 }
 
@@ -1671,7 +1515,7 @@ fn plan_update_without_note_snapshot() {
 
     let cell = new_plan_update(update);
     let lines = cell.display_lines(40);
-    let rendered = render_lines(&lines).join("\n");
+    let rendered = plain_line_strings(&lines).join("\n");
     assert_snapshot!(rendered);
 }
 
@@ -1696,7 +1540,7 @@ fn plan_update_does_not_split_url_like_tokens_in_note_or_step() {
     };
 
     let cell = new_plan_update(update);
-    let rendered = render_lines(&cell.display_lines(30));
+    let rendered = plain_line_strings(&cell.display_lines(30));
 
     assert_eq!(
         rendered
@@ -1722,7 +1566,7 @@ fn reasoning_summary_block() {
         &test_cwd(),
     );
 
-    let rendered_display = render_lines(&cell.display_lines(80));
+    let rendered_display = plain_line_strings(&cell.display_lines(80));
     assert_eq!(rendered_display, vec!["• Detailed reasoning goes here."]);
 
     let rendered_transcript = render_transcript(cell.as_ref());
@@ -1757,16 +1601,7 @@ fn reasoning_summary_height_matches_wrapped_rendering_for_url_like_content() {
     let mut buf = ratatui::buffer::Buffer::empty(area);
     cell.render(area, &mut buf);
 
-    let first_row = (0..area.width)
-        .map(|x| {
-            let symbol = buf[(x, 0)].symbol();
-            if symbol.is_empty() {
-                ' '
-            } else {
-                symbol.chars().next().unwrap_or(' ')
-            }
-        })
-        .collect::<String>();
+    let first_row = first_row_string(&buf);
     assert!(
         first_row.contains("•"),
         "expected first rendered row to keep summary bullet visible, got: {first_row:?}"
@@ -1790,7 +1625,7 @@ async fn reasoning_summary_block_respects_config_overrides() {
         &test_cwd(),
     );
 
-    let rendered_display = render_lines(&cell.display_lines(80));
+    let rendered_display = plain_line_strings(&cell.display_lines(80));
     assert_eq!(rendered_display, vec!["• Detailed reasoning goes here."]);
 }
 
@@ -1828,7 +1663,7 @@ fn reasoning_summary_block_splits_header_and_summary_when_present() {
         &test_cwd(),
     );
 
-    let rendered_display = render_lines(&cell.display_lines(80));
+    let rendered_display = plain_line_strings(&cell.display_lines(80));
     assert_eq!(rendered_display, vec!["• We should fix the bug next."]);
 
     let rendered_transcript = render_transcript(cell.as_ref());
@@ -1841,7 +1676,7 @@ fn deprecation_notice_renders_summary_with_details() {
         Some("Use flag `bar` instead.".to_string()),
     );
     let lines = cell.display_lines(80);
-    let rendered = render_lines(&lines);
+    let rendered = plain_line_strings(&lines);
     assert_eq!(
         rendered,
         vec![

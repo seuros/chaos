@@ -1,5 +1,18 @@
 use super::*;
 
+fn fixture_process(id: ProcessId, cwd: &std::path::Path) -> CreateProcessInput {
+    CreateProcessInput {
+        process_id: id,
+        parent: None,
+        source: SessionSource::Acp,
+        cwd: cwd.to_owned(),
+        created_at: jiff::Timestamp::now(),
+        title: None,
+        model_provider: Some("fixture".into()),
+        cli_version: None,
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn concurrent_appends_reserve_the_writer_before_reading_fenced_state() {
     let temp = tempdir().unwrap();
@@ -13,16 +26,7 @@ async fn concurrent_appends_reserve_the_writer_before_reading_fenced_state() {
     for _ in 0..8 {
         let id = ProcessId::new();
         store
-            .create_process(CreateProcessInput {
-                process_id: id,
-                parent: None,
-                source: SessionSource::Acp,
-                cwd: temp.path().to_owned(),
-                created_at: jiff::Timestamp::now(),
-                title: None,
-                model_provider: Some("fixture".into()),
-                cli_version: None,
-            })
+            .create_process(fixture_process(id, temp.path()))
             .await
             .unwrap();
         let owner = id.to_string();
@@ -61,16 +65,7 @@ async fn archive_is_scoped_fenced_idempotent_and_persistent() {
     let store = SqliteJournalStore::open(&path).await.unwrap();
     let id = ProcessId::new();
     store
-        .create_process(CreateProcessInput {
-            process_id: id,
-            parent: None,
-            source: SessionSource::Acp,
-            cwd: temp.path().to_owned(),
-            created_at: jiff::Timestamp::now(),
-            title: None,
-            model_provider: Some("fixture".into()),
-            cli_version: None,
-        })
+        .create_process(fixture_process(id, temp.path()))
         .await
         .unwrap();
     let request = crate::ArchiveIdleProcessRequest {

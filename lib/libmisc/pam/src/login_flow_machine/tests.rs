@@ -75,9 +75,7 @@ async fn browser_cancellation_stops_the_listener_and_closes_the_update_stream() 
     .unwrap();
 }
 
-#[tokio::test]
-async fn unsupported_device_flow_fails_without_browser_when_not_permitted() {
-    let home = tempfile::tempdir().unwrap();
+async fn server_without_device_flow() -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/accounts/deviceauth/usercode"))
@@ -85,6 +83,13 @@ async fn unsupported_device_flow_fails_without_browser_when_not_permitted() {
         .expect(1)
         .mount(&server)
         .await;
+    server
+}
+
+#[tokio::test]
+async fn unsupported_device_flow_fails_without_browser_when_not_permitted() {
+    let home = tempfile::tempdir().unwrap();
+    let server = server_without_device_flow().await;
     let mut opts = options(&home);
     opts.issuer = server.uri();
     let (mut handle, driver) = start_login_flow(
@@ -108,13 +113,7 @@ async fn unsupported_device_flow_fails_without_browser_when_not_permitted() {
 #[tokio::test]
 async fn permitted_device_fallback_emits_unsupported_before_browser() {
     let home = tempfile::tempdir().unwrap();
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/accounts/deviceauth/usercode"))
-        .respond_with(ResponseTemplate::new(404))
-        .expect(1)
-        .mount(&server)
-        .await;
+    let server = server_without_device_flow().await;
     let mut opts = options(&home);
     opts.issuer = server.uri();
     let (mut handle, driver) = start_login_flow(

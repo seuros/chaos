@@ -472,15 +472,14 @@ fn permissions_options_labels_and_session_shortcut_scope() {
     );
 }
 
-fn additional_permissions_prompt_shows_permission_rule_line() {
-    let tx = crate::test_support::make_app_event_sender();
-    let exec_request = ApprovalRequest::Exec {
+fn additional_permissions_request(reason: Option<String>) -> ApprovalRequest {
+    ApprovalRequest::Exec {
         process_id: ProcessId::new(),
         process_label: None,
         model_name: OS_NAME.to_string(),
         id: "test".into(),
         command: vec!["cat".into(), "/tmp/readme.txt".into()],
-        reason: None,
+        reason,
         available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
         network_approval_context: None,
         additional_permissions: Some(PermissionProfile {
@@ -493,19 +492,28 @@ fn additional_permissions_prompt_shows_permission_rule_line() {
             }),
             ..Default::default()
         }),
-    };
+    }
+}
 
-    let view = ApprovalOverlay::new(exec_request, tx);
-    let mut buf = Buffer::empty(Rect::new(0, 0, 120, view.desired_height(120)));
-    view.render(Rect::new(0, 0, 120, view.desired_height(120)), &mut buf);
-
-    let rendered: Vec<String> = (0..buf.area.height)
+fn buffer_symbol_rows(buf: &Buffer) -> Vec<String> {
+    (0..buf.area.height)
         .map(|row| {
             (0..buf.area.width)
                 .map(|col| buf[(col, row)].symbol().to_string())
                 .collect()
         })
-        .collect();
+        .collect()
+}
+
+fn additional_permissions_prompt_shows_permission_rule_line() {
+    let tx = crate::test_support::make_app_event_sender();
+    let exec_request = additional_permissions_request(None);
+
+    let view = ApprovalOverlay::new(exec_request, tx);
+    let mut buf = Buffer::empty(Rect::new(0, 0, 120, view.desired_height(120)));
+    view.render(Rect::new(0, 0, 120, view.desired_height(120)), &mut buf);
+
+    let rendered = buffer_symbol_rows(&buf);
 
     assert!(
         rendered
@@ -521,26 +529,7 @@ fn additional_permissions_prompt_shows_permission_rule_line() {
 
 fn additional_permissions_prompt_snapshot() {
     let tx = crate::test_support::make_app_event_sender();
-    let exec_request = ApprovalRequest::Exec {
-        process_id: ProcessId::new(),
-        process_label: None,
-        model_name: OS_NAME.to_string(),
-        id: "test".into(),
-        command: vec!["cat".into(), "/tmp/readme.txt".into()],
-        reason: Some("need filesystem access".into()),
-        available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
-        network_approval_context: None,
-        additional_permissions: Some(PermissionProfile {
-            network: Some(NetworkPermissions {
-                enabled: Some(true),
-            }),
-            file_system: Some(FileSystemPermissions {
-                read: Some(vec![absolute_path("/tmp/readme.txt")]),
-                write: Some(vec![absolute_path("/tmp/out.txt")]),
-            }),
-            ..Default::default()
-        }),
-    };
+    let exec_request = additional_permissions_request(Some("need filesystem access".into()));
 
     let view = ApprovalOverlay::new(exec_request, tx);
     assert_snapshot!(
@@ -625,13 +614,7 @@ fn network_exec_prompt_title_includes_host() {
     view.render(Rect::new(0, 0, 100, view.desired_height(100)), &mut buf);
     assert_snapshot!("network_exec_prompt", format!("{buf:?}"));
 
-    let rendered: Vec<String> = (0..buf.area.height)
-        .map(|row| {
-            (0..buf.area.width)
-                .map(|col| buf[(col, row)].symbol().to_string())
-                .collect()
-        })
-        .collect();
+    let rendered = buffer_symbol_rows(&buf);
 
     assert!(
         rendered.iter().any(|line| {

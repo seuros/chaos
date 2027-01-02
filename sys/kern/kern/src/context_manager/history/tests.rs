@@ -34,18 +34,6 @@ fn create_history_with_items(items: Vec<ResponseItem>) -> ContextManager {
     h
 }
 
-fn user_input_text_msg(text: &str) -> ResponseItem {
-    ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: text.to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    }
-}
-
 fn custom_tool_call_output(call_id: &str, output: &str) -> ResponseItem {
     ResponseItem::CustomToolCallOutput {
         call_id: call_id.to_string(),
@@ -400,15 +388,7 @@ fn for_prompt_preserves_image_generation_calls_when_images_are_supported() {
             revised_prompt: Some("lobster".to_string()),
             result: "Zm9v".to_string(),
         },
-        ResponseItem::Message {
-            id: None,
-            role: "user".to_string(),
-            content: vec![ContentItem::InputText {
-                text: "hi".to_string(),
-            }],
-            end_turn: None,
-            phase: None,
-        },
+        user_msg("hi"),
     ]);
 
     assert_eq!(
@@ -420,15 +400,7 @@ fn for_prompt_preserves_image_generation_calls_when_images_are_supported() {
                 revised_prompt: Some("lobster".to_string()),
                 result: "Zm9v".to_string(),
             },
-            ResponseItem::Message {
-                id: None,
-                role: "user".to_string(),
-                content: vec![ContentItem::InputText {
-                    text: "hi".to_string(),
-                }],
-                end_turn: None,
-                phase: None,
-            }
+            user_msg("hi")
         ]
     );
 }
@@ -436,15 +408,7 @@ fn for_prompt_preserves_image_generation_calls_when_images_are_supported() {
 #[test]
 fn for_prompt_clears_image_generation_result_when_images_are_unsupported() {
     let history = create_history_with_items(vec![
-        ResponseItem::Message {
-            id: None,
-            role: "user".to_string(),
-            content: vec![ContentItem::InputText {
-                text: "generate a lobster".to_string(),
-            }],
-            end_turn: None,
-            phase: None,
-        },
+        user_msg("generate a lobster"),
         ResponseItem::ImageGenerationCall {
             id: "ig_123".to_string(),
             status: "completed".to_string(),
@@ -456,15 +420,7 @@ fn for_prompt_clears_image_generation_result_when_images_are_unsupported() {
     assert_eq!(
         history.for_prompt(&[InputModality::Text]),
         vec![
-            ResponseItem::Message {
-                id: None,
-                role: "user".to_string(),
-                content: vec![ContentItem::InputText {
-                    text: "generate a lobster".to_string(),
-                }],
-                end_turn: None,
-                phase: None,
-            },
+            user_msg("generate a lobster"),
             ResponseItem::ImageGenerationCall {
                 id: "ig_123".to_string(),
                 status: "completed".to_string(),
@@ -499,7 +455,7 @@ fn estimate_token_count_with_base_instructions_uses_provided_text() {
 
 #[test]
 fn overflow_trims_excess_and_margin() {
-    let msg = user_input_text_msg(&"x".repeat(2000));
+    let msg = user_msg(&"x".repeat(2000));
     let window = estimate_item_token_count(&msg) * 160;
     let base = BaseInstructions {
         text: String::new(),
@@ -511,7 +467,7 @@ fn overflow_trims_excess_and_margin() {
 #[test]
 #[ignore]
 fn local_compaction_timing() {
-    let msg = user_input_text_msg(&"x".repeat(2000));
+    let msg = user_msg(&"x".repeat(2000));
     let window = estimate_item_token_count(&msg) * 160;
     let base = BaseInstructions {
         text: String::new(),
@@ -546,12 +502,9 @@ fn local_compaction_timing() {
 
 #[test]
 fn trim_oldest_tokens_preserves_compaction_request() {
-    let request = user_input_text_msg("compact");
-    let mut h = create_history_with_items(vec![
-        user_input_text_msg("old"),
-        user_input_text_msg("older"),
-        request.clone(),
-    ]);
+    let request = user_msg("compact");
+    let mut h =
+        create_history_with_items(vec![user_msg("old"), user_msg("older"), request.clone()]);
     assert_eq!(h.trim_oldest_tokens(i64::MAX), 2);
     assert_eq!(h.trim_oldest_tokens(1), 0);
     assert_eq!(h.raw_items(), &[request]);
@@ -604,7 +557,7 @@ fn remove_first_item_removes_matching_call_for_output() {
 #[test]
 fn replace_last_turn_images_replaces_tool_output_images() {
     let items = vec![
-        user_input_text_msg("hi"),
+        user_msg("hi"),
         ResponseItem::FunctionCallOutput {
             call_id: "call-1".to_string(),
             output: FunctionCallOutputPayload {
@@ -626,7 +579,7 @@ fn replace_last_turn_images_replaces_tool_output_images() {
     assert_eq!(
         history.raw_items(),
         vec![
-            user_input_text_msg("hi"),
+            user_msg("hi"),
             ResponseItem::FunctionCallOutput {
                 call_id: "call-1".to_string(),
                 output: FunctionCallOutputPayload {
@@ -1032,10 +985,8 @@ fn normalize_removes_orphan_custom_tool_call_output() {
     assert_eq!(h.raw_items(), vec![]);
 }
 
-#[cfg(not(debug_assertions))]
-#[test]
-fn normalize_mixed_inserts_and_removals() {
-    let items = vec![
+fn mixed_inserts_and_removals_items() -> Vec<ResponseItem> {
+    vec![
         // Will get an inserted output
         ResponseItem::FunctionCall {
             id: None,
@@ -1072,7 +1023,13 @@ fn normalize_mixed_inserts_and_removals() {
                 user: None,
             }),
         },
-    ];
+    ]
+}
+
+#[cfg(not(debug_assertions))]
+#[test]
+fn normalize_mixed_inserts_and_removals() {
+    let items = mixed_inserts_and_removals_items();
     let mut h = create_history_with_items(items);
 
     h.normalize_history(&default_input_modalities());
@@ -1313,40 +1270,7 @@ fn normalize_keeps_server_tool_search_output_without_matching_call() {
 #[test]
 #[should_panic]
 fn normalize_mixed_inserts_and_removals_panics_in_debug() {
-    let items = vec![
-        ResponseItem::FunctionCall {
-            id: None,
-            name: "f1".to_string(),
-            namespace: None,
-            arguments: "{}".to_string(),
-            call_id: "c1".to_string(),
-            provider_metadata: None,
-        },
-        ResponseItem::FunctionCallOutput {
-            call_id: "c2".to_string(),
-            output: FunctionCallOutputPayload::from_text("ok".to_string()),
-            tool_name: None,
-        },
-        ResponseItem::CustomToolCall {
-            id: None,
-            status: None,
-            call_id: "t1".to_string(),
-            name: "tool".to_string(),
-            input: "{}".to_string(),
-        },
-        ResponseItem::LocalShellCall {
-            id: None,
-            call_id: Some("s1".to_string()),
-            status: LocalShellStatus::Completed,
-            action: LocalShellAction::Exec(LocalShellExecAction {
-                command: vec!["echo".to_string()],
-                timeout_ms: None,
-                working_directory: None,
-                env: None,
-                user: None,
-            }),
-        },
-    ];
+    let items = mixed_inserts_and_removals_items();
     let mut h = create_history_with_items(items);
     h.normalize_history(&default_input_modalities());
 }
@@ -1367,15 +1291,7 @@ fn image_data_url_payload_does_not_dominate_message_estimate() {
         end_turn: None,
         phase: None,
     };
-    let text_only_item = ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "Here is the screenshot".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    };
+    let text_only_item = user_msg("Here is the screenshot");
 
     let raw_len = serde_json::to_string(&image_item).unwrap().len() as i64;
     let estimated = estimate_response_item_model_visible_bytes(&image_item);
@@ -1387,26 +1303,22 @@ fn image_data_url_payload_does_not_dominate_message_estimate() {
     assert!(estimated > text_only_estimated);
 }
 
-#[test]
-fn image_data_url_payload_does_not_dominate_function_call_output_estimate() {
-    let payload = "B".repeat(50_000);
+fn screenshot_output(payload: &str) -> FunctionCallOutputPayload {
     let image_url = format!("data:image/png;base64,{payload}");
-    let item = ResponseItem::FunctionCallOutput {
-        call_id: "call-abc".to_string(),
-        output: FunctionCallOutputPayload::from_content_items(vec![
-            FunctionCallOutputContentItem::InputText {
-                text: "Screenshot captured".to_string(),
-            },
-            FunctionCallOutputContentItem::InputImage {
-                image_url,
-                detail: None,
-            },
-        ]),
-        tool_name: None,
-    };
+    FunctionCallOutputPayload::from_content_items(vec![
+        FunctionCallOutputContentItem::InputText {
+            text: "Screenshot captured".to_string(),
+        },
+        FunctionCallOutputContentItem::InputImage {
+            image_url,
+            detail: None,
+        },
+    ])
+}
 
-    let raw_len = serde_json::to_string(&item).unwrap().len() as i64;
-    let estimated = estimate_response_item_model_visible_bytes(&item);
+fn assert_screenshot_payload_replaced(item: &ResponseItem, payload: &str) {
+    let raw_len = serde_json::to_string(item).unwrap().len() as i64;
+    let estimated = estimate_response_item_model_visible_bytes(item);
     let expected = raw_len - payload.len() as i64 + RESIZED_IMAGE_BYTES_ESTIMATE;
 
     assert_eq!(estimated, expected);
@@ -1414,29 +1326,27 @@ fn image_data_url_payload_does_not_dominate_function_call_output_estimate() {
 }
 
 #[test]
-fn image_data_url_payload_does_not_dominate_custom_tool_call_output_estimate() {
-    let payload = "C".repeat(50_000);
-    let image_url = format!("data:image/png;base64,{payload}");
-    let item = ResponseItem::CustomToolCallOutput {
-        call_id: "call-js-repl".to_string(),
-        output: FunctionCallOutputPayload::from_content_items(vec![
-            FunctionCallOutputContentItem::InputText {
-                text: "Screenshot captured".to_string(),
-            },
-            FunctionCallOutputContentItem::InputImage {
-                image_url,
-                detail: None,
-            },
-        ]),
+fn image_data_url_payload_does_not_dominate_function_call_output_estimate() {
+    let payload = "B".repeat(50_000);
+    let item = ResponseItem::FunctionCallOutput {
+        call_id: "call-abc".to_string(),
+        output: screenshot_output(&payload),
         tool_name: None,
     };
 
-    let raw_len = serde_json::to_string(&item).unwrap().len() as i64;
-    let estimated = estimate_response_item_model_visible_bytes(&item);
-    let expected = raw_len - payload.len() as i64 + RESIZED_IMAGE_BYTES_ESTIMATE;
+    assert_screenshot_payload_replaced(&item, &payload);
+}
 
-    assert_eq!(estimated, expected);
-    assert!(estimated < raw_len);
+#[test]
+fn image_data_url_payload_does_not_dominate_custom_tool_call_output_estimate() {
+    let payload = "C".repeat(50_000);
+    let item = ResponseItem::CustomToolCallOutput {
+        call_id: "call-js-repl".to_string(),
+        output: screenshot_output(&payload),
+        tool_name: None,
+    };
+
+    assert_screenshot_payload_replaced(&item, &payload);
 }
 
 #[test]
@@ -1561,8 +1471,7 @@ fn multiple_inline_images_apply_multiple_fixed_costs() {
     assert_eq!(estimated, expected);
 }
 
-#[test]
-fn original_detail_images_scale_with_dimensions() {
+fn assert_original_detail_image_estimate(format: ImageFormat, mime: &str, call_id: &str) {
     // 2304x864 at 32px patches yields 72 * 27 = 1,944 patches.
     // The byte heuristic uses 4 bytes per token, so the replacement cost is 7,776 bytes.
     const EXPECTED_ORIGINAL_DETAIL_IMAGE_BYTES: i64 = 7_776;
@@ -1571,13 +1480,11 @@ fn original_detail_images_scale_with_dimensions() {
     let height = 864;
     let image = ImageBuffer::from_pixel(width, height, Rgba([12u8, 34, 56, 255]));
     let mut bytes = std::io::Cursor::new(Vec::new());
-    image
-        .write_to(&mut bytes, ImageFormat::Png)
-        .expect("encode png");
+    image.write_to(&mut bytes, format).expect("encode image");
     let payload = BASE64_STANDARD.encode(bytes.get_ref());
-    let image_url = format!("data:image/png;base64,{payload}");
+    let image_url = format!("data:image/{mime};base64,{payload}");
     let item = ResponseItem::FunctionCallOutput {
-        call_id: "call-original".to_string(),
+        call_id: call_id.to_string(),
         output: FunctionCallOutputPayload::from_content_items(vec![
             FunctionCallOutputContentItem::InputImage {
                 image_url,
@@ -1592,51 +1499,22 @@ fn original_detail_images_scale_with_dimensions() {
     let expected = raw_len - payload.len() as i64 + EXPECTED_ORIGINAL_DETAIL_IMAGE_BYTES;
 
     assert_eq!(estimated, expected);
+}
+
+#[test]
+fn original_detail_images_scale_with_dimensions() {
+    assert_original_detail_image_estimate(ImageFormat::Png, "png", "call-original");
 }
 
 #[test]
 fn original_detail_webp_images_scale_with_dimensions() {
     // Same dimensions as the PNG case above, so the patch-based replacement cost is the same.
-    const EXPECTED_ORIGINAL_DETAIL_IMAGE_BYTES: i64 = 7_776;
-
-    let width = 2304;
-    let height = 864;
-    let image = ImageBuffer::from_pixel(width, height, Rgba([12u8, 34, 56, 255]));
-    let mut bytes = std::io::Cursor::new(Vec::new());
-    image
-        .write_to(&mut bytes, ImageFormat::WebP)
-        .expect("encode webp");
-    let payload = BASE64_STANDARD.encode(bytes.get_ref());
-    let image_url = format!("data:image/webp;base64,{payload}");
-    let item = ResponseItem::FunctionCallOutput {
-        call_id: "call-original-webp".to_string(),
-        output: FunctionCallOutputPayload::from_content_items(vec![
-            FunctionCallOutputContentItem::InputImage {
-                image_url,
-                detail: Some(ImageDetail::Original),
-            },
-        ]),
-        tool_name: None,
-    };
-
-    let raw_len = serde_json::to_string(&item).unwrap().len() as i64;
-    let estimated = estimate_response_item_model_visible_bytes(&item);
-    let expected = raw_len - payload.len() as i64 + EXPECTED_ORIGINAL_DETAIL_IMAGE_BYTES;
-
-    assert_eq!(estimated, expected);
+    assert_original_detail_image_estimate(ImageFormat::WebP, "webp", "call-original-webp");
 }
 
 #[test]
 fn text_only_items_unchanged() {
-    let item = ResponseItem::Message {
-        id: None,
-        role: "assistant".to_string(),
-        content: vec![ContentItem::OutputText {
-            text: "Hello world, this is a response.".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    };
+    let item = assistant_msg("Hello world, this is a response.");
 
     let estimated = estimate_response_item_model_visible_bytes(&item);
     let raw_len = serde_json::to_string(&item).unwrap().len() as i64;
@@ -1647,21 +1525,17 @@ fn text_only_items_unchanged() {
 #[test]
 fn drop_encrypted_reasoning_removes_only_encrypted_items() {
     let mut history = create_history_with_items(vec![
-        user_input_text_msg("hi"),
+        user_msg("hi"),
         reasoning_with_encrypted_content(8),
         reasoning_msg("plain"),
-        user_input_text_msg("again"),
+        user_msg("again"),
         reasoning_with_encrypted_content(4),
     ]);
 
     assert!(history.drop_encrypted_reasoning());
     assert_eq!(
         history.raw_items(),
-        &[
-            user_input_text_msg("hi"),
-            reasoning_msg("plain"),
-            user_input_text_msg("again"),
-        ]
+        &[user_msg("hi"), reasoning_msg("plain"), user_msg("again"),]
     );
     assert!(!history.drop_encrypted_reasoning());
 }

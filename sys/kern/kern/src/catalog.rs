@@ -32,6 +32,13 @@ pub(crate) struct Catalog {
     prompts: Vec<(CatalogSource, CatalogPrompt)>,
 }
 
+fn register_mcp_entries<T>(entries: &mut Vec<(CatalogSource, T)>, server: &str, items: Vec<T>) {
+    let source = CatalogSource::Mcp(server.to_string());
+    for item in items {
+        entries.push((source.clone(), item));
+    }
+}
+
 impl Catalog {
     /// Discover all statically registered modules via `inventory` and build
     /// the initial catalog. Call once at session boot.
@@ -72,18 +79,12 @@ impl Catalog {
 
     /// Register tools from a dynamic MCP server.
     pub(crate) fn register_mcp_tools(&mut self, server: &str, tools: Vec<CatalogTool>) {
-        let source = CatalogSource::Mcp(server.to_string());
-        for tool in tools {
-            self.tools.push((source.clone(), tool));
-        }
+        register_mcp_entries(&mut self.tools, server, tools);
     }
 
     /// Register resources from a dynamic MCP server.
     pub(crate) fn register_mcp_resources(&mut self, server: &str, resources: Vec<CatalogResource>) {
-        let source = CatalogSource::Mcp(server.to_string());
-        for resource in resources {
-            self.resources.push((source.clone(), resource));
-        }
+        register_mcp_entries(&mut self.resources, server, resources);
     }
 
     /// Register resource templates from a dynamic MCP server.
@@ -92,18 +93,12 @@ impl Catalog {
         server: &str,
         templates: Vec<CatalogResourceTemplate>,
     ) {
-        let source = CatalogSource::Mcp(server.to_string());
-        for template in templates {
-            self.resource_templates.push((source.clone(), template));
-        }
+        register_mcp_entries(&mut self.resource_templates, server, templates);
     }
 
     /// Register prompts from a dynamic MCP server.
     pub(crate) fn register_mcp_prompts(&mut self, server: &str, prompts: Vec<CatalogPrompt>) {
-        let source = CatalogSource::Mcp(server.to_string());
-        for prompt in prompts {
-            self.prompts.push((source.clone(), prompt));
-        }
+        register_mcp_entries(&mut self.prompts, server, prompts);
     }
 
     /// Remove all entries for an MCP server (disconnect or full refresh).

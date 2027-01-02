@@ -1,7 +1,8 @@
 use super::*;
 use crate::common::RawMemory;
 use crate::common::RawMemoryMetadata;
-use crate::provider::RetryConfig;
+use crate::endpoint::test_support::DummyAuth;
+use crate::endpoint::test_support::provider;
 use chaos_client::Request;
 use chaos_client::Response;
 use chaos_client::StreamResponse;
@@ -14,16 +15,6 @@ use rama::http::StatusCode;
 use serde_json::json;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::time::Duration;
-
-#[derive(Clone, Default)]
-struct DummyAuth;
-
-impl AuthProvider for DummyAuth {
-    fn bearer_token(&self) -> Option<String> {
-        None
-    }
-}
 
 #[derive(Clone)]
 struct CapturingTransport {
@@ -52,24 +43,6 @@ impl HttpTransport for CapturingTransport {
 
     async fn stream(&self, _req: Request) -> Result<StreamResponse, TransportError> {
         Err(TransportError::Build("stream should not run".to_string()))
-    }
-}
-
-fn provider(base_url: &str) -> Provider {
-    Provider {
-        egress: None,
-        name: "test".to_string(),
-        base_url: base_url.to_string(),
-        query_params: None,
-        headers: HeaderMap::new(),
-        retry: RetryConfig {
-            max_attempts: 1,
-            base_delay: Duration::from_millis(1),
-            retry_429: false,
-            retry_5xx: true,
-            retry_transport: true,
-        },
-        stream_idle_timeout: Duration::from_secs(1),
     }
 }
 

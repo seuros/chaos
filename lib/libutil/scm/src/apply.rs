@@ -496,29 +496,12 @@ pub fn parse_git_apply_output(
             );
             continue;
         }
-        if let Some(c) = APPLIED_CONFLICTS.captures(line) {
-            assign_capture(
-                &c,
-                &mut conflicted,
-                &mut applied,
-                &mut skipped,
-                &mut last_seen_path,
-            );
-            continue;
-        }
-        if let Some(c) = APPLYING_WITH_REJECTS.captures(line) {
-            assign_capture(
-                &c,
-                &mut conflicted,
-                &mut applied,
-                &mut skipped,
-                &mut last_seen_path,
-            );
-            continue;
-        }
-
-        // === “U <path>” after conflicts ===
-        if let Some(c) = UNMERGED_LINE.captures(line) {
+        if let Some(c) = APPLIED_CONFLICTS
+            .captures(line)
+            .or_else(|| APPLYING_WITH_REJECTS.captures(line))
+            // === “U <path>” after conflicts ===
+            .or_else(|| UNMERGED_LINE.captures(line))
+        {
             assign_capture(
                 &c,
                 &mut conflicted,

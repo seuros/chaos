@@ -639,10 +639,11 @@ fn fixed_col_width_is_30_70_and_does_not_shift_when_scrolling() {
     );
 }
 
-fn side_layout_width_half_uses_exact_split() {
+fn marker_side_content_view(title: Option<&str>, side_content_min_width: u16) -> ListSelectionView {
     let tx = make_app_event_sender();
-    let view = ListSelectionView::new(
+    ListSelectionView::new(
         SelectionViewParams {
+            title: title.map(str::to_string),
             items: vec![SelectionItem {
                 name: "Item 1".to_string(),
                 dismiss_on_select: true,
@@ -653,11 +654,15 @@ fn side_layout_width_half_uses_exact_split() {
                 height: 1,
             }),
             side_content_width: SideContentWidth::Half,
-            side_content_min_width: 10,
+            side_content_min_width,
             ..Default::default()
         },
         tx,
-    );
+    )
+}
+
+fn side_layout_width_half_uses_exact_split() {
+    let view = marker_side_content_view(None, 10);
 
     let content_width: u16 = 120;
     let expected = content_width.saturating_sub(SIDE_CONTENT_GAP) / 2;
@@ -665,24 +670,7 @@ fn side_layout_width_half_uses_exact_split() {
 }
 
 fn side_layout_width_half_falls_back_when_list_would_be_too_narrow() {
-    let tx = make_app_event_sender();
-    let view = ListSelectionView::new(
-        SelectionViewParams {
-            items: vec![SelectionItem {
-                name: "Item 1".to_string(),
-                dismiss_on_select: true,
-                ..Default::default()
-            }],
-            side_content: Box::new(MarkerRenderable {
-                marker: "W",
-                height: 1,
-            }),
-            side_content_width: SideContentWidth::Half,
-            side_content_min_width: 50,
-            ..Default::default()
-        },
-        tx,
-    );
+    let view = marker_side_content_view(None, 50);
 
     assert_eq!(view.side_layout_width(80), None);
 }
@@ -724,25 +712,7 @@ fn stacked_side_content_is_used_when_side_by_side_does_not_fit() {
 }
 
 fn side_content_clearing_resets_symbols_and_style() {
-    let tx = make_app_event_sender();
-    let view = ListSelectionView::new(
-        SelectionViewParams {
-            title: Some("Debug".to_string()),
-            items: vec![SelectionItem {
-                name: "Item 1".to_string(),
-                dismiss_on_select: true,
-                ..Default::default()
-            }],
-            side_content: Box::new(MarkerRenderable {
-                marker: "W",
-                height: 1,
-            }),
-            side_content_width: SideContentWidth::Half,
-            side_content_min_width: 10,
-            ..Default::default()
-        },
-        tx,
-    );
+    let view = marker_side_content_view(Some("Debug"), 10);
 
     let width = 120;
     let height = view.desired_height(width);
@@ -781,25 +751,7 @@ fn side_content_clearing_resets_symbols_and_style() {
 }
 
 fn side_content_clearing_handles_non_zero_buffer_origin() {
-    let tx = make_app_event_sender();
-    let view = ListSelectionView::new(
-        SelectionViewParams {
-            title: Some("Debug".to_string()),
-            items: vec![SelectionItem {
-                name: "Item 1".to_string(),
-                dismiss_on_select: true,
-                ..Default::default()
-            }],
-            side_content: Box::new(MarkerRenderable {
-                marker: "W",
-                height: 1,
-            }),
-            side_content_width: SideContentWidth::Half,
-            side_content_min_width: 10,
-            ..Default::default()
-        },
-        tx,
-    );
+    let view = marker_side_content_view(Some("Debug"), 10);
 
     let width = 120;
     let height = view.desired_height(width);

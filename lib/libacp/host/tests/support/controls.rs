@@ -42,11 +42,7 @@ async fn busy_configuration_cannot_interfere_with_prompt_cancellation() {
     let (connection, mut updates, task, observations) = start(ConnectionLimits::default()).await;
     let id = session(&connection).await;
     let client = connection.client();
-    let pending = {
-        let client = client.clone();
-        let id = id.clone();
-        tokio::spawn(async move { client.request(prompt(&id, "wait")).await })
-    };
+    let pending = spawn_prompt(&client, &id, "wait");
     updates.recv().await.unwrap();
     assert!(
         client

@@ -1,13 +1,14 @@
 use chaos_ipc::protocol::EventMsg;
-use chaos_ipc::user_input::UserInput;
 use chaos_kern::ModelProviderInfo;
 use chaos_kern::WireApi;
+use chaos_kern::test_support::text_input;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::sse;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
+use core_test_support::wait_for_completion;
 use core_test_support::wait_for_event;
 use wiremock::Mock;
 use wiremock::MockServer;
@@ -98,42 +99,22 @@ async fn continue_after_stream_error() {
         .unwrap();
 
     chaos
-        .submit(
-            chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "first message".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
+        .submit(chaos.user_turn(text_input("first message"), None).await)
         .await
         .unwrap();
 
     // Expect an Error followed by TurnComplete so the session is released.
     wait_for_event(&chaos, |ev| matches!(ev, EventMsg::Error(_))).await;
 
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     // 2) Second turn: now send another prompt that should succeed using the
     // mock server SSE stream. If the agent failed to clear the running task on
     // error above, this submission would be rejected/queued indefinitely.
     chaos
-        .submit(
-            chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "follow up".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
+        .submit(chaos.user_turn(text_input("follow up"), None).await)
         .await
         .unwrap();
 
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 }

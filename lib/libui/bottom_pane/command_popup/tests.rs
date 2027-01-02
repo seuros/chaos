@@ -182,7 +182,7 @@ fn collab_command_hidden_when_collaboration_modes_disabled() {
     );
 }
 
-fn collab_command_visible_when_collaboration_modes_enabled() {
+fn assert_collaboration_command_selected(name: &str) {
     let mut popup = CommandPopup::new(
         Vec::new(),
         CommandPopupFlags {
@@ -190,26 +190,18 @@ fn collab_command_visible_when_collaboration_modes_enabled() {
             login_required: false,
         },
     );
-    popup.on_composer_text_change("/collab".to_string());
+    popup.on_composer_text_change(format!("/{name}"));
 
     match popup.selected_item() {
-        Some(CommandItem::Builtin(cmd)) => assert_eq!(cmd.as_ref(), "collab"),
-        other => panic!("expected collab to be selected for exact match, got {other:?}"),
+        Some(CommandItem::Builtin(cmd)) => assert_eq!(cmd.as_ref(), name),
+        other => panic!("expected {name} to be selected for exact match, got {other:?}"),
     }
 }
 
-fn plan_command_visible_when_collaboration_modes_enabled() {
-    let mut popup = CommandPopup::new(
-        Vec::new(),
-        CommandPopupFlags {
-            collaboration_modes_enabled: true,
-            login_required: false,
-        },
-    );
-    popup.on_composer_text_change("/plan".to_string());
+fn collab_command_visible_when_collaboration_modes_enabled() {
+    assert_collaboration_command_selected("collab");
+}
 
-    match popup.selected_item() {
-        Some(CommandItem::Builtin(cmd)) => assert_eq!(cmd.as_ref(), "plan"),
-        other => panic!("expected plan to be selected for exact match, got {other:?}"),
-    }
+fn plan_command_visible_when_collaboration_modes_enabled() {
+    assert_collaboration_command_selected("plan");
 }

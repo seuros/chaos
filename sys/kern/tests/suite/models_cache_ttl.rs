@@ -1,3 +1,6 @@
+use chaos_ipc::protocol::SandboxPolicy;
+use chaos_kern::test_support::text_input;
+use core_test_support::user_turn;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -5,8 +8,6 @@ use chaos_ipc::openai_models::ModelInfo;
 use chaos_ipc::openai_models::ModelVisibility;
 use chaos_ipc::openai_models::ModelsResponse;
 use chaos_ipc::protocol::EventMsg;
-use chaos_ipc::protocol::Op;
-use chaos_ipc::user_input::UserInput;
 use chaos_kern::ChaosAuth;
 use chaos_kern::ModelProviderInfo;
 use chaos_kern::models_manager::manager::RefreshStrategy;
@@ -82,23 +83,12 @@ async fn renews_cache_ttl_on_matching_models_etag() -> Result<()> {
     .await;
 
     chaos
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "hi".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd_path().to_path_buf(),
-            approval_policy: chaos_ipc::protocol::ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
-            model: test.session_configured.model.clone(),
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("hi"),
+            test.cwd_path(),
+            &SandboxPolicy::RootAccess,
+            test.session_configured.model.clone(),
+        ))
         .await?;
 
     let _ = wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;

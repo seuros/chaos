@@ -1,19 +1,23 @@
 use super::*;
+use chaos_ipc::protocol::TurnCompleteEvent;
 
-#[test]
-fn queued_terminals_cannot_complete_a_later_submission() {
-    use chaos_ipc::protocol::{ErrorEvent, TurnCompleteEvent};
-
-    let (_sender, receiver) = watch::channel(ProcessActivity::default());
-    let mut wait = BackgroundWait::from_activity(receiver, true, DEFAULT_BACKGROUND_TIMEOUT)
-        .with_submission(TurnSubmission::new("current".into()).0);
-    let complete = |id: &str| Event {
+fn complete(id: &str) -> Event {
+    Event {
         id: id.into(),
         msg: EventMsg::TurnComplete(TurnCompleteEvent {
             turn_id: id.into(),
             last_agent_message: None,
         }),
-    };
+    }
+}
+
+#[test]
+fn queued_terminals_cannot_complete_a_later_submission() {
+    use chaos_ipc::protocol::ErrorEvent;
+
+    let (_sender, receiver) = watch::channel(ProcessActivity::default());
+    let mut wait = BackgroundWait::from_activity(receiver, true, DEFAULT_BACKGROUND_TIMEOUT)
+        .with_submission(TurnSubmission::new("current".into()).0);
     assert!(!wait.accept_event(&complete("previous")));
     assert!(!wait.accept_event(&Event {
         id: "previous".into(),
@@ -36,7 +40,7 @@ fn queued_terminals_cannot_complete_a_later_submission() {
 
 #[test]
 fn follows_only_the_admitted_journal_recovery_chain() {
-    use chaos_ipc::protocol::{TurnAbortedEvent, TurnCompleteEvent};
+    use chaos_ipc::protocol::TurnAbortedEvent;
 
     let (_, activity) = watch::channel(ProcessActivity::default());
     let (turn, mut link) = TurnSubmission::new("owner".into());
@@ -47,13 +51,6 @@ fn follows_only_the_admitted_journal_recovery_chain() {
         msg: EventMsg::TurnAborted(TurnAbortedEvent {
             turn_id: id.into(),
             reason: TurnAbortReason::Replaced,
-        }),
-    };
-    let complete = |id: &str| Event {
-        id: id.into(),
-        msg: EventMsg::TurnComplete(TurnCompleteEvent {
-            turn_id: id.into(),
-            last_agent_message: None,
         }),
     };
     let mut current = "owner";

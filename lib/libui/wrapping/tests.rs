@@ -419,16 +419,7 @@ fn map_owned_wrapped_line_to_range_indent_coincides_with_source() {
     assert_eq!(range, 0..10);
 }
 
-fn wrap_ranges_indent_prefix_coincides_with_source_char() {
-    let text = "- first item is long enough to wrap around";
-    let opts = || {
-        textwrap::Options::new(16)
-            .initial_indent("- ")
-            .subsequent_indent("- ")
-    };
-    let ranges = wrap_ranges(text, opts());
-    assert!(!ranges.is_empty());
-
+fn rebuild_from_ranges(text: &str, ranges: Vec<std::ops::Range<usize>>) -> String {
     let mut rebuilt = String::new();
     let mut cursor = 0usize;
     for range in ranges {
@@ -439,6 +430,20 @@ fn wrap_ranges_indent_prefix_coincides_with_source_char() {
         }
         cursor = cursor.max(end);
     }
+    rebuilt
+}
+
+fn wrap_ranges_indent_prefix_coincides_with_source_char() {
+    let text = "- first item is long enough to wrap around";
+    let opts = || {
+        textwrap::Options::new(16)
+            .initial_indent("- ")
+            .subsequent_indent("- ")
+    };
+    let ranges = wrap_ranges(text, opts());
+    assert!(!ranges.is_empty());
+
+    let rebuilt = rebuild_from_ranges(text, ranges);
     assert_eq!(rebuilt, text);
 }
 
@@ -490,16 +495,7 @@ fn wrap_ranges_recovers_with_non_space_indents() {
     );
     assert!(!ranges.is_empty());
 
-    let mut rebuilt = String::new();
-    let mut cursor = 0usize;
-    for range in ranges {
-        let start = range.start.max(cursor).min(text.len());
-        let end = range.end.min(text.len());
-        if start < end {
-            rebuilt.push_str(&text[start..end]);
-        }
-        cursor = cursor.max(end);
-    }
+    let rebuilt = rebuild_from_ranges(text, ranges);
 
     assert_eq!(rebuilt, text);
 }

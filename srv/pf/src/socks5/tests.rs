@@ -3,10 +3,9 @@ use crate::config::NetworkMode;
 use crate::config::NetworkProxyConfig;
 use crate::config::NetworkProxySettings;
 use crate::network_policy::test_support::POLICY_DECISION_EVENT_NAME;
+use crate::network_policy::test_support::StaticReloader;
 use crate::network_policy::test_support::capture_events;
 use crate::network_policy::test_support::find_event_by_name;
-use crate::runtime::ConfigReloader;
-use crate::runtime::ConfigState;
 use crate::state::NetworkProxyConstraints;
 use crate::state::build_config_state;
 use pretty_assertions::assert_eq;
@@ -15,33 +14,9 @@ use rama::extensions::Extensions;
 use rama::net::address::HostWithPort;
 use rama::net::address::SocketAddress;
 use rama::proxy::socks5::server::udp::RelayDirection;
-use std::future::Future;
 use std::net::IpAddr;
 use std::net::Ipv4Addr;
-use std::pin::Pin;
 use std::sync::Arc;
-
-#[derive(Clone)]
-struct StaticReloader {
-    state: ConfigState,
-}
-
-impl ConfigReloader for StaticReloader {
-    fn maybe_reload(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = anyhow::Result<Option<ConfigState>>> + Send + '_>> {
-        Box::pin(async { Ok(None) })
-    }
-
-    fn reload_now(&self) -> Pin<Box<dyn Future<Output = anyhow::Result<ConfigState>> + Send + '_>> {
-        let state = self.state.clone();
-        Box::pin(async move { Ok(state) })
-    }
-
-    fn source_label(&self) -> String {
-        "static test reloader".to_string()
-    }
-}
 
 fn state_for_settings(network: NetworkProxySettings) -> Arc<NetworkProxyState> {
     let config = NetworkProxyConfig { network };

@@ -9,6 +9,25 @@ use crate::ReviewerAttemptCreateParams;
 use crate::model::ReviewRunRow;
 use crate::model::ReviewerAttemptRow;
 
+fn created_review_run(run: &ReviewRunCreateParams, now: i64) -> anyhow::Result<ReviewRun> {
+    Ok(ReviewRun {
+        id: run.id.clone(),
+        review_run_subject: run.review_run_subject.clone(),
+        attestation_subject: run.attestation_subject.clone(),
+        owner_process_id: run.owner_process_id.clone(),
+        created_at: jiff::Timestamp::from_second(now)?,
+        updated_at: jiff::Timestamp::from_second(now)?,
+    })
+}
+
+fn submission_json(data: &ReviewAttemptTransitionData) -> anyhow::Result<Option<String>> {
+    Ok(data
+        .submission
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?)
+}
+
 impl StateRuntime {
     pub(crate) async fn create_review_run(
         &self,
@@ -75,14 +94,7 @@ INSERT INTO reviewer_attempts (
         }
         tx.commit().await?;
 
-        Ok(ReviewRun {
-            id: run.id.clone(),
-            review_run_subject: run.review_run_subject.clone(),
-            attestation_subject: run.attestation_subject.clone(),
-            owner_process_id: run.owner_process_id.clone(),
-            created_at: jiff::Timestamp::from_second(now)?,
-            updated_at: jiff::Timestamp::from_second(now)?,
-        })
+        created_review_run(run, now)
     }
 
     pub(crate) async fn get_review_run(&self, run_id: &str) -> anyhow::Result<Option<ReviewRun>> {
@@ -174,11 +186,7 @@ WHERE idempotency_key = ?
         data: &ReviewAttemptTransitionData,
     ) -> anyhow::Result<bool> {
         let now = jiff::Timestamp::now().as_second();
-        let submission_json = data
-            .submission
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?;
+        let submission_json = submission_json(data)?;
         let mut tx = self.pool().begin().await?;
         let result = sqlx::query(
             r#"
@@ -292,14 +300,7 @@ INSERT INTO reviewer_attempts (
         }
         tx.commit().await?;
 
-        Ok(ReviewRun {
-            id: run.id.clone(),
-            review_run_subject: run.review_run_subject.clone(),
-            attestation_subject: run.attestation_subject.clone(),
-            owner_process_id: run.owner_process_id.clone(),
-            created_at: jiff::Timestamp::from_second(now)?,
-            updated_at: jiff::Timestamp::from_second(now)?,
-        })
+        created_review_run(run, now)
     }
 
     pub(crate) async fn get_review_run(&self, run_id: &str) -> anyhow::Result<Option<ReviewRun>> {
@@ -394,11 +395,7 @@ WHERE idempotency_key = $1
         data: &ReviewAttemptTransitionData,
     ) -> anyhow::Result<bool> {
         let now = jiff::Timestamp::now().as_second();
-        let submission_json = data
-            .submission
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?;
+        let submission_json = submission_json(data)?;
         let mut tx = self.pool.begin().await?;
         let result = sqlx::query(
             r#"

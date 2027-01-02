@@ -8,18 +8,18 @@ use chaos_ipc::ProcessId;
 use chaos_ipc::config_types::ServiceTier;
 use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::EventMsg;
-use chaos_ipc::protocol::Op;
 use chaos_ipc::protocol::SandboxPolicy;
 use chaos_ipc::protocol::SessionConfiguredEvent;
 use chaos_ipc::protocol::SessionSource;
-use chaos_ipc::user_input::UserInput;
 use chaos_kern::ChaosAuth;
 use chaos_kern::ModelProviderInfo;
 use chaos_kern::Process;
 use chaos_kern::ProcessTable;
 use chaos_kern::built_in_model_providers;
 use chaos_kern::config::Config;
+use chaos_kern::config::Constrained;
 use chaos_kern::models_manager::CollaborationModesConfig;
+use chaos_kern::test_support::text_input;
 use serde_json::Value;
 use tempfile::TempDir;
 use wiremock::MockServer;
@@ -29,6 +29,7 @@ pub use crate::responses::ApplyPatchModelOutput;
 use crate::responses::output_value_to_text;
 use crate::responses::start_mock_server;
 use crate::streaming_sse::StreamingSseServer;
+use crate::user_turn_with_context;
 use crate::wait_for_event;
 use crate::wait_for_event_match;
 use wiremock::Match;
@@ -68,6 +69,17 @@ impl TestChaosBuilder {
     {
         self.config_mutators.push(Box::new(mutator));
         self
+    }
+
+    pub fn with_policies(
+        self,
+        approval_policy: ApprovalPolicy,
+        sandbox_policy: SandboxPolicy,
+    ) -> Self {
+        self.with_config(move |config| {
+            config.permissions.approval_policy = Constrained::allow_any(approval_policy);
+            config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy);
+        })
     }
 
     pub fn with_auth(mut self, auth: ChaosAuth) -> Self {
@@ -326,6 +338,41 @@ impl TestChaos {
         .await
     }
 
+    pub async fn start_turn_with_policies(
+        &self,
+        prompt: &str,
+        approval_policy: ApprovalPolicy,
+        sandbox_policy: SandboxPolicy,
+    ) -> Result<()> {
+        self.start_turn_with_context(
+            prompt,
+            approval_policy,
+            sandbox_policy,
+            /*service_tier*/ None,
+        )
+        .await
+    }
+
+    async fn start_turn_with_context(
+        &self,
+        prompt: &str,
+        approval_policy: ApprovalPolicy,
+        sandbox_policy: SandboxPolicy,
+        service_tier: Option<Option<ServiceTier>>,
+    ) -> Result<()> {
+        self.process
+            .submit(user_turn_with_context(
+                text_input(prompt),
+                self.cwd.path(),
+                approval_policy,
+                &sandbox_policy,
+                self.session_configured.model.clone(),
+                service_tier,
+            ))
+            .await?;
+        Ok(())
+    }
+
     async fn submit_turn_with_context(
         &self,
         prompt: &str,
@@ -333,28 +380,7 @@ impl TestChaos {
         sandbox_policy: SandboxPolicy,
         service_tier: Option<Option<ServiceTier>>,
     ) -> Result<()> {
-        let session_model = self.session_configured.model.clone();
-        self.process
-            .submit(Op::UserTurn {
-                items: vec![UserInput::Text {
-                    text: prompt.into(),
-                    text_elements: Vec::new(),
-                }],
-                final_output_json_schema: None,
-                cwd: self.cwd.path().to_path_buf(),
-                approval_policy,
-                vfs_policy: chaos_ipc::permissions::VfsPolicy::from_sandbox_policy(
-                    &sandbox_policy,
-                    self.cwd.path(),
-                ),
-                socket_policy: chaos_ipc::permissions::SocketPolicy::from(&sandbox_policy),
-                model: session_model,
-                effort: None,
-                summary: None,
-                service_tier,
-                collaboration_mode: None,
-                personality: None,
-            })
+        self.start_turn_with_context(prompt, approval_policy, sandbox_policy, service_tier)
             .await?;
 
         let turn_id = wait_for_event_match(&self.process, |event| match event {
@@ -475,11 +501,11 @@ impl TestChaosHarness {
     }
 }
 
-fn custom_tool_call_output<'a>(bodies: &'a [Value], call_id: &str) -> &'a Value {
+fn output_item<'a>(bodies: &'a [Value], item_type: &str, call_id: &str) -> &'a Value {
     for body in bodies {
         if let Some(items) = body.get("input").and_then(Value::as_array) {
             for item in items {
-                if item.get("type").and_then(Value::as_str) == Some("custom_tool_call_output")
+                if item.get("type").and_then(Value::as_str) == Some(item_type)
                     && item.get("call_id").and_then(Value::as_str) == Some(call_id)
                 {
                     return item;
@@ -487,7 +513,11 @@ fn custom_tool_call_output<'a>(bodies: &'a [Value], call_id: &str) -> &'a Value 
             }
         }
     }
-    panic!("custom_tool_call_output {call_id} not found");
+    panic!("{item_type} {call_id} not found");
+}
+
+fn custom_tool_call_output<'a>(bodies: &'a [Value], call_id: &str) -> &'a Value {
+    output_item(bodies, "custom_tool_call_output", call_id)
 }
 
 fn custom_tool_call_output_text(bodies: &[Value], call_id: &str) -> String {
@@ -499,18 +529,7 @@ fn custom_tool_call_output_text(bodies: &[Value], call_id: &str) -> String {
 }
 
 fn function_call_output<'a>(bodies: &'a [Value], call_id: &str) -> &'a Value {
-    for body in bodies {
-        if let Some(items) = body.get("input").and_then(Value::as_array) {
-            for item in items {
-                if item.get("type").and_then(Value::as_str) == Some("function_call_output")
-                    && item.get("call_id").and_then(Value::as_str) == Some(call_id)
-                {
-                    return item;
-                }
-            }
-        }
-    }
-    panic!("function_call_output {call_id} not found");
+    output_item(bodies, "function_call_output", call_id)
 }
 
 pub fn test_chaos() -> TestChaosBuilder {

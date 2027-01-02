@@ -64,6 +64,21 @@ fn lua_string(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+async fn supervised_requirement(
+    manager: &ExecPolicyManager,
+    command: &[String],
+) -> ExecApprovalRequirement {
+    manager
+        .create_exec_approval_requirement_for_command(ExecApprovalRequest {
+            command,
+            approval_policy: ApprovalPolicy::Supervised,
+            vfs_policy: &read_only_vfs_policy(),
+            sandbox_permissions: SandboxPermissions::UseDefault,
+            prefix_rule: None,
+        })
+        .await
+}
+
 fn read_only_vfs_policy() -> VfsPolicy {
     VfsPolicy::restricted(vec![VfsEntry {
         path: VfsPath::Special {
@@ -672,15 +687,7 @@ prefix_rule {{pattern={{"git"}}, decision="allow"}}
     let manager = ExecPolicyManager::new(Arc::new(parser.build()));
     let command = vec![git_path, "status".to_string()];
 
-    let requirement = manager
-        .create_exec_approval_requirement_for_command(ExecApprovalRequest {
-            command: &command,
-            approval_policy: ApprovalPolicy::Supervised,
-            vfs_policy: &read_only_vfs_policy(),
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            prefix_rule: None,
-        })
-        .await;
+    let requirement = supervised_requirement(&manager, &command).await;
 
     assert_eq!(
         requirement,
@@ -709,15 +716,7 @@ prefix_rule {{pattern={{"git"}}, decision="prompt"}}
     let manager = ExecPolicyManager::new(Arc::new(parser.build()));
     let command = vec![disallowed_git_path, "status".to_string()];
 
-    let requirement = manager
-        .create_exec_approval_requirement_for_command(ExecApprovalRequest {
-            command: &command,
-            approval_policy: ApprovalPolicy::Supervised,
-            vfs_policy: &read_only_vfs_policy(),
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            prefix_rule: None,
-        })
-        .await;
+    let requirement = supervised_requirement(&manager, &command).await;
 
     assert_eq!(
         requirement,
@@ -929,15 +928,7 @@ async fn exec_approval_requirement_falls_back_to_heuristics() {
     let command = vec!["cargo".to_string(), "build".to_string()];
 
     let manager = ExecPolicyManager::default();
-    let requirement = manager
-        .create_exec_approval_requirement_for_command(ExecApprovalRequest {
-            command: &command,
-            approval_policy: ApprovalPolicy::Supervised,
-            vfs_policy: &read_only_vfs_policy(),
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            prefix_rule: None,
-        })
-        .await;
+    let requirement = supervised_requirement(&manager, &command).await;
 
     assert_eq!(
         requirement,
@@ -953,15 +944,7 @@ async fn empty_bash_lc_script_falls_back_to_original_command() {
     let command = vec!["bash".to_string(), "-lc".to_string(), "".to_string()];
 
     let manager = ExecPolicyManager::default();
-    let requirement = manager
-        .create_exec_approval_requirement_for_command(ExecApprovalRequest {
-            command: &command,
-            approval_policy: ApprovalPolicy::Supervised,
-            vfs_policy: &read_only_vfs_policy(),
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            prefix_rule: None,
-        })
-        .await;
+    let requirement = supervised_requirement(&manager, &command).await;
 
     assert_eq!(
         requirement,
@@ -981,15 +964,7 @@ async fn whitespace_bash_lc_script_falls_back_to_original_command() {
     ];
 
     let manager = ExecPolicyManager::default();
-    let requirement = manager
-        .create_exec_approval_requirement_for_command(ExecApprovalRequest {
-            command: &command,
-            approval_policy: ApprovalPolicy::Supervised,
-            vfs_policy: &read_only_vfs_policy(),
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            prefix_rule: None,
-        })
-        .await;
+    let requirement = supervised_requirement(&manager, &command).await;
 
     assert_eq!(
         requirement,
@@ -1154,15 +1129,7 @@ async fn proposed_execpolicy_amendment_is_present_for_multi_command_scripts() {
         "cargo build && echo ok".to_string(),
     ];
     let manager = ExecPolicyManager::default();
-    let requirement = manager
-        .create_exec_approval_requirement_for_command(ExecApprovalRequest {
-            command: &command,
-            approval_policy: ApprovalPolicy::Supervised,
-            vfs_policy: &read_only_vfs_policy(),
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            prefix_rule: None,
-        })
-        .await;
+    let requirement = supervised_requirement(&manager, &command).await;
 
     assert_eq!(
         requirement,
@@ -1402,17 +1369,7 @@ async fn git_after_cd_in_a_script_is_not_auto_approved() {
     let requirement_for = |script: &str| {
         let command = vec!["bash".to_string(), "-lc".to_string(), script.to_string()];
         let manager = &manager;
-        async move {
-            manager
-                .create_exec_approval_requirement_for_command(ExecApprovalRequest {
-                    command: &command,
-                    approval_policy: ApprovalPolicy::Supervised,
-                    vfs_policy: &read_only_vfs_policy(),
-                    sandbox_permissions: SandboxPermissions::UseDefault,
-                    prefix_rule: None,
-                })
-                .await
-        }
+        async move { supervised_requirement(manager, &command).await }
     };
 
     std::assert_matches!(

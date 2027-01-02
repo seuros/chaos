@@ -16,6 +16,7 @@ use crate::protocol::SessionSource;
 use crate::protocol::SocketPolicy;
 use crate::protocol::SubAgentSource;
 use crate::protocol::VfsPolicy;
+use crate::test_support::user_msg;
 use crate::tools::context::ToolOutput;
 use crate::tools::spec::ToolsConfig;
 use crate::tools::spec::ToolsConfigParams;
@@ -868,15 +869,7 @@ async fn resume_agent_restores_closed_agent_and_accepts_send_input() {
     let thread = manager
         .resume_process_with_history(
             config,
-            InitialHistory::Forked(vec![RolloutItem::ResponseItem(ResponseItem::Message {
-                id: None,
-                role: "user".to_string(),
-                content: vec![ContentItem::InputText {
-                    text: "materialized".to_string(),
-                }],
-                end_turn: None,
-                phase: None,
-            })]),
+            InitialHistory::Forked(vec![RolloutItem::ResponseItem(user_msg("materialized"))]),
             AuthManager::from_auth_for_testing(ChaosAuth::from_api_key("dummy")),
             false,
             None,

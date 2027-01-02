@@ -61,18 +61,22 @@ fn last_assistant_message_filters_hidden_content_and_omits_empty_results() {
     }
 }
 
-#[tokio::test]
-async fn save_image_generation_result_saves_base64_to_png_in_temp_dir() {
-    let expected_path = std::env::temp_dir().join("ig_save_base64.png");
-    let _ = std::fs::remove_file(&expected_path);
-
-    let saved_path = save_image_generation_result("ig_save_base64", "Zm9v")
+async fn assert_saves_foo_png(call_id: &str, expected_path: std::path::PathBuf) {
+    let saved_path = save_image_generation_result(call_id, "Zm9v")
         .await
         .expect("image should be saved");
 
     assert_eq!(saved_path, expected_path);
     assert_eq!(std::fs::read(&saved_path).expect("saved file"), b"foo");
     let _ = std::fs::remove_file(&saved_path);
+}
+
+#[tokio::test]
+async fn save_image_generation_result_saves_base64_to_png_in_temp_dir() {
+    let expected_path = std::env::temp_dir().join("ig_save_base64.png");
+    let _ = std::fs::remove_file(&expected_path);
+
+    assert_saves_foo_png("ig_save_base64", expected_path).await;
 }
 
 #[tokio::test]
@@ -80,13 +84,7 @@ async fn save_image_generation_result_overwrites_existing_file() {
     let existing_path = std::env::temp_dir().join("ig_overwrite.png");
     std::fs::write(&existing_path, b"existing").expect("seed existing image");
 
-    let saved_path = save_image_generation_result("ig_overwrite", "Zm9v")
-        .await
-        .expect("image should be saved");
-
-    assert_eq!(saved_path, existing_path);
-    assert_eq!(std::fs::read(&saved_path).expect("saved file"), b"foo");
-    let _ = std::fs::remove_file(&saved_path);
+    assert_saves_foo_png("ig_overwrite", existing_path).await;
 }
 
 #[tokio::test]
@@ -94,13 +92,7 @@ async fn save_image_generation_result_sanitizes_call_id_for_temp_dir_output_path
     let expected_path = std::env::temp_dir().join("___ig___.png");
     let _ = std::fs::remove_file(&expected_path);
 
-    let saved_path = save_image_generation_result("../ig/..", "Zm9v")
-        .await
-        .expect("image should be saved");
-
-    assert_eq!(saved_path, expected_path);
-    assert_eq!(std::fs::read(&saved_path).expect("saved file"), b"foo");
-    let _ = std::fs::remove_file(&saved_path);
+    assert_saves_foo_png("../ig/..", expected_path).await;
 }
 
 #[tokio::test]

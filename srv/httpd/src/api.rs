@@ -188,14 +188,21 @@ async fn inference_gate(state: Arc<ServerState>, request: Request) -> Response {
     crate::inference::handle(state, request).await
 }
 
-async fn handle_trigger(state: Arc<ServerState>, request: Request) -> Response {
+fn execution_policy_conflict(state: &ServerState) -> Option<Response> {
     if let Some(manager) = &state.sessions
         && manager.check_execution().is_err()
     {
-        return json_response(
+        return Some(json_response(
             StatusCode::CONFLICT,
             &ApiErrorResponse::error("session execution policy unavailable or changed"),
-        );
+        ));
+    }
+    None
+}
+
+async fn handle_trigger(state: Arc<ServerState>, request: Request) -> Response {
+    if let Some(response) = execution_policy_conflict(&state) {
+        return response;
     }
     let scope = chaos_kern::TurnScope::after(state.timeout);
 
@@ -294,13 +301,8 @@ async fn handle_trigger(state: Arc<ServerState>, request: Request) -> Response {
     let timeout = state.timeout;
 
     async move {
-        if let Some(manager) = &state.sessions
-            && manager.check_execution().is_err()
-        {
-            return json_response(
-                StatusCode::CONFLICT,
-                &ApiErrorResponse::error("session execution policy unavailable or changed"),
-            );
+        if let Some(response) = execution_policy_conflict(&state) {
+            return response;
         }
         // Body reading, process start, and execution share one deadline.
         let started = match scope.run(runner::start(&process_table, config, auth)).await {

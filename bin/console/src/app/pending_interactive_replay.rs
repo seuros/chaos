@@ -164,11 +164,12 @@ impl PendingInteractiveReplayState {
                 );
             }
             EventMsg::ApplyPatchApprovalRequest(ev) => {
-                self.patch_approval_call_ids.insert(ev.call_id.clone());
-                self.patch_approval_call_ids_by_turn_id
-                    .entry(ev.turn_id.clone())
-                    .or_default()
-                    .push(ev.call_id.clone());
+                Self::note_call_id(
+                    &mut self.patch_approval_call_ids,
+                    &mut self.patch_approval_call_ids_by_turn_id,
+                    &ev.turn_id,
+                    &ev.call_id,
+                );
             }
             EventMsg::PatchApplyBegin(ev) => {
                 self.patch_approval_call_ids.remove(&ev.call_id);
@@ -184,27 +185,45 @@ impl PendingInteractiveReplayState {
                 ));
             }
             EventMsg::RequestUserInput(ev) => {
-                self.request_user_input_call_ids.insert(ev.call_id.clone());
-                self.request_user_input_call_ids_by_turn_id
-                    .entry(ev.turn_id.clone())
-                    .or_default()
-                    .push(ev.call_id.clone());
+                Self::note_call_id(
+                    &mut self.request_user_input_call_ids,
+                    &mut self.request_user_input_call_ids_by_turn_id,
+                    &ev.turn_id,
+                    &ev.call_id,
+                );
             }
             EventMsg::RequestPermissions(ev) => {
-                self.request_permissions_call_ids.insert(ev.call_id.clone());
-                self.request_permissions_call_ids_by_turn_id
-                    .entry(ev.turn_id.clone())
-                    .or_default()
-                    .push(ev.call_id.clone());
+                Self::note_call_id(
+                    &mut self.request_permissions_call_ids,
+                    &mut self.request_permissions_call_ids_by_turn_id,
+                    &ev.turn_id,
+                    &ev.call_id,
+                );
             }
             // A turn ending (normally or aborted/replaced) invalidates any unresolved
             // turn-scoped approvals, permission prompts, and request_user_input prompts.
             EventMsg::TurnComplete(TurnCompleteEvent { turn_id, .. })
             | EventMsg::TurnAborted(TurnAbortedEvent { turn_id, .. }) => {
-                self.clear_exec_approval_turn(turn_id);
-                self.clear_patch_approval_turn(turn_id);
-                self.clear_request_permissions_turn(turn_id);
-                self.clear_request_user_input_turn(turn_id);
+                Self::clear_turn(
+                    &mut self.exec_approval_call_ids,
+                    &mut self.exec_approval_call_ids_by_turn_id,
+                    turn_id,
+                );
+                Self::clear_turn(
+                    &mut self.patch_approval_call_ids,
+                    &mut self.patch_approval_call_ids_by_turn_id,
+                    turn_id,
+                );
+                Self::clear_turn(
+                    &mut self.request_permissions_call_ids,
+                    &mut self.request_permissions_call_ids_by_turn_id,
+                    turn_id,
+                );
+                Self::clear_turn(
+                    &mut self.request_user_input_call_ids,
+                    &mut self.request_user_input_call_ids_by_turn_id,
+                    turn_id,
+                );
             }
             EventMsg::ShutdownComplete => self.clear(),
             _ => {}
@@ -215,16 +234,16 @@ impl PendingInteractiveReplayState {
         match &event.msg {
             EventMsg::ExecApprovalRequest(ev) => {
                 let approval_id = ev.effective_approval_id();
-                self.exec_approval_call_ids.remove(&approval_id);
-                Self::remove_call_id_from_turn_map_entry(
+                Self::evict_call_id(
+                    &mut self.exec_approval_call_ids,
                     &mut self.exec_approval_call_ids_by_turn_id,
                     &ev.turn_id,
                     &approval_id,
                 );
             }
             EventMsg::ApplyPatchApprovalRequest(ev) => {
-                self.patch_approval_call_ids.remove(&ev.call_id);
-                Self::remove_call_id_from_turn_map_entry(
+                Self::evict_call_id(
+                    &mut self.patch_approval_call_ids,
                     &mut self.patch_approval_call_ids_by_turn_id,
                     &ev.turn_id,
                     &ev.call_id,
@@ -238,38 +257,20 @@ impl PendingInteractiveReplayState {
                     ));
             }
             EventMsg::RequestUserInput(ev) => {
-                self.request_user_input_call_ids.remove(&ev.call_id);
-                let mut remove_turn_entry = false;
-                if let Some(call_ids) = self
-                    .request_user_input_call_ids_by_turn_id
-                    .get_mut(&ev.turn_id)
-                {
-                    call_ids.retain(|call_id| call_id != &ev.call_id);
-                    if call_ids.is_empty() {
-                        remove_turn_entry = true;
-                    }
-                }
-                if remove_turn_entry {
-                    self.request_user_input_call_ids_by_turn_id
-                        .remove(&ev.turn_id);
-                }
+                Self::evict_call_id(
+                    &mut self.request_user_input_call_ids,
+                    &mut self.request_user_input_call_ids_by_turn_id,
+                    &ev.turn_id,
+                    &ev.call_id,
+                );
             }
             EventMsg::RequestPermissions(ev) => {
-                self.request_permissions_call_ids.remove(&ev.call_id);
-                let mut remove_turn_entry = false;
-                if let Some(call_ids) = self
-                    .request_permissions_call_ids_by_turn_id
-                    .get_mut(&ev.turn_id)
-                {
-                    call_ids.retain(|call_id| call_id != &ev.call_id);
-                    if call_ids.is_empty() {
-                        remove_turn_entry = true;
-                    }
-                }
-                if remove_turn_entry {
-                    self.request_permissions_call_ids_by_turn_id
-                        .remove(&ev.turn_id);
-                }
+                Self::evict_call_id(
+                    &mut self.request_permissions_call_ids,
+                    &mut self.request_permissions_call_ids_by_turn_id,
+                    &ev.turn_id,
+                    &ev.call_id,
+                );
             }
             _ => {}
         }
@@ -307,34 +308,37 @@ impl PendingInteractiveReplayState {
             || !self.request_permissions_call_ids.is_empty()
     }
 
-    fn clear_request_user_input_turn(&mut self, turn_id: &str) {
-        if let Some(call_ids) = self.request_user_input_call_ids_by_turn_id.remove(turn_id) {
-            for call_id in call_ids {
-                self.request_user_input_call_ids.remove(&call_id);
-            }
-        }
+    fn note_call_id(
+        call_ids: &mut HashSet<String>,
+        call_ids_by_turn_id: &mut HashMap<String, Vec<String>>,
+        turn_id: &str,
+        call_id: &str,
+    ) {
+        call_ids.insert(call_id.to_string());
+        call_ids_by_turn_id
+            .entry(turn_id.to_string())
+            .or_default()
+            .push(call_id.to_string());
     }
 
-    fn clear_request_permissions_turn(&mut self, turn_id: &str) {
-        if let Some(call_ids) = self.request_permissions_call_ids_by_turn_id.remove(turn_id) {
-            for call_id in call_ids {
-                self.request_permissions_call_ids.remove(&call_id);
-            }
-        }
+    fn evict_call_id(
+        call_ids: &mut HashSet<String>,
+        call_ids_by_turn_id: &mut HashMap<String, Vec<String>>,
+        turn_id: &str,
+        call_id: &str,
+    ) {
+        call_ids.remove(call_id);
+        Self::remove_call_id_from_turn_map_entry(call_ids_by_turn_id, turn_id, call_id);
     }
 
-    fn clear_exec_approval_turn(&mut self, turn_id: &str) {
-        if let Some(call_ids) = self.exec_approval_call_ids_by_turn_id.remove(turn_id) {
-            for call_id in call_ids {
-                self.exec_approval_call_ids.remove(&call_id);
-            }
-        }
-    }
-
-    fn clear_patch_approval_turn(&mut self, turn_id: &str) {
-        if let Some(call_ids) = self.patch_approval_call_ids_by_turn_id.remove(turn_id) {
-            for call_id in call_ids {
-                self.patch_approval_call_ids.remove(&call_id);
+    fn clear_turn(
+        call_ids: &mut HashSet<String>,
+        call_ids_by_turn_id: &mut HashMap<String, Vec<String>>,
+        turn_id: &str,
+    ) {
+        if let Some(turn_call_ids) = call_ids_by_turn_id.remove(turn_id) {
+            for call_id in turn_call_ids {
+                call_ids.remove(&call_id);
             }
         }
     }

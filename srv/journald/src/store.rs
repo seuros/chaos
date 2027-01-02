@@ -5,6 +5,7 @@ use chaos_ipc::ProcessId;
 use chaos_ipc::protocol::{RolloutItem, SessionSource};
 
 use crate::error::JournalError;
+use crate::lease_policy::{Grant, acquire_process, epoch_seconds, wall_clock};
 use crate::model::AppendBatchInput;
 use crate::model::AppendBatchResult;
 use crate::model::CreateProcessInput;
@@ -118,6 +119,101 @@ pub(crate) fn new_process_record(
         agent_nickname,
         agent_role,
     }
+}
+
+pub(crate) struct ProcessInitialization {
+    pub(crate) process: ProcessRecord,
+    pub(crate) items: Vec<JournalEntry>,
+    pub(crate) owner_id: OwnerId,
+    pub(crate) grant: Grant,
+    pub(crate) lease_expires_at: i64,
+    pub(crate) now: jiff::Timestamp,
+    pub(crate) next_seq: i64,
+    pub(crate) updated_at: jiff::Timestamp,
+}
+
+impl ProcessInitialization {
+    pub(crate) fn validate(input: &InitializeProcessInput) -> Result<(), JournalError> {
+        if input.items.is_empty() {
+            return Err(JournalError::InvalidRequest(format!(
+                "initialize_process for {} requires at least one journal entry; \
+                 use create_process + acquire_lease for empty-journal cases",
+                input.create.process_id
+            )));
+        }
+        validate_sequences(input.create.process_id, 0, &input.items)
+    }
+
+    pub(crate) fn plan(input: InitializeProcessInput) -> Result<Self, JournalError> {
+        let now = jiff::Timestamp::now();
+        let grant = acquire_process(
+            &input.create.process_id,
+            &input.owner_id,
+            None,
+            wall_clock(now)?,
+            Duration::from_millis(input.ttl_ms),
+        )?;
+        let lease_expires_at = epoch_seconds(grant.expires_at)?;
+        let updated_at = input
+            .items
+            .last()
+            .map(|entry| entry.recorded_at)
+            .unwrap_or(now);
+        let next_seq = input.items.last().map(|entry| entry.seq + 1).unwrap_or(0);
+        Ok(Self {
+            process: new_process_record(input.create, updated_at),
+            items: input.items,
+            owner_id: input.owner_id,
+            grant,
+            lease_expires_at,
+            now,
+            next_seq,
+            updated_at,
+        })
+    }
+
+    pub(crate) fn finish(self) -> Result<InitializeProcessResult, JournalError> {
+        Ok(InitializeProcessResult {
+            lease: granted_lease(
+                self.process.process_id,
+                self.owner_id,
+                self.grant.token,
+                self.lease_expires_at,
+            )?,
+            process: self.process,
+            next_seq: self.next_seq,
+            updated_at: self.updated_at,
+        })
+    }
+}
+
+pub(crate) fn granted_lease(
+    process_id: ProcessId,
+    owner_id: OwnerId,
+    token: u64,
+    expires_at: i64,
+) -> Result<Lease, JournalError> {
+    Ok(Lease {
+        process_id,
+        owner_id,
+        lease_token: token.to_string(),
+        expires_at: timestamp_from_epoch_seconds(expires_at)?,
+    })
+}
+
+pub(crate) fn check_archive_scope(
+    record: &ProcessRecord,
+    request: &crate::ArchiveIdleProcessRequest,
+) -> Result<(), JournalError> {
+    if record.source != request.source
+        || record.cwd != request.cwd
+        || record.model_provider != request.model_provider
+    {
+        return Err(JournalError::InvalidRequest(
+            "archive scope mismatch".into(),
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn process_insert_error(process_id: ProcessId, err: sqlx::Error) -> JournalError {

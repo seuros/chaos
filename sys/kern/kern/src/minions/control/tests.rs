@@ -104,6 +104,65 @@ impl AgentControlHarness {
             .expect("start thread");
         (new_thread.process_id, new_thread.process)
     }
+
+    async fn spawn_child_with_role(
+        &self,
+        parent_process_id: ProcessId,
+        role: &str,
+    ) -> ChaosResult<ProcessId> {
+        self.control
+            .spawn_agent(
+                self.config.clone(),
+                text_input("hello child"),
+                Some(SessionSource::SubAgent(SubAgentSource::ProcessSpawn {
+                    parent_process_id,
+                    depth: 1,
+                    agent_nickname: None,
+                    agent_role: Some(role.to_string()),
+                })),
+            )
+            .await
+    }
+
+    async fn spawn_forked_child(
+        &self,
+        parent_process_id: ProcessId,
+        parent_spawn_call_id: String,
+    ) -> ChaosResult<SpawnedAgent> {
+        self.control
+            .spawn_agent_with_options(
+                self.config.clone(),
+                text_input("child task"),
+                Some(SessionSource::SubAgent(SubAgentSource::ProcessSpawn {
+                    parent_process_id,
+                    depth: 1,
+                    agent_nickname: None,
+                    agent_role: None,
+                })),
+                SpawnAgentOptions {
+                    fork_parent_spawn_call_id: Some(parent_spawn_call_id),
+                    ..SpawnAgentOptions::default()
+                },
+            )
+            .await
+    }
+}
+
+async fn record_parent_spawn_call(parent_thread: &Process, call_id: &str) {
+    let turn_context = parent_thread.chaos.session.new_default_turn().await;
+    let parent_spawn_call = ResponseItem::FunctionCall {
+        id: None,
+        name: "spawn_agent".to_string(),
+        namespace: None,
+        arguments: "{}".to_string(),
+        call_id: call_id.to_string(),
+        provider_metadata: None,
+    };
+    parent_thread
+        .chaos
+        .session
+        .record_conversation_items(turn_context.as_ref(), &[parent_spawn_call])
+        .await;
 }
 
 /// Returns true when any message item contains `needle` in a text span.
@@ -546,21 +605,8 @@ async fn spawn_agent_can_fork_parent_thread_history() {
     parent_thread
         .inject_user_message_without_turn("parent seed context".to_string())
         .await;
-    let turn_context = parent_thread.chaos.session.new_default_turn().await;
     let parent_spawn_call_id = "spawn-call-history".to_string();
-    let parent_spawn_call = ResponseItem::FunctionCall {
-        id: None,
-        name: "spawn_agent".to_string(),
-        namespace: None,
-        arguments: "{}".to_string(),
-        call_id: parent_spawn_call_id.clone(),
-        provider_metadata: None,
-    };
-    parent_thread
-        .chaos
-        .session
-        .record_conversation_items(turn_context.as_ref(), &[parent_spawn_call])
-        .await;
+    record_parent_spawn_call(&parent_thread, &parent_spawn_call_id).await;
     parent_thread
         .chaos
         .session
@@ -569,21 +615,7 @@ async fn spawn_agent_can_fork_parent_thread_history() {
     parent_thread.chaos.session.flush_rollout().await;
 
     let child_process_id = harness
-        .control
-        .spawn_agent_with_options(
-            harness.config.clone(),
-            text_input("child task"),
-            Some(SessionSource::SubAgent(SubAgentSource::ProcessSpawn {
-                parent_process_id,
-                depth: 1,
-                agent_nickname: None,
-                agent_role: None,
-            })),
-            SpawnAgentOptions {
-                fork_parent_spawn_call_id: Some(parent_spawn_call_id),
-                ..SpawnAgentOptions::default()
-            },
-        )
+        .spawn_forked_child(parent_process_id, parent_spawn_call_id)
         .await
         .expect("forked spawn should succeed")
         .process_id;
@@ -643,21 +675,8 @@ async fn spawn_agent_can_fork_parent_thread_history() {
 async fn spawn_agent_fork_injects_output_for_parent_spawn_call() {
     let harness = AgentControlHarness::new().await;
     let (parent_process_id, parent_thread) = harness.start_process().await;
-    let turn_context = parent_thread.chaos.session.new_default_turn().await;
     let parent_spawn_call_id = "spawn-call-1".to_string();
-    let parent_spawn_call = ResponseItem::FunctionCall {
-        id: None,
-        name: "spawn_agent".to_string(),
-        namespace: None,
-        arguments: "{}".to_string(),
-        call_id: parent_spawn_call_id.clone(),
-        provider_metadata: None,
-    };
-    parent_thread
-        .chaos
-        .session
-        .record_conversation_items(turn_context.as_ref(), &[parent_spawn_call])
-        .await;
+    record_parent_spawn_call(&parent_thread, &parent_spawn_call_id).await;
     parent_thread
         .chaos
         .session
@@ -666,21 +685,7 @@ async fn spawn_agent_fork_injects_output_for_parent_spawn_call() {
     parent_thread.chaos.session.flush_rollout().await;
 
     let child_process_id = harness
-        .control
-        .spawn_agent_with_options(
-            harness.config.clone(),
-            text_input("child task"),
-            Some(SessionSource::SubAgent(SubAgentSource::ProcessSpawn {
-                parent_process_id,
-                depth: 1,
-                agent_nickname: None,
-                agent_role: None,
-            })),
-            SpawnAgentOptions {
-                fork_parent_spawn_call_id: Some(parent_spawn_call_id.clone()),
-                ..SpawnAgentOptions::default()
-            },
-        )
+        .spawn_forked_child(parent_process_id, parent_spawn_call_id.clone())
         .await
         .expect("forked spawn should succeed")
         .process_id;
@@ -720,38 +725,11 @@ async fn spawn_agent_fork_injects_output_for_parent_spawn_call() {
 async fn spawn_agent_fork_flushes_parent_rollout_before_loading_history() {
     let harness = AgentControlHarness::new().await;
     let (parent_process_id, parent_thread) = harness.start_process().await;
-    let turn_context = parent_thread.chaos.session.new_default_turn().await;
     let parent_spawn_call_id = "spawn-call-unflushed".to_string();
-    let parent_spawn_call = ResponseItem::FunctionCall {
-        id: None,
-        name: "spawn_agent".to_string(),
-        namespace: None,
-        arguments: "{}".to_string(),
-        call_id: parent_spawn_call_id.clone(),
-        provider_metadata: None,
-    };
-    parent_thread
-        .chaos
-        .session
-        .record_conversation_items(turn_context.as_ref(), &[parent_spawn_call])
-        .await;
+    record_parent_spawn_call(&parent_thread, &parent_spawn_call_id).await;
 
     let child_process_id = harness
-        .control
-        .spawn_agent_with_options(
-            harness.config.clone(),
-            text_input("child task"),
-            Some(SessionSource::SubAgent(SubAgentSource::ProcessSpawn {
-                parent_process_id,
-                depth: 1,
-                agent_nickname: None,
-                agent_role: None,
-            })),
-            SpawnAgentOptions {
-                fork_parent_spawn_call_id: Some(parent_spawn_call_id.clone()),
-                ..SpawnAgentOptions::default()
-            },
-        )
+        .spawn_forked_child(parent_process_id, parent_spawn_call_id.clone())
         .await
         .expect("forked spawn should flush parent rollout before loading history")
         .process_id;
@@ -816,17 +794,7 @@ async fn spawn_child_completion_notifies_parent_history() {
     let (parent_process_id, parent_thread) = harness.start_process().await;
 
     let child_process_id = harness
-        .control
-        .spawn_agent(
-            harness.config.clone(),
-            text_input("hello child"),
-            Some(SessionSource::SubAgent(SubAgentSource::ProcessSpawn {
-                parent_process_id,
-                depth: 1,
-                agent_nickname: None,
-                agent_role: Some("scout".to_string()),
-            })),
-        )
+        .spawn_child_with_role(parent_process_id, "scout")
         .await
         .expect("child spawn should succeed");
 
@@ -886,17 +854,7 @@ async fn spawn_process_subagent_gets_random_nickname_in_session_source() {
     let (parent_process_id, _parent_thread) = harness.start_process().await;
 
     let child_process_id = harness
-        .control
-        .spawn_agent(
-            harness.config.clone(),
-            text_input("hello child"),
-            Some(SessionSource::SubAgent(SubAgentSource::ProcessSpawn {
-                parent_process_id,
-                depth: 1,
-                agent_nickname: None,
-                agent_role: Some("scout".to_string()),
-            })),
-        )
+        .spawn_child_with_role(parent_process_id, "scout")
         .await
         .expect("child spawn should succeed");
 
@@ -938,17 +896,7 @@ async fn spawn_process_subagent_uses_role_specific_nickname_candidates() {
     let (parent_process_id, _parent_thread) = harness.start_process().await;
 
     let child_process_id = harness
-        .control
-        .spawn_agent(
-            harness.config.clone(),
-            text_input("hello child"),
-            Some(SessionSource::SubAgent(SubAgentSource::ProcessSpawn {
-                parent_process_id,
-                depth: 1,
-                agent_nickname: None,
-                agent_role: Some("researcher".to_string()),
-            })),
-        )
+        .spawn_child_with_role(parent_process_id, "researcher")
         .await
         .expect("child spawn should succeed");
 

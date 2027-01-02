@@ -2,9 +2,9 @@
 //! delivering a `response.completed` event.
 
 use chaos_ipc::protocol::EventMsg;
-use chaos_ipc::user_input::UserInput;
 use chaos_kern::ModelProviderInfo;
 use chaos_kern::WireApi;
+use chaos_kern::test_support::text_input;
 use chaos_which::find_resource;
 use core_test_support::load_sse_fixture;
 use core_test_support::responses;
@@ -13,6 +13,7 @@ use core_test_support::streaming_sse::StreamingSseChunk;
 use core_test_support::streaming_sse::start_streaming_sse_server;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
+use core_test_support::wait_for_completion;
 use core_test_support::wait_for_event;
 use serde_json::json;
 use std::assert_matches;
@@ -68,13 +69,7 @@ async fn output_limit_continues_once_from_tools_and_partial_text() -> anyhow::Re
     test.process
         .submit(
             test.process
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "read the input".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
+                .user_turn(text_input("read the input"), None)
                 .await,
         )
         .await?;
@@ -260,22 +255,12 @@ async fn retries_on_early_close() {
         .unwrap();
 
     chaos
-        .submit(
-            chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "hello".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
+        .submit(chaos.user_turn(text_input("hello"), None).await)
         .await
         .unwrap();
 
     // Wait until TurnComplete (should succeed after retry).
-    wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let requests = server.requests().await;
     assert_eq!(
@@ -321,13 +306,7 @@ async fn early_close_after_tool_dispatch_preserves_results_without_replaying() -
     test.process
         .submit(
             test.process
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "read the input".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
+                .user_turn(text_input("read the input"), None)
                 .await,
         )
         .await?;
@@ -336,10 +315,7 @@ async fn early_close_after_tool_dispatch_preserves_results_without_replaying() -
         error,
         EventMsg::Error(error) if error.message.contains("automatic retry refused")
     );
-    wait_for_event(&test.process, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
+    wait_for_completion(&test.process).await;
     assert_eq!(mock.requests().len(), 1, "failed sample must not replay");
 
     test.submit_turn("continue using the recorded result")

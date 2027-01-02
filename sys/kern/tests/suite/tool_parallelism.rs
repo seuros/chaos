@@ -1,14 +1,14 @@
 #![allow(clippy::unwrap_used)]
 
+use chaos_ipc::protocol::SandboxPolicy;
+use chaos_kern::test_support::text_input;
 use chaos_test_fixtures::TEST_MODEL;
+use core_test_support::user_turn;
+use core_test_support::wait_for_completion;
 use std::fs;
 use std::time::Duration;
 use std::time::Instant;
 
-use chaos_ipc::protocol::ApprovalPolicy;
-use chaos_ipc::protocol::EventMsg;
-use chaos_ipc::protocol::Op;
-use chaos_ipc::user_input::UserInput;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
@@ -23,7 +23,6 @@ use core_test_support::streaming_sse::StreamingSseChunk;
 use core_test_support::streaming_sse::start_streaming_sse_server;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
-use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
@@ -33,26 +32,15 @@ async fn run_turn(test: &TestChaos, prompt: &str) -> anyhow::Result<()> {
     let session_model = test.session_configured.model.clone();
 
     test.process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: prompt.into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input(prompt),
+            test.cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
-    wait_for_event(&test.process, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&test.process).await;
 
     Ok(())
 }
@@ -350,23 +338,12 @@ async fn shell_tools_start_before_response_completed_when_stream_delayed() -> an
 
     let session_model = test.session_configured.model.clone();
     test.process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "stream delayed completion".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: test.cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("stream delayed completion"),
+            test.cwd.path(),
+            &SandboxPolicy::RootAccess,
+            session_model,
+        ))
         .await?;
 
     let _ = first_gate_tx.send(());
@@ -393,7 +370,7 @@ async fn shell_tools_start_before_response_completed_when_stream_delayed() -> an
     .await??;
 
     let _ = completion_gate_tx.send(());
-    wait_for_event(&test.process, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&test.process).await;
 
     let mut completion_iter = completion_receivers.into_iter();
     let completed_at = completion_iter

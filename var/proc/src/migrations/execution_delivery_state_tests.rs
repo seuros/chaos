@@ -5,9 +5,9 @@ use std::time::Duration;
 use outbox_machines::{Claimed, Outbox, State, Stored};
 use pretty_assertions::assert_eq;
 use sqlx::Connection;
-use sqlx::migrate::{Migration, Migrator};
+use sqlx::migrate::Migrator;
 
-use super::{POSTGRES_STATE_MIGRATOR, STATE_MIGRATOR};
+use super::{POSTGRES_STATE_MIGRATOR, STATE_MIGRATOR, prior_migrations};
 
 const SQLITE_VERSION: i64 = 42;
 const POSTGRES_VERSION: i64 = 41;
@@ -139,13 +139,6 @@ fn check(rows: &[Migrated]) {
         (60_000, 60_000),
         "a pre-fencing holder is fenced, the row is due when its lease would have ended"
     );
-}
-
-fn prior_migrations(migrator: &'static Migrator, version: i64) -> &'static [Migration] {
-    let count = migrator
-        .migrations
-        .partition_point(|step| step.version < version);
-    &migrator.migrations[..count]
 }
 
 #[tokio::test]

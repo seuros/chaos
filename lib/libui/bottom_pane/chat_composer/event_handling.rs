@@ -289,21 +289,9 @@ impl ChatComposer {
                             let text = self.textarea.text();
                             // Clamp to a valid char boundary to avoid panics when slicing.
                             let safe_cursor = Self::clamp_to_char_boundary(text, cursor_offset);
-                            let before_cursor = &text[..safe_cursor];
-                            let after_cursor = &text[safe_cursor..];
 
                             // Determine token boundaries in the full text.
-                            let start_idx = before_cursor
-                                .char_indices()
-                                .rfind(|(_, c)| c.is_whitespace())
-                                .map(|(idx, c)| idx + c.len_utf8())
-                                .unwrap_or(0);
-                            let end_rel_idx = after_cursor
-                                .char_indices()
-                                .find(|(_, c)| c.is_whitespace())
-                                .map(|(idx, _)| idx)
-                                .unwrap_or(after_cursor.len());
-                            let end_idx = safe_cursor + end_rel_idx;
+                            let (start_idx, end_idx) = Self::token_bounds_at(text, safe_cursor);
 
                             self.textarea.replace_range(start_idx..end_idx, "");
                             self.textarea.set_cursor(start_idx);
@@ -754,6 +742,22 @@ impl ChatComposer {
                 .unwrap_or(0);
         }
         p
+    }
+
+    pub(super) fn token_bounds_at(text: &str, safe_cursor: usize) -> (usize, usize) {
+        let before_cursor = &text[..safe_cursor];
+        let after_cursor = &text[safe_cursor..];
+        let start_idx = before_cursor
+            .char_indices()
+            .rfind(|(_, c)| c.is_whitespace())
+            .map(|(idx, c)| idx + c.len_utf8())
+            .unwrap_or(0);
+        let end_rel_idx = after_cursor
+            .char_indices()
+            .find(|(_, c)| c.is_whitespace())
+            .map(|(idx, _)| idx)
+            .unwrap_or(after_cursor.len());
+        (start_idx, safe_cursor + end_rel_idx)
     }
 
     pub(super) fn is_bang_shell_command(&self) -> bool {

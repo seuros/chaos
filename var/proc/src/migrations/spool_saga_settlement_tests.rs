@@ -1,10 +1,10 @@
 use std::borrow::Cow;
 
 use serde_json::{Value, json};
-use sqlx::migrate::{Migration, Migrator};
+use sqlx::migrate::Migrator;
 use sqlx::{Connection, Row};
 
-use super::{POSTGRES_STATE_MIGRATOR, STATE_MIGRATOR};
+use super::{POSTGRES_STATE_MIGRATOR, STATE_MIGRATOR, prior_migrations};
 
 const SQLITE_VERSION: i64 = 41;
 const POSTGRES_VERSION: i64 = 40;
@@ -53,13 +53,6 @@ fn fixtures() -> Vec<(&'static str, Option<&'static str>, &'static str, Value)> 
             json!({"direction": "forward", "step": 1, "attempt": 1, "settled": settled()}),
         ),
     ]
-}
-
-fn prior_migrations(migrator: &'static Migrator, version: i64) -> &'static [Migration] {
-    let count = migrator
-        .migrations
-        .partition_point(|step| step.version < version);
-    &migrator.migrations[..count]
 }
 
 struct Migrated {

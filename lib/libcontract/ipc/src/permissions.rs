@@ -13,6 +13,7 @@ pub use policy::VfsPolicy;
 pub use policy::VfsPolicyKind;
 pub use resolution::VfsSemanticSignature;
 pub use resolution::absolute_vfs_root_path_for_cwd;
+pub(crate) use resolution::default_read_only_subpaths_for_writable_root;
 
 #[cfg(test)]
 mod tests;

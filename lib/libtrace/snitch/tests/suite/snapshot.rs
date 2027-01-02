@@ -1,9 +1,7 @@
 use crate::harness::build_runtime_metrics_with_defaults;
 use crate::harness::counter_attributes;
-use chaos_ipc::ProcessId;
+use crate::harness::test_session_telemetry;
 use chaos_ipc::product::CHAOS_VERSION;
-use chaos_ipc::protocol::SessionSource;
-use chaos_snitch::SessionTelemetry;
 use chaos_snitch::TelemetryAuthMode;
 use chaos_snitch::metrics::Result;
 use chaos_test_fixtures::TEST_MODEL;
@@ -42,17 +40,7 @@ fn snapshot_collects_metrics_without_shutdown() -> Result<()> {
 #[test]
 fn manager_snapshot_metrics_collects_without_shutdown() -> Result<()> {
     let (metrics, _exporter) = build_runtime_metrics_with_defaults(&[("service", "chaos-cli")])?;
-    let manager = SessionTelemetry::new(
-        ProcessId::new(),
-        TEST_MODEL,
-        TEST_MODEL,
-        Some(TelemetryAuthMode::ApiKey),
-        "test_originator".to_string(),
-        true,
-        "tty".to_string(),
-        SessionSource::Cli,
-    )
-    .with_metrics(metrics);
+    let manager = test_session_telemetry().with_metrics(metrics);
 
     manager.counter(
         "chaos.tool.call",

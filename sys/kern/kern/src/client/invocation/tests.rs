@@ -127,14 +127,8 @@ async fn missing_usage_cancellation_and_failed_receipt_never_manufacture_zero_or
     }
 }
 
-#[tokio::test]
-async fn rejected_or_duplicate_begin_cannot_touch_the_provider_client() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let provider = crate::model_provider_info::create_oss_provider_with_base_url(
-        &format!("http://{}/v1", listener.local_addr().unwrap()),
-        crate::model_provider_info::WireApi::Responses,
-    );
-    let client = ModelClient::new(
+fn test_client(provider: crate::model_provider_info::ModelProviderInfo) -> ModelClient {
+    ModelClient::new(
         None,
         chaos_ipc::ProcessId::new(),
         "test-provider".into(),
@@ -146,7 +140,17 @@ async fn rejected_or_duplicate_begin_cannot_touch_the_provider_client() {
         None,
         false,
         crate::config::ClampSettings::default(),
+    )
+}
+
+#[tokio::test]
+async fn rejected_or_duplicate_begin_cannot_touch_the_provider_client() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let provider = crate::model_provider_info::create_oss_provider_with_base_url(
+        &format!("http://{}/v1", listener.local_addr().unwrap()),
+        crate::model_provider_info::WireApi::Responses,
     );
+    let client = test_client(provider);
     let sink = Arc::new(Sink::default());
     sink.reject_begin.store(true, Ordering::SeqCst);
     client.set_invocation_sink(sink.clone()).unwrap();
@@ -222,19 +226,7 @@ async fn metered_errors_never_hide_transport_retries_auth_replays_or_wire_probes
             wire,
         );
         provider.request_max_retries = Some(4);
-        let client = ModelClient::new(
-            None,
-            chaos_ipc::ProcessId::new(),
-            "test-provider".into(),
-            provider,
-            chaos_ipc::protocol::SessionSource::Api,
-            chaos_ipc::protocol::ApprovalPolicy::Headless,
-            None,
-            false,
-            None,
-            false,
-            crate::config::ClampSettings::default(),
-        );
+        let client = test_client(provider);
         let sink = Arc::new(Sink::default());
         client.set_invocation_sink(sink.clone()).unwrap();
         let setup = client.current_client_setup().await.unwrap();

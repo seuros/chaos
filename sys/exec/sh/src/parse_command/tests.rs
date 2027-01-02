@@ -17,6 +17,17 @@ fn assert_parsed(args: &[String], expected: Vec<ParsedCommand>) {
     assert_eq!(out, expected);
 }
 
+fn assert_shell_lc_read(shell: &str, inner: &str, name: &str, path: &str) {
+    assert_parsed(
+        &vec_str(&[shell, "-lc", inner]),
+        vec![ParsedCommand::Read {
+            cmd: inner.to_string(),
+            name: name.to_string(),
+            path: PathBuf::from(path),
+        }],
+    );
+}
+
 #[test]
 fn parse_command_suite() -> anyhow::Result<()> {
     git_status_is_unknown();
@@ -298,75 +309,37 @@ fn rg_files_with_matches_flags_are_search() {
 }
 
 fn supports_cat() {
-    let inner = "cat webview/README.md";
-    assert_parsed(
-        &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Read {
-            cmd: inner.to_string(),
-            name: "README.md".to_string(),
-            path: PathBuf::from("webview/README.md"),
-        }],
+    assert_shell_lc_read(
+        "bash",
+        "cat webview/README.md",
+        "README.md",
+        "webview/README.md",
     );
 }
 
 fn zsh_lc_supports_cat() {
-    let inner = "cat README.md";
-    assert_parsed(
-        &vec_str(&["zsh", "-lc", inner]),
-        vec![ParsedCommand::Read {
-            cmd: inner.to_string(),
-            name: "README.md".to_string(),
-            path: PathBuf::from("README.md"),
-        }],
-    );
+    assert_shell_lc_read("zsh", "cat README.md", "README.md", "README.md");
 }
 
 fn supports_bat() {
-    let inner = "bat --theme TwoDark README.md";
-    assert_parsed(
-        &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Read {
-            cmd: inner.to_string(),
-            name: "README.md".to_string(),
-            path: PathBuf::from("README.md"),
-        }],
+    assert_shell_lc_read(
+        "bash",
+        "bat --theme TwoDark README.md",
+        "README.md",
+        "README.md",
     );
 }
 
 fn supports_batcat() {
-    let inner = "batcat README.md";
-    assert_parsed(
-        &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Read {
-            cmd: inner.to_string(),
-            name: "README.md".to_string(),
-            path: PathBuf::from("README.md"),
-        }],
-    );
+    assert_shell_lc_read("bash", "batcat README.md", "README.md", "README.md");
 }
 
 fn supports_less() {
-    let inner = "less -p TODO README.md";
-    assert_parsed(
-        &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Read {
-            cmd: inner.to_string(),
-            name: "README.md".to_string(),
-            path: PathBuf::from("README.md"),
-        }],
-    );
+    assert_shell_lc_read("bash", "less -p TODO README.md", "README.md", "README.md");
 }
 
 fn supports_more() {
-    let inner = "more README.md";
-    assert_parsed(
-        &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Read {
-            cmd: inner.to_string(),
-            name: "README.md".to_string(),
-            path: PathBuf::from("README.md"),
-        }],
-    );
+    assert_shell_lc_read("bash", "more README.md", "README.md", "README.md");
 }
 
 fn cd_then_cat_is_single_read() {
@@ -466,51 +439,24 @@ fn supports_eza_exa_tree_du() {
 }
 
 fn supports_head_n() {
-    let inner = "head -n 50 Cargo.toml";
-    assert_parsed(
-        &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Read {
-            cmd: inner.to_string(),
-            name: "Cargo.toml".to_string(),
-            path: PathBuf::from("Cargo.toml"),
-        }],
-    );
+    assert_shell_lc_read("bash", "head -n 50 Cargo.toml", "Cargo.toml", "Cargo.toml");
 }
 
 fn supports_head_file_only() {
-    let inner = "head Cargo.toml";
-    assert_parsed(
-        &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Read {
-            cmd: inner.to_string(),
-            name: "Cargo.toml".to_string(),
-            path: PathBuf::from("Cargo.toml"),
-        }],
-    );
+    assert_shell_lc_read("bash", "head Cargo.toml", "Cargo.toml", "Cargo.toml");
 }
 
 fn supports_cat_sed_n() {
-    let inner = "cat tui/Cargo.toml | sed -n '1,200p'";
-    assert_parsed(
-        &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Read {
-            cmd: inner.to_string(),
-            name: "Cargo.toml".to_string(),
-            path: PathBuf::from("tui/Cargo.toml"),
-        }],
+    assert_shell_lc_read(
+        "bash",
+        "cat tui/Cargo.toml | sed -n '1,200p'",
+        "Cargo.toml",
+        "tui/Cargo.toml",
     );
 }
 
 fn supports_tail_n_plus() {
-    let inner = "tail -n +522 README.md";
-    assert_parsed(
-        &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Read {
-            cmd: inner.to_string(),
-            name: "README.md".to_string(),
-            path: PathBuf::from("README.md"),
-        }],
-    );
+    assert_shell_lc_read("bash", "tail -n +522 README.md", "README.md", "README.md");
 }
 
 fn supports_tail_n_last_lines() {
@@ -527,15 +473,7 @@ fn supports_tail_n_last_lines() {
 }
 
 fn supports_tail_file_only() {
-    let inner = "tail README.md";
-    assert_parsed(
-        &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Read {
-            cmd: inner.to_string(),
-            name: "README.md".to_string(),
-            path: PathBuf::from("README.md"),
-        }],
-    );
+    assert_shell_lc_read("bash", "tail README.md", "README.md", "README.md");
 }
 
 fn supports_npm_run_build_is_unknown() {
@@ -771,38 +709,29 @@ fn empty_tokens_is_not_small() {
 }
 
 fn supports_nl_then_sed_reading() {
-    let inner = "nl -ba core/src/parse_command.rs | sed -n '1200,1720p'";
-    assert_parsed(
-        &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Read {
-            cmd: inner.to_string(),
-            name: "parse_command.rs".to_string(),
-            path: PathBuf::from("core/src/parse_command.rs"),
-        }],
+    assert_shell_lc_read(
+        "bash",
+        "nl -ba core/src/parse_command.rs | sed -n '1200,1720p'",
+        "parse_command.rs",
+        "core/src/parse_command.rs",
     );
 }
 
 fn supports_sed_n() {
-    let inner = "sed -n '2000,2200p' tui/src/history_cell.rs";
-    assert_parsed(
-        &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Read {
-            cmd: inner.to_string(),
-            name: "history_cell.rs".to_string(),
-            path: PathBuf::from("tui/src/history_cell.rs"),
-        }],
+    assert_shell_lc_read(
+        "bash",
+        "sed -n '2000,2200p' tui/src/history_cell.rs",
+        "history_cell.rs",
+        "tui/src/history_cell.rs",
     );
 }
 
 fn supports_awk_with_file() {
-    let inner = "awk '{print $1}' Cargo.toml";
-    assert_parsed(
-        &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Read {
-            cmd: inner.to_string(),
-            name: "Cargo.toml".to_string(),
-            path: PathBuf::from("Cargo.toml"),
-        }],
+    assert_shell_lc_read(
+        "bash",
+        "awk '{print $1}' Cargo.toml",
+        "Cargo.toml",
+        "Cargo.toml",
     );
 }
 

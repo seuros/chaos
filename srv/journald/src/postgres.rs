@@ -26,7 +26,9 @@ use crate::model::LoadedJournal;
 use crate::model::OwnerId;
 use crate::model::ProcessRecord;
 use crate::store::JournalStore;
-use crate::store::{timestamp_from_epoch_seconds, validate_sequences};
+use crate::store::{
+    check_archive_scope, granted_lease, timestamp_from_epoch_seconds, validate_sequences,
+};
 
 macro_rules! process_select_sql {
     ($predicate:literal $(,)?) => {
@@ -139,14 +141,7 @@ impl JournalStore for PostgresJournalStore {
             .await?;
         let Some(row) = row else { return Ok(()) };
         let record = process_row_to_record(&row)?;
-        if record.source != request.source
-            || record.cwd != request.cwd
-            || record.model_provider != request.model_provider
-        {
-            return Err(JournalError::InvalidRequest(
-                "archive scope mismatch".into(),
-            ));
-        }
+        check_archive_scope(&record, &request)?;
         let now = jiff::Timestamp::now();
         if let Some(row) = sqlx::query(
             "SELECT owner_id, expires_at FROM process_leases
@@ -254,12 +249,7 @@ impl JournalStore for PostgresJournalStore {
         .await?;
         tx.commit().await?;
 
-        Ok(Lease {
-            process_id: *process_id,
-            owner_id: owner_id.clone(),
-            lease_token: grant.token.to_string(),
-            expires_at: timestamp_from_epoch_seconds(expires_at)?,
-        })
+        granted_lease(*process_id, owner_id.clone(), grant.token, expires_at)
     }
 
     async fn heartbeat_lease(
@@ -295,12 +285,7 @@ impl JournalStore for PostgresJournalStore {
         .await?;
         tx.commit().await?;
 
-        Ok(Lease {
-            process_id: *process_id,
-            owner_id: owner_id.clone(),
-            lease_token: grant.token.to_string(),
-            expires_at: timestamp_from_epoch_seconds(expires_at)?,
-        })
+        granted_lease(*process_id, owner_id.clone(), grant.token, expires_at)
     }
 
     async fn release_lease(

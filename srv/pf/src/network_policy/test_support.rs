@@ -1,5 +1,7 @@
 pub(crate) const POLICY_DECISION_EVENT_NAME: &str = super::POLICY_DECISION_EVENT_NAME;
 
+use crate::runtime::ConfigReloader;
+use crate::runtime::ConfigState;
 use rama::telemetry::tracing;
 use rama::telemetry::tracing::Event;
 use rama::telemetry::tracing::Id;
@@ -12,10 +14,33 @@ use rama::telemetry::tracing::span::Record;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
+
+#[derive(Clone)]
+pub(crate) struct StaticReloader {
+    pub state: ConfigState,
+}
+
+impl ConfigReloader for StaticReloader {
+    fn maybe_reload(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<Option<ConfigState>>> + Send + '_>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn reload_now(&self) -> Pin<Box<dyn Future<Output = anyhow::Result<ConfigState>> + Send + '_>> {
+        let state = self.state.clone();
+        Box::pin(async move { Ok(state) })
+    }
+
+    fn source_label(&self) -> String {
+        "static test reloader".to_string()
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CapturedEvent {

@@ -15,6 +15,16 @@ use tempfile::tempdir;
 mod discovery;
 mod registration;
 
+fn table() -> ProcessTable {
+    ProcessTable::with_models_provider_for_tests(
+        ChaosAuth::from_api_key("unused"),
+        crate::model_provider_info::create_oss_provider_with_base_url(
+            "http://127.0.0.1:1",
+            crate::WireApi::Responses,
+        ),
+    )
+}
+
 #[test]
 fn drops_from_last_user_only() {
     let items = [
@@ -307,13 +317,7 @@ async fn insert_live_descendant(
 
 #[tokio::test]
 async fn descendant_containment_retains_ownership_across_cancellation_and_late_grandchildren() {
-    let table = Arc::new(ProcessTable::with_models_provider_for_tests(
-        ChaosAuth::from_api_key("unused"),
-        crate::model_provider_info::create_oss_provider_with_base_url(
-            "http://127.0.0.1:1",
-            crate::WireApi::Responses,
-        ),
-    ));
+    let table = Arc::new(table());
     let (root, _) = table
         .insert_status_only_process_for_tests(crate::minions::AgentStatus::Completed(None))
         .await;
@@ -373,13 +377,7 @@ async fn descendant_containment_retains_ownership_across_cancellation_and_late_g
 
 #[tokio::test]
 async fn abandoned_descendant_boot_blocks_quiescence_and_cannot_claim_containment() {
-    let table = ProcessTable::with_models_provider_for_tests(
-        ChaosAuth::from_api_key("unused"),
-        crate::model_provider_info::create_oss_provider_with_base_url(
-            "http://127.0.0.1:1",
-            crate::WireApi::Responses,
-        ),
-    );
+    let table = table();
     let (root, _) = table
         .insert_status_only_process_for_tests(crate::minions::AgentStatus::Completed(None))
         .await;
@@ -400,13 +398,7 @@ async fn abandoned_descendant_boot_blocks_quiescence_and_cannot_claim_containmen
 
 #[tokio::test]
 async fn quiescence_snapshot_cannot_miss_a_child_inserted_before_its_pending_entry_clears() {
-    let table = ProcessTable::with_models_provider_for_tests(
-        ChaosAuth::from_api_key("unused"),
-        crate::model_provider_info::create_oss_provider_with_base_url(
-            "http://127.0.0.1:1",
-            crate::WireApi::Responses,
-        ),
-    );
+    let table = table();
     let (root, _) = table
         .insert_status_only_process_for_tests(crate::minions::AgentStatus::Completed(None))
         .await;

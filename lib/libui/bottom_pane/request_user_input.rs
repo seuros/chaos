@@ -280,30 +280,11 @@ impl RequestUserInputOverlay {
     }
 
     pub(super) fn options_preferred_height(&self, width: u16) -> u16 {
-        if !self.has_options() {
-            return 0;
-        }
-
-        let rows = self.option_rows();
-        let state = self
-            .current_answer()
-            .map(|answer| answer.options_state)
-            .unwrap_or_default();
-        rows_required_height_with_default_selection(&rows, state, width, 1)
+        self.options_required_height(width)
     }
 
     fn capture_composer_draft(&self) -> ComposerDraft {
-        ComposerDraft {
-            text: self.composer.current_text(),
-            text_elements: self.composer.text_elements(),
-            local_image_paths: self
-                .composer
-                .local_images()
-                .into_iter()
-                .map(|img| img.path)
-                .collect(),
-            pending_pastes: self.composer.pending_pastes(),
-        }
+        ComposerDraft::capture(&self.composer)
     }
 
     fn save_current_draft(&mut self) {

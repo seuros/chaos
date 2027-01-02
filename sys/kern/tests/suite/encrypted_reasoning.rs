@@ -1,6 +1,6 @@
 use anyhow::Result;
 use chaos_ipc::protocol::EventMsg;
-use chaos_ipc::user_input::UserInput;
+use chaos_kern::test_support::text_input;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_reasoning_item;
@@ -18,17 +18,7 @@ use serde_json::json;
 
 async fn submit_turn(test: &TestChaos, text: &str) -> Result<Vec<String>> {
     test.process
-        .submit(
-            test.process
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: text.into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
+        .submit(test.process.user_turn(text_input(text), None).await)
         .await?;
 
     let mut errors = Vec::new();

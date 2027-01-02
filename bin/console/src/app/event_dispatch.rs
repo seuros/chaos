@@ -319,18 +319,11 @@ impl App {
                         resume_config.model = Some(self.chat_widget.current_model().to_string());
                         resume_config.model_reasoning_effort =
                             self.chat_widget.config_ref().model_reasoning_effort;
-                        match target_session
-                            .apply_saved_selection(&mut resume_config, &self.cli_kv_overrides)
+                        if !self
+                            .restore_saved_selection(&target_session, &mut resume_config)
                             .await
                         {
-                            Ok(Some(warning)) => resume_config.startup_warnings.push(warning),
-                            Ok(None) => {}
-                            Err(err) => {
-                                self.chat_widget.add_error_message(format!(
-                                    "Failed to restore saved selection: {err}"
-                                ));
-                                return Ok(AppRunControl::Continue);
-                            }
+                            return Ok(AppRunControl::Continue);
                         }
                         let resume_server = self.server_for_session_config(&resume_config);
                         let summary = session_summary(
@@ -412,18 +405,11 @@ impl App {
                         process_id,
                         keep_current: false,
                     };
-                    match target
-                        .apply_saved_selection(&mut fork_config, &self.cli_kv_overrides)
+                    if !self
+                        .restore_saved_selection(&target, &mut fork_config)
                         .await
                     {
-                        Ok(Some(warning)) => fork_config.startup_warnings.push(warning),
-                        Ok(None) => {}
-                        Err(err) => {
-                            self.chat_widget.add_error_message(format!(
-                                "Failed to restore saved selection: {err}"
-                            ));
-                            return Ok(AppRunControl::Continue);
-                        }
+                        return Ok(AppRunControl::Continue);
                     }
                     let fork_server = self.server_for_session_config(&fork_config);
                     match fork_server
@@ -698,11 +684,7 @@ impl App {
                             message.push(' ');
                             message.push_str(label);
                         }
-                        if let Some(profile) = profile {
-                            message.push_str(" for ");
-                            message.push_str(profile);
-                            message.push_str(" profile");
-                        }
+                        Self::push_profile_suffix(&mut message, profile);
                         self.chat_widget.add_info_message(message, /*hint*/ None);
                     }
                     Err(err) => {
@@ -732,11 +714,7 @@ impl App {
                     Ok(()) => {
                         let label = Self::personality_label(personality);
                         let mut message = format!("Personality set to {label}");
-                        if let Some(profile) = profile {
-                            message.push_str(" for ");
-                            message.push_str(profile);
-                            message.push_str(" profile");
-                        }
+                        Self::push_profile_suffix(&mut message, profile);
                         self.chat_widget.add_info_message(message, /*hint*/ None);
                     }
                     Err(err) => {

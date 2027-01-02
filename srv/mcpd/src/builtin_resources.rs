@@ -184,6 +184,19 @@ async fn read_builtin_resource(
         .ok_or_else(|| ResourceError::NotFound(format!("unknown {OS_NAME} resource: {uri}")))
 }
 
+async fn read_text_resource(
+    server: &ChaosMcpServer,
+    session: &Session,
+    uri: String,
+) -> Result<Vec<ResourceContent>, ResourceError> {
+    let content = read_builtin_resource(server, session, &uri).await?;
+    Ok(vec![text_resource_with_mime(
+        uri,
+        content.text,
+        content.mime_type,
+    )])
+}
+
 fn read_static_resource_handler<'a>(
     server: &'a ChaosMcpServer,
     ctx: ExecutionContext<'a>,
@@ -264,13 +277,7 @@ fn hook_detail_handler<'a>(
             .uri_params
             .get("id")
             .ok_or_else(|| ResourceError::InvalidUri("missing hook id".into()))?;
-        let uri = format!("chaos://hooks/{id}");
-        let content = read_builtin_resource(server, ctx.session, &uri).await?;
-        Ok(vec![text_resource_with_mime(
-            uri,
-            content.text,
-            content.mime_type,
-        )])
+        read_text_resource(server, ctx.session, format!("chaos://hooks/{id}")).await
     })
 }
 
@@ -304,13 +311,7 @@ fn recovery_checkpoint_handler<'a>(
             .uri_params
             .get("id")
             .ok_or_else(|| ResourceError::InvalidUri("missing checkpoint id".into()))?;
-        let uri = format!("chaos://recovery/{id}");
-        let content = read_builtin_resource(server, ctx.session, &uri).await?;
-        Ok(vec![text_resource_with_mime(
-            uri,
-            content.text,
-            content.mime_type,
-        )])
+        read_text_resource(server, ctx.session, format!("chaos://recovery/{id}")).await
     })
 }
 
@@ -326,13 +327,7 @@ fn session_detail_handler<'a>(
             .clone();
         ProcessId::from_string(&id)
             .map_err(|err| ResourceError::NotFound(format!("invalid process_id: {err}")))?;
-        let uri = format!("chaos://sessions/{id}");
-        let content = read_builtin_resource(server, ctx.session, &uri).await?;
-        Ok(vec![text_resource_with_mime(
-            uri,
-            content.text,
-            content.mime_type,
-        )])
+        read_text_resource(server, ctx.session, format!("chaos://sessions/{id}")).await
     })
 }
 
@@ -346,13 +341,7 @@ fn manual_page_handler<'a>(
             .get("page")
             .ok_or_else(|| ResourceError::InvalidUri("missing 'page' parameter".into()))?
             .clone();
-        let uri = format!("chaos://man/{page}");
-        let content = read_builtin_resource(server, ctx.session, &uri).await?;
-        Ok(vec![text_resource_with_mime(
-            uri,
-            content.text,
-            content.mime_type,
-        )])
+        read_text_resource(server, ctx.session, format!("chaos://man/{page}")).await
     })
 }
 

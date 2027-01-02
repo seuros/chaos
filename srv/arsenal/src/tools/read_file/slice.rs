@@ -1,7 +1,8 @@
 use super::format_line;
+use super::read_line;
 use std::path::Path;
 use tokio::fs::File;
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufRead, BufReader};
 
 pub async fn read(path: &Path, offset: usize, limit: usize) -> Result<Vec<String>, String> {
     let file = File::open(path)
@@ -18,21 +19,7 @@ pub(super) async fn read_from(
     let mut collected = Vec::new();
     let mut seen = 0usize;
     let mut buffer = Vec::new();
-    loop {
-        buffer.clear();
-        let bytes_read = reader
-            .read_until(b'\n', &mut buffer)
-            .await
-            .map_err(|err| format!("failed to read file: {err}"))?;
-        if bytes_read == 0 {
-            break;
-        }
-        if buffer.last() == Some(&b'\n') {
-            buffer.pop();
-            if buffer.last() == Some(&b'\r') {
-                buffer.pop();
-            }
-        }
+    while read_line(&mut reader, &mut buffer).await? {
         seen += 1;
         if seen < offset {
             continue;

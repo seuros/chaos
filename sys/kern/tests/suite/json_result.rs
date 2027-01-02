@@ -4,7 +4,7 @@ use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::ItemCompletedEvent;
 use chaos_ipc::protocol::Op;
-use chaos_ipc::user_input::UserInput;
+use chaos_kern::test_support::text_input;
 use core_test_support::responses;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_chaos::TestChaos;
@@ -86,10 +86,7 @@ async fn codex_returns_json_result(model: String) -> anyhow::Result<()> {
     // 1) Normal user input – should hit server once.
     chaos
         .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "hello world".into(),
-                text_elements: Vec::new(),
-            }],
+            items: text_input("hello world"),
             final_output_json_schema: Some(serde_json::from_str(SCHEMA)?),
             cwd: cwd.path().to_path_buf(),
             approval_policy: ApprovalPolicy::Headless,

@@ -198,24 +198,10 @@ impl ToolEmitter {
                     )
                     .await;
             }
-            (Self::ApplyPatch { changes, .. }, ToolEventStage::Success(output)) => {
-                emit_patch_end(
-                    ctx,
-                    changes.clone(),
-                    output.stdout.text.clone(),
-                    output.stderr.text.clone(),
-                    output.exit_code == 0,
-                    if output.exit_code == 0 {
-                        PatchApplyStatus::Completed
-                    } else {
-                        PatchApplyStatus::Failed
-                    },
-                )
-                .await;
-            }
             (
                 Self::ApplyPatch { changes, .. },
-                ToolEventStage::Failure(ToolEventFailure::Output(output)),
+                ToolEventStage::Success(output)
+                | ToolEventStage::Failure(ToolEventFailure::Output(output)),
             ) => {
                 emit_patch_end(
                     ctx,
@@ -402,6 +388,20 @@ struct ExecCommandResult {
     status: ExecCommandStatus,
 }
 
+impl ExecCommandResult {
+    fn without_output(text: String, status: ExecCommandStatus) -> Self {
+        Self {
+            stdout: String::new(),
+            stderr: text.clone(),
+            aggregated_output: text.clone(),
+            exit_code: -1,
+            duration: Duration::ZERO,
+            formatted_output: text,
+            status,
+        }
+    }
+}
+
 async fn emit_exec_stage(
     ctx: ToolEventCtx<'_>,
     exec_input: ExecCommandInput<'_>,
@@ -438,29 +438,12 @@ async fn emit_exec_stage(
             emit_exec_end(ctx, exec_input, exec_result).await;
         }
         ToolEventStage::Failure(ToolEventFailure::Message(message)) => {
-            let text = message.to_string();
-            let exec_result = ExecCommandResult {
-                stdout: String::new(),
-                stderr: text.clone(),
-                aggregated_output: text.clone(),
-                exit_code: -1,
-                duration: Duration::ZERO,
-                formatted_output: text,
-                status: ExecCommandStatus::Failed,
-            };
+            let exec_result = ExecCommandResult::without_output(message, ExecCommandStatus::Failed);
             emit_exec_end(ctx, exec_input, exec_result).await;
         }
         ToolEventStage::Failure(ToolEventFailure::Rejected(message)) => {
-            let text = message.to_string();
-            let exec_result = ExecCommandResult {
-                stdout: String::new(),
-                stderr: text.clone(),
-                aggregated_output: text.clone(),
-                exit_code: -1,
-                duration: Duration::ZERO,
-                formatted_output: text,
-                status: ExecCommandStatus::Declined,
-            };
+            let exec_result =
+                ExecCommandResult::without_output(message, ExecCommandStatus::Declined);
             emit_exec_end(ctx, exec_input, exec_result).await;
         }
     }

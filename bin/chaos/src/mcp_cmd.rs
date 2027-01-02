@@ -420,47 +420,19 @@ async fn run_list(config_overrides: &CliConfigOverrides, list_args: ListArgs) ->
     let mut entries: Vec<_> = mcp_servers.iter().collect();
     entries.sort_by_key(|(a, _)| *a);
     let auth_statuses = discover_auth_statuses(mcp_servers.iter(), &config.chaos_home).await;
+    let auth_status_of = |name: &String| {
+        auth_statuses
+            .get(name.as_str())
+            .map(|entry| entry.auth_status)
+            .unwrap_or(McpAuthStatus::Unsupported)
+    };
 
     if list_args.json {
         let json_entries: Vec<_> = entries
             .into_iter()
             .map(|(name, cfg)| {
-                let auth_status = auth_statuses
-                    .get(name.as_str())
-                    .map(|entry| entry.auth_status)
-                    .unwrap_or(McpAuthStatus::Unsupported);
-                let transport = match &cfg.transport {
-                    McpServerTransportConfig::Stdio {
-                        command,
-                        args,
-                        env,
-                        env_vars,
-                        cwd,
-                    } => serde_json::json!({
-                        "type": "stdio",
-                        "command": command,
-                        "args": args,
-                        "env": env,
-                        "env_vars": env_vars,
-                        "cwd": cwd,
-                    }),
-                    McpServerTransportConfig::StreamableHttp {
-                        url,
-                        bearer_token,
-                        bearer_token_env_var,
-                        http_headers,
-                        env_http_headers,
-                    } => {
-                        serde_json::json!({
-                            "type": "streamable_http",
-                            "url": url,
-                            "bearer_token": bearer_token,
-                            "bearer_token_env_var": bearer_token_env_var,
-                            "http_headers": http_headers,
-                            "env_http_headers": env_http_headers,
-                        })
-                    }
-                };
+                let auth_status = auth_status_of(name);
+                let transport = transport_json(&cfg.transport);
 
                 serde_json::json!({
                     "name": name,
@@ -499,23 +471,12 @@ async fn run_list(config_overrides: &CliConfigOverrides, list_args: ListArgs) ->
                 env_vars,
                 cwd,
             } => {
-                let args_display = if args.is_empty() {
-                    "-".to_string()
-                } else {
-                    args.join(" ")
-                };
+                let args_display = format_args_display(args);
                 let env_display = format_env_display(env.as_ref(), env_vars);
-                let cwd_display = cwd
-                    .as_ref()
-                    .map(|path| path.display().to_string())
-                    .filter(|value| !value.is_empty())
-                    .unwrap_or_else(|| "-".to_string());
+                let cwd_display = format_cwd_display(cwd);
                 let status = format_mcp_status(cfg);
                 // Stdio servers don't support OAuth — show "-" instead of "Unsupported".
-                let auth_status = auth_statuses
-                    .get(name.as_str())
-                    .map(|entry| entry.auth_status)
-                    .unwrap_or(McpAuthStatus::Unsupported);
+                let auth_status = auth_status_of(name);
                 let auth_display = if auth_status == McpAuthStatus::Unsupported {
                     "-".to_string()
                 } else {
@@ -538,11 +499,7 @@ async fn run_list(config_overrides: &CliConfigOverrides, list_args: ListArgs) ->
                 ..
             } => {
                 let status = format_mcp_status(cfg);
-                let auth_status = auth_statuses
-                    .get(name.as_str())
-                    .map(|entry| entry.auth_status)
-                    .unwrap_or(McpAuthStatus::Unsupported)
-                    .to_string();
+                let auth_status = auth_status_of(name).to_string();
                 let bearer_token_display =
                     match (bearer_token.as_ref(), bearer_token_env_var.as_deref()) {
                         (Some(_), _) => "stored".to_string(),
@@ -570,11 +527,7 @@ async fn run_list(config_overrides: &CliConfigOverrides, list_args: ListArgs) ->
             "Status".len(),
             "Auth".len(),
         ];
-        for row in &stdio_rows {
-            for (i, cell) in row.iter().enumerate() {
-                widths[i] = widths[i].max(cell.len());
-            }
-        }
+        widen_columns(&mut widths, &stdio_rows);
 
         println!(
             "{name:<name_w$}  {command:<cmd_w$}  {args:<args_w$}  {env:<env_w$}  \
@@ -629,11 +582,7 @@ async fn run_list(config_overrides: &CliConfigOverrides, list_args: ListArgs) ->
             "Status".len(),
             "Auth".len(),
         ];
-        for row in &http_rows {
-            for (i, cell) in row.iter().enumerate() {
-                widths[i] = widths[i].max(cell.len());
-            }
-        }
+        widen_columns(&mut widths, &http_rows);
 
         println!(
             "{name:<name_w$}  {url:<url_w$}  {token:<token_w$}  \
@@ -671,6 +620,62 @@ async fn run_list(config_overrides: &CliConfigOverrides, list_args: ListArgs) ->
     Ok(())
 }
 
+fn transport_json(transport: &McpServerTransportConfig) -> serde_json::Value {
+    match transport {
+        McpServerTransportConfig::Stdio {
+            command,
+            args,
+            env,
+            env_vars,
+            cwd,
+        } => serde_json::json!({
+            "type": "stdio",
+            "command": command,
+            "args": args,
+            "env": env,
+            "env_vars": env_vars,
+            "cwd": cwd,
+        }),
+        McpServerTransportConfig::StreamableHttp {
+            url,
+            bearer_token,
+            bearer_token_env_var,
+            http_headers,
+            env_http_headers,
+        } => serde_json::json!({
+            "type": "streamable_http",
+            "url": url,
+            "bearer_token": bearer_token,
+            "bearer_token_env_var": bearer_token_env_var,
+            "http_headers": http_headers,
+            "env_http_headers": env_http_headers,
+        }),
+    }
+}
+
+fn format_args_display(args: &[String]) -> String {
+    if args.is_empty() {
+        "-".to_string()
+    } else {
+        args.join(" ")
+    }
+}
+
+fn format_cwd_display(cwd: &Option<std::path::PathBuf>) -> String {
+    cwd.as_ref()
+        .map(|path| path.display().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "-".to_string())
+}
+
+fn widen_columns<const N: usize>(widths: &mut [usize; N], rows: &[[String; N]]) {
+    for row in rows {
+        for (i, cell) in row.iter().enumerate() {
+            widths[i] = widths[i].max(cell.len());
+        }
+    }
+}
+
 async fn run_get(config_overrides: &CliConfigOverrides, get_args: GetArgs) -> Result<()> {
     let overrides = config_overrides
         .parse_overrides()
@@ -688,36 +693,7 @@ async fn run_get(config_overrides: &CliConfigOverrides, get_args: GetArgs) -> Re
     };
 
     if get_args.json {
-        let transport = match &server.transport {
-            McpServerTransportConfig::Stdio {
-                command,
-                args,
-                env,
-                env_vars,
-                cwd,
-            } => serde_json::json!({
-                "type": "stdio",
-                "command": command,
-                "args": args,
-                "env": env,
-                "env_vars": env_vars,
-                "cwd": cwd,
-            }),
-            McpServerTransportConfig::StreamableHttp {
-                url,
-                bearer_token,
-                bearer_token_env_var,
-                http_headers,
-                env_http_headers,
-            } => serde_json::json!({
-                "type": "streamable_http",
-                "url": url,
-                "bearer_token": bearer_token,
-                "bearer_token_env_var": bearer_token_env_var,
-                "http_headers": http_headers,
-                "env_http_headers": env_http_headers,
-            }),
-        };
+        let transport = transport_json(&server.transport);
         let output = serde_json::to_string_pretty(&serde_json::json!({
             "name": get_args.name,
             "enabled": server.enabled,
@@ -772,17 +748,9 @@ async fn run_get(config_overrides: &CliConfigOverrides, get_args: GetArgs) -> Re
         } => {
             println!("  transport: stdio");
             println!("  command: {command}");
-            let args_display = if args.is_empty() {
-                "-".to_string()
-            } else {
-                args.join(" ")
-            };
+            let args_display = format_args_display(args);
             println!("  args: {args_display}");
-            let cwd_display = cwd
-                .as_ref()
-                .map(|path| path.display().to_string())
-                .filter(|value| !value.is_empty())
-                .unwrap_or_else(|| "-".to_string());
+            let cwd_display = format_cwd_display(cwd);
             println!("  cwd: {cwd_display}");
             let env_display = format_env_display(env.as_ref(), env_vars);
             println!("  env: {env_display}");

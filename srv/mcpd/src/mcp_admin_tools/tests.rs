@@ -3,12 +3,11 @@ use mcp_host::{AuthenticatedPrincipal, HTTP_BEARER_PRINCIPAL_SOURCE};
 use pretty_assertions::assert_eq;
 
 use crate::operator::OPERATOR_PRINCIPAL;
-use crate::operator::testing::{Handler, call};
+use crate::operator::testing::{Handler, call, home, operator};
 
 fn operator_server() -> (tempfile::TempDir, Arc<McpOperator>) {
     chaos_vault::testing::isolate();
-    let home = tempfile::tempdir().unwrap();
-    chaos_kern::test_support::bootstrap_sqlite(home.path()).unwrap();
+    let home = home();
     let server = Arc::new(McpOperator {
         home: home.path().to_path_buf(),
         logins: Arc::new(Logins::new(home.path().to_path_buf(), None, None)),
@@ -60,10 +59,7 @@ async fn every_mcp_tool_refuses_without_the_operator_principal() {
 #[tokio::test]
 async fn the_operator_manages_global_servers() {
     let (home, server) = operator_server();
-    let operator = Some(AuthenticatedPrincipal::new(
-        HTTP_BEARER_PRINCIPAL_SOURCE,
-        OPERATOR_PRINCIPAL,
-    ));
+    let operator = operator();
     let config: chaos_kern::config::types::McpServerConfig =
         serde_json::from_value(json!({"command": "docs-server"})).unwrap();
     chaos_kern::config::upsert_global_mcp_server(home.path(), "docs", &config)

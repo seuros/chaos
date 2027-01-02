@@ -3,11 +3,11 @@ use std::borrow::Cow;
 use chaos_ipc::protocol::{EventMsg, RolloutItem};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::migrate::{Migration, Migrator};
+use sqlx::migrate::Migrator;
 use sqlx::types::Json;
 use sqlx::{Connection, Row};
 
-use super::{POSTGRES_STATE_MIGRATOR, STATE_MIGRATOR};
+use super::{POSTGRES_STATE_MIGRATOR, STATE_MIGRATOR, prior_migrations};
 
 const PROCESS_ID: &str = "01a07d43-796f-7881-a045-fdfe8dbdb79b";
 const SQLITE_VERSION: i64 = 40;
@@ -61,13 +61,6 @@ fn fixtures() -> Vec<Value> {
         recorded,
         imported,
     ]
-}
-
-fn prior_migrations(migrator: &'static Migrator, version: i64) -> &'static [Migration] {
-    let count = migrator
-        .migrations
-        .partition_point(|step| step.version < version);
-    &migrator.migrations[..count]
 }
 
 fn check_rows(rows: Vec<Value>) {

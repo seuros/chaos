@@ -1266,17 +1266,21 @@ pub async fn load_global_mcp_server(
         .await
 }
 
+async fn open_runtime_storage(
+    storage_url: &str,
+    storage_home: &std::path::Path,
+) -> std::io::Result<crate::runtime_db::RuntimeDbHandle> {
+    crate::runtime_db::open_or_create_runtime_db(storage_url, storage_home, "unknown")
+        .await
+        .map_err(|err| std::io::Error::other(format!("failed to open runtime storage: {err}")))
+}
+
 /// Enabled agent role documents from the runtime database.
 pub(crate) async fn load_agent_role_records(
     storage_url: &str,
     storage_home: &std::path::Path,
 ) -> std::io::Result<Vec<chaos_proc::AgentRoleRecord>> {
-    let runtime =
-        crate::runtime_db::open_or_create_runtime_db(storage_url, storage_home, "unknown")
-            .await
-            .map_err(|err| {
-                std::io::Error::other(format!("failed to open runtime storage: {err}"))
-            })?;
+    let runtime = open_runtime_storage(storage_url, storage_home).await?;
     match crate::runtime_db::with_runtime_storage_breaker(&runtime, || runtime.list_agent_roles())
         .await
     {
@@ -1335,12 +1339,7 @@ async fn load_global_mcp_servers_from_runtime_db(
     storage_url: &str,
     storage_home: &std::path::Path,
 ) -> std::io::Result<BTreeMap<String, McpServerConfig>> {
-    let runtime =
-        crate::runtime_db::open_or_create_runtime_db(storage_url, storage_home, "unknown")
-            .await
-            .map_err(|err| {
-                std::io::Error::other(format!("failed to open runtime storage: {err}"))
-            })?;
+    let runtime = open_runtime_storage(storage_url, storage_home).await?;
     match crate::runtime_db::with_runtime_storage_breaker(&runtime, || {
         runtime.list_global_mcp_servers()
     })
@@ -1366,12 +1365,7 @@ async fn load_global_mcp_server_from_runtime_db(
     storage_home: &std::path::Path,
     name: &str,
 ) -> std::io::Result<Option<McpServerConfig>> {
-    let runtime =
-        crate::runtime_db::open_or_create_runtime_db(storage_url, storage_home, "unknown")
-            .await
-            .map_err(|err| {
-                std::io::Error::other(format!("failed to open runtime storage: {err}"))
-            })?;
+    let runtime = open_runtime_storage(storage_url, storage_home).await?;
     match crate::runtime_db::with_runtime_storage_breaker(&runtime, || {
         runtime.get_global_mcp_server(name)
     })

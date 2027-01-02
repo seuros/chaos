@@ -3,6 +3,7 @@ use chaos_ipc::config_types::CollaborationMode;
 use chaos_ipc::config_types::ModeKind;
 use chaos_ipc::config_types::Settings;
 use chaos_ipc::items::AgentMessageContent;
+use chaos_ipc::items::ReasoningItem;
 use chaos_ipc::items::TurnItem;
 use chaos_ipc::models::WebSearchAction;
 use chaos_ipc::protocol::EventMsg;
@@ -12,6 +13,7 @@ use chaos_ipc::protocol::Op;
 use chaos_ipc::user_input::ByteRange;
 use chaos_ipc::user_input::TextElement;
 use chaos_ipc::user_input::UserInput;
+use chaos_kern::test_support::text_input;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_image_generation_call;
@@ -34,13 +36,21 @@ use core_test_support::wait_for_event;
 use core_test_support::wait_for_event_match;
 use pretty_assertions::assert_eq;
 
+async fn wait_for_reasoning_started(chaos: &chaos_kern::Process) -> ReasoningItem {
+    wait_for_event_match(chaos, |ev| match ev {
+        EventMsg::ItemStarted(ItemStartedEvent {
+            item: TurnItem::Reasoning(item),
+            ..
+        }) => Some(item.clone()),
+        _ => None,
+    })
+    .await
+}
+
 async fn submit_plan_request(chaos: &chaos_kern::Process, model: &str) -> anyhow::Result<()> {
     chaos
         .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "please plan".into(),
-                text_elements: Vec::new(),
-            }],
+            items: text_input("please plan"),
             final_output_json_schema: None,
             cwd: std::env::current_dir()?,
             approval_policy: chaos_ipc::protocol::ApprovalPolicy::Headless,
@@ -141,13 +151,7 @@ async fn assistant_message_item_is_emitted() -> anyhow::Result<()> {
     chaos
         .submit(
             chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "please summarize results".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
+                .user_turn(text_input("please summarize results"), None)
                 .await,
         )
         .await?;
@@ -208,25 +212,12 @@ async fn reasoning_item_is_emitted() -> anyhow::Result<()> {
     chaos
         .submit(
             chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "explain your reasoning".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
+                .user_turn(text_input("explain your reasoning"), None)
                 .await,
         )
         .await?;
 
-    let started = wait_for_event_match(&chaos, |ev| match ev {
-        EventMsg::ItemStarted(ItemStartedEvent {
-            item: TurnItem::Reasoning(item),
-            ..
-        }) => Some(item.clone()),
-        _ => None,
-    })
-    .await;
+    let started = wait_for_reasoning_started(&chaos).await;
     let completed = wait_for_event_match(&chaos, |ev| match ev {
         EventMsg::ItemCompleted(ItemCompletedEvent {
             item: TurnItem::Reasoning(item),
@@ -274,17 +265,7 @@ async fn web_search_item_is_emitted() -> anyhow::Result<()> {
     mount_sse_once(&server, first_response).await;
 
     chaos
-        .submit(
-            chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "find the weather".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
+        .submit(chaos.user_turn(text_input("find the weather"), None).await)
         .await?;
 
     let started = wait_for_event_match(&chaos, |ev| match ev {
@@ -343,13 +324,7 @@ async fn image_generation_call_event_is_emitted() -> anyhow::Result<()> {
     chaos
         .submit(
             chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "generate a tiny blue square".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
+                .user_turn(text_input("generate a tiny blue square"), None)
                 .await,
         )
         .await?;
@@ -412,17 +387,7 @@ async fn image_generation_call_event_is_emitted_when_image_save_fails() -> anyho
     mount_sse_once(&server, first_response).await;
 
     chaos
-        .submit(
-            chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "generate an image".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
+        .submit(chaos.user_turn(text_input("generate an image"), None).await)
         .await?;
 
     let started = wait_for_event_match(&chaos, |ev| match ev {
@@ -479,13 +444,7 @@ async fn agent_message_content_delta_has_item_metadata() -> anyhow::Result<()> {
     chaos
         .submit(
             chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "please stream text".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
+                .user_turn(text_input("please stream text"), None)
                 .await,
         )
         .await?;
@@ -696,10 +655,7 @@ async fn plan_mode_streaming_citations_are_stripped_across_added_deltas_and_done
 
     chaos
         .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "please plan with citations".into(),
-                text_elements: Vec::new(),
-            }],
+            items: text_input("please plan with citations"),
             final_output_json_schema: None,
             cwd: std::env::current_dir()?,
             approval_policy: chaos_ipc::protocol::ApprovalPolicy::Headless,
@@ -1029,27 +985,10 @@ async fn reasoning_content_delta_has_item_metadata() -> anyhow::Result<()> {
     mount_sse_once(&server, stream).await;
 
     chaos
-        .submit(
-            chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "reason through it".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
+        .submit(chaos.user_turn(text_input("reason through it"), None).await)
         .await?;
 
-    let reasoning_item = wait_for_event_match(&chaos, |ev| match ev {
-        EventMsg::ItemStarted(ItemStartedEvent {
-            item: TurnItem::Reasoning(item),
-            ..
-        }) => Some(item.clone()),
-        _ => None,
-    })
-    .await;
+    let reasoning_item = wait_for_reasoning_started(&chaos).await;
 
     let delta_event = wait_for_event_match(&chaos, |ev| match ev {
         EventMsg::ReasoningContentDelta(event) => Some(event.clone()),
@@ -1087,25 +1026,12 @@ async fn reasoning_raw_content_delta_emitted() -> anyhow::Result<()> {
     chaos
         .submit(
             chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "show raw reasoning".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
+                .user_turn(text_input("show raw reasoning"), None)
                 .await,
         )
         .await?;
 
-    let reasoning_item = wait_for_event_match(&chaos, |ev| match ev {
-        EventMsg::ItemStarted(ItemStartedEvent {
-            item: TurnItem::Reasoning(item),
-            ..
-        }) => Some(item.clone()),
-        _ => None,
-    })
-    .await;
+    let reasoning_item = wait_for_reasoning_started(&chaos).await;
 
     let delta_event = wait_for_event_match(&chaos, |ev| match ev {
         EventMsg::ReasoningRawContentDelta(event) => Some(event.clone()),

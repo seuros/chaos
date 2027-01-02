@@ -485,18 +485,19 @@ impl ChatgptAuth {
 pub const OPENAI_API_KEY_ENV_VAR: &str = "OPENAI_API_KEY";
 pub const CHAOS_API_KEY_ENV_VAR: &str = "CHAOS_API_KEY";
 
-pub fn read_openai_api_key_from_env() -> Option<String> {
-    env::var(OPENAI_API_KEY_ENV_VAR)
+fn read_api_key_from_env(var: &str) -> Option<String> {
+    env::var(var)
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
 }
 
+pub fn read_openai_api_key_from_env() -> Option<String> {
+    read_api_key_from_env(OPENAI_API_KEY_ENV_VAR)
+}
+
 pub fn read_chaos_api_key_from_env() -> Option<String> {
-    env::var(CHAOS_API_KEY_ENV_VAR)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
+    read_api_key_from_env(CHAOS_API_KEY_ENV_VAR)
 }
 
 /// Delete the auth.json file inside `chaos_home` if it exists. Returns `Ok(true)`

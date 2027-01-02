@@ -68,8 +68,7 @@ fn serialize_environment_context_with_network() {
     assert_eq!(context.serialize_to_xml(), expected);
 }
 
-#[test]
-fn serialize_read_only_environment_context() {
+fn assert_serializes_without_cwd_or_network() {
     let context = EnvironmentContext::new(
         None,
         fake_shell(),
@@ -86,66 +85,26 @@ fn serialize_read_only_environment_context() {
 </environment_context>"#;
 
     assert_eq!(context.serialize_to_xml(), expected);
+}
+
+#[test]
+fn serialize_read_only_environment_context() {
+    assert_serializes_without_cwd_or_network();
 }
 
 #[test]
 fn serialize_external_sandbox_environment_context() {
-    let context = EnvironmentContext::new(
-        None,
-        fake_shell(),
-        Some("2026-02-26".to_string()),
-        Some("America/Los_Angeles".to_string()),
-        None,
-        None,
-    );
-
-    let expected = r#"<environment_context>
-  <shell name="bash" path="/bin/bash"/>
-  <current_date>2026-02-26</current_date>
-  <timezone>America/Los_Angeles</timezone>
-</environment_context>"#;
-
-    assert_eq!(context.serialize_to_xml(), expected);
+    assert_serializes_without_cwd_or_network();
 }
 
 #[test]
 fn serialize_external_sandbox_with_restricted_network_environment_context() {
-    let context = EnvironmentContext::new(
-        None,
-        fake_shell(),
-        Some("2026-02-26".to_string()),
-        Some("America/Los_Angeles".to_string()),
-        None,
-        None,
-    );
-
-    let expected = r#"<environment_context>
-  <shell name="bash" path="/bin/bash"/>
-  <current_date>2026-02-26</current_date>
-  <timezone>America/Los_Angeles</timezone>
-</environment_context>"#;
-
-    assert_eq!(context.serialize_to_xml(), expected);
+    assert_serializes_without_cwd_or_network();
 }
 
 #[test]
 fn serialize_full_access_environment_context() {
-    let context = EnvironmentContext::new(
-        None,
-        fake_shell(),
-        Some("2026-02-26".to_string()),
-        Some("America/Los_Angeles".to_string()),
-        None,
-        None,
-    );
-
-    let expected = r#"<environment_context>
-  <shell name="bash" path="/bin/bash"/>
-  <current_date>2026-02-26</current_date>
-  <timezone>America/Los_Angeles</timezone>
-</environment_context>"#;
-
-    assert_eq!(context.serialize_to_xml(), expected);
+    assert_serializes_without_cwd_or_network();
 }
 
 #[test]

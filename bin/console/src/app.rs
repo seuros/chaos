@@ -136,6 +136,15 @@ pub struct AppExitInfo {
 }
 
 impl AppExitInfo {
+    pub fn user_requested() -> Self {
+        Self {
+            token_usage: TokenUsage::default(),
+            process_id: None,
+            process_name: None,
+            exit_reason: ExitReason::UserRequested,
+        }
+    }
+
     pub fn fatal(message: impl Into<String>) -> Self {
         Self {
             token_usage: TokenUsage::default(),

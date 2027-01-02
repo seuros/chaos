@@ -149,6 +149,34 @@ impl App {
         }
     }
 
+    pub(super) async fn restore_saved_selection(
+        &mut self,
+        target: &crate::resume_picker::SessionTarget,
+        config: &mut super::Config,
+    ) -> bool {
+        match target
+            .apply_saved_selection(config, &self.cli_kv_overrides)
+            .await
+        {
+            Ok(Some(warning)) => config.startup_warnings.push(warning),
+            Ok(None) => {}
+            Err(err) => {
+                self.chat_widget
+                    .add_error_message(format!("Failed to restore saved selection: {err}"));
+                return false;
+            }
+        }
+        true
+    }
+
+    pub(super) fn push_profile_suffix(message: &mut String, profile: Option<&str>) {
+        if let Some(profile) = profile {
+            message.push_str(" for ");
+            message.push_str(profile);
+            message.push_str(" profile");
+        }
+    }
+
     pub(super) fn personality_label(personality: Personality) -> &'static str {
         match personality {
             Personality::None => "None",

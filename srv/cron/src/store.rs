@@ -133,10 +133,7 @@ impl CronStore {
         }
 
         if enabled {
-            let now_ts = jiff::Timestamp::now();
-            let next_run_at = Schedule::parse(&job.schedule)
-                .and_then(|s| s.next_after(now_ts))
-                .ok();
+            let next_run_at = next_run_from_now(&job.schedule);
             sqlx::query("UPDATE cron_jobs SET enabled = 1, next_run_at = ? WHERE id = ?")
                 .bind(next_run_at)
                 .bind(id)
@@ -375,10 +372,7 @@ impl PostgresCronStore {
         }
 
         if enabled {
-            let now_ts = jiff::Timestamp::now();
-            let next_run_at = Schedule::parse(&job.schedule)
-                .and_then(|s| s.next_after(now_ts))
-                .ok();
+            let next_run_at = next_run_from_now(&job.schedule);
             sqlx::query("UPDATE cron_jobs SET enabled = TRUE, next_run_at = $1 WHERE id = $2")
                 .bind(next_run_at)
                 .bind(id)
@@ -471,6 +465,13 @@ impl PostgresCronStore {
 
         Ok(rows.iter().map(row_to_job_postgres).collect())
     }
+}
+
+fn next_run_from_now(schedule: &str) -> Option<i64> {
+    let now_ts = jiff::Timestamp::now();
+    Schedule::parse(schedule)
+        .and_then(|s| s.next_after(now_ts))
+        .ok()
 }
 
 fn generate_job_id() -> String {

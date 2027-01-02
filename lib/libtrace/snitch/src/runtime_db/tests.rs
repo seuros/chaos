@@ -5,10 +5,14 @@ use tracing_subscriber::filter::Targets;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
-#[tokio::test]
-async fn flush_persists_logs_for_query() {
-    let chaos_home = std::env::temp_dir().join(format!("chaos-state-log-db-{}", Uuid::new_v4()));
-    let runtime = StateRuntime::init(chaos_home.clone(), "test-provider".to_string())
+async fn start_logging(
+    chaos_home: std::path::PathBuf,
+) -> (
+    std::sync::Arc<StateRuntime>,
+    LogDbLayer,
+    tracing::dispatcher::DefaultGuard,
+) {
+    let runtime = StateRuntime::init(chaos_home, "test-provider".to_string())
         .await
         .expect("initialize runtime");
     let layer = start_runtime_db_layer(runtime.clone());
@@ -20,6 +24,13 @@ async fn flush_persists_logs_for_query() {
                 .with_filter(Targets::new().with_default(tracing::Level::TRACE)),
         )
         .set_default();
+    (runtime, layer, guard)
+}
+
+#[tokio::test]
+async fn flush_persists_logs_for_query() {
+    let chaos_home = std::env::temp_dir().join(format!("chaos-state-log-db-{}", Uuid::new_v4()));
+    let (runtime, layer, guard) = start_logging(chaos_home.clone()).await;
 
     tracing::info!("buffered-log");
     {
@@ -76,18 +87,7 @@ async fn wait_for_logs(
 #[tokio::test]
 async fn reaching_batch_size_flushes_before_the_deadline() {
     let chaos_home = std::env::temp_dir().join(format!("chaos-state-log-size-{}", Uuid::new_v4()));
-    let runtime = StateRuntime::init(chaos_home.clone(), "test-provider".to_string())
-        .await
-        .expect("initialize runtime");
-    let layer = start_runtime_db_layer(runtime.clone());
-
-    let guard = tracing_subscriber::registry()
-        .with(
-            layer
-                .clone()
-                .with_filter(Targets::new().with_default(tracing::Level::TRACE)),
-        )
-        .set_default();
+    let (runtime, _layer, guard) = start_logging(chaos_home.clone()).await;
 
     let started = std::time::Instant::now();
     for index in 0..LOG_BATCH_SIZE.get() {
@@ -115,18 +115,7 @@ async fn reaching_batch_size_flushes_before_the_deadline() {
 async fn deadline_flushes_a_partial_batch() {
     let chaos_home =
         std::env::temp_dir().join(format!("chaos-state-log-deadline-{}", Uuid::new_v4()));
-    let runtime = StateRuntime::init(chaos_home.clone(), "test-provider".to_string())
-        .await
-        .expect("initialize runtime");
-    let layer = start_runtime_db_layer(runtime.clone());
-
-    let guard = tracing_subscriber::registry()
-        .with(
-            layer
-                .clone()
-                .with_filter(Targets::new().with_default(tracing::Level::TRACE)),
-        )
-        .set_default();
+    let (runtime, _layer, guard) = start_logging(chaos_home.clone()).await;
 
     tracing::info!("partial-log");
     let logs = wait_for_logs(&runtime, 1, LOG_FLUSH_INTERVAL * 3).await;

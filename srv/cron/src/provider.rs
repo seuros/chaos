@@ -19,58 +19,6 @@ pub(crate) trait CronStorage: Send + Sync {
     async fn delete(&self, id: &str) -> anyhow::Result<()>;
 }
 
-impl CronStorage for CronStore {
-    async fn create(&self, params: &CreateJobParams) -> anyhow::Result<CronJob> {
-        self.create(params).await
-    }
-
-    async fn list(
-        &self,
-        scope: Option<CronScope>,
-        project_path: Option<&str>,
-    ) -> anyhow::Result<Vec<CronJob>> {
-        self.list(scope, project_path).await
-    }
-
-    async fn get(&self, id: &str) -> anyhow::Result<Option<CronJob>> {
-        self.get(id).await
-    }
-
-    async fn set_enabled(&self, id: &str, enabled: bool) -> anyhow::Result<()> {
-        self.set_enabled(id, enabled).await
-    }
-
-    async fn delete(&self, id: &str) -> anyhow::Result<()> {
-        self.delete(id).await
-    }
-}
-
-impl CronStorage for PostgresCronStore {
-    async fn create(&self, params: &CreateJobParams) -> anyhow::Result<CronJob> {
-        self.create(params).await
-    }
-
-    async fn list(
-        &self,
-        scope: Option<CronScope>,
-        project_path: Option<&str>,
-    ) -> anyhow::Result<Vec<CronJob>> {
-        self.list(scope, project_path).await
-    }
-
-    async fn get(&self, id: &str) -> anyhow::Result<Option<CronJob>> {
-        self.get(id).await
-    }
-
-    async fn set_enabled(&self, id: &str, enabled: bool) -> anyhow::Result<()> {
-        self.set_enabled(id, enabled).await
-    }
-
-    async fn delete(&self, id: &str) -> anyhow::Result<()> {
-        self.delete(id).await
-    }
-}
-
 /// Cron persistence on whichever filesystem is mounted.
 #[derive(Clone)]
 pub(crate) enum BackendCronStorage {

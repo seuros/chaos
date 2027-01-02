@@ -1,11 +1,12 @@
+use chaos_kern::test_support::text_input;
 use chaos_test_fixtures::TEST_MODEL;
+use core_test_support::wait_for_completion;
 use std::assert_matches;
 use std::sync::Arc;
 use std::time::Duration;
 
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::Op;
-use chaos_ipc::user_input::UserInput;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
@@ -46,17 +47,7 @@ async fn interrupt_long_running_tool_emits_turn_aborted() {
 
     // Kick off a turn that triggers the function call.
     chaos
-        .submit(
-            chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "start sleep".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
+        .submit(chaos.user_turn(text_input("start sleep"), None).await)
         .await
         .unwrap();
 
@@ -110,13 +101,7 @@ async fn interrupt_tool_records_history_entries() {
     chaos
         .submit(
             chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "start history recording".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
+                .user_turn(text_input("start history recording"), None)
                 .await,
         )
         .await
@@ -130,21 +115,11 @@ async fn interrupt_tool_records_history_entries() {
     wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnAborted(_))).await;
 
     chaos
-        .submit(
-            chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "follow up".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
+        .submit(chaos.user_turn(text_input("follow up"), None).await)
         .await
         .unwrap();
 
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let requests = response_mock.requests();
     assert!(
@@ -216,13 +191,7 @@ async fn interrupt_persists_turn_aborted_marker_in_next_request() {
     chaos
         .submit(
             chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "start interrupt marker".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
+                .user_turn(text_input("start interrupt marker"), None)
                 .await,
         )
         .await
@@ -236,21 +205,11 @@ async fn interrupt_persists_turn_aborted_marker_in_next_request() {
     wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnAborted(_))).await;
 
     chaos
-        .submit(
-            chaos
-                .user_turn(
-                    vec![UserInput::Text {
-                        text: "follow up".into(),
-                        text_elements: Vec::new(),
-                    }],
-                    None,
-                )
-                .await,
-        )
+        .submit(chaos.user_turn(text_input("follow up"), None).await)
         .await
         .unwrap();
 
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    wait_for_completion(&chaos).await;
 
     let requests = response_mock.requests();
     assert_eq!(requests.len(), 2, "expected two calls to the responses API");

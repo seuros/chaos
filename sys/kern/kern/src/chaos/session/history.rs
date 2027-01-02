@@ -9,17 +9,20 @@ use tracing::warn;
 
 use crate::context_manager::ContextManager;
 use crate::models_manager::observations::ContextWindowObservation;
+use crate::rollout::RolloutRecorder;
 
 use super::Session;
 use crate::chaos::PreviousTurnSettings;
 use crate::chaos::TurnContext;
 
 impl Session {
+    pub(crate) async fn rollout_recorder(&self) -> Option<RolloutRecorder> {
+        let guard = self.services.rollout.lock().await;
+        guard.clone()
+    }
+
     pub(crate) async fn flush_rollout(&self) {
-        let recorder = {
-            let guard = self.services.rollout.lock().await;
-            guard.clone()
-        };
+        let recorder = self.rollout_recorder().await;
         if let Some(rec) = recorder
             && let Err(e) = rec.flush().await
         {
@@ -28,10 +31,7 @@ impl Session {
     }
 
     pub(crate) async fn ensure_rollout_materialized(&self) {
-        let recorder = {
-            let guard = self.services.rollout.lock().await;
-            guard.clone()
-        };
+        let recorder = self.rollout_recorder().await;
         if let Some(rec) = recorder
             && let Err(e) = rec.request_persist()
         {
@@ -425,10 +425,7 @@ impl Session {
     }
 
     pub(crate) async fn persist_rollout_items(&self, items: &[RolloutItem]) {
-        let recorder = {
-            let guard = self.services.rollout.lock().await;
-            guard.clone()
-        };
+        let recorder = self.rollout_recorder().await;
         if let Some(rec) = recorder
             && let Err(e) = rec.record_items(items).await
         {

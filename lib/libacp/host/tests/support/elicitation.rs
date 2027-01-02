@@ -74,11 +74,7 @@ async fn negotiated_elicitation_round_trip_and_cancellation_are_turn_scoped() {
         .unwrap();
         let id = session(&connection).await;
         let client = connection.client();
-        let pending = {
-            let client = client.clone();
-            let id = id.clone();
-            tokio::spawn(async move { client.request(prompt(&id, "elicit")).await })
-        };
+        let pending = spawn_prompt(&client, &id, "elicit");
         ui.pending.notified().await;
         if !respond {
             client.notify(CancelNotification::new(id.clone())).unwrap();
@@ -180,11 +176,7 @@ async fn url_ids_are_connection_bound_unique_and_completed_only_once() {
     .unwrap();
     let id = session(&connection).await;
     let client = connection.client();
-    let pending = {
-        let client = client.clone();
-        let id = id.clone();
-        tokio::spawn(async move { client.request(prompt(&id, "wait")).await })
-    };
+    let pending = spawn_prompt(&client, &id, "wait");
     updates.recv().await.unwrap();
     let context = observations.context.lock().unwrap().clone().unwrap();
     let request = url_request(&id, "url-id");

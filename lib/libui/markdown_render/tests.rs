@@ -1,18 +1,6 @@
 use super::*;
+use crate::test_support::plain_line_strings;
 use pretty_assertions::assert_eq;
-use ratatui::text::Text;
-
-fn lines_to_strings(text: &Text<'_>) -> Vec<String> {
-    text.lines
-        .iter()
-        .map(|l| {
-            l.spans
-                .iter()
-                .map(|s| s.content.clone())
-                .collect::<String>()
-        })
-        .collect()
-}
 
 pub(crate) fn markdown_render_suite() {
     super::literal_tests::literal_block_suite();
@@ -35,7 +23,7 @@ pub(crate) fn markdown_render_suite() {
 fn wraps_plain_text_when_width_provided() {
     let markdown = "This is a simple sentence that should wrap.";
     let rendered = render_markdown_text_with_width(markdown, Some(16));
-    let lines = lines_to_strings(&rendered);
+    let lines = plain_line_strings(&rendered.lines);
     assert_eq!(
         lines,
         vec![
@@ -50,7 +38,7 @@ fn wraps_plain_text_when_width_provided() {
 fn wraps_list_items_preserving_indent() {
     let markdown = "- first second third fourth";
     let rendered = render_markdown_text_with_width(markdown, Some(14));
-    let lines = lines_to_strings(&rendered);
+    let lines = plain_line_strings(&rendered.lines);
     assert_eq!(
         lines,
         vec!["- first second".to_string(), "  third fourth".to_string(),]
@@ -62,7 +50,7 @@ fn wraps_nested_lists() {
     let markdown =
         "- outer item with several words to wrap\n  - inner item that also needs wrapping";
     let rendered = render_markdown_text_with_width(markdown, Some(20));
-    let lines = lines_to_strings(&rendered);
+    let lines = plain_line_strings(&rendered.lines);
     assert_eq!(
         lines,
         vec![
@@ -80,7 +68,7 @@ fn wraps_nested_lists() {
 fn wraps_ordered_lists() {
     let markdown = "1. ordered item contains many words for wrapping";
     let rendered = render_markdown_text_with_width(markdown, Some(18));
-    let lines = lines_to_strings(&rendered);
+    let lines = plain_line_strings(&rendered.lines);
     assert_eq!(
         lines,
         vec![
@@ -96,7 +84,7 @@ fn wraps_ordered_lists() {
 fn wraps_blockquotes() {
     let markdown = "> block quote with content that should wrap nicely";
     let rendered = render_markdown_text_with_width(markdown, Some(22));
-    let lines = lines_to_strings(&rendered);
+    let lines = plain_line_strings(&rendered.lines);
     assert_eq!(
         lines,
         vec![
@@ -111,7 +99,7 @@ fn wraps_blockquotes() {
 fn wraps_blockquotes_inside_lists() {
     let markdown = "- list item\n  > block quote inside list that wraps";
     let rendered = render_markdown_text_with_width(markdown, Some(24));
-    let lines = lines_to_strings(&rendered);
+    let lines = plain_line_strings(&rendered.lines);
     assert_eq!(
         lines,
         vec![
@@ -126,7 +114,7 @@ fn wraps_blockquotes_inside_lists() {
 fn wraps_list_items_containing_blockquotes() {
     let markdown = "1. item with quote\n   > quoted text that should wrap";
     let rendered = render_markdown_text_with_width(markdown, Some(24));
-    let lines = lines_to_strings(&rendered);
+    let lines = plain_line_strings(&rendered.lines);
     assert_eq!(
         lines,
         vec![
@@ -141,7 +129,7 @@ fn wraps_list_items_containing_blockquotes() {
 fn does_not_wrap_code_blocks() {
     let markdown = "````\nfn main() { println!(\"hi from a long line\"); }\n````";
     let rendered = render_markdown_text_with_width(markdown, Some(10));
-    let lines = lines_to_strings(&rendered);
+    let lines = plain_line_strings(&rendered.lines);
     assert_eq!(
         lines,
         vec!["fn main() { println!(\"hi from a long line\"); }".to_string(),]
@@ -152,7 +140,7 @@ fn does_not_wrap_code_blocks() {
 fn does_not_split_long_url_like_token_without_scheme() {
     let url_like = "example.test/api/v1/projects/alpha-team/releases/2026-02-17/builds/1234567890";
     let rendered = render_markdown_text_with_width(url_like, Some(24));
-    let lines = lines_to_strings(&rendered);
+    let lines = plain_line_strings(&rendered.lines);
 
     assert_eq!(
         lines.iter().filter(|line| line.contains(url_like)).count(),
@@ -182,7 +170,7 @@ fn fenced_code_info_string_with_metadata_highlights() {
 fn crlf_code_block_no_extra_blank_lines() {
     let markdown = "```rust\r\nfn main() {}\r\n    line2\r\n```\r\n";
     let rendered = render_markdown_text(markdown);
-    let lines = lines_to_strings(&rendered);
+    let lines = plain_line_strings(&rendered.lines);
     assert_eq!(
         lines,
         vec!["fn main() {}".to_string(), "    line2".to_string()],

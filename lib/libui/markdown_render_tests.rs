@@ -11,6 +11,7 @@ use crate::markdown_render::HASH_LOCATION_SUFFIX_RE;
 use crate::markdown_render::file_url_for_local_link;
 use crate::markdown_render::render_markdown_text;
 use crate::markdown_render::render_markdown_text_with_width_and_cwd;
+use crate::test_support::plain_line_strings;
 use insta::assert_snapshot;
 
 /// Span styled with the theme's accent color (used for inline code
@@ -53,18 +54,6 @@ fn linked(mut span: Span<'static>, url: &str) -> Span<'static> {
 
 fn render_markdown_text_for_cwd(input: &str, cwd: &Path) -> Text<'static> {
     render_markdown_text_with_width_and_cwd(input, None, Some(cwd))
-}
-
-fn plain_lines(text: &Text<'_>) -> Vec<String> {
-    text.lines
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.clone())
-                .collect::<String>()
-        })
-        .collect()
 }
 
 pub(crate) fn markdown_render_suite() {
@@ -222,7 +211,7 @@ fn blockquote_single() {
 fn blockquote_soft_break() {
     // Soft break via lazy continuation should render as a new line in blockquotes.
     let text = render_markdown_text("> This is a blockquote\nwith a soft break\n");
-    let lines = plain_lines(&text);
+    let lines = plain_line_strings(&text.lines);
     assert_eq!(
         lines,
         vec![
@@ -319,7 +308,7 @@ fn list_item_with_inline_blockquote_on_same_line() {
 fn blockquote_surrounded_by_blank_lines() {
     let md = "foo\n\n> bar\n\nbaz\n";
     let text = render_markdown_text(md);
-    let lines = plain_lines(&text);
+    let lines = plain_line_strings(&text.lines);
     assert_eq!(
         lines,
         vec![
@@ -337,7 +326,7 @@ fn blockquote_in_ordered_list_on_next_line() {
     // render inline on the same marker line.
     let md = "1.\n   > quoted\n";
     let text = render_markdown_text(md);
-    let lines = plain_lines(&text);
+    let lines = plain_line_strings(&text.lines);
     assert_eq!(lines, vec!["1. > quoted".to_string()]);
 }
 
@@ -346,7 +335,7 @@ fn blockquote_in_unordered_list_on_next_line() {
     // render inline on the same marker line.
     let md = "-\n  > quoted\n";
     let text = render_markdown_text(md);
-    let lines = plain_lines(&text);
+    let lines = plain_line_strings(&text.lines);
     assert_eq!(lines, vec!["- > quoted".to_string()]);
 }
 
@@ -354,7 +343,7 @@ fn blockquote_two_paragraphs_inside_ordered_list_has_blank_line() {
     // Two blockquote paragraphs inside a list item should be separated by a blank line.
     let md = "1.\n   > para 1\n   >\n   > para 2\n";
     let text = render_markdown_text(md);
-    let lines = plain_lines(&text);
+    let lines = plain_line_strings(&text.lines);
     assert_eq!(
         lines,
         vec![
@@ -369,28 +358,28 @@ fn blockquote_two_paragraphs_inside_ordered_list_has_blank_line() {
 fn blockquote_inside_nested_list() {
     let md = "1. A\n    - B\n      > inner\n";
     let text = render_markdown_text(md);
-    let lines = plain_lines(&text);
+    let lines = plain_line_strings(&text.lines);
     assert_eq!(lines, vec!["1. A", "    - B", "      > inner"]);
 }
 
 fn list_item_text_then_blockquote() {
     let md = "1. before\n   > quoted\n";
     let text = render_markdown_text(md);
-    let lines = plain_lines(&text);
+    let lines = plain_line_strings(&text.lines);
     assert_eq!(lines, vec!["1. before", "   > quoted"]);
 }
 
 fn list_item_blockquote_then_text() {
     let md = "1.\n   > quoted\n   after\n";
     let text = render_markdown_text(md);
-    let lines = plain_lines(&text);
+    let lines = plain_line_strings(&text.lines);
     assert_eq!(lines, vec!["1. > quoted", "   > after"]);
 }
 
 fn list_item_text_blockquote_text() {
     let md = "1. before\n   > quoted\n   after\n";
     let text = render_markdown_text(md);
-    let lines = plain_lines(&text);
+    let lines = plain_line_strings(&text.lines);
     assert_eq!(lines, vec!["1. before", "   > quoted", "   > after"]);
 }
 
@@ -398,7 +387,7 @@ fn blockquote_with_heading_and_paragraph() {
     let md = "> # Heading\n> paragraph text\n";
     let text = render_markdown_text(md);
     // Validate on content shape; styling is handled elsewhere
-    let lines = plain_lines(&text);
+    let lines = plain_line_strings(&text.lines);
     assert_eq!(
         lines,
         vec![
@@ -429,14 +418,14 @@ fn blockquote_heading_inherits_heading_style() {
 fn blockquote_with_code_block() {
     let md = "> ```\n> code\n> ```\n";
     let text = render_markdown_text(md);
-    let lines = plain_lines(&text);
+    let lines = plain_line_strings(&text.lines);
     assert_eq!(lines, vec!["> code".to_string()]);
 }
 
 fn blockquote_with_multiline_code_block() {
     let md = "> ```\n> first\n> second\n> ```\n";
     let text = render_markdown_text(md);
-    let lines = plain_lines(&text);
+    let lines = plain_line_strings(&text.lines);
     assert_eq!(lines, vec!["> first", "> second"]);
 }
 
@@ -459,7 +448,7 @@ fn nested_blockquote_with_inline_and_fenced_code() {
 > > ```
 "#;
     let text = render_markdown_text(md);
-    let lines = plain_lines(&text);
+    let lines = plain_line_strings(&text.lines);
     assert_eq!(
         lines,
         vec![
@@ -709,14 +698,13 @@ fn strong_emphasis() {
     assert_eq!(text, expected);
 }
 
-fn link() {
-    let text = render_markdown_text("[Link](https://example.com)");
-    let url = "https://example.com";
+fn assert_url_link(label: &'static str, url: &'static str) {
+    let text = render_markdown_text(&format!("[{label}]({url})"));
     // Every span emitted between `push_link` and `pop_link` — the label, the
     // parentheses, and the destination — picks up the OSC 8 sentinel so the
     // terminal treats the whole run as one clickable hyperlink.
     let expected = Text::from(Line::from_iter([
-        linked("Link".into(), url),
+        linked(label.into(), url),
         linked(" (".into(), url),
         linked(accent_link(url), url),
         linked(")".into(), url),
@@ -724,109 +712,95 @@ fn link() {
     assert_eq!(text, expected);
 }
 
+fn link() {
+    assert_url_link("Link", "https://example.com");
+}
+
 fn load_location_suffix_regexes() {
     let _colon = &*COLON_LOCATION_SUFFIX_RE;
     let _hash = &*HASH_LOCATION_SUFFIX_RE;
 }
 
-fn file_link_hides_destination() {
-    let cwd = Path::new("/Users/example/code/chaos");
-    let dest = "/Users/example/code/chaos/chaos/tui/src/markdown_render.rs";
-    let text =
-        render_markdown_text_for_cwd(&format!("[chaos/tui/src/markdown_render.rs]({dest})"), cwd);
+fn assert_file_link(cwd: &str, label: &str, dest: &str, shown: &'static str) {
+    let cwd = Path::new(cwd);
+    let text = render_markdown_text_for_cwd(&format!("[{label}]({dest})"), cwd);
     let url = file_url_for_local_link(dest, Some(cwd)).unwrap();
-    let expected = Text::from(Line::from_iter([linked(
-        accent("chaos/tui/src/markdown_render.rs"),
-        &url,
-    )]));
+    let expected = Text::from(Line::from_iter([linked(accent(shown), &url)]));
     assert_eq!(text, expected);
+}
+
+fn file_link_hides_destination() {
+    assert_file_link(
+        "/Users/example/code/chaos",
+        "chaos/tui/src/markdown_render.rs",
+        "/Users/example/code/chaos/chaos/tui/src/markdown_render.rs",
+        "chaos/tui/src/markdown_render.rs",
+    );
 }
 
 fn file_link_appends_line_number_when_label_lacks_it() {
-    let cwd = Path::new("/Users/example/code/chaos");
     // The display suffix `:74` is stripped when building the clickable URL —
     // terminals open `file://.../markdown_render.rs`, not `...:74`.
-    let dest = "/Users/example/code/chaos/chaos/tui/src/markdown_render.rs:74";
-    let text = render_markdown_text_for_cwd(&format!("[markdown_render.rs]({dest})"), cwd);
-    let url = file_url_for_local_link(dest, Some(cwd)).unwrap();
-    let expected = Text::from(Line::from_iter([linked(
-        accent("chaos/tui/src/markdown_render.rs:74"),
-        &url,
-    )]));
-    assert_eq!(text, expected);
+    assert_file_link(
+        "/Users/example/code/chaos",
+        "markdown_render.rs",
+        "/Users/example/code/chaos/chaos/tui/src/markdown_render.rs:74",
+        "chaos/tui/src/markdown_render.rs:74",
+    );
 }
 
 fn file_link_keeps_absolute_paths_outside_cwd() {
-    let cwd = Path::new("/Users/example/code/chaos/chaos/tui");
-    let dest = "/Users/example/code/chaos/README.md:74";
-    let text = render_markdown_text_for_cwd(&format!("[README.md:74]({dest})"), cwd);
-    let url = file_url_for_local_link(dest, Some(cwd)).unwrap();
-    let expected = Text::from(Line::from_iter([linked(
-        accent("/Users/example/code/chaos/README.md:74"),
-        &url,
-    )]));
-    assert_eq!(text, expected);
+    assert_file_link(
+        "/Users/example/code/chaos/chaos/tui",
+        "README.md:74",
+        "/Users/example/code/chaos/README.md:74",
+        "/Users/example/code/chaos/README.md:74",
+    );
 }
 
 fn file_link_appends_hash_anchor_when_label_lacks_it() {
-    let cwd = Path::new("/Users/example/code/chaos");
-    let dest = "file:///Users/example/code/chaos/chaos/tui/src/markdown_render.rs#L74C3";
-    let text = render_markdown_text_for_cwd(&format!("[markdown_render.rs]({dest})"), cwd);
-    let url = file_url_for_local_link(dest, Some(cwd)).unwrap();
-    let expected = Text::from(Line::from_iter([linked(
-        accent("chaos/tui/src/markdown_render.rs:74:3"),
-        &url,
-    )]));
-    assert_eq!(text, expected);
+    assert_file_link(
+        "/Users/example/code/chaos",
+        "markdown_render.rs",
+        "file:///Users/example/code/chaos/chaos/tui/src/markdown_render.rs#L74C3",
+        "chaos/tui/src/markdown_render.rs:74:3",
+    );
 }
 
 fn file_link_uses_target_path_for_hash_anchor() {
-    let cwd = Path::new("/Users/example/code/chaos");
-    let dest = "file:///Users/example/code/chaos/chaos/tui/src/markdown_render.rs#L74C3";
-    let text = render_markdown_text_for_cwd(&format!("[markdown_render.rs#L74C3]({dest})"), cwd);
-    let url = file_url_for_local_link(dest, Some(cwd)).unwrap();
-    let expected = Text::from(Line::from_iter([linked(
-        accent("chaos/tui/src/markdown_render.rs:74:3"),
-        &url,
-    )]));
-    assert_eq!(text, expected);
+    assert_file_link(
+        "/Users/example/code/chaos",
+        "markdown_render.rs#L74C3",
+        "file:///Users/example/code/chaos/chaos/tui/src/markdown_render.rs#L74C3",
+        "chaos/tui/src/markdown_render.rs:74:3",
+    );
 }
 
 fn file_link_appends_range_when_label_lacks_it() {
-    let cwd = Path::new("/Users/example/code/chaos");
-    let dest = "/Users/example/code/chaos/chaos/tui/src/markdown_render.rs:74:3-76:9";
-    let text = render_markdown_text_for_cwd(&format!("[markdown_render.rs]({dest})"), cwd);
-    let url = file_url_for_local_link(dest, Some(cwd)).unwrap();
-    let expected = Text::from(Line::from_iter([linked(
-        accent("chaos/tui/src/markdown_render.rs:74:3-76:9"),
-        &url,
-    )]));
-    assert_eq!(text, expected);
+    assert_file_link(
+        "/Users/example/code/chaos",
+        "markdown_render.rs",
+        "/Users/example/code/chaos/chaos/tui/src/markdown_render.rs:74:3-76:9",
+        "chaos/tui/src/markdown_render.rs:74:3-76:9",
+    );
 }
 
 fn file_link_uses_target_path_for_range() {
-    let cwd = Path::new("/Users/example/code/chaos");
-    let dest = "/Users/example/code/chaos/chaos/tui/src/markdown_render.rs:74:3-76:9";
-    let text =
-        render_markdown_text_for_cwd(&format!("[markdown_render.rs:74:3-76:9]({dest})"), cwd);
-    let url = file_url_for_local_link(dest, Some(cwd)).unwrap();
-    let expected = Text::from(Line::from_iter([linked(
-        accent("chaos/tui/src/markdown_render.rs:74:3-76:9"),
-        &url,
-    )]));
-    assert_eq!(text, expected);
+    assert_file_link(
+        "/Users/example/code/chaos",
+        "markdown_render.rs:74:3-76:9",
+        "/Users/example/code/chaos/chaos/tui/src/markdown_render.rs:74:3-76:9",
+        "chaos/tui/src/markdown_render.rs:74:3-76:9",
+    );
 }
 
 fn file_link_appends_hash_range_when_label_lacks_it() {
-    let cwd = Path::new("/Users/example/code/chaos");
-    let dest = "file:///Users/example/code/chaos/chaos/tui/src/markdown_render.rs#L74C3-L76C9";
-    let text = render_markdown_text_for_cwd(&format!("[markdown_render.rs]({dest})"), cwd);
-    let url = file_url_for_local_link(dest, Some(cwd)).unwrap();
-    let expected = Text::from(Line::from_iter([linked(
-        accent("chaos/tui/src/markdown_render.rs:74:3-76:9"),
-        &url,
-    )]));
-    assert_eq!(text, expected);
+    assert_file_link(
+        "/Users/example/code/chaos",
+        "markdown_render.rs",
+        "file:///Users/example/code/chaos/chaos/tui/src/markdown_render.rs#L74C3-L76C9",
+        "chaos/tui/src/markdown_render.rs:74:3-76:9",
+    );
 }
 
 fn multiline_file_link_label_after_styled_prefix_does_not_panic() {
@@ -843,16 +817,12 @@ fn multiline_file_link_label_after_styled_prefix_does_not_panic() {
 }
 
 fn file_link_uses_target_path_for_hash_range() {
-    let cwd = Path::new("/Users/example/code/chaos");
-    let dest = "file:///Users/example/code/chaos/chaos/tui/src/markdown_render.rs#L74C3-L76C9";
-    let text =
-        render_markdown_text_for_cwd(&format!("[markdown_render.rs#L74C3-L76C9]({dest})"), cwd);
-    let url = file_url_for_local_link(dest, Some(cwd)).unwrap();
-    let expected = Text::from(Line::from_iter([linked(
-        accent("chaos/tui/src/markdown_render.rs:74:3-76:9"),
-        &url,
-    )]));
-    assert_eq!(text, expected);
+    assert_file_link(
+        "/Users/example/code/chaos",
+        "markdown_render.rs#L74C3-L76C9",
+        "file:///Users/example/code/chaos/chaos/tui/src/markdown_render.rs#L74C3-L76C9",
+        "chaos/tui/src/markdown_render.rs:74:3-76:9",
+    );
 }
 
 fn file_url_for_local_link_preserves_percent_encoding() {
@@ -871,21 +841,13 @@ fn file_url_for_local_link_rejects_unc_paths() {
 }
 
 fn url_link_shows_destination() {
-    let text = render_markdown_text("[docs](https://example.com/docs)");
-    let url = "https://example.com/docs";
-    let expected = Text::from(Line::from_iter([
-        linked("docs".into(), url),
-        linked(" (".into(), url),
-        linked(accent_link(url), url),
-        linked(")".into(), url),
-    ]));
-    assert_eq!(text, expected);
+    assert_url_link("docs", "https://example.com/docs");
 }
 
 fn bare_url_autolink_does_not_duplicate_destination() {
     let text = render_markdown_text("Visit https://example.com/docs for details.");
     assert_eq!(
-        plain_lines(&text),
+        plain_line_strings(&text.lines),
         vec!["Visit https://example.com/docs for details.".to_string()]
     );
 }
@@ -893,7 +855,7 @@ fn bare_url_autolink_does_not_duplicate_destination() {
 fn bare_email_autolink_does_not_duplicate_destination() {
     let text = render_markdown_text("Email test@example.com for details.");
     assert_eq!(
-        plain_lines(&text),
+        plain_line_strings(&text.lines),
         vec!["Email test@example.com for details.".to_string()]
     );
 }
@@ -903,7 +865,7 @@ fn pipe_table_renders_aligned_cells() {
         "| Left | Center | Right |\n|:-----|:------:|------:|\n| a | b | c |\n",
     );
     assert_eq!(
-        plain_lines(&text),
+        plain_line_strings(&text.lines),
         vec![
             "┌──────┬────────┬───────┐",
             "│ Left │ Center │ Right │",
@@ -917,7 +879,7 @@ fn pipe_table_renders_aligned_cells() {
 fn alert_blockquote_has_no_blank_line_after_header() {
     let text = render_markdown_text("> [!NOTE]\n> body\n");
     assert_eq!(
-        plain_lines(&text),
+        plain_line_strings(&text.lines),
         vec!["> ⓘ NOTE".to_string(), "> body".to_string()]
     );
 }
@@ -927,7 +889,7 @@ fn markdown_render_file_link_snapshot() {
         "See [markdown_render.rs:74](/Users/example/code/chaos/chaos/tui/src/markdown_render.rs:74).",
         Path::new("/Users/example/code/chaos"),
     );
-    let rendered = plain_lines(&text).join("\n");
+    let rendered = plain_line_strings(&text.lines).join("\n");
 
     assert_snapshot!(rendered);
 }
@@ -938,16 +900,7 @@ fn unordered_list_local_file_link_stays_inline_with_following_text() {
         Some(72),
         Some(Path::new("/Users/example/code/chaos")),
     );
-    let rendered = text
-        .lines
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>();
+    let rendered = plain_line_strings(&text.lines);
     assert_eq!(
         rendered,
         vec![
@@ -964,16 +917,7 @@ fn unordered_list_local_file_link_soft_break_before_colon_stays_inline() {
         Some(72),
         Some(Path::new("/Users/example/code/chaos")),
     );
-    let rendered = text
-        .lines
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>();
+    let rendered = plain_line_strings(&text.lines);
     assert_eq!(
         rendered,
         vec!["- chaos/README.md:93: core is the agent/business logic.",]
@@ -986,16 +930,7 @@ fn consecutive_unordered_list_local_file_links_do_not_detach_paths() {
         Some(72),
         Some(Path::new("/Users/example/code/chaos")),
     );
-    let rendered = text
-        .lines
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>();
+    let rendered = plain_line_strings(&text.lines);
     assert_eq!(
         rendered,
         vec![
@@ -1007,7 +942,7 @@ fn consecutive_unordered_list_local_file_links_do_not_detach_paths() {
 
 fn code_block_known_lang_has_syntax_colors() {
     let text = render_markdown_text("```rust\nfn main() {}\n```\n");
-    let content = plain_lines(&text);
+    let content = plain_line_strings(&text.lines);
     // Content should be preserved; ignore trailing empty line from highlighting.
     let content: Vec<&str> = content
         .iter()
@@ -1030,7 +965,7 @@ fn code_block_known_lang_has_syntax_colors() {
 
 fn code_block_unknown_lang_plain() {
     let text = render_markdown_text("```xyzlang\nhello world\n```\n");
-    let content = plain_lines(&text);
+    let content = plain_line_strings(&text.lines);
     let content: Vec<&str> = content
         .iter()
         .map(std::string::String::as_str)
@@ -1052,7 +987,7 @@ fn code_block_unknown_lang_plain() {
 
 fn code_block_no_lang_plain() {
     let text = render_markdown_text("```\nno lang specified\n```\n");
-    let content = plain_lines(&text);
+    let content = plain_line_strings(&text.lines);
     let content: Vec<&str> = content
         .iter()
         .map(std::string::String::as_str)
@@ -1085,7 +1020,7 @@ fn code_block_indented() {
 fn horizontal_rule_renders_em_dashes() {
     let md = "Before\n\n---\n\nAfter\n";
     let text = render_markdown_text(md);
-    let lines = plain_lines(&text);
+    let lines = plain_line_strings(&text.lines);
     assert_eq!(lines, vec!["Before", "", "———", "", "After"]);
 }
 
@@ -1101,7 +1036,7 @@ Here is a code block that shows another fenced block:
 ````
 "#;
     let text = render_markdown_text(md);
-    let lines = plain_lines(&text);
+    let lines = plain_line_strings(&text.lines);
     // Filter empty trailing lines for stability; the code block may or may
     // not emit a trailing blank depending on the highlighting path.
     let trimmed: Vec<&str> = {
@@ -1128,21 +1063,21 @@ Here is a code block that shows another fenced block:
 fn code_block_inside_unordered_list_item_is_indented() {
     let md = "- Item\n\n  ```\n  code line\n  ```\n";
     let text = render_markdown_text(md);
-    let lines = plain_lines(&text);
+    let lines = plain_line_strings(&text.lines);
     assert_eq!(lines, vec!["- Item", "", "  code line"]);
 }
 
 fn code_block_multiple_lines_inside_unordered_list() {
     let md = "- Item\n\n  ```\n  first\n  second\n  ```\n";
     let text = render_markdown_text(md);
-    let lines = plain_lines(&text);
+    let lines = plain_line_strings(&text.lines);
     assert_eq!(lines, vec!["- Item", "", "  first", "  second"]);
 }
 
 fn code_block_inside_unordered_list_item_multiple_lines() {
     let md = "- Item\n\n  ```\n  first\n  second\n  ```\n";
     let text = render_markdown_text(md);
-    let lines = plain_lines(&text);
+    let lines = plain_line_strings(&text.lines);
     assert_eq!(lines, vec!["- Item", "", "  first", "  second"]);
 }
 
@@ -1202,7 +1137,7 @@ URL with parentheses: [link](https://example.com/path_(with)_parens).
 
     let text = render_markdown_text(md);
     // Convert to plain text lines for snapshot (ignore styles)
-    let rendered = plain_lines(&text).join("\n");
+    let rendered = plain_line_strings(&text.lines).join("\n");
 
     assert_snapshot!(rendered);
 }
@@ -1355,7 +1290,7 @@ fn gfm_alerts_emit_styled_header_line_per_kind() {
 > Fifth
 ";
     let text = render_markdown_text(md);
-    let rendered = plain_lines(&text);
+    let rendered = plain_line_strings(&text.lines);
 
     for needle in ["ⓘ NOTE", "★ TIP", "‼ IMPORTANT", "⚠ WARNING", "⛔ CAUTION"] {
         assert!(
@@ -1425,7 +1360,7 @@ fn display_math_rewrites_and_frames_on_own_lines() {
     // Display math ($$...$$) should rewrite glyphs and keep the normal single
     // paragraph gap before and after it.
     let text = render_markdown_text("Before.\n\n$$\\sum_{i=0}^{n} i^2$$\n\nAfter.\n");
-    let rendered = plain_lines(&text);
+    let rendered = plain_line_strings(&text.lines);
     let math_idx = rendered
         .iter()
         .position(|l| l.contains("∑"))
@@ -1498,7 +1433,7 @@ fn code_block_preserves_trailing_blank_lines() {
     // A fenced code block with an intentional trailing blank line must keep it.
     let md = "```rust\nfn main() {}\n\n```\n";
     let text = render_markdown_text(md);
-    let content = plain_lines(&text);
+    let content = plain_line_strings(&text.lines);
     // Should have: "fn main() {}" then "" (the blank line).
     // Filter only to content lines (skip leading/trailing empty from rendering).
     assert!(

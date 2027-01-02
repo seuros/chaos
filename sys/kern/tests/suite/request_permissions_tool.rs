@@ -7,15 +7,12 @@ use super::request_permissions_test_support::normalized_directory_write_permissi
 use super::request_permissions_test_support::parse_result;
 use super::request_permissions_test_support::request_permissions_tool_event;
 use super::request_permissions_test_support::requested_directory_write_permissions;
-use super::request_permissions_test_support::submit_turn;
+use super::request_permissions_test_support::respond_to_permissions_request;
 use super::request_permissions_test_support::workspace_write_excluding_tmp;
 use anyhow::Result;
 use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::EventMsg;
-use chaos_ipc::protocol::Op;
 use chaos_ipc::request_permissions::PermissionGrantScope;
-use chaos_ipc::request_permissions::RequestPermissionsResponse;
-use chaos_kern::config::Constrained;
 use core_test_support::responses::ev_apply_patch_function_call;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
@@ -43,10 +40,7 @@ async fn approved_folder_write_request_permissions_unblocks_later_apply_patch_wi
     let sandbox_policy = workspace_write_excluding_tmp();
     let sandbox_policy_for_config = sandbox_policy.clone();
 
-    let mut builder = test_chaos().with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy_for_config);
-    });
+    let mut builder = test_chaos().with_policies(approval_policy, sandbox_policy_for_config);
     let test = builder.build(&server).await?;
 
     let requested_dir = tempfile::tempdir()?;
@@ -82,8 +76,7 @@ async fn approved_folder_write_request_permissions_unblocks_later_apply_patch_wi
     )
     .await;
 
-    submit_turn(
-        &test,
+    test.start_turn_with_policies(
         "patch outside the workspace",
         approval_policy,
         sandbox_policy,
@@ -95,15 +88,12 @@ async fn approved_folder_write_request_permissions_unblocks_later_apply_patch_wi
         granted_permissions,
         normalized_requested_permissions.clone()
     );
-    test.process
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
-                permissions: normalized_requested_permissions,
-                scope: PermissionGrantScope::Turn,
-            },
-        })
-        .await?;
+    respond_to_permissions_request(
+        &test,
+        normalized_requested_permissions,
+        PermissionGrantScope::Turn,
+    )
+    .await?;
 
     let event = wait_for_event(&test.process, |event| {
         matches!(

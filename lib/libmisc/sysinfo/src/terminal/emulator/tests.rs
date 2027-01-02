@@ -34,15 +34,19 @@ fn terminal_info(
     }
 }
 
+fn assert_detects(env: &FakeEnvironment, expected: TerminalInfo, user_agent: &str, case: &str) {
+    let terminal = detect_terminal_info_from_env(env);
+    assert_eq!(terminal, expected, "{case}_info");
+    assert_eq!(terminal.user_agent_token(), user_agent, "{case}_user_agent");
+}
+
 #[test]
 fn detects_term_program() {
-    let env = FakeEnvironment::new()
-        .with_var("TERM_PROGRAM", "iTerm.app")
-        .with_var("TERM_PROGRAM_VERSION", "3.5.0")
-        .with_var("WEZTERM_VERSION", "2024.2");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new()
+            .with_var("TERM_PROGRAM", "iTerm.app")
+            .with_var("TERM_PROGRAM_VERSION", "3.5.0")
+            .with_var("WEZTERM_VERSION", "2024.2"),
         terminal_info(
             TerminalName::Iterm2,
             Some("iTerm.app"),
@@ -50,67 +54,43 @@ fn detects_term_program() {
             None,
             None,
         ),
-        "term_program_with_version_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "iTerm.app/3.5.0",
-        "term_program_with_version_user_agent"
+        "term_program_with_version",
     );
 
-    let env = FakeEnvironment::new()
-        .with_var("TERM_PROGRAM", "iTerm.app")
-        .with_var("TERM_PROGRAM_VERSION", "");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new()
+            .with_var("TERM_PROGRAM", "iTerm.app")
+            .with_var("TERM_PROGRAM_VERSION", ""),
         terminal_info(TerminalName::Iterm2, Some("iTerm.app"), None, None, None),
-        "term_program_without_version_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "iTerm.app",
-        "term_program_without_version_user_agent"
+        "term_program_without_version",
     );
 
-    let env = FakeEnvironment::new()
-        .with_var("TERM_PROGRAM", "iTerm.app")
-        .with_var("WEZTERM_VERSION", "2024.2");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new()
+            .with_var("TERM_PROGRAM", "iTerm.app")
+            .with_var("WEZTERM_VERSION", "2024.2"),
         terminal_info(TerminalName::Iterm2, Some("iTerm.app"), None, None, None),
-        "term_program_overrides_wezterm_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "iTerm.app",
-        "term_program_overrides_wezterm_user_agent"
+        "term_program_overrides_wezterm",
     );
 }
 
 #[test]
 fn detects_iterm2() {
-    let env = FakeEnvironment::new().with_var("ITERM_SESSION_ID", "w0t1p0");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new().with_var("ITERM_SESSION_ID", "w0t1p0"),
         terminal_info(TerminalName::Iterm2, None, None, None, None),
-        "iterm_session_id_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "iTerm.app",
-        "iterm_session_id_user_agent"
+        "iterm_session_id",
     );
 }
 
 #[test]
 fn detects_apple_terminal() {
-    let env = FakeEnvironment::new().with_var("TERM_PROGRAM", "Apple_Terminal");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new().with_var("TERM_PROGRAM", "Apple_Terminal"),
         terminal_info(
             TerminalName::AppleTerminal,
             Some("Apple_Terminal"),
@@ -118,76 +98,52 @@ fn detects_apple_terminal() {
             None,
             None,
         ),
-        "apple_term_program_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "Apple_Terminal",
-        "apple_term_program_user_agent"
+        "apple_term_program",
     );
 
-    let env = FakeEnvironment::new().with_var("TERM_SESSION_ID", "A1B2C3");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new().with_var("TERM_SESSION_ID", "A1B2C3"),
         terminal_info(TerminalName::AppleTerminal, None, None, None, None),
-        "apple_term_session_id_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "Apple_Terminal",
-        "apple_term_session_id_user_agent"
+        "apple_term_session_id",
     );
 }
 
 #[test]
 fn detects_ghostty() {
-    let env = FakeEnvironment::new().with_var("TERM_PROGRAM", "Ghostty");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new().with_var("TERM_PROGRAM", "Ghostty"),
         terminal_info(TerminalName::Ghostty, Some("Ghostty"), None, None, None),
-        "ghostty_term_program_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "Ghostty",
-        "ghostty_term_program_user_agent"
+        "ghostty_term_program",
     );
 }
 
 #[test]
 fn detects_vscode() {
-    let env = FakeEnvironment::new()
-        .with_var("TERM_PROGRAM", "vscode")
-        .with_var("TERM_PROGRAM_VERSION", "1.86.0");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new()
+            .with_var("TERM_PROGRAM", "vscode")
+            .with_var("TERM_PROGRAM_VERSION", "1.86.0"),
         terminal_info(
             TerminalName::VsCode,
             Some("vscode"),
             Some("1.86.0"),
             None,
-            None
+            None,
         ),
-        "vscode_term_program_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "vscode/1.86.0",
-        "vscode_term_program_user_agent"
+        "vscode_term_program",
     );
 }
 
 #[test]
 fn detects_warp_terminal() {
-    let env = FakeEnvironment::new()
-        .with_var("TERM_PROGRAM", "WarpTerminal")
-        .with_var("TERM_PROGRAM_VERSION", "v0.2025.12.10.08.12.stable_03");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new()
+            .with_var("TERM_PROGRAM", "WarpTerminal")
+            .with_var("TERM_PROGRAM_VERSION", "v0.2025.12.10.08.12.stable_03"),
         terminal_info(
             TerminalName::WarpTerminal,
             Some("WarpTerminal"),
@@ -195,24 +151,18 @@ fn detects_warp_terminal() {
             None,
             None,
         ),
-        "warp_term_program_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "WarpTerminal/v0.2025.12.10.08.12.stable_03",
-        "warp_term_program_user_agent"
+        "warp_term_program",
     );
 }
 
 #[test]
 fn detects_tmux_multiplexer() {
-    let env = FakeEnvironment::new()
-        .with_var("TMUX", "/tmp/tmux-1000/default,123,0")
-        .with_var("TERM_PROGRAM", "tmux")
-        .with_tmux_client_info(Some("xterm-256color"), Some("screen-256color"));
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new()
+            .with_var("TMUX", "/tmp/tmux-1000/default,123,0")
+            .with_var("TERM_PROGRAM", "tmux")
+            .with_tmux_client_info(Some("xterm-256color"), Some("screen-256color")),
         terminal_info(
             TerminalName::Unknown,
             Some("xterm-256color"),
@@ -223,12 +173,8 @@ fn detects_tmux_multiplexer() {
                 pane: None,
             }),
         ),
-        "tmux_multiplexer_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "xterm-256color",
-        "tmux_multiplexer_user_agent"
+        "tmux_multiplexer",
     );
 }
 
@@ -269,13 +215,11 @@ fn behind_tmux_covers_local_and_upstream_tmux() {
 
 #[test]
 fn detects_tmux_client_termtype() {
-    let env = FakeEnvironment::new()
-        .with_var("TMUX", "/tmp/tmux-1000/default,123,0")
-        .with_var("TERM_PROGRAM", "tmux")
-        .with_tmux_client_info(Some("WezTerm"), None);
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new()
+            .with_var("TMUX", "/tmp/tmux-1000/default,123,0")
+            .with_var("TERM_PROGRAM", "tmux")
+            .with_tmux_client_info(Some("WezTerm"), None),
         terminal_info(
             TerminalName::WezTerm,
             Some("WezTerm"),
@@ -286,24 +230,18 @@ fn detects_tmux_client_termtype() {
                 pane: None,
             }),
         ),
-        "tmux_client_termtype_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "WezTerm",
-        "tmux_client_termtype_user_agent"
+        "tmux_client_termtype",
     );
 }
 
 #[test]
 fn detects_tmux_client_termname() {
-    let env = FakeEnvironment::new()
-        .with_var("TMUX", "/tmp/tmux-1000/default,123,0")
-        .with_var("TERM_PROGRAM", "tmux")
-        .with_tmux_client_info(None, Some("xterm-256color"));
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new()
+            .with_var("TMUX", "/tmp/tmux-1000/default,123,0")
+            .with_var("TERM_PROGRAM", "tmux")
+            .with_tmux_client_info(None, Some("xterm-256color")),
         terminal_info(
             TerminalName::Unknown,
             None,
@@ -312,27 +250,21 @@ fn detects_tmux_client_termname() {
             Some(Multiplexer::Tmux {
                 version: None,
                 pane: None,
-            })
+            }),
         ),
-        "tmux_client_termname_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "xterm-256color",
-        "tmux_client_termname_user_agent"
+        "tmux_client_termname",
     );
 }
 
 #[test]
 fn detects_tmux_term_program_uses_client_termtype() {
-    let env = FakeEnvironment::new()
-        .with_var("TMUX", "/tmp/tmux-1000/default,123,0")
-        .with_var("TERM_PROGRAM", "tmux")
-        .with_var("TERM_PROGRAM_VERSION", "3.6a")
-        .with_tmux_client_info(Some("ghostty 1.2.3"), Some("xterm-ghostty"));
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new()
+            .with_var("TMUX", "/tmp/tmux-1000/default,123,0")
+            .with_var("TERM_PROGRAM", "tmux")
+            .with_var("TERM_PROGRAM_VERSION", "3.6a")
+            .with_tmux_client_info(Some("ghostty 1.2.3"), Some("xterm-ghostty")),
         terminal_info(
             TerminalName::Ghostty,
             Some("ghostty"),
@@ -343,49 +275,33 @@ fn detects_tmux_term_program_uses_client_termtype() {
                 pane: None,
             }),
         ),
-        "tmux_term_program_client_termtype_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "ghostty/1.2.3",
-        "tmux_term_program_client_termtype_user_agent"
+        "tmux_term_program_client_termtype",
     );
 }
 
 #[test]
 fn detects_wezterm() {
-    let env = FakeEnvironment::new().with_var("WEZTERM_VERSION", "2024.2");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new().with_var("WEZTERM_VERSION", "2024.2"),
         terminal_info(TerminalName::WezTerm, None, Some("2024.2"), None, None),
-        "wezterm_version_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "WezTerm/2024.2",
-        "wezterm_version_user_agent"
+        "wezterm_version",
     );
 
-    let env = FakeEnvironment::new()
-        .with_var("TERM_PROGRAM", "WezTerm")
-        .with_var("TERM_PROGRAM_VERSION", "2024.2");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new()
+            .with_var("TERM_PROGRAM", "WezTerm")
+            .with_var("TERM_PROGRAM_VERSION", "2024.2"),
         terminal_info(
             TerminalName::WezTerm,
             Some("WezTerm"),
             Some("2024.2"),
             None,
-            None
+            None,
         ),
-        "wezterm_term_program_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "WezTerm/2024.2",
-        "wezterm_term_program_user_agent"
+        "wezterm_term_program",
     );
 
     for term in ["wezterm", "wezterm-mux"] {
@@ -398,93 +314,61 @@ fn detects_wezterm() {
         );
     }
 
-    let env = FakeEnvironment::new().with_var("WEZTERM_VERSION", "");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new().with_var("WEZTERM_VERSION", ""),
         terminal_info(TerminalName::WezTerm, None, None, None, None),
-        "wezterm_empty_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "WezTerm",
-        "wezterm_empty_user_agent"
+        "wezterm_empty",
     );
 }
 
 #[test]
 fn detects_kitty() {
-    let env = FakeEnvironment::new().with_var("KITTY_WINDOW_ID", "1");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new().with_var("KITTY_WINDOW_ID", "1"),
         terminal_info(TerminalName::Kitty, None, None, None, None),
-        "kitty_window_id_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "kitty",
-        "kitty_window_id_user_agent"
+        "kitty_window_id",
     );
 
-    let env = FakeEnvironment::new()
-        .with_var("TERM_PROGRAM", "kitty")
-        .with_var("TERM_PROGRAM_VERSION", "0.30.1");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new()
+            .with_var("TERM_PROGRAM", "kitty")
+            .with_var("TERM_PROGRAM_VERSION", "0.30.1"),
         terminal_info(
             TerminalName::Kitty,
             Some("kitty"),
             Some("0.30.1"),
             None,
-            None
+            None,
         ),
-        "kitty_term_program_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "kitty/0.30.1",
-        "kitty_term_program_user_agent"
+        "kitty_term_program",
     );
 
-    let env = FakeEnvironment::new()
-        .with_var("TERM", "xterm-kitty")
-        .with_var("ALACRITTY_SOCKET", "/tmp/alacritty");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new()
+            .with_var("TERM", "xterm-kitty")
+            .with_var("ALACRITTY_SOCKET", "/tmp/alacritty"),
         terminal_info(TerminalName::Kitty, None, None, None, None),
-        "kitty_term_over_alacritty_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "kitty",
-        "kitty_term_over_alacritty_user_agent"
+        "kitty_term_over_alacritty",
     );
 }
 
 #[test]
 fn detects_alacritty() {
-    let env = FakeEnvironment::new().with_var("ALACRITTY_SOCKET", "/tmp/alacritty");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new().with_var("ALACRITTY_SOCKET", "/tmp/alacritty"),
         terminal_info(TerminalName::Alacritty, None, None, None, None),
-        "alacritty_socket_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "Alacritty",
-        "alacritty_socket_user_agent"
+        "alacritty_socket",
     );
 
-    let env = FakeEnvironment::new()
-        .with_var("TERM_PROGRAM", "Alacritty")
-        .with_var("TERM_PROGRAM_VERSION", "0.13.2");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new()
+            .with_var("TERM_PROGRAM", "Alacritty")
+            .with_var("TERM_PROGRAM_VERSION", "0.13.2"),
         terminal_info(
             TerminalName::Alacritty,
             Some("Alacritty"),
@@ -492,99 +376,63 @@ fn detects_alacritty() {
             None,
             None,
         ),
-        "alacritty_term_program_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "Alacritty/0.13.2",
-        "alacritty_term_program_user_agent"
+        "alacritty_term_program",
     );
 
-    let env = FakeEnvironment::new().with_var("TERM", "alacritty");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new().with_var("TERM", "alacritty"),
         terminal_info(TerminalName::Alacritty, None, None, None, None),
-        "alacritty_term_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "Alacritty",
-        "alacritty_term_user_agent"
+        "alacritty_term",
     );
 }
 
 #[test]
 fn detects_konsole() {
-    let env = FakeEnvironment::new().with_var("KONSOLE_VERSION", "230800");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new().with_var("KONSOLE_VERSION", "230800"),
         terminal_info(TerminalName::Konsole, None, Some("230800"), None, None),
-        "konsole_version_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "Konsole/230800",
-        "konsole_version_user_agent"
+        "konsole_version",
     );
 
-    let env = FakeEnvironment::new()
-        .with_var("TERM_PROGRAM", "Konsole")
-        .with_var("TERM_PROGRAM_VERSION", "230800");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new()
+            .with_var("TERM_PROGRAM", "Konsole")
+            .with_var("TERM_PROGRAM_VERSION", "230800"),
         terminal_info(
             TerminalName::Konsole,
             Some("Konsole"),
             Some("230800"),
             None,
-            None
+            None,
         ),
-        "konsole_term_program_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "Konsole/230800",
-        "konsole_term_program_user_agent"
+        "konsole_term_program",
     );
 
-    let env = FakeEnvironment::new().with_var("KONSOLE_VERSION", "");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new().with_var("KONSOLE_VERSION", ""),
         terminal_info(TerminalName::Konsole, None, None, None, None),
-        "konsole_empty_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "Konsole",
-        "konsole_empty_user_agent"
+        "konsole_empty",
     );
 }
 
 #[test]
 fn detects_gnome_terminal() {
-    let env = FakeEnvironment::new().with_var("GNOME_TERMINAL_SCREEN", "1");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new().with_var("GNOME_TERMINAL_SCREEN", "1"),
         terminal_info(TerminalName::GnomeTerminal, None, None, None, None),
-        "gnome_terminal_screen_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "gnome-terminal",
-        "gnome_terminal_screen_user_agent"
+        "gnome_terminal_screen",
     );
 
-    let env = FakeEnvironment::new()
-        .with_var("TERM_PROGRAM", "gnome-terminal")
-        .with_var("TERM_PROGRAM_VERSION", "3.50");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new()
+            .with_var("TERM_PROGRAM", "gnome-terminal")
+            .with_var("TERM_PROGRAM_VERSION", "3.50"),
         terminal_info(
             TerminalName::GnomeTerminal,
             Some("gnome-terminal"),
@@ -592,61 +440,41 @@ fn detects_gnome_terminal() {
             None,
             None,
         ),
-        "gnome_terminal_term_program_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "gnome-terminal/3.50",
-        "gnome_terminal_term_program_user_agent"
+        "gnome_terminal_term_program",
     );
 }
 
 #[test]
 fn detects_vte() {
-    let env = FakeEnvironment::new().with_var("VTE_VERSION", "7000");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new().with_var("VTE_VERSION", "7000"),
         terminal_info(TerminalName::Vte, None, Some("7000"), None, None),
-        "vte_version_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "VTE/7000",
-        "vte_version_user_agent"
+        "vte_version",
     );
 
-    let env = FakeEnvironment::new()
-        .with_var("TERM_PROGRAM", "VTE")
-        .with_var("TERM_PROGRAM_VERSION", "7000");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new()
+            .with_var("TERM_PROGRAM", "VTE")
+            .with_var("TERM_PROGRAM_VERSION", "7000"),
         terminal_info(TerminalName::Vte, Some("VTE"), Some("7000"), None, None),
-        "vte_term_program_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "VTE/7000",
-        "vte_term_program_user_agent"
+        "vte_term_program",
     );
 
-    let env = FakeEnvironment::new().with_var("VTE_VERSION", "");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new().with_var("VTE_VERSION", ""),
         terminal_info(TerminalName::Vte, None, None, None, None),
-        "vte_empty_info"
+        "VTE",
+        "vte_empty",
     );
-    assert_eq!(terminal.user_agent_token(), "VTE", "vte_empty_user_agent");
 }
 
 #[test]
 fn detects_term_fallbacks() {
-    let env = FakeEnvironment::new().with_var("TERM", "xterm-256color");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new().with_var("TERM", "xterm-256color"),
         terminal_info(
             TerminalName::Unknown,
             None,
@@ -654,29 +482,21 @@ fn detects_term_fallbacks() {
             Some("xterm-256color"),
             None,
         ),
-        "term_fallback_info"
-    );
-    assert_eq!(
-        terminal.user_agent_token(),
         "xterm-256color",
-        "term_fallback_user_agent"
+        "term_fallback",
     );
 
-    let env = FakeEnvironment::new().with_var("TERM", "dumb");
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new().with_var("TERM", "dumb"),
         terminal_info(TerminalName::Dumb, None, None, Some("dumb"), None),
-        "dumb_term_info"
+        "dumb",
+        "dumb_term",
     );
-    assert_eq!(terminal.user_agent_token(), "dumb", "dumb_term_user_agent");
 
-    let env = FakeEnvironment::new();
-    let terminal = detect_terminal_info_from_env(&env);
-    assert_eq!(
-        terminal,
+    assert_detects(
+        &FakeEnvironment::new(),
         terminal_info(TerminalName::Unknown, None, None, None, None),
-        "unknown_info"
+        "unknown",
+        "unknown",
     );
-    assert_eq!(terminal.user_agent_token(), "unknown", "unknown_user_agent");
 }

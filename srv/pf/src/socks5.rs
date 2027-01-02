@@ -171,19 +171,7 @@ async fn handle_socks5_tcp(
                 host: &host,
                 port,
             };
-            let _ = app_state
-                .record_blocked(BlockedRequest::new(BlockedRequestArgs {
-                    host: host.clone(),
-                    reason: REASON_PROXY_DISABLED.to_string(),
-                    client: client.clone(),
-                    method: None,
-                    mode: None,
-                    protocol: "socks5".to_string(),
-                    decision: Some(details.decision.as_str().to_string()),
-                    source: Some(details.source.as_str().to_string()),
-                    port: Some(port),
-                }))
-                .await;
+            record_socks_blocked(&app_state, &details, &client, None, "socks5").await;
             let client = client.as_deref().unwrap_or_default();
             warn!("SOCKS blocked; proxy disabled (client={client}, host={host})");
             return Err(policy_denied_error(REASON_PROXY_DISABLED, &details).into());
@@ -213,19 +201,14 @@ async fn handle_socks5_tcp(
                 host: &host,
                 port,
             };
-            let _ = app_state
-                .record_blocked(BlockedRequest::new(BlockedRequestArgs {
-                    host: host.clone(),
-                    reason: REASON_METHOD_NOT_ALLOWED.to_string(),
-                    client: client.clone(),
-                    method: None,
-                    mode: Some(NetworkMode::Limited),
-                    protocol: "socks5".to_string(),
-                    decision: Some(details.decision.as_str().to_string()),
-                    source: Some(details.source.as_str().to_string()),
-                    port: Some(port),
-                }))
-                .await;
+            record_socks_blocked(
+                &app_state,
+                &details,
+                &client,
+                Some(NetworkMode::Limited),
+                "socks5",
+            )
+            .await;
             let client = client.as_deref().unwrap_or_default();
             warn!(
                 "SOCKS blocked by method policy (client={client}, host={host}, mode=limited, allowed_methods=GET, HEAD, OPTIONS)"
@@ -263,19 +246,7 @@ async fn handle_socks5_tcp(
                 host: &host,
                 port,
             };
-            let _ = app_state
-                .record_blocked(BlockedRequest::new(BlockedRequestArgs {
-                    host: host.clone(),
-                    reason: reason.clone(),
-                    client: client.clone(),
-                    method: None,
-                    mode: None,
-                    protocol: "socks5".to_string(),
-                    decision: Some(details.decision.as_str().to_string()),
-                    source: Some(details.source.as_str().to_string()),
-                    port: Some(port),
-                }))
-                .await;
+            record_socks_blocked(&app_state, &details, &client, None, "socks5").await;
             let client = client.as_deref().unwrap_or_default();
             warn!("SOCKS blocked (client={client}, host={host}, reason={reason})");
             return Err(policy_denied_error(&reason, &details).into());
@@ -335,19 +306,7 @@ async fn inspect_socks5_udp(
                 host: &host,
                 port,
             };
-            let _ = state
-                .record_blocked(BlockedRequest::new(BlockedRequestArgs {
-                    host: host.clone(),
-                    reason: REASON_PROXY_DISABLED.to_string(),
-                    client: client.clone(),
-                    method: None,
-                    mode: None,
-                    protocol: "socks5-udp".to_string(),
-                    decision: Some(details.decision.as_str().to_string()),
-                    source: Some(details.source.as_str().to_string()),
-                    port: Some(port),
-                }))
-                .await;
+            record_socks_blocked(&state, &details, &client, None, "socks5-udp").await;
             let client = client.as_deref().unwrap_or_default();
             warn!("SOCKS UDP blocked; proxy disabled (client={client}, host={host})");
             return Err(policy_denied_error(REASON_PROXY_DISABLED, &details));
@@ -377,19 +336,14 @@ async fn inspect_socks5_udp(
                 host: &host,
                 port,
             };
-            let _ = state
-                .record_blocked(BlockedRequest::new(BlockedRequestArgs {
-                    host: host.clone(),
-                    reason: REASON_METHOD_NOT_ALLOWED.to_string(),
-                    client: client.clone(),
-                    method: None,
-                    mode: Some(NetworkMode::Limited),
-                    protocol: "socks5-udp".to_string(),
-                    decision: Some(details.decision.as_str().to_string()),
-                    source: Some(details.source.as_str().to_string()),
-                    port: Some(port),
-                }))
-                .await;
+            record_socks_blocked(
+                &state,
+                &details,
+                &client,
+                Some(NetworkMode::Limited),
+                "socks5-udp",
+            )
+            .await;
             return Err(policy_denied_error(REASON_METHOD_NOT_ALLOWED, &details));
         }
         Ok(NetworkMode::Full) => {}
@@ -423,19 +377,7 @@ async fn inspect_socks5_udp(
                 host: &host,
                 port,
             };
-            let _ = state
-                .record_blocked(BlockedRequest::new(BlockedRequestArgs {
-                    host: host.clone(),
-                    reason: reason.clone(),
-                    client: client.clone(),
-                    method: None,
-                    mode: None,
-                    protocol: "socks5-udp".to_string(),
-                    decision: Some(details.decision.as_str().to_string()),
-                    source: Some(details.source.as_str().to_string()),
-                    port: Some(port),
-                }))
-                .await;
+            record_socks_blocked(&state, &details, &client, None, "socks5-udp").await;
             let client = client.as_deref().unwrap_or_default();
             warn!("SOCKS UDP blocked (client={client}, host={host}, reason={reason})");
             Err(policy_denied_error(&reason, &details))
@@ -472,6 +414,28 @@ fn emit_socks_block_decision_audit_event(
             client_addr,
         },
     );
+}
+
+async fn record_socks_blocked(
+    state: &NetworkProxyState,
+    details: &PolicyDecisionDetails<'_>,
+    client: &Option<String>,
+    mode: Option<NetworkMode>,
+    protocol: &str,
+) {
+    let _ = state
+        .record_blocked(BlockedRequest::new(BlockedRequestArgs {
+            host: details.host.to_string(),
+            reason: details.reason.to_string(),
+            client: client.clone(),
+            method: None,
+            mode,
+            protocol: protocol.to_string(),
+            decision: Some(details.decision.as_str().to_string()),
+            source: Some(details.source.as_str().to_string()),
+            port: Some(details.port),
+        }))
+        .await;
 }
 
 fn policy_denied_error(reason: &str, details: &PolicyDecisionDetails<'_>) -> io::Error {

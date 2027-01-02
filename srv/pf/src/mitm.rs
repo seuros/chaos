@@ -278,20 +278,7 @@ async fn mitm_blocking_response(
         HostBlockDecision::Blocked(HostBlockReason::NotAllowedLocal)
     ) {
         let reason = HostBlockReason::NotAllowedLocal.as_str();
-        let _ = policy
-            .app_state
-            .record_blocked(BlockedRequest::new(BlockedRequestArgs {
-                host: policy.target_host.clone(),
-                reason: reason.to_string(),
-                client: client.clone(),
-                method: Some(method.clone()),
-                mode: Some(policy.mode),
-                protocol: NetworkProtocol::Https.as_policy_protocol().to_string(),
-                decision: None,
-                source: None,
-                port: Some(policy.target_port),
-            }))
-            .await;
+        record_mitm_blocked(policy, reason, &client, &method).await;
         warn!(
             "MITM blocked local/private target after CONNECT (host={}, port={}, method={method}, path={log_path})",
             policy.target_host, policy.target_port
@@ -300,20 +287,7 @@ async fn mitm_blocking_response(
     }
 
     if !policy.mode.allows_method(&method) {
-        let _ = policy
-            .app_state
-            .record_blocked(BlockedRequest::new(BlockedRequestArgs {
-                host: policy.target_host.clone(),
-                reason: REASON_METHOD_NOT_ALLOWED.to_string(),
-                client: client.clone(),
-                method: Some(method.clone()),
-                mode: Some(policy.mode),
-                protocol: NetworkProtocol::Https.as_policy_protocol().to_string(),
-                decision: None,
-                source: None,
-                port: Some(policy.target_port),
-            }))
-            .await;
+        record_mitm_blocked(policy, REASON_METHOD_NOT_ALLOWED, &client, &method).await;
         warn!(
             "MITM blocked by method policy (host={}, method={method}, path={log_path}, mode={:?}, allowed_methods=GET, HEAD, OPTIONS)",
             policy.target_host, policy.mode
@@ -322,6 +296,28 @@ async fn mitm_blocking_response(
     }
 
     Ok(None)
+}
+
+async fn record_mitm_blocked(
+    policy: &MitmPolicyContext,
+    reason: &str,
+    client: &Option<String>,
+    method: &str,
+) {
+    let _ = policy
+        .app_state
+        .record_blocked(BlockedRequest::new(BlockedRequestArgs {
+            host: policy.target_host.clone(),
+            reason: reason.to_string(),
+            client: client.clone(),
+            method: Some(method.to_string()),
+            mode: Some(policy.mode),
+            protocol: NetworkProtocol::Https.as_policy_protocol().to_string(),
+            decision: None,
+            source: None,
+            port: Some(policy.target_port),
+        }))
+        .await;
 }
 
 fn respond_with_inspection(

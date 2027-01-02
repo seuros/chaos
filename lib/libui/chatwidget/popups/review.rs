@@ -124,14 +124,11 @@ impl ChatWidget {
             });
         }
 
-        self.bottom_pane.show_selection_view(SelectionViewParams {
-            title: Some("Select a base branch".to_string()),
-            footer_hint: Some(standard_popup_hint_line()),
+        self.show_searchable_review_picker(
+            "Select a base branch",
+            "Type to search branches",
             items,
-            is_searchable: true,
-            search_placeholder: Some("Type to search branches".to_string()),
-            ..Default::default()
-        });
+        );
     }
 
     pub async fn show_review_commit_picker(&mut self, cwd: &Path, use_reviewer: bool) {
@@ -163,12 +160,25 @@ impl ChatWidget {
             });
         }
 
+        self.show_searchable_review_picker(
+            "Select a commit to review",
+            "Type to search commits",
+            items,
+        );
+    }
+
+    fn show_searchable_review_picker(
+        &mut self,
+        title: &str,
+        search_placeholder: &str,
+        items: Vec<SelectionItem>,
+    ) {
         self.bottom_pane.show_selection_view(SelectionViewParams {
-            title: Some("Select a commit to review".to_string()),
+            title: Some(title.to_string()),
             footer_hint: Some(standard_popup_hint_line()),
             items,
             is_searchable: true,
-            search_placeholder: Some("Type to search commits".to_string()),
+            search_placeholder: Some(search_placeholder.to_string()),
             ..Default::default()
         });
     }
@@ -243,14 +253,7 @@ impl ChatWidget {
             });
         }
 
-        self.bottom_pane.show_selection_view(SelectionViewParams {
-            title: Some("Select a reviewer".to_string()),
-            footer_hint: Some(standard_popup_hint_line()),
-            items,
-            is_searchable: true,
-            search_placeholder: Some("Type to search personas".to_string()),
-            ..Default::default()
-        });
+        self.show_searchable_review_picker("Select a reviewer", "Type to search personas", items);
     }
 }
 

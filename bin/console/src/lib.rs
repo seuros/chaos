@@ -195,12 +195,7 @@ pub async fn run_main(
         .map_err(std::io::Error::other)?
         && !onboarding::storage::run(&chaos_home).await?
     {
-        return Ok(AppExitInfo {
-            token_usage: chaos_ipc::protocol::TokenUsage::default(),
-            process_id: None,
-            process_name: None,
-            exit_reason: ExitReason::UserRequested,
-        });
+        return Ok(AppExitInfo::user_requested());
     }
 
     // If `-c model_provider=<name>` was passed, promote it into the typed
@@ -396,12 +391,7 @@ async fn run_ratatui_app(
             restore();
             session_log::log_session_end();
             let _ = tui.terminal.clear();
-            return Ok(AppExitInfo {
-                token_usage: chaos_ipc::protocol::TokenUsage::default(),
-                process_id: None,
-                process_name: None,
-                exit_reason: ExitReason::UserRequested,
-            });
+            return Ok(AppExitInfo::user_requested());
         }
 
         // If the user made an explicit trust decision, reload config so current
@@ -485,12 +475,7 @@ async fn run_ratatui_app(
     if matches!(session_selection, resume_picker::SessionSelection::Exit) {
         restore();
         session_log::log_session_end();
-        return Ok(AppExitInfo {
-            token_usage: chaos_ipc::protocol::TokenUsage::default(),
-            process_id: None,
-            process_name: None,
-            exit_reason: ExitReason::UserRequested,
-        });
+        return Ok(AppExitInfo::user_requested());
     }
 
     let current_cwd = config.cwd.clone();
@@ -520,12 +505,7 @@ async fn run_ratatui_app(
                 ResolveCwdOutcome::Exit => {
                     restore();
                     session_log::log_session_end();
-                    return Ok(AppExitInfo {
-                        token_usage: chaos_ipc::protocol::TokenUsage::default(),
-                        process_id: None,
-                        process_name: None,
-                        exit_reason: ExitReason::UserRequested,
-                    });
+                    return Ok(AppExitInfo::user_requested());
                 }
             }
         }

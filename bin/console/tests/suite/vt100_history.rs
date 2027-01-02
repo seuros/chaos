@@ -127,18 +127,27 @@ fn cursor_restoration() {
     assert_eq!(scenario.term.last_known_cursor_pos, (0, 0).into());
 }
 
+fn assert_word_not_split(
+    scenario: &mut TestScenario,
+    sample: &'static str,
+    split: &str,
+    word: &str,
+) {
+    scenario.run_insert(vec![sample.into()]);
+    let joined = scenario.term.backend().vt100().screen().contents();
+    assert!(
+        !joined.contains(split),
+        "word '{word}' should not be split across lines:\n{joined}"
+    );
+}
+
 fn word_wrap_no_mid_word_split() {
     // Screen of 40x10; viewport is the last row
     let area = Rect::new(0, 9, 40, 1);
     let mut scenario = TestScenario::new(40, 10, area);
 
     let sample = "Years passed, and Willowmere thrived in peace and friendship. Mira’s herb garden flourished with both ordinary and enchanted plants, and travelers spoke of the kindness of the woman who tended them.";
-    scenario.run_insert(vec![sample.into()]);
-    let joined = scenario.term.backend().vt100().screen().contents();
-    assert!(
-        !joined.contains("bo\nth"),
-        "word 'both' should not be split across lines:\n{joined}"
-    );
+    assert_word_not_split(&mut scenario, sample, "bo\nth", "both");
 }
 
 fn em_dash_and_space_word_wrap() {
@@ -147,10 +156,5 @@ fn em_dash_and_space_word_wrap() {
     let mut scenario = TestScenario::new(40, 10, area);
 
     let sample = "Mara found an old key on the shore. Curious, she opened a tarnished box half-buried in sand—and inside lay a single, glowing seed.";
-    scenario.run_insert(vec![sample.into()]);
-    let joined = scenario.term.backend().vt100().screen().contents();
-    assert!(
-        !joined.contains("insi\nde"),
-        "word 'inside' should not be split across lines:\n{joined}"
-    );
+    assert_word_not_split(&mut scenario, sample, "insi\nde", "inside");
 }

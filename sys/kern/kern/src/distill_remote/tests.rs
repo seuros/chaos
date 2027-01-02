@@ -1,5 +1,6 @@
 use super::*;
 use crate::error::ConnectionFailedError;
+use crate::test_support::user_msg;
 use tokio_stream::iter;
 
 fn completed() -> ResponseEvent {
@@ -138,15 +139,7 @@ fn remote_compaction_does_not_retry_permanent_errors() {
 
 #[test]
 fn v2_history_retains_messages_but_not_tool_transcript_or_trigger() {
-    let user = ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "keep me".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    };
+    let user = user_msg("keep me");
     let compaction = ResponseItem::Compaction {
         encrypted_content: "encrypted".to_string(),
     };
@@ -171,15 +164,7 @@ fn v2_history_retains_messages_but_not_tool_transcript_or_trigger() {
 
 #[test]
 fn v2_history_truncates_oversized_newest_message_instead_of_skipping_it() {
-    let older = ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "older".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    };
+    let older = user_msg("older");
     let newest = ResponseItem::Message {
         id: None,
         role: "user".to_string(),

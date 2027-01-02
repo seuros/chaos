@@ -3,9 +3,11 @@ use std::time::Duration;
 use chaos_ipc::ProcessId;
 use sqlx::{Row, SqlitePool};
 
+use super::codec::serialize_item;
 use crate::error::JournalError;
 use crate::lease_policy::{LeaseRow, column};
-use crate::model::EntrySeq;
+use crate::model::{EntrySeq, JournalEntry};
+use crate::store::journal_item_type;
 
 pub(super) async fn ensure_process_exists(
     pool: &SqlitePool,
@@ -77,4 +79,32 @@ pub(super) async fn next_seq_in_tx(
     .fetch_one(&mut **tx)
     .await?;
     Ok(row.get("next_seq"))
+}
+
+pub(super) async fn insert_journal_entry(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    process_id: ProcessId,
+    entry: &JournalEntry,
+) -> Result<(), JournalError> {
+    let recorded_at = entry.recorded_at.as_second();
+    let item_type = journal_item_type(&entry.item);
+    let payload_json = serialize_item(&entry.item)?;
+    sqlx::query(
+        "INSERT INTO journal_entries (
+            process_id,
+            seq,
+            recorded_at,
+            item_type,
+            payload_json
+         ) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(process_id.to_string())
+    .bind(entry.seq)
+    .bind(recorded_at)
+    .bind(item_type)
+    .bind(payload_json)
+    .execute(&mut **tx)
+    .await?;
+    super::seal_page(tx, process_id, entry.seq).await;
+    Ok(())
 }

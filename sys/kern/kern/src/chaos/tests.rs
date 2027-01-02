@@ -39,7 +39,6 @@ use crate::protocol::TokenCountEvent;
 use crate::protocol::TokenUsage;
 use crate::protocol::TokenUsageInfo;
 use crate::protocol::TurnCompleteEvent;
-use crate::protocol::UserMessageEvent;
 use crate::rollout::policy::EventPersistenceMode;
 use crate::rollout::recorder::RolloutRecorder;
 use crate::rollout::recorder::RolloutRecorderParams;
@@ -50,6 +49,7 @@ use crate::test_support::assistant_msg;
 use crate::test_support::text_input;
 use crate::test_support::turn_complete;
 use crate::test_support::turn_started;
+use crate::test_support::user_message_event;
 use crate::test_support::user_msg;
 use crate::tools::ToolRouter;
 use crate::tools::router::ToolCallSource;
@@ -356,9 +356,8 @@ async fn wait_for_process_rollback_failed(rx: &async_channel::Receiver<Event>) -
     }
 }
 
-pub(crate) async fn attach_rollout_recorder(session: &Arc<Session>) -> ProcessId {
+pub(crate) async fn install_rollout_recorder(session: &Session, process_id: ProcessId) {
     let config = session.get_config().await;
-    let process_id = session.conversation_id;
     let recorder = RolloutRecorder::new(
         config.as_ref(),
         RolloutRecorderParams::new(
@@ -374,10 +373,13 @@ pub(crate) async fn attach_rollout_recorder(session: &Arc<Session>) -> ProcessId
     )
     .await
     .expect("create rollout recorder");
-    {
-        let mut rollout = session.services.rollout.lock().await;
-        *rollout = Some(recorder);
-    }
+    let mut rollout = session.services.rollout.lock().await;
+    *rollout = Some(recorder);
+}
+
+pub(crate) async fn attach_rollout_recorder(session: &Arc<Session>) -> ProcessId {
+    let process_id = session.conversation_id;
+    install_rollout_recorder(session, process_id).await;
     session.ensure_rollout_materialized().await;
     session.flush_rollout().await;
     process_id
@@ -590,10 +592,11 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
     make_session_and_context_with_home(&chaos_home).await
 }
 
-pub(crate) async fn make_session_and_context_with_home(
+async fn build_session_and_context(
     chaos_home: &std::path::Path,
-) -> (Session, TurnContext) {
-    let (tx_event, _rx_event) = async_channel::unbounded();
+    dynamic_tools: Vec<DynamicToolSpec>,
+) -> (Session, TurnContext, async_channel::Receiver<Event>) {
+    let (tx_event, rx_event) = async_channel::unbounded();
     let config = build_test_config(chaos_home).await;
     let config = Arc::new(config);
     let conversation_id = ProcessId::default();
@@ -608,8 +611,9 @@ pub(crate) async fn make_session_and_context_with_home(
     let exec_policy = ExecPolicyManager::default();
     let (agent_status_tx, _agent_status_rx) = watch::channel(AgentStatus::PendingInit);
     let (collaboration_mode, _model_info) = make_test_collaboration_mode(&config);
-    let session_configuration =
+    let mut session_configuration =
         make_test_session_config(&config, &_model_info, collaboration_mode).await;
+    session_configuration.dynamic_tools = dynamic_tools;
     let per_turn_config = Session::build_per_turn_config(&session_configuration);
     let model_info = ModelsManager::construct_model_info_offline_for_tests(
         session_configuration.collaboration_mode.model(),
@@ -673,6 +677,14 @@ pub(crate) async fn make_session_and_context_with_home(
         .await
         .expect("register test turn permissions");
 
+    (session, turn_context, rx_event)
+}
+
+pub(crate) async fn make_session_and_context_with_home(
+    chaos_home: &std::path::Path,
+) -> (Session, TurnContext) {
+    let (session, turn_context, _rx_event) =
+        build_session_and_context(chaos_home, Vec::new()).await;
     (session, turn_context)
 }
 
@@ -683,89 +695,10 @@ pub(crate) async fn make_session_and_context_with_dynamic_tools_and_rx(
     Arc<TurnContext>,
     async_channel::Receiver<Event>,
 ) {
-    let (tx_event, rx_event) = async_channel::unbounded();
     let chaos_home = tempfile::tempdir().expect("create temp dir").keep();
-    let config = build_test_config(&chaos_home).await;
-    let config = Arc::new(config);
-    let conversation_id = ProcessId::default();
-    let auth_manager = AuthManager::from_auth_for_testing(ChaosAuth::from_api_key("Test API Key"));
-    let models_manager = Arc::new(ModelsManager::new(
-        config.chaos_home.clone(),
-        auth_manager.clone(),
-        None,
-        CollaborationModesConfig::default(),
-    ));
-    let agent_control = AgentControl::for_tests();
-    let exec_policy = ExecPolicyManager::default();
-    let (agent_status_tx, _agent_status_rx) = watch::channel(AgentStatus::PendingInit);
-    let (collaboration_mode, _model_info) = make_test_collaboration_mode(&config);
-    let mut session_configuration =
-        make_test_session_config(&config, &_model_info, collaboration_mode).await;
-    session_configuration.dynamic_tools = dynamic_tools;
-    let per_turn_config = Session::build_per_turn_config(&session_configuration);
-    let model_info = ModelsManager::construct_model_info_offline_for_tests(
-        session_configuration.collaboration_mode.model(),
-        &per_turn_config,
-    );
-    let session_telemetry = session_telemetry(
-        conversation_id,
-        config.as_ref(),
-        &model_info,
-        session_configuration.session_source.clone(),
-    );
-
-    let mut state = SessionState::new(session_configuration.clone());
-    state.pressure = chaos_context::pressure::Window::for_process(conversation_id);
-
-    let services = make_test_session_services(
-        &config,
-        &session_configuration,
-        conversation_id,
-        auth_manager.clone(),
-        Arc::clone(&models_manager),
-        session_telemetry.clone(),
-        agent_control,
-        exec_policy,
-    );
-
-    let turn_context = Arc::new(crate::chaos::turn_context::make_turn_context(
-        Some(Arc::clone(&auth_manager)),
-        &session_telemetry,
-        session_configuration.provider.clone(),
-        &session_configuration,
-        per_turn_config,
-        model_info,
-        &models_manager,
-        None,
-        "turn_id".to_string(),
-    ));
-
-    let session = Arc::new(Session {
-        #[cfg(feature = "toolchain-access")]
-        toolchain_access: Default::default(),
-        #[cfg(feature = "toolchain-access")]
-        approved_toolchain_outputs: Default::default(),
-        conversation_id,
-        tx_event,
-        mcp_notification_tx: async_channel::bounded(1).0,
-        agent_status: agent_status_tx,
-        agent_status_publication: Mutex::new(()),
-        out_of_band_elicitation_paused: watch::channel(false).0,
-        state: Mutex::new(state),
-        active_turn: Mutex::new(None),
-        completions: Default::default(),
-        permission_actor: crate::chaos::permissions::PermissionActor::spawn(&session_configuration),
-        services,
-        next_internal_sub_id: AtomicU64::new(0),
-        host_notice: Default::default(),
-    });
-    session
-        .permission_actor
-        .register_turn(&turn_context)
-        .await
-        .expect("register test turn permissions");
-
-    (session, turn_context, rx_event)
+    let (session, turn_context, rx_event) =
+        build_session_and_context(&chaos_home, dynamic_tools).await;
+    (Arc::new(session), Arc::new(turn_context), rx_event)
 }
 
 // Like make_session_and_context, but returns Arc<Session> and the event receiver
@@ -873,30 +806,14 @@ async fn sample_rollout(
         reconstruction_turn.truncation_policy,
     );
 
-    let user1 = ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "first user".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    };
+    let user1 = user_msg("first user");
     live_history.record_items(
         std::iter::once(&user1),
         reconstruction_turn.truncation_policy,
     );
     rollout_items.push(RolloutItem::ResponseItem(user1.clone()));
 
-    let assistant1 = ResponseItem::Message {
-        id: None,
-        role: "assistant".to_string(),
-        content: vec![ContentItem::OutputText {
-            text: "assistant reply one".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    };
+    let assistant1 = assistant_msg("assistant reply one");
     live_history.record_items(
         std::iter::once(&assistant1),
         reconstruction_turn.truncation_policy,
@@ -915,30 +832,14 @@ async fn sample_rollout(
         replacement_history: rebuilt1,
     }));
 
-    let user2 = ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "second user".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    };
+    let user2 = user_msg("second user");
     live_history.record_items(
         std::iter::once(&user2),
         reconstruction_turn.truncation_policy,
     );
     rollout_items.push(RolloutItem::ResponseItem(user2.clone()));
 
-    let assistant2 = ResponseItem::Message {
-        id: None,
-        role: "assistant".to_string(),
-        content: vec![ContentItem::OutputText {
-            text: "assistant reply two".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    };
+    let assistant2 = assistant_msg("assistant reply two");
     live_history.record_items(
         std::iter::once(&assistant2),
         reconstruction_turn.truncation_policy,
@@ -957,30 +858,14 @@ async fn sample_rollout(
         replacement_history: rebuilt2,
     }));
 
-    let user3 = ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "third user".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    };
+    let user3 = user_msg("third user");
     live_history.record_items(
         std::iter::once(&user3),
         reconstruction_turn.truncation_policy,
     );
     rollout_items.push(RolloutItem::ResponseItem(user3));
 
-    let assistant3 = ResponseItem::Message {
-        id: None,
-        role: "assistant".to_string(),
-        content: vec![ContentItem::OutputText {
-            text: "assistant reply three".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    };
+    let assistant3 = assistant_msg("assistant reply three");
     live_history.record_items(
         std::iter::once(&assistant3),
         reconstruction_turn.truncation_policy,

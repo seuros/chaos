@@ -1,4 +1,6 @@
 use super::*;
+use chaos_kern::test_support::text_input;
+use core_test_support::user_turn;
 
 /// The whole path a long-lived agent relies on: the model asks to be woken through the tool,
 /// the session goes idle, the server reports the resource updated, and a turn opens by itself.
@@ -56,11 +58,11 @@ async fn a_wake_subscription_opens_a_turn_when_the_server_reports_an_update() ->
     let stdio_bin = stdio_server_bin()?;
     let fixture = test_chaos()
         .with_config(move |config| {
-            let mut servers = config.mcp_servers.get().clone();
-            servers.insert(
-                server_name.to_string(),
-                McpServerConfig {
-                    transport: McpServerTransportConfig::Stdio {
+            insert_mcp_server(
+                config,
+                server_name,
+                mcp_server_config(
+                    McpServerTransportConfig::Stdio {
                         command: stdio_bin,
                         args: Vec::new(),
                         env: Some(HashMap::from([(
@@ -70,23 +72,9 @@ async fn a_wake_subscription_opens_a_turn_when_the_server_reports_an_update() ->
                         env_vars: Vec::new(),
                         cwd: None,
                     },
-                    enabled: true,
-                    required: false,
-                    disabled_reason: None,
-                    startup_timeout_sec: Some(Duration::from_secs(10)),
-                    tool_timeout_sec: None,
-                    enabled_tools: None,
-                    disabled_tools: None,
-                    scopes: None,
-                    oauth_resource: None,
-                    r#type: None,
-                    oauth: None,
-                },
+                    Duration::from_secs(10),
+                ),
             );
-            config
-                .mcp_servers
-                .set(servers)
-                .expect("test mcp servers should accept any configuration");
         })
         .build(&server)
         .await?;
@@ -94,23 +82,12 @@ async fn a_wake_subscription_opens_a_turn_when_the_server_reports_an_update() ->
 
     fixture
         .process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "subscribe to the state and wait".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: fixture.cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("subscribe to the state and wait"),
+            fixture.cwd.path(),
+            &SandboxPolicy::new_read_only_policy(),
+            session_model,
+        ))
         .await?;
     wait_for_event_with_timeout(
         &fixture.process,

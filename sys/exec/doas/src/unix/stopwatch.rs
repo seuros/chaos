@@ -23,18 +23,14 @@ struct StopwatchState {
 
 impl Stopwatch {
     pub fn new(limit: Duration) -> Self {
-        Self {
-            inner: Arc::new(Mutex::new(StopwatchState {
-                elapsed: Duration::ZERO,
-                running_since: Some(Instant::now()),
-                active_pauses: 0,
-            })),
-            notify: Arc::new(Notify::new()),
-            limit: Some(limit),
-        }
+        Self::with_limit(Some(limit))
     }
 
     pub fn unlimited() -> Self {
+        Self::with_limit(None)
+    }
+
+    fn with_limit(limit: Option<Duration>) -> Self {
         Self {
             inner: Arc::new(Mutex::new(StopwatchState {
                 elapsed: Duration::ZERO,
@@ -42,7 +38,7 @@ impl Stopwatch {
                 active_pauses: 0,
             })),
             notify: Arc::new(Notify::new()),
-            limit: None,
+            limit,
         }
     }
 

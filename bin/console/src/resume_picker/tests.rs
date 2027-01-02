@@ -68,6 +68,17 @@ fn cursor_from_str(repr: &str) -> Cursor {
         .expect("cursor format should deserialize")
 }
 
+async fn load_page(state: &mut PickerState, request: &PageLoadRequest, page: ProcessesPage) {
+    state
+        .handle_background_event(BackgroundEvent::PageLoaded {
+            request_token: request.request_token,
+            search_token: request.search_token,
+            page: Ok(page),
+        })
+        .await
+        .unwrap();
+}
+
 fn page(
     items: Vec<ProcessItem>,
     next_cursor: Option<Cursor>,
@@ -472,19 +483,17 @@ async fn toggle_sort_key_reloads_with_new_sort() {
     };
     assert!(original.cancellation.is_cancelled());
     assert!(!replacement.cancellation.is_cancelled());
-    state
-        .handle_background_event(BackgroundEvent::PageLoaded {
-            request_token: original.request_token,
-            search_token: original.search_token,
-            page: Ok(page(
-                vec![make_item("2025-01-01T00:00:00Z", "obsolete")],
-                None,
-                1,
-                false,
-            )),
-        })
-        .await
-        .unwrap();
+    load_page(
+        &mut state,
+        &original,
+        page(
+            vec![make_item("2025-01-01T00:00:00Z", "obsolete")],
+            None,
+            1,
+            false,
+        ),
+    )
+    .await;
     assert!(state.all_rows.is_empty());
     assert!(state.pagination.loading.is_pending());
     drop(state);
@@ -722,21 +731,19 @@ async fn set_query_loads_until_match_and_respects_scan_cap() {
         guard[0].clone()
     };
 
-    state
-        .handle_background_event(BackgroundEvent::PageLoaded {
-            request_token: first_request.request_token,
-            search_token: first_request.search_token,
-            page: Ok(page(
-                vec![make_item("2025-01-02T00:00:00Z", "beta")],
-                Some(cursor_from_str(
-                    "2025-01-03T00-00-00|00000000-0000-0000-0000-000000000001",
-                )),
-                5,
-                false,
+    load_page(
+        &mut state,
+        &first_request,
+        page(
+            vec![make_item("2025-01-02T00:00:00Z", "beta")],
+            Some(cursor_from_str(
+                "2025-01-03T00-00-00|00000000-0000-0000-0000-000000000001",
             )),
-        })
-        .await
-        .unwrap();
+            5,
+            false,
+        ),
+    )
+    .await;
 
     let second_request = {
         let guard = recorded_requests.lock().unwrap();
@@ -748,21 +755,19 @@ async fn set_query_loads_until_match_and_respects_scan_cap() {
     assert!(state.search_state.is_active());
     assert!(state.filtered_rows.is_empty());
 
-    state
-        .handle_background_event(BackgroundEvent::PageLoaded {
-            request_token: second_request.request_token,
-            search_token: second_request.search_token,
-            page: Ok(page(
-                vec![make_item("2025-01-03T00:00:00Z", "target log")],
-                Some(cursor_from_str(
-                    "2025-01-04T00-00-00|00000000-0000-0000-0000-000000000002",
-                )),
-                7,
-                false,
+    load_page(
+        &mut state,
+        &second_request,
+        page(
+            vec![make_item("2025-01-03T00:00:00Z", "target log")],
+            Some(cursor_from_str(
+                "2025-01-04T00-00-00|00000000-0000-0000-0000-000000000002",
             )),
-        })
-        .await
-        .unwrap();
+            7,
+            false,
+        ),
+    )
+    .await;
 
     assert!(!state.filtered_rows.is_empty());
     assert!(!state.search_state.is_active());
@@ -775,24 +780,15 @@ async fn set_query_loads_until_match_and_respects_scan_cap() {
         guard[0].clone()
     };
 
-    state
-        .handle_background_event(BackgroundEvent::PageLoaded {
-            request_token: second_request.request_token,
-            search_token: second_request.search_token,
-            page: Ok(page(Vec::new(), None, 0, false)),
-        })
-        .await
-        .unwrap();
+    load_page(
+        &mut state,
+        &second_request,
+        page(Vec::new(), None, 0, false),
+    )
+    .await;
     assert_eq!(recorded_requests.lock().unwrap().len(), 1);
 
-    state
-        .handle_background_event(BackgroundEvent::PageLoaded {
-            request_token: active_request.request_token,
-            search_token: active_request.search_token,
-            page: Ok(page(Vec::new(), None, 3, true)),
-        })
-        .await
-        .unwrap();
+    load_page(&mut state, &active_request, page(Vec::new(), None, 3, true)).await;
 
     assert!(state.filtered_rows.is_empty());
     assert!(!state.search_state.is_active());

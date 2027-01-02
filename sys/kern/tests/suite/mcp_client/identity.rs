@@ -1,4 +1,7 @@
 use super::*;
+use chaos_kern::test_support::text_input;
+use core_test_support::user_turn;
+use core_test_support::wait_for_completion;
 
 async fn wait_for_recorded_stdio_pids(path: &Path, expected: usize) -> anyhow::Result<Vec<u32>> {
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -96,11 +99,11 @@ async fn stdio_client_identity_survives_server_refresh() -> anyhow::Result<()> {
     let configured_pid_file = pid_file.clone();
     let fixture = test_chaos()
         .with_config(move |config| {
-            let mut servers = config.mcp_servers.get().clone();
-            servers.insert(
-                server_name.to_string(),
-                McpServerConfig {
-                    transport: McpServerTransportConfig::Stdio {
+            insert_mcp_server(
+                config,
+                server_name,
+                mcp_server_config(
+                    McpServerTransportConfig::Stdio {
                         command: mcp_test_server_bin,
                         args: Vec::new(),
                         env: Some(HashMap::from([
@@ -117,23 +120,9 @@ async fn stdio_client_identity_survives_server_refresh() -> anyhow::Result<()> {
                         env_vars: Vec::new(),
                         cwd: None,
                     },
-                    enabled: true,
-                    required: false,
-                    disabled_reason: None,
-                    startup_timeout_sec: Some(Duration::from_secs(10)),
-                    tool_timeout_sec: None,
-                    enabled_tools: None,
-                    disabled_tools: None,
-                    scopes: None,
-                    oauth_resource: None,
-                    r#type: None,
-                    oauth: None,
-                },
+                    Duration::from_secs(10),
+                ),
             );
-            config
-                .mcp_servers
-                .set(servers)
-                .expect("test mcp servers should accept any configuration");
         })
         .build(&server)
         .await?;
@@ -142,23 +131,12 @@ async fn stdio_client_identity_survives_server_refresh() -> anyhow::Result<()> {
 
     fixture
         .process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "read the stdio MCP client identity".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: fixture.cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: session_model.clone(),
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("read the stdio MCP client identity"),
+            fixture.cwd.path(),
+            &SandboxPolicy::new_read_only_policy(),
+            session_model.clone(),
+        ))
         .await?;
 
     let first_end = wait_for_event(&fixture.process, |event| {
@@ -177,10 +155,7 @@ async fn stdio_client_identity_survives_server_refresh() -> anyhow::Result<()> {
     assert!(first_identity.starts_with("chaos:"));
     assert_ne!(first_identity, "configured-spoof");
 
-    wait_for_event(&fixture.process, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
+    wait_for_completion(&fixture.process).await;
 
     for generation in 1..=3 {
         let retired_pid = *pids
@@ -220,23 +195,12 @@ async fn stdio_client_identity_survives_server_refresh() -> anyhow::Result<()> {
 
     fixture
         .process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "read the stdio MCP client identity again".into(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: fixture.cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            socket_policy: (&SandboxPolicy::new_read_only_policy()).into(),
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("read the stdio MCP client identity again"),
+            fixture.cwd.path(),
+            &SandboxPolicy::new_read_only_policy(),
+            session_model,
+        ))
         .await?;
 
     let second_end = wait_for_event(&fixture.process, |event| {
@@ -253,10 +217,7 @@ async fn stdio_client_identity_survives_server_refresh() -> anyhow::Result<()> {
     assert_mcp_success(second_result.is_error);
     assert_eq!(structured_client_identity(second_result), first_identity);
 
-    wait_for_event(&fixture.process, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
+    wait_for_completion(&fixture.process).await;
     server.verify().await;
 
     let final_pid = *pids

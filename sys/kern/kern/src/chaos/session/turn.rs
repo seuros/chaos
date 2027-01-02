@@ -47,6 +47,17 @@ impl Session {
             .await
     }
 
+    pub(crate) async fn send_bad_request(&self, id: String, message: String) {
+        self.send_event_raw(Event {
+            id,
+            msg: EventMsg::Error(ErrorEvent {
+                message,
+                chaos_error_info: Some(ChaosErrorInfo::BadRequest),
+            }),
+        })
+        .await;
+    }
+
     pub(crate) async fn new_scoped_turn_with_sub_id(
         &self,
         sub_id: String,
@@ -61,14 +72,7 @@ impl Session {
                 .is_err()
         {
             let err = crate::config::ConstraintError::StorageUnavailable;
-            self.send_event_raw(Event {
-                id: sub_id.clone(),
-                msg: EventMsg::Error(ErrorEvent {
-                    message: err.to_string(),
-                    chaos_error_info: Some(ChaosErrorInfo::BadRequest),
-                }),
-            })
-            .await;
+            self.send_bad_request(sub_id.clone(), err.to_string()).await;
             return Err(err);
         }
         let (session_configuration, previous_cwd, session_source) = {
@@ -85,14 +89,7 @@ impl Session {
                 }
                 Err(err) => {
                     drop(state);
-                    self.send_event_raw(Event {
-                        id: sub_id.clone(),
-                        msg: EventMsg::Error(ErrorEvent {
-                            message: err.to_string(),
-                            chaos_error_info: Some(ChaosErrorInfo::BadRequest),
-                        }),
-                    })
-                    .await;
+                    self.send_bad_request(sub_id.clone(), err.to_string()).await;
                     return Err(err);
                 }
             }

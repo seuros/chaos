@@ -207,6 +207,23 @@ pub(super) async fn http_connect_accept(
     LazyHttpProxyConnectReplyService::new().serve(req).await
 }
 
+fn unix_socket_audit_args<'a>(
+    source: NetworkDecisionSource,
+    reason: &'a str,
+    req: &'a Request,
+    client: &'a Option<String>,
+) -> BlockDecisionAuditEventArgs<'a> {
+    BlockDecisionAuditEventArgs {
+        source,
+        reason,
+        protocol: NetworkProtocol::Http,
+        server_address: "unix-socket",
+        server_port: 0,
+        method: Some(req.method().as_str()),
+        client_addr: client.as_deref(),
+    }
+}
+
 pub(super) async fn http_plain_proxy(
     policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
     mut req: Request,
@@ -267,15 +284,12 @@ pub(super) async fn http_plain_proxy(
         if !method_allowed {
             emit_http_block_decision_audit_event(
                 &app_state,
-                BlockDecisionAuditEventArgs {
-                    source: NetworkDecisionSource::ModeGuard,
-                    reason: REASON_METHOD_NOT_ALLOWED,
-                    protocol: NetworkProtocol::Http,
-                    server_address: "unix-socket",
-                    server_port: 0,
-                    method: Some(req.method().as_str()),
-                    client_addr: client.as_deref(),
-                },
+                unix_socket_audit_args(
+                    NetworkDecisionSource::ModeGuard,
+                    REASON_METHOD_NOT_ALLOWED,
+                    &req,
+                    &client,
+                ),
             );
             let client = client.as_deref().unwrap_or_default();
             let method = req.method();
@@ -292,15 +306,12 @@ pub(super) async fn http_plain_proxy(
         if !unix_socket_permissions_supported() {
             emit_http_block_decision_audit_event(
                 &app_state,
-                BlockDecisionAuditEventArgs {
-                    source: NetworkDecisionSource::ProxyState,
-                    reason: REASON_UNIX_SOCKET_UNSUPPORTED,
-                    protocol: NetworkProtocol::Http,
-                    server_address: "unix-socket",
-                    server_port: 0,
-                    method: Some(req.method().as_str()),
-                    client_addr: client.as_deref(),
-                },
+                unix_socket_audit_args(
+                    NetworkDecisionSource::ProxyState,
+                    REASON_UNIX_SOCKET_UNSUPPORTED,
+                    &req,
+                    &client,
+                ),
             );
             warn!("unix socket proxy unsupported on this platform (path={socket_path})");
             return Ok(text_response(
@@ -313,15 +324,12 @@ pub(super) async fn http_plain_proxy(
             Ok(true) => {
                 emit_http_allow_decision_audit_event(
                     &app_state,
-                    BlockDecisionAuditEventArgs {
-                        source: NetworkDecisionSource::ProxyState,
-                        reason: "allow",
-                        protocol: NetworkProtocol::Http,
-                        server_address: "unix-socket",
-                        server_port: 0,
-                        method: Some(req.method().as_str()),
-                        client_addr: client.as_deref(),
-                    },
+                    unix_socket_audit_args(
+                        NetworkDecisionSource::ProxyState,
+                        "allow",
+                        &req,
+                        &client,
+                    ),
                 );
                 let client = client.as_deref().unwrap_or_default();
                 info!("unix socket allowed (client={client}, path={socket_path})");
@@ -339,15 +347,12 @@ pub(super) async fn http_plain_proxy(
             Ok(false) => {
                 emit_http_block_decision_audit_event(
                     &app_state,
-                    BlockDecisionAuditEventArgs {
-                        source: NetworkDecisionSource::ProxyState,
-                        reason: REASON_NOT_ALLOWED,
-                        protocol: NetworkProtocol::Http,
-                        server_address: "unix-socket",
-                        server_port: 0,
-                        method: Some(req.method().as_str()),
-                        client_addr: client.as_deref(),
-                    },
+                    unix_socket_audit_args(
+                        NetworkDecisionSource::ProxyState,
+                        REASON_NOT_ALLOWED,
+                        &req,
+                        &client,
+                    ),
                 );
                 let client = client.as_deref().unwrap_or_default();
                 warn!("unix socket blocked (client={client}, path={socket_path})");

@@ -1,5 +1,4 @@
 use std::process::Command;
-use std::sync::Arc;
 
 use chaos_ipc::ProcessId;
 use chaos_ipc::config_types::ReasoningSummary;
@@ -14,6 +13,7 @@ use chaos_kern::Prompt;
 use chaos_kern::ResponseEvent;
 use chaos_kern::WireApi;
 use chaos_kern::X_CODEX_TURN_METADATA_HEADER;
+use chaos_kern::config::Config;
 use chaos_snitch::SessionTelemetry;
 use chaos_snitch::TelemetryAuthMode;
 use core_test_support::load_default_config_for_test;
@@ -22,26 +22,11 @@ use core_test_support::test_chaos::test_chaos;
 use pretty_assertions::assert_eq;
 use rama::futures::StreamExt;
 use tempfile::TempDir;
+use wiremock::MockServer;
 use wiremock::matchers::header;
 
-#[tokio::test]
-async fn responses_stream_includes_subagent_header_on_review() {
-    core_test_support::skip_if_no_network!();
-
-    let server = responses::start_mock_server().await;
-    let response_body = responses::sse(vec![
-        responses::ev_response_created("resp-1"),
-        responses::ev_completed("resp-1"),
-    ]);
-
-    let request_recorder = responses::mount_sse_once_match(
-        &server,
-        header("x-openai-subagent", "review"),
-        response_body,
-    )
-    .await;
-
-    let provider = ModelProviderInfo {
+fn mock_provider(server: &MockServer) -> ModelProviderInfo {
+    ModelProviderInfo {
         name: "mock".into(),
         model_family: Default::default(),
         model_family_overrides: Default::default(),
@@ -60,259 +45,23 @@ async fn responses_stream_includes_subagent_header_on_review() {
         supports_websockets: false,
         native_server_side_tools: vec![],
         egress: None,
-    };
-
-    let chaos_home = TempDir::new().expect("failed to create TempDir");
-    let mut config = load_default_config_for_test(&chaos_home).await;
-    config.model_provider_id = provider.name.clone();
-    config.model_provider = provider.clone();
-    let effort = config.model_reasoning_effort;
-    let summary = config.model_reasoning_summary;
-    let model = chaos_kern::test_support::get_model_offline(config.model.as_deref());
-    config.model = Some(model.clone());
-    let config = Arc::new(config);
-
-    let conversation_id = ProcessId::new();
-    let auth_mode = TelemetryAuthMode::Chatgpt;
-    let session_source = SessionSource::SubAgent(SubAgentSource::Review);
-    let model_info =
-        chaos_kern::test_support::construct_model_info_offline(model.as_str(), &config);
-    let session_telemetry = SessionTelemetry::new(
-        conversation_id,
-        model.as_str(),
-        model_info.slug.as_str(),
-        Some(auth_mode),
-        "test_originator".to_string(),
-        false,
-        "test".to_string(),
-        session_source.clone(),
-    );
-
-    let client = ModelClient::new(
-        None,
-        conversation_id,
-        provider.name.clone(),
-        provider.clone(),
-        session_source,
-        chaos_ipc::protocol::ApprovalPolicy::Interactive,
-        config.model_verbosity,
-        false,
-        None,
-        false,
-        chaos_kern::config::ClampSettings::default(),
-    );
-    let mut client_session = client.new_session();
-
-    let mut prompt = Prompt::default();
-    prompt.input = vec![ResponseItem::Message {
-        id: None,
-        role: "user".into(),
-        content: vec![ContentItem::InputText {
-            text: "hello".into(),
-        }],
-        end_turn: None,
-        phase: None,
-    }];
-
-    let mut stream = client_session
-        .stream(
-            &prompt,
-            &model_info,
-            &session_telemetry,
-            effort,
-            summary.unwrap_or(model_info.default_reasoning_summary),
-            None,
-            None,
-        )
-        .await
-        .expect("stream failed");
-    while let Some(event) = stream.next().await {
-        if matches!(event, Ok(ResponseEvent::Completed { .. })) {
-            break;
-        }
     }
-
-    let request = request_recorder.single_request();
-    assert_eq!(
-        request.header("x-openai-subagent").as_deref(),
-        Some("review")
-    );
-    assert_eq!(request.header("x-chaos-sandbox"), None);
 }
 
-#[tokio::test]
-async fn responses_stream_includes_subagent_header_on_other() {
-    core_test_support::skip_if_no_network!();
-
-    let server = responses::start_mock_server().await;
-    let response_body = responses::sse(vec![
-        responses::ev_response_created("resp-1"),
-        responses::ev_completed("resp-1"),
-    ]);
-
-    let request_recorder = responses::mount_sse_once_match(
-        &server,
-        header("x-openai-subagent", "my-task"),
-        response_body,
-    )
-    .await;
-
-    let provider = ModelProviderInfo {
-        name: "mock".into(),
-        model_family: Default::default(),
-        model_family_overrides: Default::default(),
-        base_url: Some(format!("{}/v1", server.uri())),
-        env_key: None,
-        env_key_instructions: None,
-        experimental_bearer_token: None,
-        wire_api: WireApi::Responses,
-        query_params: None,
-        http_headers: None,
-        env_http_headers: None,
-        request_max_retries: Some(0),
-        stream_max_retries: Some(0),
-        stream_idle_timeout_ms: Some(5_000),
-        auth: Default::default(),
-        supports_websockets: false,
-        native_server_side_tools: vec![],
-        egress: None,
-    };
-
-    let chaos_home = TempDir::new().expect("failed to create TempDir");
-    let mut config = load_default_config_for_test(&chaos_home).await;
-    config.model_provider_id = provider.name.clone();
-    config.model_provider = provider.clone();
+async fn stream_hello(
+    config: &Config,
+    provider: &ModelProviderInfo,
+    model: &str,
+    auth_mode: Option<TelemetryAuthMode>,
+    session_source: SessionSource,
+) {
     let effort = config.model_reasoning_effort;
     let summary = config.model_reasoning_summary;
-    let model = chaos_kern::test_support::get_model_offline(config.model.as_deref());
-    config.model = Some(model.clone());
-    let config = Arc::new(config);
-
     let conversation_id = ProcessId::new();
-    let auth_mode = TelemetryAuthMode::Chatgpt;
-    let session_source = SessionSource::SubAgent(SubAgentSource::Other("my-task".to_string()));
-    let model_info =
-        chaos_kern::test_support::construct_model_info_offline(model.as_str(), &config);
-
+    let model_info = chaos_kern::test_support::construct_model_info_offline(model, config);
     let session_telemetry = SessionTelemetry::new(
         conversation_id,
-        model.as_str(),
-        model_info.slug.as_str(),
-        Some(auth_mode),
-        "test_originator".to_string(),
-        false,
-        "test".to_string(),
-        session_source.clone(),
-    );
-
-    let client = ModelClient::new(
-        None,
-        conversation_id,
-        provider.name.clone(),
-        provider.clone(),
-        session_source,
-        chaos_ipc::protocol::ApprovalPolicy::Interactive,
-        config.model_verbosity,
-        false,
-        None,
-        false,
-        chaos_kern::config::ClampSettings::default(),
-    );
-    let mut client_session = client.new_session();
-
-    let mut prompt = Prompt::default();
-    prompt.input = vec![ResponseItem::Message {
-        id: None,
-        role: "user".into(),
-        content: vec![ContentItem::InputText {
-            text: "hello".into(),
-        }],
-        end_turn: None,
-        phase: None,
-    }];
-
-    let mut stream = client_session
-        .stream(
-            &prompt,
-            &model_info,
-            &session_telemetry,
-            effort,
-            summary.unwrap_or(model_info.default_reasoning_summary),
-            None,
-            None,
-        )
-        .await
-        .expect("stream failed");
-    while let Some(event) = stream.next().await {
-        if matches!(event, Ok(ResponseEvent::Completed { .. })) {
-            break;
-        }
-    }
-
-    let request = request_recorder.single_request();
-    assert_eq!(
-        request.header("x-openai-subagent").as_deref(),
-        Some("my-task")
-    );
-}
-
-#[tokio::test]
-async fn responses_respects_model_info_overrides_from_config() {
-    core_test_support::skip_if_no_network!();
-
-    let server = responses::start_mock_server().await;
-    let response_body = responses::sse(vec![
-        responses::ev_response_created("resp-1"),
-        responses::ev_completed("resp-1"),
-    ]);
-
-    let request_recorder = responses::mount_sse_once(&server, response_body).await;
-
-    let provider = ModelProviderInfo {
-        name: "mock".into(),
-        model_family: Default::default(),
-        model_family_overrides: Default::default(),
-        base_url: Some(format!("{}/v1", server.uri())),
-        env_key: None,
-        env_key_instructions: None,
-        experimental_bearer_token: None,
-        wire_api: WireApi::Responses,
-        query_params: None,
-        http_headers: None,
-        env_http_headers: None,
-        request_max_retries: Some(0),
-        stream_max_retries: Some(0),
-        stream_idle_timeout_ms: Some(5_000),
-        auth: Default::default(),
-        supports_websockets: false,
-        native_server_side_tools: vec![],
-        egress: None,
-    };
-
-    let chaos_home = TempDir::new().expect("failed to create TempDir");
-    let mut config = load_default_config_for_test(&chaos_home).await;
-    config.model = Some("gpt-3.5-turbo".to_string());
-    config.model_provider_id = provider.name.clone();
-    config.model_provider = provider.clone();
-    config.model_supports_reasoning_summaries = Some(true);
-    config.model_reasoning_summary = Some(ReasoningSummary::Detailed);
-    let effort = config.model_reasoning_effort;
-    let summary = config.model_reasoning_summary;
-    let model = config.model.clone().expect("model configured");
-    let config = Arc::new(config);
-
-    let conversation_id = ProcessId::new();
-    let auth_mode =
-        chaos_kern::test_support::auth_manager_from_auth(ChaosAuth::from_api_key("Test API Key"))
-            .auth_mode()
-            .map(TelemetryAuthMode::from);
-    let session_source =
-        SessionSource::SubAgent(SubAgentSource::Other("override-check".to_string()));
-    let model_info =
-        chaos_kern::test_support::construct_model_info_offline(model.as_str(), &config);
-    let session_telemetry = SessionTelemetry::new(
-        conversation_id,
-        model.as_str(),
+        model,
         model_info.slug.as_str(),
         auth_mode,
         "test_originator".to_string(),
@@ -364,6 +113,134 @@ async fn responses_respects_model_info_overrides_from_config() {
             break;
         }
     }
+}
+
+#[tokio::test]
+async fn responses_stream_includes_subagent_header_on_review() {
+    core_test_support::skip_if_no_network!();
+
+    let server = responses::start_mock_server().await;
+    let response_body = responses::sse(vec![
+        responses::ev_response_created("resp-1"),
+        responses::ev_completed("resp-1"),
+    ]);
+
+    let request_recorder = responses::mount_sse_once_match(
+        &server,
+        header("x-openai-subagent", "review"),
+        response_body,
+    )
+    .await;
+
+    let provider = mock_provider(&server);
+
+    let chaos_home = TempDir::new().expect("failed to create TempDir");
+    let mut config = load_default_config_for_test(&chaos_home).await;
+    config.model_provider_id = provider.name.clone();
+    config.model_provider = provider.clone();
+    let model = chaos_kern::test_support::get_model_offline(config.model.as_deref());
+    config.model = Some(model.clone());
+
+    let auth_mode = TelemetryAuthMode::Chatgpt;
+    let session_source = SessionSource::SubAgent(SubAgentSource::Review);
+    stream_hello(
+        &config,
+        &provider,
+        model.as_str(),
+        Some(auth_mode),
+        session_source,
+    )
+    .await;
+
+    let request = request_recorder.single_request();
+    assert_eq!(
+        request.header("x-openai-subagent").as_deref(),
+        Some("review")
+    );
+    assert_eq!(request.header("x-chaos-sandbox"), None);
+}
+
+#[tokio::test]
+async fn responses_stream_includes_subagent_header_on_other() {
+    core_test_support::skip_if_no_network!();
+
+    let server = responses::start_mock_server().await;
+    let response_body = responses::sse(vec![
+        responses::ev_response_created("resp-1"),
+        responses::ev_completed("resp-1"),
+    ]);
+
+    let request_recorder = responses::mount_sse_once_match(
+        &server,
+        header("x-openai-subagent", "my-task"),
+        response_body,
+    )
+    .await;
+
+    let provider = mock_provider(&server);
+
+    let chaos_home = TempDir::new().expect("failed to create TempDir");
+    let mut config = load_default_config_for_test(&chaos_home).await;
+    config.model_provider_id = provider.name.clone();
+    config.model_provider = provider.clone();
+    let model = chaos_kern::test_support::get_model_offline(config.model.as_deref());
+    config.model = Some(model.clone());
+
+    let auth_mode = TelemetryAuthMode::Chatgpt;
+    let session_source = SessionSource::SubAgent(SubAgentSource::Other("my-task".to_string()));
+    stream_hello(
+        &config,
+        &provider,
+        model.as_str(),
+        Some(auth_mode),
+        session_source,
+    )
+    .await;
+
+    let request = request_recorder.single_request();
+    assert_eq!(
+        request.header("x-openai-subagent").as_deref(),
+        Some("my-task")
+    );
+}
+
+#[tokio::test]
+async fn responses_respects_model_info_overrides_from_config() {
+    core_test_support::skip_if_no_network!();
+
+    let server = responses::start_mock_server().await;
+    let response_body = responses::sse(vec![
+        responses::ev_response_created("resp-1"),
+        responses::ev_completed("resp-1"),
+    ]);
+
+    let request_recorder = responses::mount_sse_once(&server, response_body).await;
+
+    let provider = mock_provider(&server);
+
+    let chaos_home = TempDir::new().expect("failed to create TempDir");
+    let mut config = load_default_config_for_test(&chaos_home).await;
+    config.model = Some("gpt-3.5-turbo".to_string());
+    config.model_provider_id = provider.name.clone();
+    config.model_provider = provider.clone();
+    config.model_supports_reasoning_summaries = Some(true);
+    config.model_reasoning_summary = Some(ReasoningSummary::Detailed);
+    let model = config.model.clone().expect("model configured");
+
+    let auth_mode =
+        chaos_kern::test_support::auth_manager_from_auth(ChaosAuth::from_api_key("Test API Key"))
+            .auth_mode()
+            .map(TelemetryAuthMode::from);
+    let session_source =
+        SessionSource::SubAgent(SubAgentSource::Other("override-check".to_string()));
+    stream_hello(
+        &config,
+        &provider,
+        model.as_str(),
+        auth_mode,
+        session_source,
+    )
+    .await;
 
     let request = request_recorder.single_request();
     let body = request.body_json();

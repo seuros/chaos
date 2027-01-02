@@ -183,20 +183,7 @@ impl WorkflowScope {
 
     fn snapshot(&self, ctx: ExecutionContext<'_>, cancel: bool) -> Result<ToolOutput, ToolError> {
         self.check_owner(&ctx)?;
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Args {
-            run_id: RunId,
-        }
-        let args: Args = serde_json::from_value(ctx.params)
-            .map_err(|error| ToolError::InvalidArguments(error.to_string()))?;
-        let result = if cancel {
-            self.0.registry.cancel(args.run_id)
-        } else {
-            self.0.registry.status(args.run_id)
-        }
-        .map_err(|error| ToolError::Execution(error.to_string()))?;
-        ToolOutput::structured(result).map_err(|error| ToolError::Internal(error.to_string()))
+        run_snapshot(&self.0.registry, ctx.params, cancel)
     }
 
     /// Session teardown revokes work even if an executing request still holds
@@ -210,6 +197,27 @@ impl WorkflowScope {
             self.0.registry.shutdown();
         }
     }
+}
+
+fn run_snapshot(
+    registry: &RunRegistry,
+    params: serde_json::Value,
+    cancel: bool,
+) -> Result<ToolOutput, ToolError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Args {
+        run_id: RunId,
+    }
+    let args: Args = serde_json::from_value(params)
+        .map_err(|error| ToolError::InvalidArguments(error.to_string()))?;
+    let snapshot = if cancel {
+        registry.cancel(args.run_id)
+    } else {
+        registry.status(args.run_id)
+    }
+    .map_err(|error| ToolError::Execution(error.to_string()))?;
+    ToolOutput::structured(snapshot).map_err(|error| ToolError::Internal(error.to_string()))
 }
 
 #[cfg(test)]

@@ -173,15 +173,19 @@ async fn read_frame_payload(
     unreachable!("loop exits only after returning payload")
 }
 
-fn send_datagram_bytes(socket: &Socket, data: &[u8], fds: &[OwnedFd]) -> std::io::Result<()> {
-    let control = make_control_message(fds)?;
+fn send_with_control(socket: &Socket, data: &[u8], control: &[u8]) -> std::io::Result<usize> {
     let payload = [IoSlice::new(data)];
     let msg = if control.is_empty() {
         MsgHdr::new().with_buffers(&payload)
     } else {
-        MsgHdr::new().with_buffers(&payload).with_control(&control)
+        MsgHdr::new().with_buffers(&payload).with_control(control)
     };
-    let written = socket.sendmsg(&msg, 0)?;
+    socket.sendmsg(&msg, 0)
+}
+
+fn send_datagram_bytes(socket: &Socket, data: &[u8], fds: &[OwnedFd]) -> std::io::Result<()> {
+    let control = make_control_message(fds)?;
+    let written = send_with_control(socket, data, &control)?;
     if written != data.len() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::WriteZero,
@@ -353,13 +357,7 @@ fn send_stream_chunk(
     } else {
         Vec::new()
     };
-    let payload = [IoSlice::new(frame)];
-    let msg = if control.is_empty() {
-        MsgHdr::new().with_buffers(&payload)
-    } else {
-        MsgHdr::new().with_buffers(&payload).with_control(&control)
-    };
-    socket.sendmsg(&msg, 0)
+    send_with_control(socket, frame, &control)
 }
 
 pub(crate) struct AsyncDatagramSocket {

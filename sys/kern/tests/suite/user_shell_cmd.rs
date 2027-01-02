@@ -1,6 +1,5 @@
 use anyhow::Context;
 use chaos_ipc::permissions::SocketPolicy;
-use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::ExecCommandEndEvent;
 use chaos_ipc::protocol::ExecCommandSource;
@@ -8,7 +7,8 @@ use chaos_ipc::protocol::ExecOutputStream;
 use chaos_ipc::protocol::Op;
 use chaos_ipc::protocol::SandboxPolicy;
 use chaos_ipc::protocol::TurnAbortReason;
-use chaos_ipc::user_input::UserInput;
+use chaos_kern::test_support::text_input;
+use core_test_support::user_turn;
 
 use core_test_support::assert_regex_match;
 use core_test_support::process::wait_for_pid_file;
@@ -176,23 +176,12 @@ async fn user_shell_command_does_not_replace_active_turn() -> anyhow::Result<()>
 
     fixture
         .process
-        .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "run model shell command".to_string(),
-                text_elements: Vec::new(),
-            }],
-            final_output_json_schema: None,
-            cwd: fixture.cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
-            model: fixture.session_configured.model.clone(),
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(user_turn(
+            text_input("run model shell command"),
+            fixture.cwd.path(),
+            &SandboxPolicy::RootAccess,
+            fixture.session_configured.model.clone(),
+        ))
         .await?;
 
     // Stdout signals that the model command is running, not merely scheduled.

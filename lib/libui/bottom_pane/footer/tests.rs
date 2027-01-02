@@ -26,6 +26,22 @@ fn badge(kind: chaos_ipc::config_types::ModeKind) -> CollaborationModeIndicator 
     CollaborationModeIndicator::new(kind, "gpt-5.4".to_string(), Some("high".to_string()))
 }
 
+fn footer_props(mode: FooterMode) -> FooterProps {
+    FooterProps {
+        mode,
+        esc_backtrack_hint: false,
+        use_shift_enter_hint: false,
+        is_task_running: false,
+        collaboration_modes_enabled: false,
+        quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
+        context_window_percent: None,
+        context_window_used_tokens: None,
+        status_line_value: None,
+        status_line_enabled: false,
+        active_agent_label: None,
+    }
+}
+
 fn snapshot_footer(name: &str, props: FooterProps) {
     snapshot_footer_with_mode_indicator(name, 80, &props, None);
 }
@@ -234,186 +250,77 @@ pub(crate) fn footer_suite() {
 fn footer_snapshots() {
     snapshot_footer(
         "footer_shortcuts_default",
-        FooterProps {
-            mode: FooterMode::ComposerEmpty,
-            esc_backtrack_hint: false,
-            use_shift_enter_hint: false,
-            is_task_running: false,
-            collaboration_modes_enabled: false,
-            quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
-            context_window_percent: None,
-            context_window_used_tokens: None,
-            status_line_value: None,
-            status_line_enabled: false,
-            active_agent_label: None,
-        },
+        footer_props(FooterMode::ComposerEmpty),
     );
 
     snapshot_footer(
         "footer_shortcuts_shift_and_esc",
         FooterProps {
-            mode: FooterMode::ShortcutOverlay,
             esc_backtrack_hint: true,
             use_shift_enter_hint: true,
-            is_task_running: false,
-            collaboration_modes_enabled: false,
-            quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
-            context_window_percent: None,
-            context_window_used_tokens: None,
-            status_line_value: None,
-            status_line_enabled: false,
-            active_agent_label: None,
+            ..footer_props(FooterMode::ShortcutOverlay)
         },
     );
 
     snapshot_footer(
         "footer_shortcuts_collaboration_modes_enabled",
         FooterProps {
-            mode: FooterMode::ShortcutOverlay,
-            esc_backtrack_hint: false,
-            use_shift_enter_hint: false,
-            is_task_running: false,
             collaboration_modes_enabled: true,
-            quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
-            context_window_percent: None,
-            context_window_used_tokens: None,
-            status_line_value: None,
-            status_line_enabled: false,
-            active_agent_label: None,
+            ..footer_props(FooterMode::ShortcutOverlay)
         },
     );
 
     snapshot_footer(
         "footer_ctrl_c_quit_idle",
-        FooterProps {
-            mode: FooterMode::QuitShortcutReminder,
-            esc_backtrack_hint: false,
-            use_shift_enter_hint: false,
-            is_task_running: false,
-            collaboration_modes_enabled: false,
-            quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
-            context_window_percent: None,
-            context_window_used_tokens: None,
-            status_line_value: None,
-            status_line_enabled: false,
-            active_agent_label: None,
-        },
+        footer_props(FooterMode::QuitShortcutReminder),
     );
 
     snapshot_footer(
         "footer_ctrl_c_quit_running",
         FooterProps {
-            mode: FooterMode::QuitShortcutReminder,
-            esc_backtrack_hint: false,
-            use_shift_enter_hint: false,
             is_task_running: true,
-            collaboration_modes_enabled: false,
-            quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
-            context_window_percent: None,
-            context_window_used_tokens: None,
-            status_line_value: None,
-            status_line_enabled: false,
-            active_agent_label: None,
+            ..footer_props(FooterMode::QuitShortcutReminder)
         },
     );
 
-    snapshot_footer(
-        "footer_esc_hint_idle",
-        FooterProps {
-            mode: FooterMode::EscHint,
-            esc_backtrack_hint: false,
-            use_shift_enter_hint: false,
-            is_task_running: false,
-            collaboration_modes_enabled: false,
-            quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
-            context_window_percent: None,
-            context_window_used_tokens: None,
-            status_line_value: None,
-            status_line_enabled: false,
-            active_agent_label: None,
-        },
-    );
+    snapshot_footer("footer_esc_hint_idle", footer_props(FooterMode::EscHint));
 
     snapshot_footer(
         "footer_esc_hint_primed",
         FooterProps {
-            mode: FooterMode::EscHint,
             esc_backtrack_hint: true,
-            use_shift_enter_hint: false,
-            is_task_running: false,
-            collaboration_modes_enabled: false,
-            quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
-            context_window_percent: None,
-            context_window_used_tokens: None,
-            status_line_value: None,
-            status_line_enabled: false,
-            active_agent_label: None,
+            ..footer_props(FooterMode::EscHint)
         },
     );
 
     snapshot_footer(
         "footer_shortcuts_context_running",
         FooterProps {
-            mode: FooterMode::ComposerEmpty,
-            esc_backtrack_hint: false,
-            use_shift_enter_hint: false,
             is_task_running: true,
-            collaboration_modes_enabled: false,
-            quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
             context_window_percent: Some(72),
-            context_window_used_tokens: None,
-            status_line_value: None,
-            status_line_enabled: false,
-            active_agent_label: None,
+            ..footer_props(FooterMode::ComposerEmpty)
         },
     );
 
     snapshot_footer(
         "footer_context_tokens_used",
         FooterProps {
-            mode: FooterMode::ComposerEmpty,
-            esc_backtrack_hint: false,
-            use_shift_enter_hint: false,
-            is_task_running: false,
-            collaboration_modes_enabled: false,
-            quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
-            context_window_percent: None,
             context_window_used_tokens: Some(123_456),
-            status_line_value: None,
-            status_line_enabled: false,
-            active_agent_label: None,
+            ..footer_props(FooterMode::ComposerEmpty)
         },
     );
 
     snapshot_footer(
         "footer_composer_has_draft_queue_hint_enabled",
         FooterProps {
-            mode: FooterMode::ComposerHasDraft,
-            esc_backtrack_hint: false,
-            use_shift_enter_hint: false,
             is_task_running: true,
-            collaboration_modes_enabled: false,
-            quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
-            context_window_percent: None,
-            context_window_used_tokens: None,
-            status_line_value: None,
-            status_line_enabled: false,
-            active_agent_label: None,
+            ..footer_props(FooterMode::ComposerHasDraft)
         },
     );
 
     let props = FooterProps {
-        mode: FooterMode::ComposerEmpty,
-        esc_backtrack_hint: false,
-        use_shift_enter_hint: false,
-        is_task_running: false,
         collaboration_modes_enabled: true,
-        quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
-        context_window_percent: None,
-        context_window_used_tokens: None,
-        status_line_value: None,
-        status_line_enabled: false,
-        active_agent_label: None,
+        ..footer_props(FooterMode::ComposerEmpty)
     };
 
     snapshot_footer_with_mode_indicator(
@@ -431,17 +338,9 @@ fn footer_snapshots() {
     );
 
     let props = FooterProps {
-        mode: FooterMode::ComposerEmpty,
-        esc_backtrack_hint: false,
-        use_shift_enter_hint: false,
         is_task_running: true,
         collaboration_modes_enabled: true,
-        quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
-        context_window_percent: None,
-        context_window_used_tokens: None,
-        status_line_value: None,
-        status_line_enabled: false,
-        active_agent_label: None,
+        ..footer_props(FooterMode::ComposerEmpty)
     };
 
     snapshot_footer_with_mode_indicator(
@@ -452,65 +351,36 @@ fn footer_snapshots() {
     );
 
     let props = FooterProps {
-        mode: FooterMode::ComposerEmpty,
-        esc_backtrack_hint: false,
-        use_shift_enter_hint: false,
-        is_task_running: false,
-        collaboration_modes_enabled: false,
-        quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
-        context_window_percent: None,
-        context_window_used_tokens: None,
         status_line_value: Some(Line::from("Status line content".to_string())),
         status_line_enabled: true,
-        active_agent_label: None,
+        ..footer_props(FooterMode::ComposerEmpty)
     };
 
     snapshot_footer("footer_status_line_overrides_shortcuts", props);
 
     let props = FooterProps {
-        mode: FooterMode::ComposerHasDraft,
-        esc_backtrack_hint: false,
-        use_shift_enter_hint: false,
         is_task_running: true,
-        collaboration_modes_enabled: false,
-        quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
-        context_window_percent: None,
-        context_window_used_tokens: None,
         status_line_value: Some(Line::from("Status line content".to_string())),
         status_line_enabled: true,
-        active_agent_label: None,
+        ..footer_props(FooterMode::ComposerHasDraft)
     };
 
     snapshot_footer("footer_status_line_yields_to_queue_hint", props);
 
     let props = FooterProps {
-        mode: FooterMode::ComposerHasDraft,
-        esc_backtrack_hint: false,
-        use_shift_enter_hint: false,
-        is_task_running: false,
-        collaboration_modes_enabled: false,
-        quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
-        context_window_percent: None,
-        context_window_used_tokens: None,
         status_line_value: Some(Line::from("Status line content".to_string())),
         status_line_enabled: true,
-        active_agent_label: None,
+        ..footer_props(FooterMode::ComposerHasDraft)
     };
 
     snapshot_footer("footer_status_line_overrides_draft_idle", props);
 
     let props = FooterProps {
-        mode: FooterMode::ComposerEmpty,
-        esc_backtrack_hint: false,
-        use_shift_enter_hint: false,
-        is_task_running: false,
         collaboration_modes_enabled: true,
-        quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
         context_window_percent: Some(50),
-        context_window_used_tokens: None,
         status_line_value: None, // command timed out / empty
         status_line_enabled: true,
-        active_agent_label: None,
+        ..footer_props(FooterMode::ComposerEmpty)
     };
 
     snapshot_footer_with_mode_indicator(
@@ -521,17 +391,9 @@ fn footer_snapshots() {
     );
 
     let props = FooterProps {
-        mode: FooterMode::ComposerEmpty,
-        esc_backtrack_hint: false,
-        use_shift_enter_hint: false,
-        is_task_running: false,
         collaboration_modes_enabled: true,
-        quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
         context_window_percent: Some(50),
-        context_window_used_tokens: None,
-        status_line_value: None,
-        status_line_enabled: false,
-        active_agent_label: None,
+        ..footer_props(FooterMode::ComposerEmpty)
     };
 
     snapshot_footer_with_mode_indicator(
@@ -542,17 +404,9 @@ fn footer_snapshots() {
     );
 
     let props = FooterProps {
-        mode: FooterMode::ComposerEmpty,
-        esc_backtrack_hint: false,
-        use_shift_enter_hint: false,
-        is_task_running: false,
-        collaboration_modes_enabled: false,
-        quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
         context_window_percent: Some(50),
-        context_window_used_tokens: None,
-        status_line_value: None,
         status_line_enabled: true,
-        active_agent_label: None,
+        ..footer_props(FooterMode::ComposerEmpty)
     };
 
     // has status line and no collaboration mode
@@ -564,19 +418,13 @@ fn footer_snapshots() {
     );
 
     let props = FooterProps {
-        mode: FooterMode::ComposerEmpty,
-        esc_backtrack_hint: false,
-        use_shift_enter_hint: false,
-        is_task_running: false,
         collaboration_modes_enabled: true,
-        quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
         context_window_percent: Some(50),
-        context_window_used_tokens: None,
         status_line_value: Some(Line::from(
             "Status line content that should truncate before the mode indicator".to_string(),
         )),
         status_line_enabled: true,
-        active_agent_label: None,
+        ..footer_props(FooterMode::ComposerEmpty)
     };
 
     snapshot_footer_with_mode_indicator(
@@ -587,33 +435,17 @@ fn footer_snapshots() {
     );
 
     let props = FooterProps {
-        mode: FooterMode::ComposerEmpty,
-        esc_backtrack_hint: false,
-        use_shift_enter_hint: false,
-        is_task_running: false,
-        collaboration_modes_enabled: false,
-        quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
-        context_window_percent: None,
-        context_window_used_tokens: None,
-        status_line_value: None,
-        status_line_enabled: false,
         active_agent_label: Some("Robie [scout]".to_string()),
+        ..footer_props(FooterMode::ComposerEmpty)
     };
 
     snapshot_footer("footer_active_agent_label", props);
 
     let props = FooterProps {
-        mode: FooterMode::ComposerEmpty,
-        esc_backtrack_hint: false,
-        use_shift_enter_hint: false,
-        is_task_running: false,
-        collaboration_modes_enabled: false,
-        quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
-        context_window_percent: None,
-        context_window_used_tokens: None,
         status_line_value: Some(Line::from("Status line content".to_string())),
         status_line_enabled: true,
         active_agent_label: Some("Robie [scout]".to_string()),
+        ..footer_props(FooterMode::ComposerEmpty)
     };
 
     snapshot_footer("footer_status_line_with_active_agent_label", props);
@@ -622,20 +454,14 @@ fn footer_snapshots() {
 #[cfg(feature = "vt100-tests")]
 fn footer_status_line_truncates_to_keep_mode_indicator() {
     let props = FooterProps {
-        mode: FooterMode::ComposerEmpty,
-        esc_backtrack_hint: false,
-        use_shift_enter_hint: false,
-        is_task_running: false,
         collaboration_modes_enabled: true,
-        quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
         context_window_percent: Some(50),
-        context_window_used_tokens: None,
         status_line_value: Some(Line::from(
             "Status line content that is definitely too long to fit alongside the mode label"
                 .to_string(),
         )),
         status_line_enabled: true,
-        active_agent_label: None,
+        ..footer_props(FooterMode::ComposerEmpty)
     };
 
     let screen = render_footer_with_mode_indicator(

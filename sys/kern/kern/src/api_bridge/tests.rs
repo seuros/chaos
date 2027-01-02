@@ -118,17 +118,7 @@ fn map_api_error_maps_service_errors() {
     assert!(!err.to_string().contains("404"));
 }
 
-#[test]
-fn map_api_error_maps_usage_limit_limit_name_header() {
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        ACTIVE_LIMIT_HEADER,
-        rama::http::HeaderValue::from_static("chaos_other"),
-    );
-    headers.insert(
-        "x-chaos-other-limit-name",
-        rama::http::HeaderValue::from_static("chaos_other"),
-    );
+fn usage_limit_reached_with(headers: HeaderMap) -> crate::error::UsageLimitReachedError {
     let body = serde_json::json!({
         "error": {
             "type": "usage_limit_reached",
@@ -146,6 +136,21 @@ fn map_api_error_maps_usage_limit_limit_name_header() {
     let ChaosErr::UsageLimitReached(usage_limit) = err else {
         panic!("expected ChaosErr::UsageLimitReached, got {err:?}");
     };
+    usage_limit
+}
+
+#[test]
+fn map_api_error_maps_usage_limit_limit_name_header() {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        ACTIVE_LIMIT_HEADER,
+        rama::http::HeaderValue::from_static("chaos_other"),
+    );
+    headers.insert(
+        "x-chaos-other-limit-name",
+        rama::http::HeaderValue::from_static("chaos_other"),
+    );
+    let usage_limit = usage_limit_reached_with(headers);
     assert_eq!(
         usage_limit
             .rate_limits
@@ -162,23 +167,7 @@ fn map_api_error_does_not_fallback_limit_name_to_limit_id() {
         ACTIVE_LIMIT_HEADER,
         rama::http::HeaderValue::from_static("chaos_other"),
     );
-    let body = serde_json::json!({
-        "error": {
-            "type": "usage_limit_reached",
-            "plan_type": "pro",
-        }
-    })
-    .to_string();
-    let err = map_api_error(ApiError::Transport(TransportError::Http {
-        status: rama::http::StatusCode::TOO_MANY_REQUESTS,
-        url: Some("http://example.com/v1/responses".to_string()),
-        headers: Some(headers),
-        body: Some(body),
-    }));
-
-    let ChaosErr::UsageLimitReached(usage_limit) = err else {
-        panic!("expected ChaosErr::UsageLimitReached, got {err:?}");
-    };
+    let usage_limit = usage_limit_reached_with(headers);
     assert_eq!(
         usage_limit
             .rate_limits

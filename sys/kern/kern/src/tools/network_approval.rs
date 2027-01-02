@@ -181,6 +181,8 @@ impl Default for NetworkApprovalService {
     }
 }
 
+const REASON_NOT_ALLOWED: &str = "not_allowed";
+
 impl NetworkApprovalService {
     /// Replace the target session's approval cache with the source session's
     /// currently approved hosts.
@@ -226,6 +228,22 @@ impl NetworkApprovalService {
         let created = Arc::new(PendingHostApproval::new());
         pending.insert(key, Arc::clone(&created));
         (created, true)
+    }
+
+    async fn deny_pending_by_policy(
+        &self,
+        pending: &PendingHostApproval,
+        key: &HostApprovalKey,
+        policy_denial_message: String,
+    ) -> NetworkDecision {
+        pending.set_decision(PendingApprovalDecision::Deny).await;
+        let mut pending_approvals = self.pending_host_approvals.lock().await;
+        pending_approvals.remove(key);
+        self.record_outcome_for_single_active_call(NetworkApprovalOutcome::DeniedByPolicy(
+            policy_denial_message,
+        ))
+        .await;
+        NetworkDecision::deny(REASON_NOT_ALLOWED)
     }
 
     async fn record_outcome_for_single_active_call(&self, outcome: NetworkApprovalOutcome) {
@@ -282,8 +300,6 @@ impl NetworkApprovalService {
         session: Arc<Session>,
         request: NetworkPolicyRequest,
     ) -> NetworkDecision {
-        const REASON_NOT_ALLOWED: &str = "not_allowed";
-
         let protocol = match request.protocol {
             NetworkProtocol::Http => NetworkApprovalProtocol::Http,
             NetworkProtocol::Https => NetworkApprovalProtocol::Https,
@@ -366,24 +382,14 @@ impl NetworkApprovalService {
         let prompt_reason = format!("{} is not in the allowed_domains", request.host);
 
         let Some(turn_context) = Self::active_turn_context(session.as_ref()).await else {
-            pending.set_decision(PendingApprovalDecision::Deny).await;
-            let mut pending_approvals = self.pending_host_approvals.lock().await;
-            pending_approvals.remove(&key);
-            self.record_outcome_for_single_active_call(NetworkApprovalOutcome::DeniedByPolicy(
-                policy_denial_message,
-            ))
-            .await;
-            return NetworkDecision::deny(REASON_NOT_ALLOWED);
+            return self
+                .deny_pending_by_policy(&pending, &key, policy_denial_message)
+                .await;
         };
         if !allows_network_approval_flow(turn_context.approval_policy.value()) {
-            pending.set_decision(PendingApprovalDecision::Deny).await;
-            let mut pending_approvals = self.pending_host_approvals.lock().await;
-            pending_approvals.remove(&key);
-            self.record_outcome_for_single_active_call(NetworkApprovalOutcome::DeniedByPolicy(
-                policy_denial_message,
-            ))
-            .await;
-            return NetworkDecision::deny(REASON_NOT_ALLOWED);
+            return self
+                .deny_pending_by_policy(&pending, &key, policy_denial_message)
+                .await;
         }
 
         let network_approval_context = NetworkApprovalContext {

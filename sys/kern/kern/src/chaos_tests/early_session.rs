@@ -73,13 +73,9 @@ async fn initial_context_scopes_minion_instructions_to_minions() {
     assert!(rendered.contains("<supervision>"));
 }
 
-#[tokio::test]
-async fn start_managed_network_proxy_applies_execpolicy_network_rules() -> anyhow::Result<()> {
-    let spec = crate::config::NetworkProxySpec::from_config_and_constraints(
-        NetworkProxyConfig::default(),
-        None,
-        &VfsPolicy::from(&SandboxPolicy::new_workspace_write_policy()),
-    )?;
+async fn proxy_config_with_example_rule(
+    spec: &crate::config::NetworkProxySpec,
+) -> anyhow::Result<NetworkProxyConfig> {
     let mut exec_policy = Policy::empty();
     exec_policy.add_network_rule(
         "example.com",
@@ -89,7 +85,7 @@ async fn start_managed_network_proxy_applies_execpolicy_network_rules() -> anyho
     )?;
 
     let (started_proxy, _) = Session::start_managed_network_proxy(
-        &spec,
+        spec,
         &exec_policy,
         &VfsPolicy::from(&SandboxPolicy::new_workspace_write_policy()),
         None,
@@ -99,7 +95,17 @@ async fn start_managed_network_proxy_applies_execpolicy_network_rules() -> anyho
     )
     .await?;
 
-    let current_cfg = started_proxy.proxy().current_cfg().await?;
+    started_proxy.proxy().current_cfg().await
+}
+
+#[tokio::test]
+async fn start_managed_network_proxy_applies_execpolicy_network_rules() -> anyhow::Result<()> {
+    let spec = crate::config::NetworkProxySpec::from_config_and_constraints(
+        NetworkProxyConfig::default(),
+        None,
+        &VfsPolicy::from(&SandboxPolicy::new_workspace_write_policy()),
+    )?;
+    let current_cfg = proxy_config_with_example_rule(&spec).await?;
     assert_eq!(
         current_cfg.network.allowed_domains,
         vec!["example.com".to_string()]
@@ -119,26 +125,7 @@ async fn start_managed_network_proxy_ignores_invalid_execpolicy_network_rules() 
         }),
         &VfsPolicy::from(&SandboxPolicy::new_workspace_write_policy()),
     )?;
-    let mut exec_policy = Policy::empty();
-    exec_policy.add_network_rule(
-        "example.com",
-        NetworkRuleProtocol::Https,
-        Decision::Allow,
-        None,
-    )?;
-
-    let (started_proxy, _) = Session::start_managed_network_proxy(
-        &spec,
-        &exec_policy,
-        &VfsPolicy::from(&SandboxPolicy::new_workspace_write_policy()),
-        None,
-        None,
-        false,
-        crate::config::NetworkProxyAuditMetadata::default(),
-    )
-    .await?;
-
-    let current_cfg = started_proxy.proxy().current_cfg().await?;
+    let current_cfg = proxy_config_with_example_rule(&spec).await?;
     assert_eq!(
         current_cfg.network.allowed_domains,
         vec!["managed.example.com".to_string()]
@@ -196,15 +183,7 @@ async fn reconstruct_history_matches_live_compactions() {
 #[tokio::test]
 async fn reconstruct_history_uses_replacement_history_verbatim() {
     let (session, turn_context) = make_session_and_context().await;
-    let summary_item = ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "summary".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    };
+    let summary_item = user_msg("summary");
     let replacement_history = vec![
         summary_item.clone(),
         ResponseItem::Message {
@@ -706,14 +685,7 @@ async fn record_initial_history_forked_hydrates_previous_turn_settings() {
         .expect("turn context should have turn_id");
     let rollout_items = vec![
         turn_started(turn_id.clone(), 128_000),
-        RolloutItem::EventMsg(EventMsg::UserMessage(
-            chaos_ipc::protocol::UserMessageEvent {
-                message: "forked seed".to_string(),
-                images: None,
-                local_images: Vec::new(),
-                text_elements: Vec::new(),
-            },
-        )),
+        user_message_event("forked seed"),
         RolloutItem::TurnContext(previous_context_item),
         turn_complete(turn_id),
     ];
@@ -803,27 +775,13 @@ async fn process_rollback_recomputes_previous_turn_settings_and_reference_contex
 
     sess.persist_rollout_items(&[
         turn_started(first_turn_id.clone(), 128_000),
-        RolloutItem::EventMsg(EventMsg::UserMessage(
-            chaos_ipc::protocol::UserMessageEvent {
-                message: "turn 1 user".to_string(),
-                images: None,
-                local_images: Vec::new(),
-                text_elements: Vec::new(),
-            },
-        )),
+        user_message_event("turn 1 user"),
         RolloutItem::TurnContext(first_context_item.clone()),
         RolloutItem::ResponseItem(turn_one_user.clone()),
         RolloutItem::ResponseItem(turn_one_assistant.clone()),
         turn_complete(first_turn_id),
         turn_started(rolled_back_turn_id.clone(), 128_000),
-        RolloutItem::EventMsg(EventMsg::UserMessage(
-            chaos_ipc::protocol::UserMessageEvent {
-                message: "turn 2 user".to_string(),
-                images: None,
-                local_images: Vec::new(),
-                text_elements: Vec::new(),
-            },
-        )),
+        user_message_event("turn 2 user"),
         RolloutItem::TurnContext(rolled_back_context_item),
         RolloutItem::ResponseItem(turn_two_user),
         RolloutItem::ResponseItem(turn_two_assistant),
@@ -881,12 +839,7 @@ async fn process_rollback_restores_cleared_reference_context_item_after_compacti
 
     sess.persist_rollout_items(&[
         turn_started(first_turn_id.clone(), 128_000),
-        RolloutItem::EventMsg(EventMsg::UserMessage(UserMessageEvent {
-            message: "turn 1 user".to_string(),
-            images: None,
-            local_images: Vec::new(),
-            text_elements: Vec::new(),
-        })),
+        user_message_event("turn 1 user"),
         RolloutItem::TurnContext(first_context_item.clone()),
         RolloutItem::ResponseItem(user_msg("turn 1 user")),
         RolloutItem::ResponseItem(assistant_msg("turn 1 assistant")),
@@ -898,12 +851,7 @@ async fn process_rollback_restores_cleared_reference_context_item_after_compacti
         }),
         turn_complete(compact_turn_id),
         turn_started(rolled_back_turn_id.clone(), 128_000),
-        RolloutItem::EventMsg(EventMsg::UserMessage(UserMessageEvent {
-            message: "turn 2 user".to_string(),
-            images: None,
-            local_images: Vec::new(),
-            text_elements: Vec::new(),
-        })),
+        user_message_event("turn 2 user"),
         RolloutItem::TurnContext(TurnContextItem {
             turn_id: Some(rolled_back_turn_id.clone()),
             model: "rolled-back-model".to_string(),

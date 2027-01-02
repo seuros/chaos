@@ -1,9 +1,14 @@
 #![allow(dead_code)]
 
+use chaos_ipc::ProcessId;
 use chaos_ipc::product::CHAOS_VERSION;
+use chaos_ipc::protocol::SessionSource;
+use chaos_snitch::SessionTelemetry;
+use chaos_snitch::TelemetryAuthMode;
 use chaos_snitch::metrics::MetricsClient;
 use chaos_snitch::metrics::MetricsConfig;
 use chaos_snitch::metrics::Result;
+use chaos_test_fixtures::TEST_MODEL;
 use rama::telemetry::opentelemetry::KeyValue;
 use rama::telemetry::opentelemetry::sdk::metrics::InMemoryMetricExporter;
 use rama::telemetry::opentelemetry::sdk::metrics::data::AggregatedMetrics;
@@ -11,6 +16,19 @@ use rama::telemetry::opentelemetry::sdk::metrics::data::Metric;
 use rama::telemetry::opentelemetry::sdk::metrics::data::MetricData;
 use rama::telemetry::opentelemetry::sdk::metrics::data::ResourceMetrics;
 use std::collections::BTreeMap;
+
+pub(crate) fn test_session_telemetry() -> SessionTelemetry {
+    SessionTelemetry::new(
+        ProcessId::new(),
+        TEST_MODEL,
+        TEST_MODEL,
+        Some(TelemetryAuthMode::ApiKey),
+        "test_originator".to_string(),
+        true,
+        "tty".to_string(),
+        SessionSource::Cli,
+    )
+}
 
 pub(crate) fn build_metrics_with_defaults(
     default_tags: &[(&str, &str)],

@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
+use chaos_kern::test_support::text_input;
+use core_test_support::wait_for_completion;
 use std::collections::HashMap;
 
 use chaos_ipc::config_types::CollaborationMode;
@@ -10,7 +12,6 @@ use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::Op;
 use chaos_ipc::request_user_input::RequestUserInputAnswer;
 use chaos_ipc::request_user_input::RequestUserInputResponse;
-use chaos_ipc::user_input::UserInput;
 use chaos_kern::models_manager::CollaborationModesConfig;
 use core_test_support::responses;
 use core_test_support::responses::ResponsesRequest;
@@ -23,7 +24,6 @@ use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
-use core_test_support::wait_for_event;
 use core_test_support::wait_for_event_match;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
@@ -118,10 +118,7 @@ async fn request_user_input_round_trip_for_mode(
 
     chaos
         .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "please confirm".into(),
-                text_elements: Vec::new(),
-            }],
+            items: text_input("please confirm"),
             final_output_json_schema: None,
             cwd: cwd.path().to_path_buf(),
             approval_policy: ApprovalPolicy::Headless,
@@ -202,7 +199,7 @@ async fn request_user_input_round_trip_for_mode(
         })
         .await??;
     } else {
-        wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+        wait_for_completion(&chaos).await;
     }
 
     let offered = first_mock.single_request().body_json()["tools"]
@@ -275,10 +272,7 @@ async fn unattended_session_never_asks(mode: ModeKind) -> anyhow::Result<()> {
     let model = test.session_configured.model.clone();
     test.process
         .submit(Op::UserTurn {
-            items: vec![UserInput::Text {
-                text: "carry on".into(),
-                text_elements: Vec::new(),
-            }],
+            items: text_input("carry on"),
             final_output_json_schema: None,
             cwd: test.cwd.path().to_path_buf(),
             approval_policy: ApprovalPolicy::Headless,

@@ -422,16 +422,16 @@ pub(super) fn prompt_selection_action(
     let named_args = prompt_argument_names(&prompt.content);
     let has_numeric = prompt_has_numeric_placeholders(&prompt.content);
 
+    if !named_args.is_empty() {
+        let (text, cursor) = prompt_command_with_arg_placeholders(&prompt.name, &named_args);
+        return PromptSelectionAction::Insert {
+            text,
+            cursor: Some(cursor),
+        };
+    }
+
     match mode {
         PromptSelectionMode::Completion => {
-            if !named_args.is_empty() {
-                let (text, cursor) =
-                    prompt_command_with_arg_placeholders(&prompt.name, &named_args);
-                return PromptSelectionAction::Insert {
-                    text,
-                    cursor: Some(cursor),
-                };
-            }
             if has_numeric {
                 let text = format!("/{PROMPTS_CMD_PREFIX}:{} ", prompt.name);
                 return PromptSelectionAction::Insert { text, cursor: None };
@@ -440,14 +440,6 @@ pub(super) fn prompt_selection_action(
             PromptSelectionAction::Insert { text, cursor: None }
         }
         PromptSelectionMode::Submit => {
-            if !named_args.is_empty() {
-                let (text, cursor) =
-                    prompt_command_with_arg_placeholders(&prompt.name, &named_args);
-                return PromptSelectionAction::Insert {
-                    text,
-                    cursor: Some(cursor),
-                };
-            }
             if has_numeric {
                 if let Some(expanded) =
                     expand_if_numeric_with_positional_args(prompt, first_line, text_elements)

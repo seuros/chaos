@@ -1,23 +1,11 @@
 use super::*;
+use crate::test_support::plain_line_strings;
 use std::path::PathBuf;
 
 fn test_cwd() -> PathBuf {
     // These tests only need a stable absolute cwd; using temp_dir() avoids baking Unix- or
     // Windows-specific root semantics into the fixtures.
     std::env::temp_dir()
-}
-
-fn lines_to_plain_strings(lines: &[ratatui::text::Line<'_>]) -> Vec<String> {
-    lines
-        .iter()
-        .map(|l| {
-            l.spans
-                .iter()
-                .map(|s| s.content.clone())
-                .collect::<Vec<_>>()
-                .join("")
-        })
-        .collect()
 }
 
 pub(crate) async fn controller_loose_vs_tight_with_commit_ticks_matches_full() {
@@ -110,7 +98,7 @@ pub(crate) async fn controller_loose_vs_tight_with_commit_ticks_matches_full() {
         lines.extend(cell.transcript_lines(u16::MAX));
     }
 
-    let streamed: Vec<_> = lines_to_plain_strings(&lines)
+    let streamed: Vec<_> = plain_line_strings(&lines)
         .into_iter()
         // skip • and 2-space indentation
         .map(|s| s.chars().skip(2).collect::<String>())
@@ -121,7 +109,7 @@ pub(crate) async fn controller_loose_vs_tight_with_commit_ticks_matches_full() {
     let mut rendered: Vec<ratatui::text::Line<'static>> = Vec::new();
     let test_cwd = test_cwd();
     crate::markdown::append_markdown(&source, None, Some(test_cwd.as_path()), &mut rendered);
-    let rendered_strs = lines_to_plain_strings(&rendered);
+    let rendered_strs = plain_line_strings(&rendered);
 
     assert_eq!(streamed, rendered_strs);
 

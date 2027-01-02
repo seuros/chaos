@@ -2,12 +2,12 @@ use super::BackendCronStorage;
 use super::CreateJobParams;
 use super::CronScope;
 use super::CronStorage;
-use crate::Schedule;
+use crate::tests::TEST_DATABASE_URL_ENV;
+use crate::tests::daily_schedule_json;
+use crate::tests::postgres_test_url;
 use chaos_vfs::ChaosVfs;
 use chaos_vfs::MountConfig;
 use chaos_vfs::Vfs;
-
-const TEST_DATABASE_URL_ENV: &str = "TEST_DATABASE_URL";
 
 impl std::fmt::Debug for BackendCronStorage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -16,17 +16,6 @@ impl std::fmt::Debug for BackendCronStorage {
             Self::Sqlite(_) => "Sqlite(..)",
         })
     }
-}
-
-fn daily_schedule_json() -> String {
-    Schedule::Interval { seconds: 86_400 }.to_json()
-}
-
-fn postgres_test_url() -> Option<String> {
-    std::env::var(TEST_DATABASE_URL_ENV)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
 }
 
 #[tokio::test]

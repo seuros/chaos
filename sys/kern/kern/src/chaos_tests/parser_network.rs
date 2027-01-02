@@ -5,38 +5,38 @@ use chaos_ipc::protocol::{
 };
 use chaos_lex::ProposedPlanSegment;
 
-#[test]
-fn assistant_message_stream_parsers_can_be_seeded_from_output_item_added_text() {
+fn assert_seeded_citation_parse(seed: &str, delta: &str, citation: &str) {
     let mut parsers = AssistantMessageStreamParsers::new(false);
     let item_id = "msg-1";
 
-    let seeded = parsers.seed_item_text(item_id, "hello <oai-mem-citation>doc");
-    let parsed = parsers.parse_delta(item_id, "1</oai-mem-citation> world");
+    let seeded = parsers.seed_item_text(item_id, seed);
+    let parsed = parsers.parse_delta(item_id, delta);
     let tail = parsers.finish_item(item_id);
 
     assert_eq!(seeded.visible_text, "hello ");
     assert_eq!(seeded.citations, Vec::<String>::new());
     assert_eq!(parsed.visible_text, " world");
-    assert_eq!(parsed.citations, vec!["doc1".to_string()]);
+    assert_eq!(parsed.citations, vec![citation.to_string()]);
     assert_eq!(tail.visible_text, "");
     assert_eq!(tail.citations, Vec::<String>::new());
 }
 
 #[test]
+fn assistant_message_stream_parsers_can_be_seeded_from_output_item_added_text() {
+    assert_seeded_citation_parse(
+        "hello <oai-mem-citation>doc",
+        "1</oai-mem-citation> world",
+        "doc1",
+    );
+}
+
+#[test]
 fn assistant_message_stream_parsers_seed_buffered_prefix_stays_out_of_finish_tail() {
-    let mut parsers = AssistantMessageStreamParsers::new(false);
-    let item_id = "msg-1";
-
-    let seeded = parsers.seed_item_text(item_id, "hello <oai-mem-");
-    let parsed = parsers.parse_delta(item_id, "citation>doc</oai-mem-citation> world");
-    let tail = parsers.finish_item(item_id);
-
-    assert_eq!(seeded.visible_text, "hello ");
-    assert_eq!(seeded.citations, Vec::<String>::new());
-    assert_eq!(parsed.visible_text, " world");
-    assert_eq!(parsed.citations, vec!["doc".to_string()]);
-    assert_eq!(tail.visible_text, "");
-    assert_eq!(tail.citations, Vec::<String>::new());
+    assert_seeded_citation_parse(
+        "hello <oai-mem-",
+        "citation>doc</oai-mem-citation> world",
+        "doc",
+    );
 }
 
 #[test]

@@ -4,12 +4,22 @@ use chaos_which::CargoBinError;
 use ctor::ctor;
 use tempfile::TempDir;
 
+use chaos_ipc::config_types::ServiceTier;
+use chaos_ipc::permissions::SocketPolicy;
+use chaos_ipc::permissions::VfsPolicy;
+use chaos_ipc::protocol::ApprovalPolicy;
+use chaos_ipc::protocol::Op;
+use chaos_ipc::protocol::SandboxPolicy;
+use chaos_ipc::user_input::UserInput;
 use chaos_kern::Process;
 use chaos_kern::config::Config;
 use chaos_kern::config::ConfigBuilder;
 use chaos_kern::config::ConfigOverrides;
+use chaos_kern::config::types::McpServerConfig;
+use chaos_kern::config::types::McpServerTransportConfig;
 use chaos_realpath::AbsolutePathBuf;
 use std::path::PathBuf;
+use std::time::Duration;
 
 pub mod apps_test_server;
 pub mod context_snapshot;
@@ -172,6 +182,83 @@ where
 {
     let ev = wait_for_event(chaos, |ev| matcher(ev).is_some()).await;
     matcher(&ev).unwrap()
+}
+
+pub fn mcp_server_config(
+    transport: McpServerTransportConfig,
+    startup_timeout: Duration,
+) -> McpServerConfig {
+    McpServerConfig {
+        transport,
+        enabled: true,
+        required: false,
+        disabled_reason: None,
+        startup_timeout_sec: Some(startup_timeout),
+        tool_timeout_sec: None,
+        enabled_tools: None,
+        disabled_tools: None,
+        scopes: None,
+        oauth_resource: None,
+        r#type: None,
+        oauth: None,
+    }
+}
+
+pub fn insert_mcp_server(config: &mut Config, server_name: &str, server: McpServerConfig) {
+    let mut servers = config.mcp_servers.get().clone();
+    servers.insert(server_name.to_string(), server);
+    config
+        .mcp_servers
+        .set(servers)
+        .expect("test mcp servers should accept any configuration");
+}
+
+pub async fn wait_for_completion(chaos: &Process) {
+    wait_for_event(chaos, |event| {
+        matches!(event, chaos_ipc::protocol::EventMsg::TurnComplete(_))
+    })
+    .await;
+}
+
+pub fn user_turn(
+    items: Vec<UserInput>,
+    cwd: impl Into<PathBuf>,
+    sandbox_policy: &SandboxPolicy,
+    model: String,
+) -> Op {
+    user_turn_with_context(
+        items,
+        cwd,
+        ApprovalPolicy::Headless,
+        sandbox_policy,
+        model,
+        /*service_tier*/ None,
+    )
+}
+
+pub(crate) fn user_turn_with_context(
+    items: Vec<UserInput>,
+    cwd: impl Into<PathBuf>,
+    approval_policy: ApprovalPolicy,
+    sandbox_policy: &SandboxPolicy,
+    model: String,
+    service_tier: Option<Option<ServiceTier>>,
+) -> Op {
+    let cwd = cwd.into();
+    Op::UserTurn {
+        items,
+        final_output_json_schema: None,
+        vfs_policy: VfsPolicy::from_sandbox_policy(sandbox_policy, &cwd),
+        socket_policy: SocketPolicy::from(sandbox_policy),
+        cwd,
+        approval_policy,
+        model,
+        effort: None,
+        summary: None,
+        service_tier,
+        collaboration_mode: None,
+        personality: None,
+    }
 }
 
 pub async fn wait_for_event_with_timeout<F>(

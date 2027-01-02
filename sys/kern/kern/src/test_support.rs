@@ -33,6 +33,7 @@ use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::RolloutItem;
 use chaos_ipc::protocol::TurnCompleteEvent;
 use chaos_ipc::protocol::TurnStartedEvent;
+use chaos_ipc::protocol::UserMessageEvent;
 use chaos_ipc::user_input::UserInput;
 use std::sync::LazyLock;
 use tokio::time::Duration;
@@ -369,6 +370,16 @@ pub fn turn_started(turn_id: impl Into<String>, model_context_window: i64) -> Ro
         turn_id: turn_id.into(),
         model_context_window: Some(model_context_window),
         collaboration_mode_kind: ModeKind::Default,
+    }))
+}
+
+/// Build a journal `UserMessage` event item holding only `message`.
+pub fn user_message_event(message: &str) -> RolloutItem {
+    RolloutItem::EventMsg(EventMsg::UserMessage(UserMessageEvent {
+        message: message.to_string(),
+        images: None,
+        local_images: Vec::new(),
+        text_elements: Vec::new(),
     }))
 }
 

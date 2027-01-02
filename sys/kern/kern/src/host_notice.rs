@@ -99,6 +99,10 @@ impl HostNoticeSlot {
         matches
     }
 
+    pub(crate) fn has_pending(&self) -> bool {
+        self.state().pending.is_some()
+    }
+
     /// Take the pending notice for delivery, if it is still valid at `now_unix`.
     pub(crate) fn take(&self, now_unix: f64) -> Option<String> {
         let mut state = self.state();

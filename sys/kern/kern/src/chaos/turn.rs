@@ -36,7 +36,6 @@ use crate::error::Result as ChaosResult;
 use crate::parse_turn_item;
 use crate::prompt_images::PreparedUserInput;
 use crate::prompt_images::prepare_user_input_for_turn;
-use crate::prompt_images::response_input_item_from_user_input;
 use crate::stream_events_utils::last_assistant_message_from_item;
 use crate::tools::ToolRouter;
 use crate::tools::router::ToolRouterParams;
@@ -588,42 +587,17 @@ async fn run_turn_inner(
         // Note that pending_input would be something like a message the user
         // submitted through the UI while the model was running. Though the UI
         // may support this, the model might not.
-        let mut pending_response_items = sess
-            .get_pending_input()
-            .await
-            .into_iter()
-            .map(ResponseItem::from)
-            .collect::<Vec<ResponseItem>>();
+        //
+        // Pop and record one item at a time so any unrecorded tail remains in
+        // `turn_state` if journal recovery aborts the turn mid-drain (#274).
+        while !cancellation_token.is_cancelled()
+            && sess.record_next_pending_input(turn_context.as_ref()).await
+        {}
         // A host notice is checked for validity here, at the boundary itself,
         // so one that expired or was withdrawn during the last sample or tool
         // call never reaches the model.
-        if let Some(text) = sess.host_notice.take(crate::host_notice::now_unix()) {
-            pending_response_items.push(ResponseItem::from(response_input_item_from_user_input(
-                vec![UserInput::Text {
-                    text,
-                    text_elements: Vec::new(),
-                }],
-            )));
-        }
-
-        if !pending_response_items.is_empty() {
-            for response_item in pending_response_items {
-                if let Some(TurnItem::UserMessage(user_message)) = parse_turn_item(&response_item) {
-                    // TODO: move pending input to be UserInput only to keep TextElements.
-                    sess.record_user_prompt_and_emit_turn_item(
-                        turn_context.as_ref(),
-                        &user_message.content,
-                        response_item,
-                    )
-                    .await;
-                } else {
-                    sess.record_conversation_items(
-                        &turn_context,
-                        std::slice::from_ref(&response_item),
-                    )
-                    .await;
-                }
-            }
+        if !cancellation_token.is_cancelled() {
+            sess.record_pending_host_notice(turn_context.as_ref()).await;
         }
 
         if let Err(error) = sess.deliver_task_completions(&turn_context).await {

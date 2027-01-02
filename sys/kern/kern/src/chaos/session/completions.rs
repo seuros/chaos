@@ -14,7 +14,7 @@ pub(crate) struct CompletionMailbox {
     pub(crate) finished: Mutex<Vec<(Arc<TurnContext>, Option<String>)>>,
     pub(crate) changed: Notify,
     /// Serialises wake registration, revocation and delivery with every journal commit.
-    pub(super) journal_serial: Mutex<()>,
+    pub(crate) journal_serial: Mutex<()>,
     /// Test seam: pause a routed notification after it found the session idle and before it
     /// registers its wake, to prove admission cannot run in between.
     #[cfg(test)]

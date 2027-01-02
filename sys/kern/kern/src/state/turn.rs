@@ -2,6 +2,7 @@
 
 use indexmap::IndexMap;
 use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use tokio::sync::Notify;
@@ -143,7 +144,7 @@ pub(crate) struct TurnState {
     pending_user_input: HashMap<String, (String, oneshot::Sender<RequestUserInputResponse>)>,
     pending_elicitations: HashMap<(String, RequestId), oneshot::Sender<ElicitationResponse>>,
     pending_dynamic_tools: HashMap<String, oneshot::Sender<DynamicToolResponse>>,
-    pending_input: Vec<ResponseInputItem>,
+    pending_input: VecDeque<ResponseInputItem>,
     steering_closed: bool,
     mailbox_delivery_phase: mailbox::Mailbox,
     granted_permissions: Option<PermissionProfile>,
@@ -334,20 +335,24 @@ impl TurnState {
     /// Push an item into the mailbox and atomically reopen mailbox
     /// delivery for the current turn.
     pub(crate) fn push_pending_input(&mut self, input: ResponseInputItem) {
-        self.pending_input.push(input);
+        self.pending_input.push_back(input);
         self.record_steered_input();
+    }
+
+    pub(crate) fn has_pending_input(&self) -> bool {
+        !self.pending_input.is_empty()
+    }
+
+    /// Pop the next pending item in FIFO order, leaving remaining items queued
+    /// until each has been recorded.
+    pub(crate) fn pop_pending_input(&mut self) -> Option<ResponseInputItem> {
+        self.pending_input.pop_front()
     }
 
     /// Drain and return all pending items regardless of phase. Used
     /// at the start of the next turn after `needs_follow_up` is set.
     pub(crate) fn take_pending_input(&mut self) -> Vec<ResponseInputItem> {
-        if self.pending_input.is_empty() {
-            Vec::with_capacity(0)
-        } else {
-            let mut ret = Vec::new();
-            std::mem::swap(&mut ret, &mut self.pending_input);
-            ret
-        }
+        std::mem::take(&mut self.pending_input).into()
     }
 
     /// `true` if there are pending items AND the phase allows

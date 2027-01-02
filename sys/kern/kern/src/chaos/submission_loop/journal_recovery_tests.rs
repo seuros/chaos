@@ -58,6 +58,153 @@ async fn journal_recovery_does_not_replay_standalone_tasks() {
 }
 
 #[tokio::test]
+async fn journal_recovery_preserves_remaining_queued_input_when_recording_stalls() {
+    let (session, context) = crate::chaos::make_session_and_context().await;
+    let session = Arc::new(session);
+    let context = Arc::new(context);
+    assert!(session.host_notice.post(crate::host_notice::HostNotice {
+        id: "notice-1".into(),
+        text: "host notice".into(),
+        expires_at: None,
+    }));
+
+    let first = ResponseInputItem::Message {
+        role: "user".into(),
+        content: vec![ContentItem::InputText {
+            text: "queued first".into(),
+        }],
+    };
+    let second = ResponseInputItem::Message {
+        role: "user".into(),
+        content: vec![ContentItem::InputText {
+            text: "queued second".into(),
+        }],
+    };
+    let third = ResponseInputItem::Message {
+        role: "user".into(),
+        content: vec![ContentItem::InputText {
+            text: "queued third".into(),
+        }],
+    };
+
+    let user_markers = |session: &Arc<Session>| {
+        let session = Arc::clone(session);
+        async move {
+            session
+                .clone_history()
+                .await
+                .raw_items()
+                .iter()
+                .filter_map(|item| {
+                    let chaos_ipc::models::ResponseItem::Message { role, content, .. } = item
+                    else {
+                        return None;
+                    };
+                    if role != "user" {
+                        return None;
+                    }
+                    let Some(ContentItem::InputText { text }) = content.first() else {
+                        return None;
+                    };
+                    matches!(
+                        text.as_str(),
+                        "queued first" | "queued second" | "queued third" | "host notice"
+                    )
+                    .then(|| text.clone())
+                })
+                .collect::<Vec<_>>()
+        }
+    };
+
+    session
+        .spawn_task(
+            context.clone(),
+            Vec::new(),
+            crate::tasks::RegularTask::JournalRecovery,
+        )
+        .await;
+    // Hold `active_turn` while `prepare_turn_context` finishes its own rollout
+    // writes, then hold `services.rollout` before releasing `active_turn` so
+    // the drain stalls right after recording `first` into history.
+    let active = session.active_turn.lock().await;
+    {
+        let mut ts = active.as_ref().unwrap().turn_state.lock().await;
+        ts.push_pending_input(first);
+        ts.push_pending_input(second.clone());
+        ts.push_pending_input(third.clone());
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while session
+            .state
+            .lock()
+            .await
+            .reference_context_item()
+            .is_none()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("turn preparation should finish before pending-input drain");
+    let hold_rollout = session.services.rollout.lock().await;
+    let task_dropped = Arc::clone(&active.as_ref().unwrap().tasks[&context.sub_id].done);
+    let task_dropped = task_dropped.notified();
+    tokio::pin!(task_dropped);
+    task_dropped.as_mut().enable();
+    drop(active);
+
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while user_markers(&session).await.is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("first queued item should enter history before stalling on rollout");
+
+    // Recording stays stalled until the task is gone. Reporting the abort then
+    // needs the rollout itself, so release it only at that point.
+    let continuation = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(pause_for_journal_recovery(&session), async {
+            task_dropped.await;
+            drop(hold_rollout);
+        })
+        .0
+    })
+    .await
+    .expect("the pause should not wait for the stalled recording")
+    .expect("stalled turn should pause for journal recovery");
+    assert!(continuation.input.is_empty());
+    assert_eq!(continuation.pending, vec![second, third]);
+    assert!(session.host_notice.has_pending());
+
+    // Park the resumed turn at `deliver_task_completions` right after it
+    // records the preserved pending input and host notice, before sampling.
+    let hold_serial = session.completions.journal_serial.lock().await;
+    resume_after_journal_recovery(&session, continuation).await;
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while user_markers(&session).await.len() < 4 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("resumed turn should record remaining queued input and host notice");
+    drop(hold_serial);
+    session
+        .abort_all_tasks(chaos_ipc::protocol::TurnAbortReason::Replaced)
+        .await;
+
+    assert_eq!(
+        user_markers(&session).await,
+        vec![
+            "queued first",
+            "queued second",
+            "queued third",
+            "host notice"
+        ]
+    );
+}
+
+#[tokio::test]
 async fn journal_recovery_preserves_unrecorded_and_steered_input() {
     let (session, context) = crate::chaos::make_session_and_context().await;
     let session = Arc::new(session);
@@ -233,4 +380,131 @@ async fn journal_recovery_does_not_restart_finished_turns() {
         .push((context, Some("done".into())));
     assert!(pause_for_journal_recovery(&session).await.is_none());
     assert!(session.active_turn.lock().await.is_none());
+}
+
+#[tokio::test]
+async fn an_ended_turn_takes_neither_queued_input_nor_the_host_notice() {
+    let (session, context) = crate::chaos::make_session_and_context().await;
+    assert!(session.host_notice.post(crate::host_notice::HostNotice {
+        id: "notice-1".into(),
+        text: "host notice".into(),
+        expires_at: None,
+    }));
+    let turn = crate::state::ActiveTurn::default();
+    turn.turn_state
+        .lock()
+        .await
+        .push_pending_input(ResponseInputItem::Message {
+            role: "user".into(),
+            content: vec![ContentItem::InputText {
+                text: "for the next turn".into(),
+            }],
+        });
+    *session.active_turn.lock().await = Some(turn);
+
+    assert!(!session.record_next_pending_input(&context).await);
+    session.record_pending_host_notice(&context).await;
+
+    assert_eq!(session.get_pending_input().await.len(), 1);
+    assert!(session.host_notice.has_pending());
+    assert!(session.clone_history().await.raw_items().is_empty());
+}
+
+#[tokio::test]
+async fn queued_tool_output_settles_its_background_submission() {
+    let (session, context) = crate::chaos::make_session_and_context().await;
+    let session = Arc::new(session);
+    let context = Arc::new(context);
+    session
+        .spawn_task(context.clone(), Vec::new(), PausedTask(true))
+        .await;
+    let store = &session.services.internal_task_store;
+    store.begin_submission("call").await;
+    session
+        .inject_response_items(vec![ResponseInputItem::FunctionCallOutput {
+            call_id: "call".into(),
+            tool_name: None,
+            output: chaos_ipc::models::FunctionCallOutputPayload::from_text("failed".into()),
+        }])
+        .await
+        .expect("queued on the running turn");
+
+    assert!(session.record_next_pending_input(&context).await);
+
+    assert_eq!(
+        store
+            .get(&crate::background_tasks::TaskRegistry::submission_id(
+                "call"
+            ))
+            .await
+            .expect("submission")
+            .state,
+        chaos_ipc::background_tasks::TaskState::SubmissionUnknown
+    );
+    session
+        .abort_all_tasks(chaos_ipc::protocol::TurnAbortReason::Replaced)
+        .await;
+}
+
+#[tokio::test]
+async fn every_queued_message_is_recorded_before_the_next_sample() {
+    let (session, context) = crate::chaos::make_session_and_context().await;
+    let session = Arc::new(session);
+    let context = Arc::new(context);
+    let queued = ["one", "two", "three"];
+    // Park the turn at `deliver_task_completions`, right before it samples.
+    let hold_serial = session.completions.journal_serial.lock().await;
+    session
+        .spawn_task(
+            context.clone(),
+            Vec::new(),
+            crate::tasks::RegularTask::JournalRecovery,
+        )
+        .await;
+    session
+        .inject_response_items(
+            queued
+                .iter()
+                .map(|text| ResponseInputItem::Message {
+                    role: "user".into(),
+                    content: vec![ContentItem::InputText {
+                        text: (*text).into(),
+                    }],
+                })
+                .collect(),
+        )
+        .await
+        .expect("queued on the running turn");
+
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let recorded = session
+                .clone_history()
+                .await
+                .raw_items()
+                .iter()
+                .filter(|item| {
+                    matches!(
+                        item,
+                        chaos_ipc::models::ResponseItem::Message { content, .. }
+                            if matches!(
+                                content.first(),
+                                Some(ContentItem::InputText { text })
+                                    if queued.contains(&text.as_str())
+                            )
+                    )
+                })
+                .count();
+            if recorded == queued.len() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the whole queue should be recorded");
+    drop(hold_serial);
+    session
+        .abort_all_tasks(chaos_ipc::protocol::TurnAbortReason::Replaced)
+        .await;
 }

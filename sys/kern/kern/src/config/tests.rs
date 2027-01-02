@@ -139,6 +139,14 @@ fn assert_single_writable_root(config: &Config, expected_root: &AbsolutePathBuf)
     }
 }
 
+fn load_config_in(cfg: ConfigToml, chaos_home: &TempDir) -> std::io::Result<Config> {
+    Config::load_from_base_config_with_overrides(
+        cfg,
+        ConfigOverrides::default(),
+        chaos_home.path().to_path_buf(),
+    )
+}
+
 fn load_config_toml(cfg: ConfigToml) -> std::io::Result<Config> {
     Config::load_from_base_config_with_overrides(
         cfg,
@@ -558,11 +566,7 @@ fn config_defaults_to_file_cli_auth_store_mode() -> std::io::Result<()> {
     let chaos_home = TempDir::new()?;
     let cfg = ConfigToml::default();
 
-    let config = Config::load_from_base_config_with_overrides(
-        cfg,
-        ConfigOverrides::default(),
-        chaos_home.path().to_path_buf(),
-    )?;
+    let config = load_config_in(cfg, &chaos_home)?;
 
     assert_eq!(
         config.cli_auth_credentials_store_mode,
@@ -580,11 +584,7 @@ fn config_honors_explicit_keyring_auth_store_mode() -> std::io::Result<()> {
         ..Default::default()
     };
 
-    let config = Config::load_from_base_config_with_overrides(
-        cfg,
-        ConfigOverrides::default(),
-        chaos_home.path().to_path_buf(),
-    )?;
+    let config = load_config_in(cfg, &chaos_home)?;
 
     assert_eq!(
         config.cli_auth_credentials_store_mode,
@@ -602,11 +602,7 @@ fn feedback_enabled_defaults_to_true() -> std::io::Result<()> {
         ..Default::default()
     };
 
-    let config = Config::load_from_base_config_with_overrides(
-        cfg,
-        ConfigOverrides::default(),
-        chaos_home.path().to_path_buf(),
-    )?;
+    let config = load_config_in(cfg, &chaos_home)?;
 
     assert!(config.feedback_enabled);
 

@@ -23,7 +23,7 @@ use crate::common::{
     ResponseCreateWsRequestRef, ResponseEvent, ResponseStream, ResponsesApiRequest,
 };
 use crate::error::ApiError;
-use crate::rate_limits::{parse_all_rate_limits, parse_rate_limit_event};
+use crate::rate_limits::{parse_all_rate_limits, parse_header_str, parse_rate_limit_event};
 use crate::sse::responses::{
     ResponsesStreamEvent, is_invalid_encrypted_content_code, process_responses_event,
 };
@@ -104,14 +104,14 @@ impl ResponsesWebSocket {
         match &*slot {
             Slot::Ready {
                 key: current,
-                touched,
+                touched: since,
                 ..
-            } if *current == key && elapsed_since(*touched) < WARM_TTL => return,
-            Slot::Warming {
+            }
+            | Slot::Warming {
                 key: current,
-                started,
+                started: since,
                 ..
-            } if *current == key && elapsed_since(*started) < WARM_TTL => return,
+            } if *current == key && elapsed_since(*since) < WARM_TTL => return,
             _ => {}
         }
         *slot = Slot::Warming {
@@ -183,9 +183,7 @@ impl ResponsesWebSocket {
 
         let headers = socket.response.headers.clone();
         if let Some(state) = &turn_state
-            && let Some(value) = headers
-                .get("x-codex-turn-state")
-                .and_then(|v| v.to_str().ok())
+            && let Some(value) = parse_header_str(&headers, "x-codex-turn-state")
         {
             let _ = state.set(value.to_owned());
         }
@@ -321,10 +319,7 @@ async fn connect(connection: Connection) -> Result<ClientWebSocket, ApiError> {
     for (name, value) in &connection.headers {
         builder = builder.with_header(name.clone(), value.clone());
     }
-    let beta = connection
-        .headers
-        .get("openai-beta")
-        .and_then(|v| v.to_str().ok())
+    let beta = parse_header_str(&connection.headers, "openai-beta")
         .map(|existing| format!("{existing},{WEBSOCKET_BETA}"))
         .unwrap_or_else(|| WEBSOCKET_BETA.to_owned());
     let result = tokio::time::timeout(
@@ -371,7 +366,7 @@ fn elapsed_since(start: Instant) -> SignedDuration {
 
 fn handshake_events(headers: &HeaderMap) -> Vec<ResponseEvent> {
     let mut events = Vec::new();
-    if let Some(model) = headers.get("openai-model").and_then(|v| v.to_str().ok()) {
+    if let Some(model) = parse_header_str(headers, "openai-model") {
         events.push(ResponseEvent::ServerModel(model.into()));
     }
     events.extend(
@@ -379,7 +374,7 @@ fn handshake_events(headers: &HeaderMap) -> Vec<ResponseEvent> {
             .into_iter()
             .map(ResponseEvent::RateLimits),
     );
-    if let Some(etag) = headers.get("x-models-etag").and_then(|v| v.to_str().ok()) {
+    if let Some(etag) = parse_header_str(headers, "x-models-etag") {
         events.push(ResponseEvent::ModelsEtag(etag.into()));
     }
     if headers.contains_key("x-reasoning-included") {

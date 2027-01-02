@@ -47,11 +47,15 @@ pub(super) fn serialize_source(source: &SessionSource) -> Result<Value, JournalE
     to_jsonb(source, "source_json")
 }
 
+fn from_jsonb<T: serde::de::DeserializeOwned>(
+    value: Value,
+    field: &'static str,
+) -> Result<T, JournalError> {
+    serde_json::from_value(value).map_err(|source| JournalError::Deserialize { field, source })
+}
+
 fn deserialize_source(value: Value) -> Result<SessionSource, JournalError> {
-    serde_json::from_value(value).map_err(|source| JournalError::Deserialize {
-        field: "source_json",
-        source,
-    })
+    from_jsonb(value, "source_json")
 }
 
 pub(super) fn serialize_item(item: &RolloutItem) -> Result<Value, JournalError> {
@@ -91,8 +95,5 @@ fn replace_nul_in(text: &mut String) {
 }
 
 pub(super) fn deserialize_item(value: Value) -> Result<RolloutItem, JournalError> {
-    serde_json::from_value(value).map_err(|source| JournalError::Deserialize {
-        field: "payload_json",
-        source,
-    })
+    from_jsonb(value, "payload_json")
 }

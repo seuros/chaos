@@ -32,6 +32,7 @@ use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
+use core_test_support::submit_text_turn;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
 use core_test_support::user_turn_in_mode;
@@ -112,6 +113,60 @@ fn agent_message_text(item: &AgentMessageItem) -> String {
         .collect()
 }
 
+fn streamed_message_sse(added_text: &str, deltas: &[&str]) -> String {
+    let full_message = format!("{added_text}{}", deltas.concat());
+    let mut events = vec![
+        ev_response_created("resp-1"),
+        ev_message_item_added("msg-1", added_text),
+    ];
+    for delta in deltas {
+        events.push(ev_output_text_delta(delta));
+    }
+    events.push(ev_assistant_message("msg-1", &full_message));
+    events.push(ev_completed("resp-1"));
+    sse(events)
+}
+
+async fn collect_plan_items(
+    chaos: &chaos_kern::Process,
+) -> (
+    Vec<String>,
+    Option<String>,
+    Option<PlanItem>,
+    Option<AgentMessageItem>,
+) {
+    let mut agent_deltas = Vec::new();
+    let mut plan_delta = None;
+    let mut agent_item = None;
+    let mut plan_item = None;
+
+    while plan_delta.is_none() || agent_item.is_none() || plan_item.is_none() {
+        let ev = wait_for_event(chaos, |_| true).await;
+        match ev {
+            EventMsg::AgentMessageContentDelta(event) => {
+                agent_deltas.push(event.delta);
+            }
+            EventMsg::PlanDelta(event) => {
+                plan_delta = Some(event.delta);
+            }
+            EventMsg::ItemCompleted(ItemCompletedEvent {
+                item: TurnItem::AgentMessage(item),
+                ..
+            }) => {
+                agent_item = Some(item);
+            }
+            EventMsg::ItemCompleted(ItemCompletedEvent {
+                item: TurnItem::Plan(item),
+                ..
+            }) => {
+                plan_item = Some(item);
+            }
+            _ => {}
+        }
+    }
+    (agent_deltas, plan_delta, plan_item, agent_item)
+}
+
 async fn wait_for_reasoning_started(chaos: &chaos_kern::Process) -> ReasoningItem {
     wait_for_item_started(chaos, reasoning).await
 }
@@ -188,13 +243,7 @@ async fn assistant_message_item_is_emitted() -> anyhow::Result<()> {
     ]);
     mount_sse_once(&server, first_response).await;
 
-    chaos
-        .submit(
-            chaos
-                .user_turn(text_input("please summarize results"), None)
-                .await,
-        )
-        .await?;
+    submit_text_turn(&chaos, "please summarize results").await?;
 
     let started = wait_for_item_started(&chaos, agent_message).await;
     let completed = wait_for_item_completed(&chaos, agent_message).await;
@@ -235,13 +284,7 @@ async fn reasoning_item_is_emitted() -> anyhow::Result<()> {
     ]);
     mount_sse_once(&server, first_response).await;
 
-    chaos
-        .submit(
-            chaos
-                .user_turn(text_input("explain your reasoning"), None)
-                .await,
-        )
-        .await?;
+    submit_text_turn(&chaos, "explain your reasoning").await?;
 
     let started = wait_for_reasoning_started(&chaos).await;
     let completed = wait_for_item_completed(&chaos, reasoning).await;
@@ -283,9 +326,7 @@ async fn web_search_item_is_emitted() -> anyhow::Result<()> {
     ]);
     mount_sse_once(&server, first_response).await;
 
-    chaos
-        .submit(chaos.user_turn(text_input("find the weather"), None).await)
-        .await?;
+    submit_text_turn(&chaos, "find the weather").await?;
 
     let started = wait_for_item_started(&chaos, web_search).await;
     let completed = wait_for_item_completed(&chaos, web_search).await;
@@ -326,13 +367,7 @@ async fn image_generation_call_event_is_emitted() -> anyhow::Result<()> {
     ]);
     mount_sse_once(&server, first_response).await;
 
-    chaos
-        .submit(
-            chaos
-                .user_turn(text_input("generate a tiny blue square"), None)
-                .await,
-        )
-        .await?;
+    submit_text_turn(&chaos, "generate a tiny blue square").await?;
 
     let started = wait_for_item_started(&chaos, image_generation).await;
     let completed = wait_for_item_completed(&chaos, image_generation).await;
@@ -377,9 +412,7 @@ async fn image_generation_call_event_is_emitted_when_image_save_fails() -> anyho
     ]);
     mount_sse_once(&server, first_response).await;
 
-    chaos
-        .submit(chaos.user_turn(text_input("generate an image"), None).await)
-        .await?;
+    submit_text_turn(&chaos, "generate an image").await?;
 
     let started = wait_for_item_started(&chaos, image_generation).await;
     let completed = wait_for_item_completed(&chaos, image_generation).await;
@@ -409,22 +442,9 @@ async fn agent_message_content_delta_has_item_metadata() -> anyhow::Result<()> {
         ..
     } = test_chaos().build(&server).await?;
 
-    let stream = sse(vec![
-        ev_response_created("resp-1"),
-        ev_message_item_added("msg-1", ""),
-        ev_output_text_delta("streamed response"),
-        ev_assistant_message("msg-1", "streamed response"),
-        ev_completed("resp-1"),
-    ]);
-    mount_sse_once(&server, stream).await;
+    mount_sse_once(&server, streamed_message_sse("", &["streamed response"])).await;
 
-    chaos
-        .submit(
-            chaos
-                .user_turn(text_input("please stream text"), None)
-                .await,
-        )
-        .await?;
+    submit_text_turn(&chaos, "please stream text").await?;
 
     let (started_turn_id, started_item) = wait_for_event_match(&chaos, |ev| match ev {
         EventMsg::ItemStarted(ItemStartedEvent {
@@ -469,14 +489,7 @@ async fn plan_mode_emits_plan_item_from_proposed_plan_block() -> anyhow::Result<
 
     let plan_block = "<proposed_plan>\n- Step 1\n- Step 2\n</proposed_plan>\n";
     let full_message = format!("Intro\n{plan_block}Outro");
-    let stream = sse(vec![
-        ev_response_created("resp-1"),
-        ev_message_item_added("msg-1", ""),
-        ev_output_text_delta(&full_message),
-        ev_assistant_message("msg-1", &full_message),
-        ev_completed("resp-1"),
-    ]);
-    mount_sse_once(&server, stream).await;
+    mount_sse_once(&server, streamed_message_sse("", &[&full_message])).await;
 
     submit_plan_request(&chaos, &session_configured.model).await?;
 
@@ -514,46 +527,11 @@ async fn plan_mode_strips_plan_from_agent_messages() -> anyhow::Result<()> {
 
     let plan_block = "<proposed_plan>\n- Step 1\n- Step 2\n</proposed_plan>\n";
     let full_message = format!("Intro\n{plan_block}Outro");
-    let stream = sse(vec![
-        ev_response_created("resp-1"),
-        ev_message_item_added("msg-1", ""),
-        ev_output_text_delta(&full_message),
-        ev_assistant_message("msg-1", &full_message),
-        ev_completed("resp-1"),
-    ]);
-    mount_sse_once(&server, stream).await;
+    mount_sse_once(&server, streamed_message_sse("", &[&full_message])).await;
 
     submit_plan_request(&chaos, &session_configured.model).await?;
 
-    let mut agent_deltas = Vec::new();
-    let mut plan_delta = None;
-    let mut agent_item = None;
-    let mut plan_item = None;
-
-    while plan_delta.is_none() || agent_item.is_none() || plan_item.is_none() {
-        let ev = wait_for_event(&chaos, |_| true).await;
-        match ev {
-            EventMsg::AgentMessageContentDelta(event) => {
-                agent_deltas.push(event.delta);
-            }
-            EventMsg::PlanDelta(event) => {
-                plan_delta = Some(event.delta);
-            }
-            EventMsg::ItemCompleted(ItemCompletedEvent {
-                item: TurnItem::AgentMessage(item),
-                ..
-            }) => {
-                agent_item = Some(item);
-            }
-            EventMsg::ItemCompleted(ItemCompletedEvent {
-                item: TurnItem::Plan(item),
-                ..
-            }) => {
-                plan_item = Some(item);
-            }
-            _ => {}
-        }
-    }
+    let (agent_deltas, plan_delta, plan_item, agent_item) = collect_plan_items(&chaos).await;
 
     let agent_text = agent_deltas.concat();
     assert_eq!(agent_text, "Intro\nOutro");
@@ -587,18 +565,7 @@ async fn plan_mode_streaming_citations_are_stripped_across_added_deltas_and_done
         "citation>plan-doc</oai-mem-citation>\n- Step 2\n</proposed_plan>\nOu",
         "tro",
     ];
-    let full_message = format!("{added_text}{}", deltas.concat());
-
-    let mut events = vec![
-        ev_response_created("resp-1"),
-        ev_message_item_added("msg-1", added_text),
-    ];
-    for delta in deltas {
-        events.push(ev_output_text_delta(delta));
-    }
-    events.push(ev_assistant_message("msg-1", &full_message));
-    events.push(ev_completed("resp-1"));
-    mount_sse_once(&server, sse(events)).await;
+    mount_sse_once(&server, streamed_message_sse(added_text, &deltas)).await;
 
     chaos
         .submit(user_turn_in_mode(
@@ -744,18 +711,7 @@ async fn plan_mode_streaming_proposed_plan_tag_split_across_added_and_delta_is_p
 
     let added_text = "Intro\n<proposed";
     let deltas = ["_plan>\n- Step 1\n</proposed_plan>\nOutro"];
-    let full_message = format!("{added_text}{}", deltas.concat());
-
-    let mut events = vec![
-        ev_response_created("resp-1"),
-        ev_message_item_added("msg-1", added_text),
-    ];
-    for delta in deltas {
-        events.push(ev_output_text_delta(delta));
-    }
-    events.push(ev_assistant_message("msg-1", &full_message));
-    events.push(ev_completed("resp-1"));
-    mount_sse_once(&server, sse(events)).await;
+    mount_sse_once(&server, streamed_message_sse(added_text, &deltas)).await;
 
     submit_plan_request(&chaos, &session_configured.model).await?;
 
@@ -825,42 +781,11 @@ async fn plan_mode_handles_missing_plan_close_tag() -> anyhow::Result<()> {
     } = test_chaos().build(&server).await?;
 
     let full_message = "Intro\n<proposed_plan>\n- Step 1\n";
-    let stream = sse(vec![
-        ev_response_created("resp-1"),
-        ev_message_item_added("msg-1", ""),
-        ev_output_text_delta(full_message),
-        ev_assistant_message("msg-1", full_message),
-        ev_completed("resp-1"),
-    ]);
-    mount_sse_once(&server, stream).await;
+    mount_sse_once(&server, streamed_message_sse("", &[full_message])).await;
 
     submit_plan_request(&chaos, &session_configured.model).await?;
 
-    let mut plan_delta = None;
-    let mut plan_item = None;
-    let mut agent_item = None;
-
-    while plan_delta.is_none() || plan_item.is_none() || agent_item.is_none() {
-        let ev = wait_for_event(&chaos, |_| true).await;
-        match ev {
-            EventMsg::PlanDelta(event) => {
-                plan_delta = Some(event.delta);
-            }
-            EventMsg::ItemCompleted(ItemCompletedEvent {
-                item: TurnItem::Plan(item),
-                ..
-            }) => {
-                plan_item = Some(item);
-            }
-            EventMsg::ItemCompleted(ItemCompletedEvent {
-                item: TurnItem::AgentMessage(item),
-                ..
-            }) => {
-                agent_item = Some(item);
-            }
-            _ => {}
-        }
-    }
+    let (_, plan_delta, plan_item, agent_item) = collect_plan_items(&chaos).await;
 
     assert_eq!(plan_delta.unwrap(), "- Step 1\n");
     assert_eq!(plan_item.unwrap().text, "- Step 1\n");
@@ -892,9 +817,7 @@ async fn reasoning_content_delta_has_item_metadata() -> anyhow::Result<()> {
     ]);
     mount_sse_once(&server, stream).await;
 
-    chaos
-        .submit(chaos.user_turn(text_input("reason through it"), None).await)
-        .await?;
+    submit_text_turn(&chaos, "reason through it").await?;
 
     let reasoning_item = wait_for_reasoning_started(&chaos).await;
 
@@ -931,13 +854,7 @@ async fn reasoning_raw_content_delta_emitted() -> anyhow::Result<()> {
     ]);
     mount_sse_once(&server, stream).await;
 
-    chaos
-        .submit(
-            chaos
-                .user_turn(text_input("show raw reasoning"), None)
-                .await,
-        )
-        .await?;
+    submit_text_turn(&chaos, "show raw reasoning").await?;
 
     let reasoning_item = wait_for_reasoning_started(&chaos).await;
 

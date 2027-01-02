@@ -185,10 +185,7 @@ async fn recovery_only_never_boots_history_or_exposes_it_to_an_ordinary_caller()
         .unwrap();
     let capacity = Arc::new(Semaphore::new(1));
     let store = store_like(&fixture, fixture.store.policy_digest.clone(), true);
-    let (manager, recovered) =
-        SessionManager::restore(8, Duration::from_secs(3600), store, &capacity)
-            .await
-            .unwrap();
+    let (manager, recovered) = restored(store, &capacity).await;
     assert!(recovered.is_empty());
     let manager = Arc::new(manager);
     let session = manager.get(&fixture.session.id).unwrap();
@@ -300,10 +297,7 @@ async fn legacy_scope_requires_recovery_instead_of_unverified_policy_adoption() 
         policy: None,
         recovery_only: true,
     });
-    let (manager, recovered) =
-        SessionManager::restore(8, Duration::from_secs(3600), recovery, &capacity)
-            .await
-            .unwrap();
+    let (manager, recovered) = restored(recovery, &capacity).await;
     assert!(recovered.is_empty());
     assert_eq!(
         manager.get(&id.to_string()).unwrap().snapshot().status,

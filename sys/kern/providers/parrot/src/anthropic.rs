@@ -405,8 +405,7 @@ fn convert_input_to_messages(input: &[ResponseItem]) -> Vec<AnthropicMessage> {
                         ContentItem::Document { name, text, .. }
                             if anthropic_role == "assistant" =>
                         {
-                            let text = crate::common::document_text(name.as_deref(), text);
-                            Some(serde_json::json!({"type": "text", "text": text}))
+                            Some(crate::common::document_text_part(name.as_deref(), text))
                         }
                         _ => convert_content_item(item),
                     })

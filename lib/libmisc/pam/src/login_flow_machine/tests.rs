@@ -86,8 +86,14 @@ async fn server_without_device_flow() -> MockServer {
     server
 }
 
-#[tokio::test]
-async fn unsupported_device_flow_fails_without_browser_when_not_permitted() {
+struct DeviceFlow {
+    handle: LoginFlowHandle,
+    driver: tokio::task::JoinHandle<()>,
+    _server: MockServer,
+    _home: tempfile::TempDir,
+}
+
+async fn pending_device_flow(allow_browser_fallback: bool) -> DeviceFlow {
     let home = tempfile::tempdir().unwrap();
     let server = server_without_device_flow().await;
     let mut opts = options(&home);
@@ -95,50 +101,48 @@ async fn unsupported_device_flow_fails_without_browser_when_not_permitted() {
     let (mut handle, driver) = start_login_flow(
         opts,
         LoginFlowMode::DeviceCode {
-            allow_browser_fallback: false,
+            allow_browser_fallback,
         },
     );
     assert!(matches!(
         next(&mut handle).await,
         LoginFlowUpdate::DeviceCodePending
     ));
+    DeviceFlow {
+        handle,
+        driver,
+        _server: server,
+        _home: home,
+    }
+}
+
+#[tokio::test]
+async fn unsupported_device_flow_fails_without_browser_when_not_permitted() {
+    let mut flow = pending_device_flow(false).await;
     assert!(matches!(
-        next(&mut handle).await,
+        next(&mut flow.handle).await,
         LoginFlowUpdate::Failed { .. }
     ));
-    assert!(handle.recv().await.is_none());
-    driver.await.unwrap();
+    assert!(flow.handle.recv().await.is_none());
+    flow.driver.await.unwrap();
 }
 
 #[tokio::test]
 async fn permitted_device_fallback_emits_unsupported_before_browser() {
-    let home = tempfile::tempdir().unwrap();
-    let server = server_without_device_flow().await;
-    let mut opts = options(&home);
-    opts.issuer = server.uri();
-    let (mut handle, driver) = start_login_flow(
-        opts,
-        LoginFlowMode::DeviceCode {
-            allow_browser_fallback: true,
-        },
-    );
+    let mut flow = pending_device_flow(true).await;
     assert!(matches!(
-        next(&mut handle).await,
-        LoginFlowUpdate::DeviceCodePending
-    ));
-    assert!(matches!(
-        next(&mut handle).await,
+        next(&mut flow.handle).await,
         LoginFlowUpdate::DeviceCodeUnsupported
     ));
     assert!(matches!(
-        next(&mut handle).await,
+        next(&mut flow.handle).await,
         LoginFlowUpdate::BrowserOpened { .. }
     ));
-    handle.cancel();
+    flow.handle.cancel();
     assert!(matches!(
-        next(&mut handle).await,
+        next(&mut flow.handle).await,
         LoginFlowUpdate::Cancelled
     ));
-    assert!(handle.recv().await.is_none());
-    driver.await.unwrap();
+    assert!(flow.handle.recv().await.is_none());
+    flow.driver.await.unwrap();
 }

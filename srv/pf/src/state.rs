@@ -83,6 +83,13 @@ pub fn build_config_state(
     })
 }
 
+pub(crate) fn lowercase_set(entries: &[String]) -> HashSet<String> {
+    entries
+        .iter()
+        .map(|entry| entry.to_ascii_lowercase())
+        .collect()
+}
+
 pub fn validate_policy_against_constraints(
     config: &NetworkProxyConfig,
     constraints: &NetworkProxyConstraints,
@@ -122,13 +129,6 @@ pub fn validate_policy_against_constraints(
                 Ok(())
             }
         })
-    }
-
-    fn lowercase_set(entries: &[String]) -> HashSet<String> {
-        entries
-            .iter()
-            .map(|entry| entry.to_ascii_lowercase())
-            .collect()
     }
 
     fn require_managed_entries(

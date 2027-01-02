@@ -22,14 +22,18 @@ fn turn(model: &str) -> TurnRequest {
     crate::endpoint::test_support::empty_turn_request(model)
 }
 
-fn user(text: &str) -> ResponseItem {
+fn input_message(role: &str, text: &str) -> ResponseItem {
     ResponseItem::Message {
         id: None,
-        role: "user".into(),
+        role: role.into(),
         content: vec![ContentItem::InputText { text: text.into() }],
         end_turn: None,
         phase: None,
     }
+}
+
+fn user(text: &str) -> ResponseItem {
+    input_message("user", text)
 }
 
 fn assistant(text: &str) -> ResponseItem {
@@ -390,13 +394,7 @@ fn partial_usage_is_unknown_rather_than_zero() {
 }
 
 fn developer(text: &str) -> ResponseItem {
-    ResponseItem::Message {
-        id: None,
-        role: "developer".into(),
-        content: vec![ContentItem::InputText { text: text.into() }],
-        end_turn: None,
-        phase: None,
-    }
+    input_message("developer", text)
 }
 
 fn shell_tool() -> chaos_abi::ToolDef {

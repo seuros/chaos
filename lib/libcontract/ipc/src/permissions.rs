@@ -4,6 +4,9 @@ mod paths;
 mod policy;
 mod resolution;
 
+pub(crate) use conversions::path_entry;
+pub(crate) use conversions::special;
+
 pub use access_modes::SocketPolicy;
 pub use access_modes::VfsAccessMode;
 pub use paths::VfsPath;

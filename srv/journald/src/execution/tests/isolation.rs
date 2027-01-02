@@ -10,6 +10,20 @@ fn scoped_claim(id: Uuid, scope: &str, digest: &str) -> ExecutionRequest {
     }
 }
 
+async fn claim_scoped<S: JournalStore>(
+    store: &S,
+    id: Uuid,
+    scope: &str,
+    digest: &str,
+) -> (ExecutionSession, ExecutionLease) {
+    claimed(
+        store
+            .execution(scoped_claim(id, scope, digest))
+            .await
+            .unwrap(),
+    )
+}
+
 async fn assert_scope_isolation<S: JournalStore>(store: &S) {
     let scope = Uuid::new_v4().to_string();
     let (a, b) = tokio::join!(
@@ -39,36 +53,20 @@ async fn assert_scope_isolation<S: JournalStore>(store: &S) {
             .is_err(),
         "legacy claims cannot bypass a bound scope"
     );
-    let (_, lease) = claimed(
-        store
-            .execution(scoped_claim(id, &scope, &digest))
-            .await
-            .unwrap(),
-    );
+    let (_, lease) = claim_scoped(store, id, &scope, &digest).await;
     let process_id = ProcessId::new();
     assert!(
         store
-            .execution(ExecutionRequest::BindProcess {
-                lease: lease.clone(),
-                process_id,
-            })
+            .execution(bind_process(&lease, process_id))
             .await
             .is_err(),
         "unverified journal history must not be implicitly adopted"
     );
     store
-        .execution(ExecutionRequest::BindNewProcess {
-            lease: lease.clone(),
-            process_id,
-        })
+        .execution(bind_created_process(&lease, process_id))
         .await
         .unwrap();
-    store
-        .execution(ExecutionRequest::Close {
-            lease: lease.clone(),
-        })
-        .await
-        .unwrap();
+    store.execution(close(&lease)).await.unwrap();
 
     // Closure releases the live-consumer reservation, NOT tenant ownership.
     let other_scope = Uuid::new_v4().to_string();
@@ -79,33 +77,17 @@ async fn assert_scope_isolation<S: JournalStore>(store: &S) {
         })
         .await
         .unwrap();
-    let (_, other) = claimed(
-        store
-            .execution(scoped_claim(Uuid::new_v4(), &other_scope, &digest))
-            .await
-            .unwrap(),
-    );
+    let (_, other) = claim_scoped(store, Uuid::new_v4(), &other_scope, &digest).await;
     for bind in [
-        ExecutionRequest::BindProcess {
-            lease: other.clone(),
-            process_id,
-        },
-        ExecutionRequest::BindNewProcess {
-            lease: other.clone(),
-            process_id,
-        },
+        bind_process(&other, process_id),
+        bind_created_process(&other, process_id),
     ] {
         assert!(
             store.execution(bind).await.is_err(),
             "another tenant cannot relabel closed history"
         );
     }
-    let (_, same) = claimed(
-        store
-            .execution(scoped_claim(Uuid::new_v4(), &scope, &digest))
-            .await
-            .unwrap(),
-    );
+    let (_, same) = claim_scoped(store, Uuid::new_v4(), &scope, &digest).await;
     store
         .execution(ExecutionRequest::BindProcess {
             lease: same,

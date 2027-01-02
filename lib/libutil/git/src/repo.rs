@@ -16,6 +16,13 @@ pub struct RepoInfo {
     pub default_branch: Option<String>,
 }
 
+pub(crate) fn head_branch(repo: &gix::Repository) -> Option<String> {
+    repo.head_ref()
+        .ok()
+        .flatten()
+        .map(|r| r.name().shorten().to_string())
+}
+
 pub fn info(cwd: &Path) -> Result<RepoInfo, GitError> {
     let repo = open_repo(cwd)?;
 
@@ -26,11 +33,7 @@ pub fn info(cwd: &Path) -> Result<RepoInfo, GitError> {
 
     let head_sha = repo.head_id().ok().map(|id| id.to_string());
 
-    let branch = repo
-        .head_ref()
-        .ok()
-        .flatten()
-        .map(|r| r.name().shorten().to_string());
+    let branch = head_branch(&repo);
 
     let remote_url = repo
         .find_default_remote(gix::remote::Direction::Fetch)

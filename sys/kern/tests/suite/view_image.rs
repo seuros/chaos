@@ -871,9 +871,7 @@ async fn view_image_tool_returns_unsupported_message_for_text_only_model() -> an
         ..
     } = test_chaos()
         .with_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(|config| {
-            config.model = Some(model_slug.to_string());
-        })
+        .with_model(model_slug)
         .build(&server)
         .await?;
 

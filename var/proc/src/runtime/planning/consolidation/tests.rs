@@ -1,5 +1,6 @@
-use super::super::tests::{add, create, fixture, request};
+use super::super::tests::{add, clarification, create, fixture, request};
 use super::*;
+use crate::runtime::test_support::open_sqlite_db;
 
 fn consolidation_request(plan: &str, task: Option<&str>) -> ConsolidationRequest {
     ConsolidationRequest {
@@ -17,18 +18,8 @@ async fn pending_request(
     workspace: &str,
 ) -> anyhow::Result<ConsolidationRequest> {
     let plan = create(db, actor, workspace).await?;
-    db.planning_mutate(
-        actor,
-        &request(
-            Some(&plan.id),
-            None,
-            PlanChange::Clarify {
-                task: None,
-                text: "Apply once".into(),
-            },
-        ),
-    )
-    .await?;
+    db.planning_mutate(actor, &clarification(&plan.id, None, "Apply once".into()))
+        .await?;
     Ok(consolidation_request(&plan.id, None))
 }
 
@@ -47,16 +38,7 @@ pub(in crate::runtime::planning) async fn roundtrip(
     for task in [None, Some("T1")] {
         let plan = create(db, actor, workspace).await?;
         add(db, actor, &plan.id, 1).await?;
-        let clarify = |text: &str| {
-            request(
-                Some(&plan.id),
-                None,
-                PlanChange::Clarify {
-                    task: task.map(str::to_owned),
-                    text: text.into(),
-                },
-            )
-        };
+        let clarify = |text: &str| clarification(&plan.id, task, text.into());
         db.planning_mutate(actor, &clarify("Use Markdown")).await?;
         assert!(
             db.planning_pending_consolidations(&actor.session, "")
@@ -244,8 +226,7 @@ async fn consolidation_survives_reopening_sqlite() -> anyhow::Result<()> {
         .await?;
     let execution = claim(&db, &job).await?;
     drop(db);
-    let reopened =
-        RuntimeDbHandle::Sqlite(StateRuntime::init(home.path().into(), "test".into()).await?);
+    let reopened = open_sqlite_db(home.path()).await?;
     let recovered = reopened
         .planning_pending_consolidations(&actor.session, "")
         .await?;

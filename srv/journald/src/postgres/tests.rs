@@ -1,5 +1,4 @@
 use chaos_ipc::ProcessId;
-use chaos_ipc::protocol::CompactedItem;
 use chaos_ipc::protocol::RolloutItem;
 use chaos_ipc::protocol::SessionSource;
 
@@ -8,6 +7,7 @@ use crate::CreateProcessInput;
 use crate::InitializeProcessInput;
 use crate::JournalClient;
 use crate::JournalEntry;
+use crate::test_support::{compacted, single_append};
 
 const TEST_DATABASE_URL_ENV: &str = "TEST_DATABASE_URL";
 
@@ -18,13 +18,6 @@ fn postgres_test_url() -> Option<String> {
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
-}
-
-fn compacted(message: &str) -> RolloutItem {
-    RolloutItem::Compacted(CompactedItem {
-        message: message.to_string(),
-        replacement_history: Vec::new(),
-    })
 }
 
 #[tokio::test]
@@ -91,17 +84,13 @@ async fn postgres_client_supports_complete_journal_lifecycle() {
         .expect("acquire resumed PostgreSQL lease");
     let second_item = compacted("second");
     client
-        .append_batch(AppendBatchInput {
+        .append_batch(single_append(
             process_id,
-            owner_id: resumed_owner.clone(),
-            lease_token: resumed_lease.lease_token.clone(),
-            expected_next_seq: loaded.next_seq,
-            items: vec![JournalEntry {
-                seq: loaded.next_seq,
-                recorded_at: jiff::Timestamp::now(),
-                item: second_item.clone(),
-            }],
-        })
+            resumed_owner.clone(),
+            resumed_lease.lease_token.clone(),
+            loaded.next_seq,
+            second_item.clone(),
+        ))
         .await
         .expect("append resumed PostgreSQL journal");
 
@@ -303,17 +292,13 @@ async fn postgres_append_batch_accepts_nul_in_payloads() {
         .await
         .expect("initialize PostgreSQL journal");
     client
-        .append_batch(AppendBatchInput {
+        .append_batch(single_append(
             process_id,
-            owner_id: owner_id.clone(),
-            lease_token: initialized.lease.lease_token.clone(),
-            expected_next_seq: initialized.next_seq,
-            items: vec![JournalEntry {
-                seq: initialized.next_seq,
-                recorded_at: jiff::Timestamp::now(),
-                item: compacted("exit\u{0}code"),
-            }],
-        })
+            owner_id.clone(),
+            initialized.lease.lease_token.clone(),
+            initialized.next_seq,
+            compacted("exit\u{0}code"),
+        ))
         .await
         .expect("append NUL payload to PostgreSQL journal");
 

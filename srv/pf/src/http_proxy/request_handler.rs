@@ -520,11 +520,7 @@ pub(super) async fn http_plain_proxy(
         Ok(allow) => allow,
         Err(resp) => return Ok(resp),
     };
-    let client = if allow_upstream_proxy {
-        UpstreamClient::from_env_proxy()
-    } else {
-        UpstreamClient::direct()
-    };
+    let client = UpstreamClient::for_policy(allow_upstream_proxy);
 
     // Strip hop-by-hop headers only after extracting metadata used for policy correlation.
     remove_hop_by_hop_request_headers(req.headers_mut());

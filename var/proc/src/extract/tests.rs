@@ -1,10 +1,10 @@
 use super::apply_rollout_item;
 use super::rollout_item_affects_process_metadata;
 use crate::model::ProcessMetadata;
+use crate::runtime::test_support::user_message_item;
 use chaos_ipc::ProcessId;
 use chaos_ipc::config_types::ReasoningSummary;
 use chaos_ipc::models::ContentItem;
-use chaos_ipc::models::ResponseItem;
 use chaos_ipc::permissions::SocketPolicy;
 use chaos_ipc::permissions::VfsPolicy;
 use chaos_ipc::protocol::ApprovalPolicy;
@@ -25,14 +25,8 @@ use uuid::Uuid;
 #[test]
 fn response_item_user_messages_set_title_and_first_user_message() {
     let mut metadata = metadata_for_test();
-    let item = RolloutItem::ResponseItem(ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "hello from response item".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
+    let item = user_message_item(ContentItem::InputText {
+        text: "hello from response item".to_string(),
     });
 
     apply_rollout_item(&mut metadata, &item, "test-provider");
@@ -48,20 +42,14 @@ fn response_item_user_messages_set_title_and_first_user_message() {
 #[test]
 fn response_item_user_message_strips_environment_context_and_request_marker() {
     let mut metadata = metadata_for_test();
-    let item = RolloutItem::ResponseItem(ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: concat!(
-                "<environment_context>\n",
-                "  <cwd>/tmp</cwd>\n",
-                "</environment_context>\n\n",
-                "## My request for FreeChaOS: Fix resume metadata"
-            )
-            .to_string(),
-        }],
-        end_turn: None,
-        phase: None,
+    let item = user_message_item(ContentItem::InputText {
+        text: concat!(
+            "<environment_context>\n",
+            "  <cwd>/tmp</cwd>\n",
+            "</environment_context>\n\n",
+            "## My request for FreeChaOS: Fix resume metadata"
+        )
+        .to_string(),
     });
 
     apply_rollout_item(&mut metadata, &item, "test-provider");
@@ -76,14 +64,8 @@ fn response_item_user_message_strips_environment_context_and_request_marker() {
 #[test]
 fn response_item_image_only_user_message_sets_image_placeholder_preview() {
     let mut metadata = metadata_for_test();
-    let item = RolloutItem::ResponseItem(ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputImage {
-            image_url: "https://example.com/image.png".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
+    let item = user_message_item(ContentItem::InputImage {
+        image_url: "https://example.com/image.png".to_string(),
     });
 
     apply_rollout_item(&mut metadata, &item, "test-provider");

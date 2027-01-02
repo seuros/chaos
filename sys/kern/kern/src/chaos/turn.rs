@@ -18,7 +18,6 @@ use chaos_ipc::protocol::HookRunSummary;
 use chaos_ipc::protocol::RolloutItem;
 use chaos_ipc::protocol::SessionSource;
 use chaos_ipc::protocol::SubAgentSource;
-use chaos_ipc::protocol::TurnStartedEvent;
 use chaos_ipc::protocol::WarningEvent;
 use chaos_ipc::user_input::UserInput;
 use jiff::Timestamp;

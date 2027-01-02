@@ -1,18 +1,6 @@
-use super::LOCK_FILENAME;
+use super::create_lock;
 use super::janitor_cleanup;
 use std::fs;
-use std::fs::File;
-use std::path::Path;
-
-fn create_lock(dir: &Path) -> std::io::Result<File> {
-    let lock_path = dir.join(LOCK_FILENAME);
-    File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(lock_path)
-}
 
 #[test]
 fn janitor_skips_dirs_without_lock_file() -> std::io::Result<()> {

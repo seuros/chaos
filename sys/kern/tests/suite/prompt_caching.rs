@@ -7,21 +7,25 @@ use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::ENVIRONMENT_CONTEXT_OPEN_TAG;
 use chaos_ipc::protocol::Op;
 use chaos_ipc::protocol::SandboxPolicy;
+use chaos_kern::Process;
 use chaos_kern::config::Config;
 use chaos_kern::shell::Shell;
 use chaos_kern::shell::default_user_shell;
 use chaos_kern::test_support::text_input;
 use chaos_realpath::AbsolutePathBuf;
+use core_test_support::responses::ResponseMock;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
+use core_test_support::submit_text_turn;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
 use core_test_support::wait_for_completion;
 use tempfile::TempDir;
+use wiremock::MockServer;
 
 fn text_user_input(text: String) -> serde_json::Value {
     text_user_input_parts(vec![text])
@@ -139,12 +143,7 @@ fn default_turn(text: &str, config: &Config, model: String) -> Op {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn prefixes_context_and_instructions_once_and_consistently_across_requests()
--> anyhow::Result<()> {
-    skip_if_no_network!(Ok(()));
-    use pretty_assertions::assert_eq;
-
+async fn two_turn_fixture() -> anyhow::Result<(MockServer, ResponseMock, ResponseMock, TestChaos)> {
     let server = start_mock_server().await;
     let req1 = mount_sse_once(
         &server,
@@ -156,29 +155,39 @@ async fn prefixes_context_and_instructions_once_and_consistently_across_requests
         sse(vec![ev_response_created("resp-2"), ev_completed("resp-2")]),
     )
     .await;
+    let test = test_chaos()
+        .with_config(|config| {
+            config.user_instructions = Some("be consistent and helpful".to_string());
+        })
+        .build(&server)
+        .await?;
+    Ok((server, req1, req2, test))
+}
 
+async fn run_plain_turn(chaos: &Process, text: &str) -> anyhow::Result<()> {
+    submit_text_turn(chaos, text).await?;
+    wait_for_completion(chaos).await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn prefixes_context_and_instructions_once_and_consistently_across_requests()
+-> anyhow::Result<()> {
+    skip_if_no_network!(Ok(()));
+    use pretty_assertions::assert_eq;
+
+    let (_server, req1, req2, test) = two_turn_fixture().await?;
     let TestChaos {
         home: _home,
         cwd: _cwd,
         process: chaos,
         config,
         ..
-    } = test_chaos()
-        .with_config(|config| {
-            config.user_instructions = Some("be consistent and helpful".to_string());
-        })
-        .build(&server)
-        .await?;
+    } = test;
 
-    chaos
-        .submit(chaos.user_turn(text_input("hello 1"), None).await)
-        .await?;
-    wait_for_completion(&chaos).await;
+    run_plain_turn(&chaos, "hello 1").await?;
 
-    chaos
-        .submit(chaos.user_turn(text_input("hello 2"), None).await)
-        .await?;
-    wait_for_completion(&chaos).await;
+    run_plain_turn(&chaos, "hello 2").await?;
 
     let (body1, body2) = without_runtime_guidance(
         req1.single_request().body_json(),
@@ -233,35 +242,16 @@ async fn overrides_turn_context_but_keeps_cached_prefix_and_key_constant() -> an
     skip_if_no_network!(Ok(()));
     use pretty_assertions::assert_eq;
 
-    let server = start_mock_server().await;
-    let req1 = mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
-    )
-    .await;
-    let req2 = mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp-2"), ev_completed("resp-2")]),
-    )
-    .await;
-
+    let (_server, req1, req2, test) = two_turn_fixture().await?;
     let TestChaos {
         process: chaos,
         home: _home,
         cwd: _cwd,
         ..
-    } = test_chaos()
-        .with_config(|config| {
-            config.user_instructions = Some("be consistent and helpful".to_string());
-        })
-        .build(&server)
-        .await?;
+    } = test;
 
     // First turn
-    chaos
-        .submit(chaos.user_turn(text_input("hello 1"), None).await)
-        .await?;
-    wait_for_completion(&chaos).await;
+    run_plain_turn(&chaos, "hello 1").await?;
 
     let writable = TempDir::new().unwrap();
     let new_policy = SandboxPolicy::WorkspaceWrite {
@@ -294,10 +284,7 @@ async fn overrides_turn_context_but_keeps_cached_prefix_and_key_constant() -> an
     })
     .await?;
 
-    chaos
-        .submit(chaos.user_turn(text_input("hello 2"), None).await)
-        .await?;
-    wait_for_completion(&chaos).await;
+    run_plain_turn(&chaos, "hello 2").await?;
 
     let request1 = req1.single_request();
     let request2 = req2.single_request();
@@ -310,11 +297,7 @@ async fn overrides_turn_context_but_keeps_cached_prefix_and_key_constant() -> an
 
     // The entire prefix from the first request should be identical and reused
     // as the prefix of the second request, ensuring cache hit potential.
-    let expected_user_message_2 = serde_json::json!({
-        "type": "message",
-        "role": "user",
-        "content": [ { "type": "input_text", "text": "hello 2" } ]
-    });
+    let expected_user_message_2 = text_user_input("hello 2".to_string());
     let body1_input = body1["input"].as_array().expect("input array");
     let body2_input = body2["input"].as_array().expect("input array");
     let expected_permissions_msg = body1_input[0].clone();
@@ -337,35 +320,16 @@ async fn per_turn_overrides_keep_cached_prefix_and_key_constant() -> anyhow::Res
     skip_if_no_network!(Ok(()));
     use pretty_assertions::assert_eq;
 
-    let server = start_mock_server().await;
-    let req1 = mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
-    )
-    .await;
-    let req2 = mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp-2"), ev_completed("resp-2")]),
-    )
-    .await;
-
+    let (_server, req1, req2, test) = two_turn_fixture().await?;
     let TestChaos {
         process: chaos,
         home: _home,
         cwd: _cwd,
         ..
-    } = test_chaos()
-        .with_config(|config| {
-            config.user_instructions = Some("be consistent and helpful".to_string());
-        })
-        .build(&server)
-        .await?;
+    } = test;
 
     // First turn
-    chaos
-        .submit(chaos.user_turn(text_input("hello 1"), None).await)
-        .await?;
-    wait_for_completion(&chaos).await;
+    run_plain_turn(&chaos, "hello 1").await?;
 
     // Second turn using per-turn overrides via UserTurn
     let new_cwd = TempDir::new().unwrap();
@@ -410,11 +374,7 @@ async fn per_turn_overrides_keep_cached_prefix_and_key_constant() -> anyhow::Res
 
     // The entire prefix from the first request should be identical and reused
     // as the prefix of the second request.
-    let expected_user_message_2 = serde_json::json!({
-        "type": "message",
-        "role": "user",
-        "content": [ { "type": "input_text", "text": "hello 2" } ]
-    });
+    let expected_user_message_2 = text_user_input("hello 2".to_string());
     let body1_input = body1["input"].as_array().expect("input array");
     let body2_input = body2["input"].as_array().expect("input array");
     let expected_permissions_msg = body1_input[0].clone();
@@ -459,18 +419,7 @@ async fn send_user_turn_with_no_changes_does_not_send_environment_context() -> a
     skip_if_no_network!(Ok(()));
     use pretty_assertions::assert_eq;
 
-    let server = start_mock_server().await;
-    let req1 = mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
-    )
-    .await;
-    let req2 = mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp-2"), ev_completed("resp-2")]),
-    )
-    .await;
-
+    let (_server, req1, req2, test) = two_turn_fixture().await?;
     let TestChaos {
         home: _home,
         cwd: _cwd,
@@ -478,12 +427,7 @@ async fn send_user_turn_with_no_changes_does_not_send_environment_context() -> a
         config,
         session_configured,
         ..
-    } = test_chaos()
-        .with_config(|config| {
-            config.user_instructions = Some("be consistent and helpful".to_string());
-        })
-        .build(&server)
-        .await?;
+    } = test;
 
     let default_cwd = config.cwd.clone();
     let default_model = session_configured.model;
@@ -545,18 +489,7 @@ async fn send_user_turn_with_changes_sends_environment_context() -> anyhow::Resu
     skip_if_no_network!(Ok(()));
     use pretty_assertions::assert_eq;
 
-    let server = start_mock_server().await;
-
-    let req1 = mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
-    )
-    .await;
-    let req2 = mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp-2"), ev_completed("resp-2")]),
-    )
-    .await;
+    let (_server, req1, req2, test) = two_turn_fixture().await?;
     let TestChaos {
         home: _home,
         cwd: _cwd,
@@ -564,12 +497,7 @@ async fn send_user_turn_with_changes_sends_environment_context() -> anyhow::Resu
         config,
         session_configured,
         ..
-    } = test_chaos()
-        .with_config(|config| {
-            config.user_instructions = Some("be consistent and helpful".to_string());
-        })
-        .build(&server)
-        .await?;
+    } = test;
 
     let default_cwd = config.cwd.clone();
     let default_model = session_configured.model;

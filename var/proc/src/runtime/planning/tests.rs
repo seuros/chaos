@@ -1,9 +1,9 @@
 use super::*;
+use crate::runtime::test_support::sqlite_db;
 
 pub(super) async fn fixture()
 -> anyhow::Result<(tempfile::TempDir, RuntimeDbHandle, PlanningActor, Workspace)> {
-    let home = tempfile::tempdir()?;
-    let db = RuntimeDbHandle::Sqlite(StateRuntime::init(home.path().into(), "test".into()).await?);
+    let (home, db) = sqlite_db().await?;
     let actor = PlanningActor {
         session: "session-one".into(),
         installation: "machine-one".into(),
@@ -23,6 +23,17 @@ pub(super) fn request(
         expected_revision: revision,
         change,
     }
+}
+
+pub(super) fn clarification(plan: &str, task: Option<&str>, text: String) -> PlanMutation {
+    request(
+        Some(plan),
+        None,
+        PlanChange::Clarify {
+            task: task.map(str::to_owned),
+            text,
+        },
+    )
 }
 
 pub(super) async fn create(
@@ -132,27 +143,13 @@ pub(super) async fn content_roundtrip(
         .task
         .expect("created task");
     for index in 0..53 {
-        let mutation = request(
-            Some(&plan.id),
-            None,
-            PlanChange::Clarify {
-                task: Some("T1".into()),
-                text: format!("Clarification {index}"),
-            },
-        );
+        let mutation = clarification(&plan.id, Some("T1"), format!("Clarification {index}"));
         db.planning_mutate(actor, &mutation).await?;
         db.planning_mutate(actor, &mutation).await?;
     }
     db.planning_mutate(
         actor,
-        &request(
-            Some(&plan.id),
-            None,
-            PlanChange::Clarify {
-                task: None,
-                text: "Plan clarification".into(),
-            },
-        ),
+        &clarification(&plan.id, None, "Plan clarification".into()),
     )
     .await?;
     let detail = db.planning_detail(&plan.id).await?;

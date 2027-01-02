@@ -34,9 +34,7 @@ async fn override_turn_context_does_not_persist_when_settings_exist() -> anyhow:
     let (initial_revision, initial_settings) = settings_snapshot(home.path()).await?;
     assert_eq!(initial_settings["model"], serde_json::json!(TEST_MODEL));
 
-    let mut builder = test_chaos().with_home(home.clone()).with_config(|config| {
-        config.model = Some(TEST_MODEL.to_string());
-    });
+    let mut builder = test_chaos().with_home(home.clone()).with_model(TEST_MODEL);
     let test = builder.build(&server).await.expect("create conversation");
     let chaos = test.process.clone();
 

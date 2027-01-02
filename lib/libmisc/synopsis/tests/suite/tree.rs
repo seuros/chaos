@@ -19,6 +19,42 @@ fn call(id: impl Into<String>) -> TreeNode {
     }
 }
 
+fn leaves(count: usize) -> Vec<TreeNode> {
+    (0..count)
+        .map(|index| call(format!("leaf{index}")))
+        .collect()
+}
+
+fn sequence(children: Vec<TreeNode>) -> TreeNode {
+    TreeNode::Sequence {
+        id: "root".into(),
+        children,
+    }
+}
+
+fn timeout(id: impl Into<String>, timeout_ms: u64, child: TreeNode) -> TreeNode {
+    TreeNode::Timeout {
+        id: id.into(),
+        timeout_ms,
+        child: Box::new(child),
+    }
+}
+
+fn retry(id: impl Into<String>, attempts: usize, child: TreeNode) -> TreeNode {
+    TreeNode::Retry {
+        id: id.into(),
+        attempts,
+        child: Box::new(child),
+    }
+}
+
+fn binding(target: &str) -> Binding {
+    Binding {
+        target: target.into(),
+        source: "/input".into(),
+    }
+}
+
 fn tools(root: TreeNode) -> Result<ValidatedTree, chaos_synopsis::tree::TreeError> {
     ValidatedTree::new(
         root,
@@ -76,18 +112,9 @@ fn rejects_unknown_fields_variants_and_executable_conditions() {
 
 #[test]
 fn validates_all_shape_before_any_leaf_is_run() {
+    invalid(sequence(vec![]), TreeErrorCode::EmptyComposite);
     invalid(
-        TreeNode::Sequence {
-            id: "root".into(),
-            children: vec![],
-        },
-        TreeErrorCode::EmptyComposite,
-    );
-    invalid(
-        TreeNode::Sequence {
-            id: "root".into(),
-            children: vec![call("a"), call("a")],
-        },
+        sequence(vec![call("a"), call("a")]),
         TreeErrorCode::DuplicateId,
     );
     invalid(call(" "), TreeErrorCode::InvalidId);
@@ -98,45 +125,22 @@ fn validates_all_shape_before_any_leaf_is_run() {
         *result_key = Some("a".into());
     }
     invalid(
-        TreeNode::Sequence {
-            id: "root".into(),
-            children: vec![call("a"), second],
-        },
+        sequence(vec![call("a"), second]),
         TreeErrorCode::DuplicateResultKey,
     );
 }
 
 #[test]
 fn checks_exact_node_and_depth_limits() -> TestResult {
-    let at_nodes = TreeNode::Sequence {
-        id: "root".into(),
-        children: (0..127).map(|index| call(format!("leaf{index}"))).collect(),
-    };
+    let at_nodes = sequence(leaves(127));
     assert_eq!(tools(at_nodes)?.stats().nodes, 128);
-    invalid(
-        TreeNode::Sequence {
-            id: "root".into(),
-            children: (0..128).map(|index| call(format!("leaf{index}"))).collect(),
-        },
-        TreeErrorCode::LimitExceeded,
-    );
+    invalid(sequence(leaves(128)), TreeErrorCode::LimitExceeded);
     let mut root = call("leaf");
     for depth in 1..16 {
-        root = TreeNode::Timeout {
-            id: format!("timeout{depth}"),
-            timeout_ms: 1,
-            child: Box::new(root),
-        };
+        root = timeout(format!("timeout{depth}"), 1, root);
     }
     assert_eq!(tools(root.clone())?.stats().depth, 16);
-    invalid(
-        TreeNode::Timeout {
-            id: "too-deep".into(),
-            timeout_ms: 1,
-            child: Box::new(root),
-        },
-        TreeErrorCode::LimitExceeded,
-    );
+    invalid(timeout("too-deep", 1, root), TreeErrorCode::LimitExceeded);
     Ok(())
 }
 
@@ -144,29 +148,16 @@ fn checks_exact_node_and_depth_limits() -> TestResult {
 fn checks_concurrency_and_retry_expanded_attempt_budget() -> TestResult {
     let parallel = |count| TreeNode::ParallelAll {
         id: "root".into(),
-        children: (0..count)
-            .map(|index| call(format!("leaf{index}")))
-            .collect(),
+        children: leaves(count),
     };
     assert_eq!(tools(parallel(16))?.stats().concurrent_leaves, 16);
     invalid(parallel(17), TreeErrorCode::LimitExceeded);
     let mut root = call("leaf");
     for index in 0..5 {
-        root = TreeNode::Retry {
-            id: format!("retry{index}"),
-            attempts: 3,
-            child: Box::new(root),
-        };
+        root = retry(format!("retry{index}"), 3, root);
     }
     assert_eq!(tools(root.clone())?.stats().leaf_attempts, 243);
-    invalid(
-        TreeNode::Retry {
-            id: "too-many".into(),
-            attempts: 3,
-            child: Box::new(root),
-        },
-        TreeErrorCode::LimitExceeded,
-    );
+    invalid(retry("too-many", 3, root), TreeErrorCode::LimitExceeded);
     Ok(())
 }
 
@@ -174,26 +165,14 @@ fn checks_concurrency_and_retry_expanded_attempt_budget() -> TestResult {
 fn verifies_timeout_retry_and_sampling_ranges() -> TestResult {
     for timeout_ms in [0, 3_600_001] {
         invalid(
-            TreeNode::Timeout {
-                id: "timeout".into(),
-                timeout_ms,
-                child: Box::new(call("leaf")),
-            },
+            timeout("timeout", timeout_ms, call("leaf")),
             TreeErrorCode::InvalidTimeout,
         );
     }
-    tools(TreeNode::Timeout {
-        id: "timeout".into(),
-        timeout_ms: 3_600_000,
-        child: Box::new(call("leaf")),
-    })?;
+    tools(timeout("timeout", 3_600_000, call("leaf")))?;
     for attempts in [0, 4] {
         invalid(
-            TreeNode::Retry {
-                id: "retry".into(),
-                attempts,
-                child: Box::new(call("leaf")),
-            },
+            retry("retry", attempts, call("leaf")),
             TreeErrorCode::InvalidRetry,
         );
     }
@@ -212,26 +191,22 @@ fn verifies_timeout_retry_and_sampling_ranges() -> TestResult {
 
 #[test]
 fn retries_need_trusted_idempotency_and_never_repeat_interactions() {
-    let root = TreeNode::Retry {
-        id: "retry".into(),
-        attempts: 2,
-        child: Box::new(call("leaf")),
-    };
+    let root = retry("retry", 2, call("leaf"));
     std::assert_matches!(
         ValidatedTree::new(root, Domain::Tools { is_idempotent: &|_| false }),
         Err(error) if error.code == TreeErrorCode::UnsafeRetry
     );
     invalid(
-        TreeNode::Retry {
-            id: "retry".into(),
-            attempts: 2,
-            child: Box::new(TreeNode::Ask {
+        retry(
+            "retry",
+            2,
+            TreeNode::Ask {
                 id: "ask".into(),
                 message: "Proceed?".into(),
                 schema: None,
                 result_key: None,
-            }),
-        },
+            },
+        ),
         TreeErrorCode::UnsafeRetry,
     );
 }
@@ -263,18 +238,14 @@ fn every_job_must_appear_once_and_replay_is_explicit() -> TestResult {
     std::assert_matches!(validate(TreeNode::Sequence {
         id: "root".into(), children: vec![job("first", "worker"), job("second", "worker")],
     }), Err(error) if error.code == TreeErrorCode::RepeatedJob);
-    let retry = TreeNode::Retry {
-        id: "retry".into(),
-        attempts: 3,
-        child: Box::new(job("leaf", "worker")),
-    };
+    let retried = retry("retry", 3, job("leaf", "worker"));
     std::assert_matches!(
-        validate(retry.clone()),
+        validate(retried.clone()),
         Err(error) if error.code == TreeErrorCode::UnsafeRetry
     );
     let replayable = BTreeMap::from([("worker".to_owned(), true)]);
     assert_eq!(
-        ValidatedTree::new(retry, Domain::Agents { jobs: &replayable })?
+        ValidatedTree::new(retried, Domain::Agents { jobs: &replayable })?
             .stats()
             .leaf_attempts,
         3
@@ -316,20 +287,13 @@ fn bindings_are_explicit_atomic_and_escape_json_pointer_keys() -> TestResult {
         resolve_arguments(&original, &missing, &board),
         Err(BindingError::MissingSource { .. })
     );
-    let root = [Binding {
-        target: "".into(),
-        source: "/input".into(),
-    }];
+    let root = [binding("")];
     assert_eq!(resolve_arguments(&original, &root, &board)?, board["input"]);
     Ok(())
 }
 
 #[test]
 fn binding_overlap_respects_token_boundaries_and_input_order() -> TestResult {
-    let binding = |target: &str| Binding {
-        target: target.into(),
-        source: "/input".into(),
-    };
     let board = json!({"input":7});
     let siblings = ["/é", "/é~1child", "/éx", "/∂"].map(binding);
     assert_eq!(
@@ -360,33 +324,18 @@ fn malformed_overlapping_and_unwritable_bindings_fail() {
         "/items/9",
         "/missing/child",
     ] {
-        let binding = [Binding {
-            target: target.into(),
-            source: "/input".into(),
-        }];
+        let bindings = [binding(target)];
         assert!(
-            resolve_arguments(&json!({"items":[0]}), &binding, &board).is_err(),
+            resolve_arguments(&json!({"items":[0]}), &bindings, &board).is_err(),
             "{target}"
         );
     }
-    let overlap = [
-        Binding {
-            target: "/a".into(),
-            source: "/input".into(),
-        },
-        Binding {
-            target: "/a/b".into(),
-            source: "/input".into(),
-        },
-    ];
+    let overlap = [binding("/a"), binding("/a/b")];
     std::assert_matches!(
         resolve_arguments(&json!({"a":{}}), &overlap, &board),
         Err(BindingError::OverlappingTargets { .. })
     );
-    let scalar_root = [Binding {
-        target: "".into(),
-        source: "/input".into(),
-    }];
+    let scalar_root = [binding("")];
     std::assert_matches!(
         resolve_arguments(&json!({}), &scalar_root, &board),
         Err(BindingError::ArgumentsNotObject)

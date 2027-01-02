@@ -1,5 +1,4 @@
 use super::*;
-use chaos_kern::test_support::test_model_info;
 use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_function_call;
 
@@ -7,12 +6,7 @@ use core_test_support::responses::ev_function_call;
 async fn controls_change_during_a_pending_prompt_without_replaying_or_widening_policy() {
     let mut fixture = Fixture::new().await;
     fixture.supervised();
-    fixture.config.model_catalog = Some(
-        serde_json::from_value(json!({
-            "models":[test_model_info("mock-model"),test_model_info("mock-second")]
-        }))
-        .unwrap(),
-    );
+    fixture.two_models();
     let (path, patch) = fixture.patch("active-control.txt", "must not run");
     let requests = mount_sse_sequence(
         &fixture.server,

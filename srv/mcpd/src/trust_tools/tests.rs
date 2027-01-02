@@ -12,12 +12,16 @@ fn project_key(dir: &Path) -> String {
         .to_string()
 }
 
+fn server(home: &tempfile::TempDir) -> Arc<TrustOperator> {
+    Arc::new(TrustOperator {
+        home: home.path().to_path_buf(),
+    })
+}
+
 #[tokio::test]
 async fn every_trust_tool_refuses_without_the_operator_principal() {
     let home = home();
-    let server = Arc::new(TrustOperator {
-        home: home.path().to_path_buf(),
-    });
+    let server = server(&home);
     let project = tempfile::tempdir().unwrap();
     let tools: [(Handler<TrustOperator>, Value); 6] = [
         (list_handler, json!({})),
@@ -45,9 +49,7 @@ async fn every_trust_tool_refuses_without_the_operator_principal() {
 #[tokio::test]
 async fn operator_sets_exports_plans_and_applies() {
     let home = home();
-    let server = Arc::new(TrustOperator {
-        home: home.path().to_path_buf(),
-    });
+    let server = server(&home);
     let session = operator();
     let project = tempfile::tempdir().unwrap();
     let key = project_key(project.path());
@@ -109,9 +111,7 @@ async fn operator_sets_exports_plans_and_applies() {
 #[tokio::test]
 async fn apply_refuses_held_grants_unless_partial_is_explicit() {
     let home = home();
-    let server = Arc::new(TrustOperator {
-        home: home.path().to_path_buf(),
-    });
+    let server = server(&home);
     let session = operator();
     let present = tempfile::tempdir().unwrap();
     let missing = present.path().join("gone");

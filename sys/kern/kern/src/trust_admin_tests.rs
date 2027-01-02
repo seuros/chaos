@@ -30,6 +30,13 @@ async fn set_trust(
         .await
 }
 
+async fn apply_trust(home: &Path, json: &str, digest: &str) -> anyhow::Result<TrustReceipt> {
+    prepare_apply(home, json, digest)
+        .await?
+        .commit("test-operator")
+        .await
+}
+
 async fn sqlite_home() -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     crate::test_support::bootstrap_sqlite(home.path()).unwrap();
@@ -533,10 +540,7 @@ async fn set_resolves_to_the_key_the_gates_read() -> anyhow::Result<()> {
         }],
     };
     let json = serde_json::to_string(&manifest)?;
-    let receipt = prepare_apply(home.path(), &json, &manifest.digest()?)
-        .await?
-        .commit("test-operator")
-        .await?;
+    let receipt = apply_trust(home.path(), &json, &manifest.digest()?).await?;
     assert_eq!(receipt.held.len(), 1, "{receipt:?}");
     assert_eq!(receipt.held[0].project_path, sub_key);
     assert!(
@@ -756,10 +760,7 @@ async fn manifest_is_bound_to_digest_installation_and_current_state() -> anyhow:
     // With an explicit expectation matching what the operator saw, it applies.
     manifest.entries[0].expect = Some(Decision::Untrusted);
     let json = serde_json::to_string(&manifest)?;
-    let receipt = prepare_apply(home.path(), &json, &manifest.digest()?)
-        .await?
-        .commit("test-operator")
-        .await?;
+    let receipt = apply_trust(home.path(), &json, &manifest.digest()?).await?;
     assert_eq!(receipt.manifest_digest, Some(manifest.digest()?));
     assert_eq!(receipt.changes.len(), 2);
     assert_eq!(stored(home.path(), &key(&a)).await, Decision::Trusted);
@@ -782,10 +783,7 @@ async fn export_then_apply_is_idempotent_on_same_storage() -> anyhow::Result<()>
     set_trust(home.path(), a.path(), Decision::Untrusted, Decision::None).await?;
     let manifest = export(home.path()).await?;
     let json = serde_json::to_string(&manifest)?;
-    let receipt = prepare_apply(home.path(), &json, &manifest.digest()?)
-        .await?
-        .commit("test-operator")
-        .await?;
+    let receipt = apply_trust(home.path(), &json, &manifest.digest()?).await?;
     assert!(receipt.changes.is_empty());
     assert_eq!(receipt.unchanged, vec![key(&a)]);
     Ok(())
@@ -829,10 +827,7 @@ async fn sqlite_to_postgres_migration_preserves_granted_and_denied() -> anyhow::
 
     // The same installation on Postgres accepts it.
     let destination = postgres_home(&url, Some(source.path()));
-    let receipt = prepare_apply(destination.path(), &json, &manifest.digest()?)
-        .await?
-        .commit("test-operator")
-        .await?;
+    let receipt = apply_trust(destination.path(), &json, &manifest.digest()?).await?;
     assert_eq!(receipt.storage, "postgres");
     assert_eq!(receipt.changes.len(), 2);
     assert_eq!(
@@ -845,10 +840,7 @@ async fn sqlite_to_postgres_migration_preserves_granted_and_denied() -> anyhow::
     );
 
     // Retry is a no-op; a resident's later choice makes a stale replay refuse.
-    let receipt = prepare_apply(destination.path(), &json, &manifest.digest()?)
-        .await?
-        .commit("test-operator")
-        .await?;
+    let receipt = apply_trust(destination.path(), &json, &manifest.digest()?).await?;
     assert!(receipt.changes.is_empty());
     set_trust(
         destination.path(),
@@ -977,10 +969,7 @@ async fn filesystem_root_grants_are_held_and_denials_carried() -> anyhow::Result
         entries: entries(Decision::Trusted),
     };
     let json = serde_json::to_string(&manifest)?;
-    let receipt = prepare_apply(home.path(), &json, &manifest.digest()?)
-        .await?
-        .commit("test-operator")
-        .await?;
+    let receipt = apply_trust(home.path(), &json, &manifest.digest()?).await?;
     assert_eq!(receipt.held.len(), 1);
     assert_eq!(receipt.held[0].project_path, "/");
     assert_eq!(stored(home.path(), "/").await, Decision::None);
@@ -992,10 +981,7 @@ async fn filesystem_root_grants_are_held_and_denials_carried() -> anyhow::Result
         entries: entries(Decision::Untrusted),
     };
     let json = serde_json::to_string(&manifest)?;
-    let receipt = prepare_apply(home.path(), &json, &manifest.digest()?)
-        .await?
-        .commit("test-operator")
-        .await?;
+    let receipt = apply_trust(home.path(), &json, &manifest.digest()?).await?;
     assert!(receipt.held.is_empty());
     assert_eq!(stored(home.path(), "/").await, Decision::Untrusted);
     assert_eq!(stored(home.path(), &key(&project)).await, Decision::Trusted);

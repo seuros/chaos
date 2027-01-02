@@ -1,5 +1,14 @@
 use super::*;
 
+fn search(dir: &Path, pattern: &str, include_hidden: bool) -> Result<LocateSearchOutput, String> {
+    run_locate_search(
+        pattern,
+        dir.to_path_buf(),
+        NonZero::new(10).expect("non-zero limit"),
+        include_hidden,
+    )
+}
+
 #[test]
 fn fuzzy_search_returns_matching_file_paths() {
     let temp = tempfile::tempdir().expect("create temp dir");
@@ -8,12 +17,7 @@ fn fuzzy_search_returns_matching_file_paths() {
     std::fs::write(dir.join("src/nested/alpha_widget.rs"), "").expect("write alpha");
     std::fs::write(dir.join("src/beta.rs"), "").expect("write beta");
 
-    let matches = run_locate_search(
-        "awrs",
-        dir.to_path_buf(),
-        NonZero::new(10).expect("non-zero limit"),
-        true,
-    )
+    let matches = search(dir, "awrs", true)
     .expect("locate search");
 
     assert!(
@@ -34,12 +38,7 @@ fn glob_search_returns_matching_file_paths() {
     std::fs::write(dir.join("sys/kern/templates/plan.md"), "").expect("write plan");
     std::fs::write(dir.join("sys/kern/templates/plan.rs"), "").expect("write rust");
 
-    let matches = run_locate_search(
-        "*.md",
-        dir.to_path_buf(),
-        NonZero::new(10).expect("non-zero limit"),
-        true,
-    )
+    let matches = search(dir, "*.md", true)
     .expect("locate search");
 
     assert_eq!(matches.total_match_count, 2, "matches: {matches:?}");
@@ -75,12 +74,7 @@ fn path_glob_search_matches_relative_paths() {
     std::fs::write(dir.join("sys/kern/templates/plan.md"), "").expect("write plan");
     std::fs::write(dir.join("docs/plan.md"), "").expect("write docs");
 
-    let matches = run_locate_search(
-        "sys/*/templates/*.md",
-        dir.to_path_buf(),
-        NonZero::new(10).expect("non-zero limit"),
-        true,
-    )
+    let matches = search(dir, "sys/*/templates/*.md", true)
     .expect("locate search");
 
     assert_eq!(matches.total_match_count, 1, "matches: {matches:?}");
@@ -119,12 +113,7 @@ fn locate_search_hidden_file_option_preserves_visible_matches() {
     std::fs::write(dir.join(".hidden.md"), "").expect("write hidden");
 
     for include_hidden in [true, false] {
-        let matches = run_locate_search(
-            "md",
-            dir.to_path_buf(),
-            NonZero::new(10).expect("non-zero limit"),
-            include_hidden,
-        )
+        let matches = search(dir, "md", include_hidden)
         .expect("locate search");
         assert!(
             matches
@@ -155,12 +144,7 @@ fn locate_search_skips_broken_symlinks() {
     symlink(dir.join("missing-target"), dir.join("broken-link"))
         .expect("create broken symlink");
 
-    let matches = run_locate_search(
-        "visible",
-        dir.to_path_buf(),
-        NonZero::new(10).expect("non-zero limit"),
-        true,
-    )
+    let matches = search(dir, "visible", true)
     .expect("broken symlink must not fail the search");
 
     assert!(

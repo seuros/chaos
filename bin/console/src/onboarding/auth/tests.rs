@@ -6,7 +6,7 @@ use std::sync::Arc;
 use chaos_kern::ModelProviderInfo;
 use chaos_kern::WireApi;
 use chaos_kern::built_in_model_providers;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyCode;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
@@ -137,7 +137,7 @@ fn xai_poll_is_cancelled_on_escape_or_widget_drop() {
                 let projection = widget.sign_in_state();
                 let owner = Arc::downgrade(&widget.sign_in_state);
                 if escape {
-                    widget.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+                    widget.handle_key_event(KeyCode::Esc.into());
                     assert!(cancelled.load(Ordering::SeqCst));
                     assert_matches!(widget.sign_in_state(), SignInState::PickMode);
                 }
@@ -181,7 +181,7 @@ fn escape_from_provider_mode_returns_to_provider_picker() {
     std::assert_matches!(widget.sign_in_state(), SignInState::PickMode);
     assert!(!widget.should_close_on_escape());
 
-    widget.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    widget.handle_key_event(KeyCode::Esc.into());
 
     std::assert_matches!(widget.sign_in_state(), SignInState::PickProvider);
 }
@@ -202,7 +202,7 @@ fn escape_from_single_option_provider_returns_to_provider_picker() {
     widget.open_selected_provider();
     std::assert_matches!(widget.sign_in_state(), SignInState::ApiKeyEntry(_));
 
-    widget.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    widget.handle_key_event(KeyCode::Esc.into());
 
     std::assert_matches!(widget.sign_in_state(), SignInState::PickProvider);
 }

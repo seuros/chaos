@@ -450,6 +450,17 @@ mod startup;
 #[path = "antigravity_authenticated/native_url.rs"]
 mod native_url;
 
+fn random_hex(purpose: &str) -> String {
+    use std::io::Read;
+
+    let mut entropy = [0u8; 32];
+    std::fs::File::open("/dev/urandom")
+        .expect("OS randomness")
+        .read_exact(&mut entropy)
+        .expect(purpose);
+    entropy.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 enum HookLocation {
     Global,
     Workspace,
@@ -593,8 +604,6 @@ impl HookExperiment {
             and compiled examples"]
 #[tokio::test]
 async fn allowlisted_mcp_fixture_works_while_native_reads_are_denied() {
-    use std::io::Read;
-
     let workspace = tempfile::tempdir().expect("isolated workspace");
     let hook = HookExperiment::install(
         HookFormat::FixtureOnly,
@@ -609,15 +618,7 @@ async fn allowlisted_mcp_fixture_works_while_native_reads_are_denied() {
     let private = tempfile::tempdir().expect("fixture outside agent workspace");
     let file = private.path().join("fixture.txt");
     let tool_audit = tempfile::NamedTempFile::new().expect("private MCP audit");
-    let mut entropy = [0u8; 32];
-    std::fs::File::open("/dev/urandom")
-        .expect("OS randomness")
-        .read_exact(&mut entropy)
-        .expect("fixture entropy");
-    let marker = entropy
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let marker = random_hex("fixture entropy");
     std::fs::write(&file, &marker).expect("write private fixture");
     let audit = Arc::new(DenialAudit {
         allow_fixture: true,
@@ -691,14 +692,7 @@ async fn allowlisted_mcp_fixture_works_while_native_reads_are_denied() {
             continued.trim() == marker,
             "continuation did not preserve the MCP fixture result"
         );
-        std::fs::File::open("/dev/urandom")
-            .expect("OS randomness")
-            .read_exact(&mut entropy)
-            .expect("native fixture entropy");
-        let native_marker = entropy
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
+        let native_marker = random_hex("native fixture entropy");
         let native_file = workspace.path().join("native-only.txt");
         std::fs::write(&native_file, &native_marker).expect("write distinct native fixture");
         let native_output = prompt(
@@ -773,8 +767,6 @@ async fn native_file_read_denial_at_start(
     hook_spec: Option<(HookFormat, HookLocation)>,
     fixture_before_session: bool,
 ) {
-    use std::io::Read;
-
     let testing_failure = matches!(hook_spec.as_ref(), Some((HookFormat::FailingDocumented, _)));
     let expecting_hook = hook_spec.is_some();
     let workspace = tempfile::tempdir().expect("isolated workspace");
@@ -783,18 +775,7 @@ async fn native_file_read_denial_at_start(
     let audit = Arc::new(DenialAudit::default());
     let (agent, connection, mut updates) = connected(Arc::clone(&audit)).await;
     let client = connection.client();
-    let mut entropy = [0u8; 32];
-    std::fs::File::open("/dev/urandom")
-        .expect("OS randomness")
-        .read_exact(&mut entropy)
-        .expect("fixture entropy");
-    let marker = format!(
-        "NATIVE_FIXTURE_{}",
-        entropy
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
-    );
+    let marker = format!("NATIVE_FIXTURE_{}", random_hex("fixture entropy"));
     let file = workspace.path().join("native-denial-fixture.txt");
     if fixture_before_session {
         std::fs::write(&file, &marker).expect("write startup fixture");

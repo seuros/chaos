@@ -29,6 +29,27 @@ fn setsid_available() -> bool {
         .unwrap_or(false)
 }
 
+fn pipe_ends() -> std::io::Result<(std::fs::File, std::fs::File)> {
+    use std::os::fd::FromRawFd;
+
+    let mut fds = [0; 2];
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(unsafe {
+        (
+            std::fs::File::from_raw_fd(fds[0]),
+            std::fs::File::from_raw_fd(fds[1]),
+        )
+    })
+}
+
+fn env_with_fd(name: &str, fd: std::os::fd::RawFd) -> HashMap<String, String> {
+    let mut env_map: HashMap<String, String> = std::env::vars().collect();
+    env_map.insert(name.to_string(), fd.to_string());
+    env_map
+}
+
 fn shell_command(program: &str) -> (String, Vec<String>) {
     (
         "/bin/sh".to_string(),
@@ -443,7 +464,6 @@ async fn pipe_process_can_expose_split_stdout_and_stderr() -> anyhow::Result<()>
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pipe_terminate_aborts_detached_readers() -> anyhow::Result<()> {
     use std::os::fd::AsRawFd;
-    use std::os::fd::FromRawFd;
 
     if !setsid_available() {
         eprintln!("setsid not available; skipping pipe_terminate_aborts_detached_readers");
@@ -452,17 +472,11 @@ async fn pipe_terminate_aborts_detached_readers() -> anyhow::Result<()> {
 
     // Keep the detached child blocked on a pipe owned by this test. Dropping
     // the writer releases it even if startup or an assertion fails.
-    let mut fds = [0; 2];
-    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    let read_end = unsafe { std::fs::File::from_raw_fd(fds[0]) };
-    let release_writer = unsafe { std::fs::File::from_raw_fd(fds[1]) };
+    let (read_end, release_writer) = pipe_ends()?;
     set_cloexec(read_end.as_raw_fd())?;
     set_cloexec(release_writer.as_raw_fd())?;
 
-    let mut env_map: HashMap<String, String> = std::env::vars().collect();
-    env_map.insert("CONTROL_FD".to_string(), read_end.as_raw_fd().to_string());
+    let env_map = env_with_fd("CONTROL_FD", read_end.as_raw_fd());
     let script = "setsid sh -c 'echo __detached_ready__; IFS= read -r _line <&\"$CONTROL_FD\"' &";
     let (program, args) = shell_command(script);
     let spawned = spawn_process_no_stdin_with_inherited_fds(
@@ -557,23 +571,11 @@ async fn pty_arg0_renames_the_program_instead_of_replacing_it() -> anyhow::Resul
 async fn pty_spawn_can_preserve_inherited_fds() -> anyhow::Result<()> {
     use std::io::Read;
     use std::os::fd::AsRawFd;
-    use std::os::fd::FromRawFd;
 
-    let mut fds = [0; 2];
-    let result = unsafe { libc::pipe(fds.as_mut_ptr()) };
-    if result != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-
-    let mut read_end = unsafe { std::fs::File::from_raw_fd(fds[0]) };
-    let write_end = unsafe { std::fs::File::from_raw_fd(fds[1]) };
+    let (mut read_end, write_end) = pipe_ends()?;
     set_cloexec(write_end.as_raw_fd())?;
 
-    let mut env_map: HashMap<String, String> = std::env::vars().collect();
-    env_map.insert(
-        "PRESERVED_FD".to_string(),
-        write_end.as_raw_fd().to_string(),
-    );
+    let env_map = env_with_fd("PRESERVED_FD", write_end.as_raw_fd());
 
     // Exercise the inherited descriptor itself; /dev/fd needs an optional
     // fdescfs mount on FreeBSD and shell redirections may only support fd 0..9.
@@ -611,24 +613,12 @@ async fn pty_spawn_can_preserve_inherited_fds() -> anyhow::Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pty_preserving_inherited_fds_keeps_repl_running() -> anyhow::Result<()> {
     use std::os::fd::AsRawFd;
-    use std::os::fd::FromRawFd;
 
     let fixture = fixture_executable()?;
 
-    let mut fds = [0; 2];
-    let result = unsafe { libc::pipe(fds.as_mut_ptr()) };
-    if result != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
+    let (read_end, preserved_fd) = pipe_ends()?;
 
-    let read_end = unsafe { std::fs::File::from_raw_fd(fds[0]) };
-    let preserved_fd = unsafe { std::fs::File::from_raw_fd(fds[1]) };
-
-    let mut env_map: HashMap<String, String> = std::env::vars().collect();
-    env_map.insert(
-        "PRESERVED_FD".to_string(),
-        preserved_fd.as_raw_fd().to_string(),
-    );
+    let env_map = env_with_fd("PRESERVED_FD", preserved_fd.as_raw_fd());
 
     let spawned = spawn_process_with_inherited_fds(
         &fixture,
@@ -670,16 +660,8 @@ async fn pty_preserving_inherited_fds_keeps_repl_running() -> anyhow::Result<()>
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pty_spawn_with_inherited_fds_reports_exec_failures() -> anyhow::Result<()> {
     use std::os::fd::AsRawFd;
-    use std::os::fd::FromRawFd;
 
-    let mut fds = [0; 2];
-    let result = unsafe { libc::pipe(fds.as_mut_ptr()) };
-    if result != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-
-    let read_end = unsafe { std::fs::File::from_raw_fd(fds[0]) };
-    let write_end = unsafe { std::fs::File::from_raw_fd(fds[1]) };
+    let (read_end, write_end) = pipe_ends()?;
 
     let env_map: HashMap<String, String> = std::env::vars().collect();
     let spawn_result = spawn_process_with_inherited_fds(
@@ -717,16 +699,8 @@ async fn pty_spawn_with_inherited_fds_reports_exec_failures() -> anyhow::Result<
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pty_spawn_with_inherited_fds_supports_resize() -> anyhow::Result<()> {
     use std::os::fd::AsRawFd;
-    use std::os::fd::FromRawFd;
 
-    let mut fds = [0; 2];
-    let result = unsafe { libc::pipe(fds.as_mut_ptr()) };
-    if result != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-
-    let read_end = unsafe { std::fs::File::from_raw_fd(fds[0]) };
-    let write_end = unsafe { std::fs::File::from_raw_fd(fds[1]) };
+    let (read_end, write_end) = pipe_ends()?;
 
     let env_map: HashMap<String, String> = std::env::vars().collect();
     let script = "stty -echo; printf 'start:%s\\n' \"$(stty size)\"; \
@@ -777,23 +751,11 @@ async fn pty_spawn_with_inherited_fds_supports_resize() -> anyhow::Result<()> {
 async fn pipe_spawn_no_stdin_can_preserve_inherited_fds() -> anyhow::Result<()> {
     use std::io::Read;
     use std::os::fd::AsRawFd;
-    use std::os::fd::FromRawFd;
 
-    let mut fds = [0; 2];
-    let result = unsafe { libc::pipe(fds.as_mut_ptr()) };
-    if result != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-
-    let mut read_end = unsafe { std::fs::File::from_raw_fd(fds[0]) };
-    let write_end = unsafe { std::fs::File::from_raw_fd(fds[1]) };
+    let (mut read_end, write_end) = pipe_ends()?;
     set_cloexec(write_end.as_raw_fd())?;
 
-    let mut env_map: HashMap<String, String> = std::env::vars().collect();
-    env_map.insert(
-        "PRESERVED_FD".to_string(),
-        write_end.as_raw_fd().to_string(),
-    );
+    let env_map = env_with_fd("PRESERVED_FD", write_end.as_raw_fd());
 
     let fixture = fixture_executable()?;
     let script =

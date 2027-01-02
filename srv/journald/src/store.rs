@@ -159,7 +159,7 @@ impl ProcessInitialization {
             .last()
             .map(|entry| entry.recorded_at)
             .unwrap_or(now);
-        let next_seq = input.items.last().map(|entry| entry.seq + 1).unwrap_or(0);
+        let next_seq = next_seq_after(&input.items, 0);
         Ok(Self {
             process: new_process_record(input.create, updated_at),
             items: input.items,
@@ -241,13 +241,13 @@ pub(crate) fn check_next_seq(
 
 pub(crate) fn appended(input: &AppendBatchInput, updated_at: jiff::Timestamp) -> AppendBatchResult {
     AppendBatchResult {
-        next_seq: input
-            .items
-            .last()
-            .map(|entry| entry.seq + 1)
-            .unwrap_or(input.expected_next_seq),
+        next_seq: next_seq_after(&input.items, input.expected_next_seq),
         updated_at,
     }
+}
+
+pub(crate) fn next_seq_after(items: &[JournalEntry], empty: i64) -> i64 {
+    items.last().map(|entry| entry.seq + 1).unwrap_or(empty)
 }
 
 pub(crate) fn parse_process_id(value: String) -> Result<ProcessId, JournalError> {

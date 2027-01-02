@@ -3,10 +3,7 @@ use pretty_assertions::assert_eq;
 
 #[tokio::test]
 async fn confirmed_archive_survives_stale_metadata_updates() {
-    let home = unique_temp_dir();
-    let runtime = StateRuntime::init(home.clone(), "test-provider".into())
-        .await
-        .unwrap();
+    let (home, runtime) = init_runtime().await;
     let id = ProcessId::new();
     let stale = test_process_metadata(&home, id, home.clone());
     runtime.upsert_process(&stale).await.unwrap();

@@ -9,6 +9,7 @@ use core_test_support::responses::ev_response_created;
 use core_test_support::streaming_sse::StreamingSseChunk;
 use core_test_support::streaming_sse::StreamingSseServer;
 use core_test_support::streaming_sse::start_streaming_sse_server;
+use core_test_support::submit_text_turn;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
 use core_test_support::wait_for_completion;
@@ -118,20 +119,14 @@ async fn injected_user_input_triggers_follow_up_request_with_deltas() {
 
     let chaos = build_test(&server).await.process;
 
-    chaos
-        .submit(chaos.user_turn(text_input("first prompt"), None).await)
-        .await
-        .unwrap();
+    submit_text_turn(&chaos, "first prompt").await.unwrap();
 
     wait_for_event(&chaos, |event| {
         matches!(event, EventMsg::AgentMessageContentDelta(_))
     })
     .await;
 
-    chaos
-        .submit(chaos.user_turn(text_input("second prompt"), None).await)
-        .await
-        .unwrap();
+    submit_text_turn(&chaos, "second prompt").await.unwrap();
 
     let _ = gate_completed_tx.send(());
 

@@ -23,7 +23,7 @@ use crate::model::OwnerId;
 use crate::model::ProcessRecord;
 use crate::store::JournalStore;
 use crate::store::{
-    appended, check_archive_scope, check_next_seq, granted_lease, parse_process_id,
+    appended, check_archive_scope, check_next_seq, granted_lease, next_seq_after, parse_process_id,
     timestamp_from_epoch_seconds, validate_sequences,
 };
 
@@ -400,7 +400,7 @@ impl JournalStore for SqliteJournalStore {
                 break;
             }
         }
-        let next_seq = items.last().map(|item| item.seq + 1).unwrap_or(0);
+        let next_seq = next_seq_after(&items, 0);
 
         Ok(LoadedJournal {
             process_id: *process_id,

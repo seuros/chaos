@@ -34,6 +34,7 @@ pub use reviewer_orchestration::ReviewerAttemptCreateParams;
 pub(crate) use minion_job::MinionJobItemRow;
 pub(crate) use minion_job::MinionJobProgressRow;
 pub(crate) use minion_job::MinionJobRow;
+pub(crate) use minion_job::max_runtime_seconds_u64;
 pub(crate) use process_metadata::ProcessRow;
 pub(crate) use process_metadata::anchor_from_item;
 pub(crate) use process_metadata::datetime_to_epoch_seconds;

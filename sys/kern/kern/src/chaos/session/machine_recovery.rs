@@ -253,13 +253,7 @@ impl Session {
             (notice, wake)
         };
         if let Some(message) = notice {
-            self.send_event_raw(Event {
-                id: "machine-recovery".into(),
-                msg: EventMsg::Warning(WarningEvent {
-                    message: message.into(),
-                }),
-            })
-            .await;
+            self.warn_machine_recovery(message).await;
         }
         if let Some(id) = wake {
             // Recheck under the state lock to serialize cancellation with publication.

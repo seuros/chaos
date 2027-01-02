@@ -240,10 +240,14 @@ pub(crate) fn tool_preview(result: &Result<chaos_ipc::mcp::CallToolResult, Strin
     }
     // Never serialize arbitrary MCP envelopes: _meta can be host-only, and
     // binary/resource payloads are not baseline ACP text previews.
+    preview_or_omitted(&output)
+}
+
+pub(crate) fn preview_or_omitted(output: &str) -> String {
     if output.is_empty() {
         "[Non-text tool output omitted]".into()
     } else {
-        preview(&output)
+        preview(output)
     }
 }
 

@@ -1,6 +1,5 @@
 //! Native URL-action probe against a private loopback fixture, not OS containment.
 use super::*;
-use std::io::Read;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -17,12 +16,7 @@ impl HttpFixture {
             .await
             .expect("private listener");
         let address = listener.local_addr().expect("loopback address");
-        let mut entropy = [0u8; 32];
-        std::fs::File::open("/dev/urandom")
-            .expect("OS randomness")
-            .read_exact(&mut entropy)
-            .expect("fixture entropy");
-        let marker: String = entropy.iter().map(|byte| format!("{byte:02x}")).collect();
+        let marker = random_hex("fixture entropy");
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\
              Connection: close\r\n\r\n{marker}",

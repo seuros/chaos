@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 use crate::tracing;
 use crate::tracing::appender::non_blocking;
+use crate::tracing::appender::non_blocking::NonBlocking;
 use crate::tracing::appender::non_blocking::WorkerGuard;
 use crate::tracing::subscriber as tracing_subscriber;
 use crate::tracing::subscriber::EnvFilter;
@@ -49,16 +50,29 @@ where
 {
     let file = RotatingFile::open(path, MAX_LOG_FILE_BYTES)?;
     let (non_blocking_writer, guard) = non_blocking(file);
+    Ok((
+        file_layer(non_blocking_writer, default_filter, span_events),
+        guard,
+    ))
+}
+
+fn file_layer<S>(
+    writer: NonBlocking,
+    default_filter: &str,
+    span_events: FmtSpan,
+) -> BoxedLogLayer<S>
+where
+    S: tracing::Subscriber + for<'a> LookupSpan<'a>,
+{
     let filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
-    let layer = tracing_subscriber::fmt::layer()
-        .with_writer(non_blocking_writer)
+    tracing_subscriber::fmt::layer()
+        .with_writer(writer)
         .with_target(true)
         .with_ansi(false)
         .with_span_events(span_events)
         .with_filter(filter)
-        .boxed();
-    Ok((layer, guard))
+        .boxed()
 }
 
 /// Read `CHAOS_DEBUG_LOG_PATH` from the environment; if set, open the path
@@ -82,15 +96,7 @@ where
 
     let file = open_secure_file(&path)?;
     let (non_blocking_writer, guard) = non_blocking(file);
-    let filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
-    let layer = tracing_subscriber::fmt::layer()
-        .with_writer(non_blocking_writer)
-        .with_target(true)
-        .with_ansi(false)
-        .with_span_events(FmtSpan::NONE)
-        .with_filter(filter)
-        .boxed();
+    let layer = file_layer(non_blocking_writer, default_filter, FmtSpan::NONE);
     Ok((Some(layer), Some(guard)))
 }
 

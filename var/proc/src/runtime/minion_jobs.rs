@@ -21,11 +21,7 @@ impl StateRuntime {
             .as_ref()
             .map(serde_json::to_string)
             .transpose()?;
-        let max_runtime_seconds = params
-            .max_runtime_seconds
-            .map(i64::try_from)
-            .transpose()
-            .map_err(|_| anyhow::anyhow!("invalid max_runtime_seconds value"))?;
+        let max_runtime_seconds = super::max_runtime_seconds_i64(params)?;
         let mut tx = self.pool.begin().await?;
         sqlx::query(
             r#"

@@ -6,6 +6,14 @@ fn parse_seq(src: &str) -> Option<Vec<Vec<String>>> {
     try_parse_word_only_commands_sequence(&tree, src)
 }
 
+fn single_command_prefix(shell: &str, script: &str) -> Option<Vec<String>> {
+    parse_shell_lc_single_command_prefix(&[
+        shell.to_string(),
+        "-lc".to_string(),
+        script.to_string(),
+    ])
+}
+
 #[test]
 fn loose_words_respect_quote_boundaries() {
     assert_eq!(
@@ -197,94 +205,64 @@ fn rejects_concatenation_with_command_substitution() {
 
 #[test]
 fn parse_shell_lc_single_command_prefix_supports_heredoc() {
-    let command = vec![
-        "zsh".to_string(),
-        "-lc".to_string(),
-        "cat <<'EOF'\nhello\nEOF".to_string(),
-    ];
-    let parsed = parse_shell_lc_single_command_prefix(&command);
+    let parsed = single_command_prefix("zsh", "cat <<'EOF'\nhello\nEOF");
     assert_eq!(parsed, Some(vec!["cat".to_string()]));
 
-    let command_unquoted = vec![
-        "zsh".to_string(),
-        "-lc".to_string(),
-        "cat << EOF\nhello\nEOF".to_string(),
-    ];
-    let parsed_unquoted = parse_shell_lc_single_command_prefix(&command_unquoted);
+    let parsed_unquoted = single_command_prefix("zsh", "cat << EOF\nhello\nEOF");
     assert_eq!(parsed_unquoted, Some(vec!["cat".to_string()]));
 }
 
 #[test]
 fn parse_shell_lc_single_command_prefix_rejects_multi_command_scripts() {
-    let command = vec![
-        "bash".to_string(),
-        "-lc".to_string(),
-        "cat <<'EOF'\nhello\nEOF\necho done".to_string(),
-    ];
-    assert_eq!(parse_shell_lc_single_command_prefix(&command), None);
+    assert_eq!(
+        single_command_prefix("bash", "cat <<'EOF'\nhello\nEOF\necho done"),
+        None
+    );
 }
 
 #[test]
 fn parse_shell_lc_single_command_prefix_rejects_non_heredoc_redirects() {
-    let command = vec![
-        "bash".to_string(),
-        "-lc".to_string(),
-        "echo hello > /tmp/out.txt".to_string(),
-    ];
-    assert_eq!(parse_shell_lc_single_command_prefix(&command), None);
+    assert_eq!(
+        single_command_prefix("bash", "echo hello > /tmp/out.txt"),
+        None
+    );
 }
 
 #[test]
 fn parse_shell_lc_single_command_prefix_accepts_heredoc_with_extra_redirect() {
-    let command = vec![
-        "bash".to_string(),
-        "-lc".to_string(),
-        "cat <<'EOF' > /tmp/out.txt\nhello\nEOF".to_string(),
-    ];
     assert_eq!(
-        parse_shell_lc_single_command_prefix(&command),
+        single_command_prefix("bash", "cat <<'EOF' > /tmp/out.txt\nhello\nEOF"),
         Some(vec!["cat".to_string()])
     );
 }
 
 #[test]
 fn parse_shell_lc_single_command_prefix_rejects_herestring_with_chaining() {
-    let command = vec![
-        "bash".to_string(),
-        "-lc".to_string(),
-        r#"echo hello > /tmp/out.txt && cat /tmp/out.txt"#.to_string(),
-    ];
-    assert_eq!(parse_shell_lc_single_command_prefix(&command), None);
+    assert_eq!(
+        single_command_prefix("bash", r#"echo hello > /tmp/out.txt && cat /tmp/out.txt"#),
+        None
+    );
 }
 
 #[test]
 fn parse_shell_lc_single_command_prefix_rejects_herestring_with_substitution() {
-    let command = vec![
-        "bash".to_string(),
-        "-lc".to_string(),
-        r#"cat <<< "$(rm -rf /)""#.to_string(),
-    ];
-    assert_eq!(parse_shell_lc_single_command_prefix(&command), None);
+    assert_eq!(
+        single_command_prefix("bash", r#"cat <<< "$(rm -rf /)""#),
+        None
+    );
 }
 
 #[test]
 fn parse_shell_lc_single_command_prefix_rejects_arithmetic_shift_non_heredoc_script() {
-    let command = vec![
-        "bash".to_string(),
-        "-lc".to_string(),
-        "echo $((1<<2))".to_string(),
-    ];
-    assert_eq!(parse_shell_lc_single_command_prefix(&command), None);
+    assert_eq!(single_command_prefix("bash", "echo $((1<<2))"), None);
 }
 
 #[test]
 fn parse_shell_lc_single_command_prefix_rejects_heredoc_command_with_word_expansion() {
-    let command = vec![
-        "bash".to_string(),
-        "-lc".to_string(),
-        "cat $((1<<2)) <<'EOF'\nhello\nEOF".to_string(),
-    ];
-    assert_eq!(parse_shell_lc_single_command_prefix(&command), None);
+    assert_eq!(
+        single_command_prefix("bash", "cat $((1<<2)) <<'EOF'\nhello\nEOF"),
+        None
+    );
 }
 
 #[test]

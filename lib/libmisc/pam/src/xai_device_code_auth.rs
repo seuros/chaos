@@ -75,13 +75,16 @@ struct OAuthErrorResponse {
     error_description: Option<String>,
 }
 
+fn same_origin(left: &Url, right: &Url) -> bool {
+    left.scheme() == right.scheme()
+        && left.host_str() == right.host_str()
+        && left.port_or_known_default() == right.port_or_known_default()
+}
+
 fn validated_endpoint(issuer: &str, endpoint: &str, field: &str) -> io::Result<String> {
     let issuer = Url::parse(issuer).map_err(io::Error::other)?;
     let endpoint = Url::parse(endpoint).map_err(io::Error::other)?;
-    if issuer.scheme() != endpoint.scheme()
-        || issuer.host_str() != endpoint.host_str()
-        || issuer.port_or_known_default() != endpoint.port_or_known_default()
-    {
+    if !same_origin(&issuer, &endpoint) {
         return Err(io::Error::other(format!(
             "xAI OAuth discovery returned {field} on a different origin"
         )));
@@ -100,10 +103,7 @@ fn validated_verification_url(issuer: &str, verification_url: &str) -> io::Resul
     let production_accounts_app = issuer.host_str() == Some("auth.x.ai")
         && verification_url.host_str() == Some("accounts.x.ai")
         && verification_url.scheme() == "https";
-    let same_origin = issuer.scheme() == verification_url.scheme()
-        && issuer.host_str() == verification_url.host_str()
-        && issuer.port_or_known_default() == verification_url.port_or_known_default();
-    if !production_accounts_app && !same_origin {
+    if !production_accounts_app && !same_origin(&issuer, &verification_url) {
         return Err(io::Error::other(
             "xAI device authorization returned a verification URL on an unexpected origin",
         ));

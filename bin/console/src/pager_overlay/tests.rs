@@ -78,6 +78,13 @@ pub(crate) fn pager_overlay_suite() {
     pager_view_mouse_scroll_resolves_bottom_sentinel_before_scrolling_up();
 }
 
+fn drawn(overlay: &mut impl PagerOverlay, width: u16, height: u16) -> Terminal<TestBackend> {
+    let mut term = Terminal::new(TestBackend::new(width, height)).expect("term");
+    term.draw(|f| overlay.render(f.area(), f.buffer_mut()))
+        .expect("draw");
+    term
+}
+
 fn first_revision_key() -> ActiveCellTranscriptKey {
     ActiveCellTranscriptKey {
         revision: 1,
@@ -127,9 +134,7 @@ fn transcript_overlay_snapshot_basic() {
         line_cell("beta"),
         line_cell("gamma"),
     ]);
-    let mut term = Terminal::new(TestBackend::new(40, 10)).expect("term");
-    term.draw(|f| overlay.render(f.area(), f.buffer_mut()))
-        .expect("draw");
+    let term = drawn(&mut overlay, 40, 10);
     assert_snapshot!(term.backend());
 }
 
@@ -139,9 +144,7 @@ fn transcript_overlay_renders_live_tail() {
         Some(vec![Line::from("tail")])
     });
 
-    let mut term = Terminal::new(TestBackend::new(40, 10)).expect("term");
-    term.draw(|f| overlay.render(f.area(), f.buffer_mut()))
-        .expect("draw");
+    let term = drawn(&mut overlay, 40, 10);
     assert_snapshot!(term.backend());
 }
 
@@ -286,9 +289,7 @@ fn transcript_overlay_apply_patch_scroll_vt100_clears_previous_page() {
 fn drawn_twenty_line_overlay() -> TranscriptOverlay {
     let mut overlay =
         TranscriptOverlay::new((0..20).map(|i| line_cell(format!("line{i}"))).collect());
-    let mut term = Terminal::new(TestBackend::new(40, 12)).expect("term");
-    term.draw(|f| overlay.render(f.area(), f.buffer_mut()))
-        .expect("draw");
+    drawn(&mut overlay, 40, 12);
     overlay
 }
 
@@ -320,9 +321,7 @@ fn static_overlay_snapshot_basic() {
         vec!["one".into(), "two".into(), "three".into()],
         "S T A T I C".to_string(),
     );
-    let mut term = Terminal::new(TestBackend::new(40, 10)).expect("term");
-    term.draw(|f| overlay.render(f.area(), f.buffer_mut()))
-        .expect("draw");
+    let term = drawn(&mut overlay, 40, 10);
     assert_snapshot!(term.backend());
 }
 
@@ -416,9 +415,7 @@ fn static_overlay_wraps_long_lines() {
         ],
         "S T A T I C".to_string(),
     );
-    let mut term = Terminal::new(TestBackend::new(24, 8)).expect("term");
-    term.draw(|f| overlay.render(f.area(), f.buffer_mut()))
-        .expect("draw");
+    let term = drawn(&mut overlay, 24, 8);
     assert_snapshot!(term.backend());
 }
 

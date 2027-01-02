@@ -406,6 +406,25 @@ pub fn bootstrap_sqlite(home: &Path) -> anyhow::Result<()> {
     crate::user_settings::set_bootstrap(home, "storage_url", &url)
 }
 
+/// Two SQLite test homes: the first mounted as the process root, the second as another home.
+pub async fn mounted_root_and_other_home() -> (tempfile::TempDir, tempfile::TempDir) {
+    let root_home = tempfile::tempdir().unwrap();
+    let other_home = tempfile::tempdir().unwrap();
+    for home in [&root_home, &other_home] {
+        bootstrap_sqlite(home.path()).unwrap();
+    }
+    let url = |home: &tempfile::TempDir| {
+        format!("sqlite://{}", home.path().join("chaos.sqlite").display())
+    };
+    crate::runtime_db::mount_root_for(&url(&root_home), root_home.path())
+        .await
+        .unwrap();
+    crate::runtime_db::mount_vfs_for(&url(&other_home), other_home.path())
+        .await
+        .unwrap();
+    (root_home, other_home)
+}
+
 /// Replace the test home's user settings document with `settings`.
 pub async fn seed_user_settings(home: &Path, settings: toml::Value) -> anyhow::Result<()> {
     bootstrap_sqlite(home)?;

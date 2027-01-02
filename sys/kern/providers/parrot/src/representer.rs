@@ -58,18 +58,13 @@ pub trait Representer: Send + Sync {
 fn base_represent(item: ResponseItem) -> Option<ResponseItem> {
     match item {
         // Standard output — strip the ABI-internal tool_name field.
+        // Freeform-tool output → standard function_call_output.
         ResponseItem::FunctionCallOutput {
             call_id,
             output,
             tool_name: _,
-        } => Some(ResponseItem::FunctionCallOutput {
-            call_id,
-            output,
-            tool_name: None,
-        }),
-
-        // Freeform-tool output → standard function_call_output.
-        ResponseItem::CustomToolCallOutput {
+        }
+        | ResponseItem::CustomToolCallOutput {
             call_id,
             output,
             tool_name: _,

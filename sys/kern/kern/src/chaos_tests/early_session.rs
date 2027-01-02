@@ -906,64 +906,9 @@ async fn set_rate_limits_retains_previous_credits() {
     let chaos_home = tempfile::tempdir().expect("create temp dir");
     let config = build_test_config(chaos_home.path()).await;
     let config = Arc::new(config);
-    let model = ModelsManager::get_model_offline_for_tests(config.model.as_deref());
-    let model_info = ModelsManager::construct_model_info_offline_for_tests(model.as_str(), &config);
-    let reasoning_effort = config.model_reasoning_effort;
-    let collaboration_mode = CollaborationMode {
-        mode: ModeKind::Default,
-        settings: Settings {
-            model,
-            reasoning_effort,
-            developer_instructions: None,
-        },
-    };
-    let mode_registry = Arc::new(
-        crate::modes::ModeRegistry::load(
-            &config.chaos_home,
-            crate::collaboration_modes::CollaborationModesConfig::default(),
-        )
-        .await
-        .expect("load test mode registry"),
-    );
-    let mode_policy = crate::modes::ModePolicy::root(&mode_registry);
-    let collaboration_mode = mode_registry
-        .apply_mode(&mode_policy.active_mode, &collaboration_mode)
-        .expect("apply test mode");
-    let session_configuration = SessionConfiguration {
-        provider: config.model_provider.clone(),
-        collaboration_mode,
-        mode_registry,
-        mode_policy,
-        mode_base_reasoning_effort: config.model_reasoning_effort,
-        model_reasoning_summary: config.model_reasoning_summary,
-        developer_instructions: config.developer_instructions.clone(),
-        user_instructions: config.user_instructions.clone(),
-        service_tier: None,
-        personality: config.personality,
-        base_instructions: config
-            .base_instructions
-            .clone()
-            .unwrap_or_else(|| model_info.get_model_instructions(config.personality)),
-        compact_prompt: config.compact_prompt.clone(),
-        approval_policy: config.permissions.approval_policy.clone(),
-        approvals_reviewer: config.approvals_reviewer,
-        vfs_policy: config.permissions.vfs_policy.clone(),
-        socket_policy: config.permissions.socket_policy,
-
-        cwd: config.cwd.clone(),
-        chaos_home: config.chaos_home.clone(),
-        process_name: None,
-        original_config_do_not_use: Arc::clone(&config),
-        reloaded_models: None,
-        metrics_service_name: None,
-        app_server_client_name: None,
-        session_source: SessionSource::Exec,
-        dynamic_tools: Vec::new(),
-        persist_extended_history: false,
-        inherited_shell_environment: None,
-        protected_context: None,
-        protected_context_warnings: Vec::new(),
-    };
+    let (collaboration_mode, model_info) = make_test_collaboration_mode(&config);
+    let session_configuration =
+        make_test_session_config(&config, &model_info, collaboration_mode).await;
 
     let mut state = SessionState::new(session_configuration);
     let initial = RateLimitSnapshot {

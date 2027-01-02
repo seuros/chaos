@@ -51,12 +51,12 @@ fn cwd_prompt_fork_snapshot() {
 
 fn cwd_prompt_key_handling_selects_default_current_and_exit() {
     let mut screen = new_prompt();
-    screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    screen.handle_key(KeyCode::Enter.into());
     assert_eq!(screen.selection(), Some(CwdSelection::Session));
 
     let mut screen = new_prompt();
-    screen.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    screen.handle_key(KeyCode::Down.into());
+    screen.handle_key(KeyCode::Enter.into());
     assert_eq!(screen.selection(), Some(CwdSelection::Current));
 
     let mut screen = new_prompt();

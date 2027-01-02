@@ -2,13 +2,7 @@ use super::*;
 use crate::{MemoryHandle, MemoryOptions, MemoryStore};
 
 async fn handle(fixture: &Fixture, scope: &RecallScope) -> MemoryHandle {
-    fixture
-        .store
-        .lexical_search("RecallService", &filter(scope.clone()))
-        .await
-        .unwrap()
-        .remove(0)
-        .handle
+    lexical(fixture, scope).await.remove(0).handle
 }
 
 #[tokio::test]
@@ -142,11 +136,7 @@ async fn postgres_timestamps_do_not_change_retrieval_order() {
     fixture.store.index(doc(scope.clone(), "z")).await.unwrap();
     fixture.store.index(doc(scope.clone(), "a")).await.unwrap();
     for results in [
-        fixture
-            .store
-            .lexical_search("RecallService", &filter(scope.clone()))
-            .await
-            .unwrap(),
+        lexical(&fixture, &scope).await,
         fixture
             .store
             .search(&SearchRequest {

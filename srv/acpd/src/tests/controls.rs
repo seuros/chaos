@@ -1,6 +1,5 @@
 use super::*;
 use chaos_kern::models_manager::catalog::ModelSelection;
-use chaos_kern::test_support::test_model_info;
 
 fn model_id(provider: &str, model: &str) -> String {
     ModelSelection {
@@ -175,12 +174,7 @@ async fn model_catalog_selects_and_restores_other_accounts_without_sending_picke
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn model_mode_controls_are_native_confirmed_and_session_local() {
     let mut fixture = Fixture::new().await;
-    fixture.config.model_catalog = Some(
-        serde_json::from_value(json!({
-            "models":[test_model_info("mock-model"),test_model_info("mock-second")]
-        }))
-        .unwrap(),
-    );
+    fixture.two_models();
     let requests = mount_sse_sequence(
         &fixture.server,
         vec![response("control-r1", "selected model")],

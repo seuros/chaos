@@ -14,25 +14,43 @@ fn assert_parsed(args: &[String], expected: Vec<ParsedCommand>) {
     assert_eq!(out, expected);
 }
 
+fn unknown(cmd: &str) -> ParsedCommand {
+    ParsedCommand::Unknown {
+        cmd: cmd.to_string(),
+    }
+}
+
+fn read(cmd: &str, name: &str, path: &str) -> ParsedCommand {
+    ParsedCommand::Read {
+        cmd: cmd.to_string(),
+        name: name.to_string(),
+        path: PathBuf::from(path),
+    }
+}
+
+fn list_files(cmd: &str, path: Option<&str>) -> ParsedCommand {
+    ParsedCommand::ListFiles {
+        cmd: cmd.to_string(),
+        path: path.map(ToString::to_string),
+    }
+}
+
+fn search(cmd: &str, query: Option<&str>, path: Option<&str>) -> ParsedCommand {
+    ParsedCommand::Search {
+        cmd: cmd.to_string(),
+        query: query.map(ToString::to_string),
+        path: path.map(ToString::to_string),
+    }
+}
+
 fn assert_search(cmd: &str, query: Option<&str>, path: Option<&str>) {
-    assert_parsed(
-        &shlex_split_safe(cmd),
-        vec![ParsedCommand::Search {
-            cmd: cmd.to_string(),
-            query: query.map(ToString::to_string),
-            path: path.map(ToString::to_string),
-        }],
-    );
+    assert_parsed(&shlex_split_safe(cmd), vec![search(cmd, query, path)]);
 }
 
 fn assert_shell_lc_read(shell: &str, inner: &str, name: &str, path: &str) {
     assert_parsed(
         &vec_str(&[shell, "-lc", inner]),
-        vec![ParsedCommand::Read {
-            cmd: inner.to_string(),
-            name: name.to_string(),
-            path: PathBuf::from(path),
-        }],
+        vec![read(inner, name, path)],
     );
 }
 
@@ -115,12 +133,7 @@ fn parse_command_suite() -> anyhow::Result<()> {
 }
 
 fn git_status_is_unknown() {
-    assert_parsed(
-        &vec_str(&["git", "status"]),
-        vec![ParsedCommand::Unknown {
-            cmd: "git status".to_string(),
-        }],
-    );
+    assert_parsed(&vec_str(&["git", "status"]), vec![unknown("git status")]);
 }
 
 fn supports_git_grep_and_ls_files() {
@@ -128,67 +141,46 @@ fn supports_git_grep_and_ls_files() {
     assert_search("git grep -l TODO src", Some("TODO"), Some("src"));
     assert_parsed(
         &shlex_split_safe("git ls-files"),
-        vec![ParsedCommand::ListFiles {
-            cmd: "git ls-files".to_string(),
-            path: None,
-        }],
+        vec![list_files("git ls-files", None)],
     );
     assert_parsed(
         &shlex_split_safe("git ls-files src"),
-        vec![ParsedCommand::ListFiles {
-            cmd: "git ls-files src".to_string(),
-            path: Some("src".to_string()),
-        }],
+        vec![list_files("git ls-files src", Some("src"))],
     );
     assert_parsed(
         &shlex_split_safe("git ls-files --exclude target src"),
-        vec![ParsedCommand::ListFiles {
-            cmd: "git ls-files --exclude target src".to_string(),
-            path: Some("src".to_string()),
-        }],
+        vec![list_files("git ls-files --exclude target src", Some("src"))],
     );
 }
 
 fn handles_git_pipe_wc() {
     let inner = "git status | wc -l";
-    assert_parsed(
-        &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Unknown {
-            cmd: inner.to_string(),
-        }],
-    );
+    assert_parsed(&vec_str(&["bash", "-lc", inner]), vec![unknown(inner)]);
 }
 
 fn bash_lc_redirect_not_quoted() {
     let inner = "echo foo > bar";
     assert_parsed(
         &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Unknown {
-            cmd: "echo foo > bar".to_string(),
-        }],
+        vec![unknown("echo foo > bar")],
     );
 }
 
 fn handles_complex_bash_command_head() {
     let inner =
         "rg --version && node -v && pnpm -v && rg --files | wc -l && rg --files | head -n 40";
-    assert_parsed(
-        &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Unknown {
-            cmd: inner.to_string(),
-        }],
-    );
+    assert_parsed(&vec_str(&["bash", "-lc", inner]), vec![unknown(inner)]);
 }
 
 fn supports_searching_for_navigate_to_route() -> anyhow::Result<()> {
     let inner = "rg -n \"navigate-to-route\" -S";
     assert_parsed(
         &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Search {
-            cmd: "rg -n navigate-to-route -S".to_string(),
-            query: Some("navigate-to-route".to_string()),
-            path: None,
-        }],
+        vec![search(
+            "rg -n navigate-to-route -S",
+            Some("navigate-to-route"),
+            None,
+        )],
     );
     Ok(())
 }
@@ -197,11 +189,11 @@ fn handles_complex_bash_command() {
     let inner = "rg -n \"BUG|FIXME|TODO|XXX|HACK\" -S | head -n 200";
     assert_parsed(
         &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Search {
-            cmd: "rg -n 'BUG|FIXME|TODO|XXX|HACK' -S".to_string(),
-            query: Some("BUG|FIXME|TODO|XXX|HACK".to_string()),
-            path: None,
-        }],
+        vec![search(
+            "rg -n 'BUG|FIXME|TODO|XXX|HACK' -S",
+            Some("BUG|FIXME|TODO|XXX|HACK"),
+            None,
+        )],
     );
 }
 
@@ -209,10 +201,7 @@ fn supports_rg_files_with_path_and_pipe() {
     let inner = "rg --files webview/src | sed -n";
     assert_parsed(
         &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::ListFiles {
-            cmd: "rg --files webview/src".to_string(),
-            path: Some("webview".to_string()),
-        }],
+        vec![list_files("rg --files webview/src", Some("webview"))],
     );
 }
 
@@ -220,21 +209,13 @@ fn supports_rg_files_then_head() {
     let inner = "rg --files | head -n 50";
     assert_parsed(
         &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::ListFiles {
-            cmd: "rg --files".to_string(),
-            path: None,
-        }],
+        vec![list_files("rg --files", None)],
     );
 }
 
 fn keeps_mutating_xargs_pipeline() {
     let inner = r#"rg -l QkBindingController presentation/src/main/java | xargs perl -pi -e 's/QkBindingController/QkController/g'"#;
-    assert_parsed(
-        &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Unknown {
-            cmd: inner.to_string(),
-        }],
-    );
+    assert_parsed(&vec_str(&["bash", "-lc", inner]), vec![unknown(inner)]);
 }
 
 fn collapses_plain_pipeline_when_any_stage_is_unknown() {
@@ -312,33 +293,21 @@ fn supports_more() {
 fn cd_then_cat_is_single_read() {
     assert_parsed(
         &shlex_split_safe("cd foo && cat foo.txt"),
-        vec![ParsedCommand::Read {
-            cmd: "cat foo.txt".to_string(),
-            name: "foo.txt".to_string(),
-            path: PathBuf::from("foo/foo.txt"),
-        }],
+        vec![read("cat foo.txt", "foo.txt", "foo/foo.txt")],
     );
 }
 
 fn cd_with_double_dash_then_cat_is_read() {
     assert_parsed(
         &shlex_split_safe("cd -- -weird && cat foo.txt"),
-        vec![ParsedCommand::Read {
-            cmd: "cat foo.txt".to_string(),
-            name: "foo.txt".to_string(),
-            path: PathBuf::from("-weird/foo.txt"),
-        }],
+        vec![read("cat foo.txt", "foo.txt", "-weird/foo.txt")],
     );
 }
 
 fn cd_with_multiple_operands_uses_last() {
     assert_parsed(
         &shlex_split_safe("cd dir1 dir2 && cat foo.txt"),
-        vec![ParsedCommand::Read {
-            cmd: "cat foo.txt".to_string(),
-            name: "foo.txt".to_string(),
-            path: PathBuf::from("dir2/foo.txt"),
-        }],
+        vec![read("cat foo.txt", "foo.txt", "dir2/foo.txt")],
     );
 }
 
@@ -346,20 +315,14 @@ fn bash_cd_then_bar_is_same_as_bar() {
     // Ensure a leading `cd` inside bash -lc is dropped when followed by another command.
     assert_parsed(
         &shlex_split_safe("bash -lc 'cd foo && bar'"),
-        vec![ParsedCommand::Unknown {
-            cmd: "cd foo && bar".to_string(),
-        }],
+        vec![unknown("cd foo && bar")],
     );
 }
 
 fn bash_cd_then_cat_is_read() {
     assert_parsed(
         &shlex_split_safe("bash -lc 'cd foo && cat foo.txt'"),
-        vec![ParsedCommand::Read {
-            cmd: "cat foo.txt".to_string(),
-            name: "foo.txt".to_string(),
-            path: PathBuf::from("foo/foo.txt"),
-        }],
+        vec![read("cat foo.txt", "foo.txt", "foo/foo.txt")],
     );
 }
 
@@ -367,41 +330,26 @@ fn supports_ls_with_pipe() {
     let inner = "ls -la | sed -n '1,120p'";
     assert_parsed(
         &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::ListFiles {
-            cmd: "ls -la".to_string(),
-            path: None,
-        }],
+        vec![list_files("ls -la", None)],
     );
 }
 
 fn supports_eza_exa_tree_du() {
     assert_parsed(
         &shlex_split_safe("eza --color=always src"),
-        vec![ParsedCommand::ListFiles {
-            cmd: "eza '--color=always' src".to_string(),
-            path: Some("src".to_string()),
-        }],
+        vec![list_files("eza '--color=always' src", Some("src"))],
     );
     assert_parsed(
         &shlex_split_safe("exa -I target ."),
-        vec![ParsedCommand::ListFiles {
-            cmd: "exa -I target .".to_string(),
-            path: Some(".".to_string()),
-        }],
+        vec![list_files("exa -I target .", Some("."))],
     );
     assert_parsed(
         &shlex_split_safe("tree -L 2 src"),
-        vec![ParsedCommand::ListFiles {
-            cmd: "tree -L 2 src".to_string(),
-            path: Some("src".to_string()),
-        }],
+        vec![list_files("tree -L 2 src", Some("src"))],
     );
     assert_parsed(
         &shlex_split_safe("du -d 2 ."),
-        vec![ParsedCommand::ListFiles {
-            cmd: "du -d 2 .".to_string(),
-            path: Some(".".to_string()),
-        }],
+        vec![list_files("du -d 2 .", Some("."))],
     );
 }
 
@@ -429,14 +377,7 @@ fn supports_tail_n_plus() {
 fn supports_tail_n_last_lines() {
     let inner = "tail -n 30 README.md";
     let out = parse_command(&vec_str(&["bash", "-lc", inner]));
-    assert_eq!(
-        out,
-        vec![ParsedCommand::Read {
-            cmd: inner.to_string(),
-            name: "README.md".to_string(),
-            path: PathBuf::from("README.md"),
-        }]
-    );
+    assert_eq!(out, vec![read(inner, "README.md", "README.md")]);
 }
 
 fn supports_tail_file_only() {
@@ -446,20 +387,18 @@ fn supports_tail_file_only() {
 fn supports_npm_run_build_is_unknown() {
     assert_parsed(
         &vec_str(&["npm", "run", "build"]),
-        vec![ParsedCommand::Unknown {
-            cmd: "npm run build".to_string(),
-        }],
+        vec![unknown("npm run build")],
     );
 }
 
 fn supports_grep_recursive_current_dir() {
     assert_parsed(
         &vec_str(&["grep", "-R", "CHAOS_SANDBOX_ENV_VAR", "-n", "."]),
-        vec![ParsedCommand::Search {
-            cmd: "grep -R CHAOS_SANDBOX_ENV_VAR -n .".to_string(),
-            query: Some("CHAOS_SANDBOX_ENV_VAR".to_string()),
-            path: Some(".".to_string()),
-        }],
+        vec![search(
+            "grep -R CHAOS_SANDBOX_ENV_VAR -n .",
+            Some("CHAOS_SANDBOX_ENV_VAR"),
+            Some("."),
+        )],
     );
 }
 
@@ -472,11 +411,11 @@ fn supports_grep_recursive_specific_file() {
             "-n",
             "core/src/spawn.rs",
         ]),
-        vec![ParsedCommand::Search {
-            cmd: "grep -R CHAOS_SANDBOX_ENV_VAR -n core/src/spawn.rs".to_string(),
-            query: Some("CHAOS_SANDBOX_ENV_VAR".to_string()),
-            path: Some("spawn.rs".to_string()),
-        }],
+        vec![search(
+            "grep -R CHAOS_SANDBOX_ENV_VAR -n core/src/spawn.rs",
+            Some("CHAOS_SANDBOX_ENV_VAR"),
+            Some("spawn.rs"),
+        )],
     );
 }
 
@@ -509,21 +448,18 @@ fn supports_grep_query_with_slashes_not_shortened() {
 fn supports_grep_weird_backtick_in_query() {
     assert_parsed(
         &shlex_split_safe("grep -R COD`EX_SANDBOX -n"),
-        vec![ParsedCommand::Search {
-            cmd: "grep -R 'COD`EX_SANDBOX' -n".to_string(),
-            query: Some("COD`EX_SANDBOX".to_string()),
-            path: None,
-        }],
+        vec![search(
+            "grep -R 'COD`EX_SANDBOX' -n",
+            Some("COD`EX_SANDBOX"),
+            None,
+        )],
     );
 }
 
 fn supports_cd_and_rg_files() {
     assert_parsed(
         &shlex_split_safe("cd chaos && rg --files"),
-        vec![ParsedCommand::ListFiles {
-            cmd: "rg --files".to_string(),
-            path: None,
-        }],
+        vec![list_files("rg --files", None)],
     );
 }
 
@@ -531,11 +467,11 @@ fn supports_single_string_script_with_cd_and_pipe() {
     let inner = r#"cd /Users/pakrym/code/chaos && rg -n "chaos_api" chaos -S | head -n 50"#;
     assert_parsed(
         &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Search {
-            cmd: "rg -n chaos_api chaos -S".to_string(),
-            query: Some("chaos_api".to_string()),
-            path: Some("chaos".to_string()),
-        }],
+        vec![search(
+            "rg -n chaos_api chaos -S",
+            Some("chaos_api"),
+            Some("chaos"),
+        )],
     );
 }
 
@@ -665,11 +601,11 @@ fn filters_out_printf() {
     let inner = r#"printf "\n===== ansi-escape/Cargo.toml =====\n"; cat -- ansi-escape/Cargo.toml"#;
     assert_parsed(
         &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::Read {
-            cmd: "cat -- ansi-escape/Cargo.toml".to_string(),
-            name: "Cargo.toml".to_string(),
-            path: PathBuf::from("ansi-escape/Cargo.toml"),
-        }],
+        vec![read(
+            "cat -- ansi-escape/Cargo.toml",
+            "Cargo.toml",
+            "ansi-escape/Cargo.toml",
+        )],
     );
 }
 
@@ -678,10 +614,7 @@ fn drops_yes_in_pipelines() {
     let inner = "yes | rg --files";
     assert_parsed(
         &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::ListFiles {
-            cmd: "rg --files".to_string(),
-            path: None,
-        }],
+        vec![list_files("rg --files", None)],
     );
 }
 
@@ -692,32 +625,25 @@ fn supports_sed_n_then_nl_as_search() {
     );
     assert_parsed(
         &args,
-        vec![ParsedCommand::Read {
-            cmd: "sed -n '260,640p' exec/src/event_processor_with_human_output.rs".to_string(),
-            name: "event_processor_with_human_output.rs".to_string(),
-            path: PathBuf::from("exec/src/event_processor_with_human_output.rs"),
-        }],
+        vec![read(
+            "sed -n '260,640p' exec/src/event_processor_with_human_output.rs",
+            "event_processor_with_human_output.rs",
+            "exec/src/event_processor_with_human_output.rs",
+        )],
     );
 }
 
 fn preserves_rg_with_spaces() {
     assert_parsed(
         &shlex_split_safe("yes | rg -n 'foo bar' -S"),
-        vec![ParsedCommand::Search {
-            cmd: "rg -n 'foo bar' -S".to_string(),
-            query: Some("foo bar".to_string()),
-            path: None,
-        }],
+        vec![search("rg -n 'foo bar' -S", Some("foo bar"), None)],
     );
 }
 
 fn ls_with_glob() {
     assert_parsed(
         &shlex_split_safe("ls -I '*.test.js'"),
-        vec![ParsedCommand::ListFiles {
-            cmd: "ls -I '*.test.js'".to_string(),
-            path: None,
-        }],
+        vec![list_files("ls -I '*.test.js'", None)],
     );
 }
 
@@ -725,18 +651,12 @@ fn strips_true_in_sequence() {
     // `true` should be dropped from parsed sequences
     assert_parsed(
         &shlex_split_safe("true && rg --files"),
-        vec![ParsedCommand::ListFiles {
-            cmd: "rg --files".to_string(),
-            path: None,
-        }],
+        vec![list_files("rg --files", None)],
     );
 
     assert_parsed(
         &shlex_split_safe("rg --files && true"),
-        vec![ParsedCommand::ListFiles {
-            cmd: "rg --files".to_string(),
-            path: None,
-        }],
+        vec![list_files("rg --files", None)],
     );
 }
 
@@ -744,41 +664,31 @@ fn strips_true_inside_bash_lc() {
     let inner = "true && rg --files";
     assert_parsed(
         &vec_str(&["bash", "-lc", inner]),
-        vec![ParsedCommand::ListFiles {
-            cmd: "rg --files".to_string(),
-            path: None,
-        }],
+        vec![list_files("rg --files", None)],
     );
 
     let inner2 = "rg --files || true";
     assert_parsed(
         &vec_str(&["bash", "-lc", inner2]),
-        vec![ParsedCommand::ListFiles {
-            cmd: "rg --files".to_string(),
-            path: None,
-        }],
+        vec![list_files("rg --files", None)],
     );
 }
 
 fn shorten_path_on_windows() {
     assert_parsed(
         &shlex_split_safe(r#"cat "pkg\src\main.rs""#),
-        vec![ParsedCommand::Read {
-            cmd: r#"cat "pkg\\src\\main.rs""#.to_string(),
-            name: "main.rs".to_string(),
-            path: PathBuf::from(r#"pkg\src\main.rs"#),
-        }],
+        vec![read(
+            r#"cat "pkg\\src\\main.rs""#,
+            "main.rs",
+            r#"pkg\src\main.rs"#,
+        )],
     );
 }
 
 fn head_with_no_space() {
     assert_parsed(
         &shlex_split_safe("bash -lc 'head -n50 Cargo.toml'"),
-        vec![ParsedCommand::Read {
-            cmd: "head -n50 Cargo.toml".to_string(),
-            name: "Cargo.toml".to_string(),
-            path: PathBuf::from("Cargo.toml"),
-        }],
+        vec![read("head -n50 Cargo.toml", "Cargo.toml", "Cargo.toml")],
     );
 }
 
@@ -787,21 +697,14 @@ fn bash_dash_c_pipeline_parsing() {
     let inner = "rg --files | head -n 1";
     assert_parsed(
         &vec_str(&["bash", "-c", inner]),
-        vec![ParsedCommand::ListFiles {
-            cmd: "rg --files".to_string(),
-            path: None,
-        }],
+        vec![list_files("rg --files", None)],
     );
 }
 
 fn tail_with_no_space() {
     assert_parsed(
         &shlex_split_safe("bash -lc 'tail -n+10 README.md'"),
-        vec![ParsedCommand::Read {
-            cmd: "tail -n+10 README.md".to_string(),
-            name: "README.md".to_string(),
-            path: PathBuf::from("README.md"),
-        }],
+        vec![read("tail -n+10 README.md", "README.md", "README.md")],
     );
 }
 
@@ -825,11 +728,11 @@ fn ag_ack_pt_files_with_matches_flags_are_search() {
 fn rg_with_equals_style_flags() {
     assert_parsed(
         &shlex_split_safe("rg --colors=never -n foo src"),
-        vec![ParsedCommand::Search {
-            cmd: "rg '--colors=never' -n foo src".to_string(),
-            query: Some("foo".to_string()),
-            path: Some("src".to_string()),
-        }],
+        vec![search(
+            "rg '--colors=never' -n foo src",
+            Some("foo"),
+            Some("src"),
+        )],
     );
 }
 
@@ -837,21 +740,21 @@ fn cat_with_double_dash_and_sed_ranges() {
     // cat -- <file> should be treated as a read of that file
     assert_parsed(
         &shlex_split_safe("cat -- ./-strange-file-name"),
-        vec![ParsedCommand::Read {
-            cmd: "cat -- ./-strange-file-name".to_string(),
-            name: "-strange-file-name".to_string(),
-            path: PathBuf::from("./-strange-file-name"),
-        }],
+        vec![read(
+            "cat -- ./-strange-file-name",
+            "-strange-file-name",
+            "./-strange-file-name",
+        )],
     );
 
     // sed -n <range> <file> should be treated as a read of <file>
     assert_parsed(
         &shlex_split_safe("sed -n '12,20p' Cargo.toml"),
-        vec![ParsedCommand::Read {
-            cmd: "sed -n '12,20p' Cargo.toml".to_string(),
-            name: "Cargo.toml".to_string(),
-            path: PathBuf::from("Cargo.toml"),
-        }],
+        vec![read(
+            "sed -n '12,20p' Cargo.toml",
+            "Cargo.toml",
+            "Cargo.toml",
+        )],
     );
 }
 
@@ -859,31 +762,22 @@ fn drop_trailing_nl_in_pipeline() {
     // When an `nl` stage has only flags, it should be dropped from the summary
     assert_parsed(
         &shlex_split_safe("rg --files | nl -ba"),
-        vec![ParsedCommand::ListFiles {
-            cmd: "rg --files".to_string(),
-            path: None,
-        }],
+        vec![list_files("rg --files", None)],
     );
 }
 
 fn ls_with_time_style_and_path() {
     assert_parsed(
         &shlex_split_safe("ls --time-style=long-iso ./dist"),
-        vec![ParsedCommand::ListFiles {
-            cmd: "ls '--time-style=long-iso' ./dist".to_string(),
-            // short_display_path drops "dist" and shows "." as the last useful segment
-            path: Some(".".to_string()),
-        }],
+        // short_display_path drops "dist" and shows "." as the last useful segment
+        vec![list_files("ls '--time-style=long-iso' ./dist", Some("."))],
     );
 }
 
 fn fd_file_finder_variants() {
     assert_parsed(
         &shlex_split_safe("fd -t f src/"),
-        vec![ParsedCommand::ListFiles {
-            cmd: "fd -t f src/".to_string(),
-            path: Some("src".to_string()),
-        }],
+        vec![list_files("fd -t f src/", Some("src"))],
     );
 
     // fd with query and path should capture both
@@ -897,30 +791,27 @@ fn find_basic_name_filter() {
 fn find_type_only_path() {
     assert_parsed(
         &shlex_split_safe("find src -type f"),
-        vec![ParsedCommand::ListFiles {
-            cmd: "find src -type f".to_string(),
-            path: Some("src".to_string()),
-        }],
+        vec![list_files("find src -type f", Some("src"))],
     );
 }
 
 fn bin_bash_lc_sed() {
     assert_parsed(
         &shlex_split_safe("/bin/bash -lc 'sed -n '1,10p' Cargo.toml'"),
-        vec![ParsedCommand::Read {
-            cmd: "sed -n '1,10p' Cargo.toml".to_string(),
-            name: "Cargo.toml".to_string(),
-            path: PathBuf::from("Cargo.toml"),
-        }],
+        vec![read(
+            "sed -n '1,10p' Cargo.toml",
+            "Cargo.toml",
+            "Cargo.toml",
+        )],
     );
 }
 fn bin_zsh_lc_sed() {
     assert_parsed(
         &shlex_split_safe("/bin/zsh -lc 'sed -n '1,10p' Cargo.toml'"),
-        vec![ParsedCommand::Read {
-            cmd: "sed -n '1,10p' Cargo.toml".to_string(),
-            name: "Cargo.toml".to_string(),
-            path: PathBuf::from("Cargo.toml"),
-        }],
+        vec![read(
+            "sed -n '1,10p' Cargo.toml",
+            "Cargo.toml",
+            "Cargo.toml",
+        )],
     );
 }

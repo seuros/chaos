@@ -1,5 +1,6 @@
 use crate::config::NetworkProxyConfig;
 use crate::policy::is_non_public_ip;
+use crate::state::lowercase_set;
 use rama::telemetry::tracing::info;
 use std::collections::HashSet;
 use std::net::IpAddr;
@@ -60,14 +61,8 @@ pub(super) fn log_policy_changes(previous: &NetworkProxyConfig, next: &NetworkPr
 }
 
 fn log_domain_list_changes(list_name: &str, previous: &[String], next: &[String]) {
-    let previous_set: HashSet<String> = previous
-        .iter()
-        .map(|entry| entry.to_ascii_lowercase())
-        .collect();
-    let next_set: HashSet<String> = next
-        .iter()
-        .map(|entry| entry.to_ascii_lowercase())
-        .collect();
+    let previous_set = lowercase_set(previous);
+    let next_set = lowercase_set(next);
 
     let added = next_set
         .difference(&previous_set)

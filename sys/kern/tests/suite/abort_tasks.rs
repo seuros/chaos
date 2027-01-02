@@ -1,5 +1,5 @@
-use chaos_kern::test_support::text_input;
 use chaos_test_fixtures::TEST_MODEL;
+use core_test_support::submit_text_turn;
 use core_test_support::wait_for_completion;
 use std::assert_matches;
 use std::sync::Arc;
@@ -46,10 +46,7 @@ async fn interrupt_long_running_tool_emits_turn_aborted() {
     let chaos = Arc::clone(&fixture.process);
 
     // Kick off a turn that triggers the function call.
-    chaos
-        .submit(chaos.user_turn(text_input("start sleep"), None).await)
-        .await
-        .unwrap();
+    submit_text_turn(&chaos, "start sleep").await.unwrap();
 
     // Wait until the exec begins to avoid a race, then interrupt.
     wait_for_event(&chaos, |ev| matches!(ev, EventMsg::ExecCommandBegin(_))).await;
@@ -98,12 +95,7 @@ async fn interrupt_tool_records_history_entries() {
         .unwrap();
     let chaos = Arc::clone(&fixture.process);
 
-    chaos
-        .submit(
-            chaos
-                .user_turn(text_input("start history recording"), None)
-                .await,
-        )
+    submit_text_turn(&chaos, "start history recording")
         .await
         .unwrap();
 
@@ -114,10 +106,7 @@ async fn interrupt_tool_records_history_entries() {
 
     wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnAborted(_))).await;
 
-    chaos
-        .submit(chaos.user_turn(text_input("follow up"), None).await)
-        .await
-        .unwrap();
+    submit_text_turn(&chaos, "follow up").await.unwrap();
 
     wait_for_completion(&chaos).await;
 
@@ -188,12 +177,7 @@ async fn interrupt_persists_turn_aborted_marker_in_next_request() {
         .unwrap();
     let chaos = Arc::clone(&fixture.process);
 
-    chaos
-        .submit(
-            chaos
-                .user_turn(text_input("start interrupt marker"), None)
-                .await,
-        )
+    submit_text_turn(&chaos, "start interrupt marker")
         .await
         .unwrap();
 
@@ -204,10 +188,7 @@ async fn interrupt_persists_turn_aborted_marker_in_next_request() {
 
     wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnAborted(_))).await;
 
-    chaos
-        .submit(chaos.user_turn(text_input("follow up"), None).await)
-        .await
-        .unwrap();
+    submit_text_turn(&chaos, "follow up").await.unwrap();
 
     wait_for_completion(&chaos).await;
 

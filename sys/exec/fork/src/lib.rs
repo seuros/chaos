@@ -521,23 +521,18 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
             )
             .await
             .map_err(|err| anyhow::anyhow!("failed to start process from fork snapshot: {err}"))?
-    } else if let Some(ExecCommand::Resume(_)) = command {
-        if let Some(process_id) = resume_process_id {
-            process_table
-                .resume_process(
-                    config.clone(),
-                    process_id,
-                    auth_manager.clone(),
-                    /*parent_trace*/ None,
-                )
-                .await
-                .map_err(|err| anyhow::anyhow!("failed to resume process: {err}"))?
-        } else {
-            process_table
-                .start_process(config.clone())
-                .await
-                .map_err(|err| anyhow::anyhow!("failed to start process: {err}"))?
-        }
+    } else if let Some(ExecCommand::Resume(_)) = command
+        && let Some(process_id) = resume_process_id
+    {
+        process_table
+            .resume_process(
+                config.clone(),
+                process_id,
+                auth_manager.clone(),
+                /*parent_trace*/ None,
+            )
+            .await
+            .map_err(|err| anyhow::anyhow!("failed to resume process: {err}"))?
     } else {
         process_table
             .start_process(config.clone())

@@ -19,8 +19,8 @@ fn accounts_rejects_wrong_provider_key_without_switching_and_allows_correction()
     let (mut widget, home) = anthropic_entry_widget();
     let wrong_key = "sk-proj-wrong-provider-secret";
     widget.handle_paste(wrong_key.into());
-    widget.handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-    widget.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    widget.handle_key_event(KeyCode::Tab.into());
+    widget.handle_key_event(KeyCode::Enter.into());
 
     let SignInState::ApiKeyEntry(state) = widget.sign_in_state() else {
         panic!("rejected keys must keep the account entry open");
@@ -40,11 +40,11 @@ fn accounts_rejects_wrong_provider_key_without_switching_and_allows_correction()
     assert!(buffer_to_text(&buf, area).contains("Invalid API key for Anthropic"));
 
     for _ in wrong_key.chars() {
-        widget.handle_key_event(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        widget.handle_key_event(KeyCode::Backspace.into());
     }
     let corrected = "sk-ant-api03-corrected-key";
     widget.handle_paste(corrected.into());
-    widget.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    widget.handle_key_event(KeyCode::Enter.into());
     assert_eq!(
         widget.completion(),
         Some(AccountsCompletion::ConnectedProvider {
@@ -78,7 +78,7 @@ fn accounts_rejected_update_preserves_existing_credentials() {
     let before = std::fs::read(&path).unwrap();
 
     widget.handle_paste("sk-kimi-wrong-provider".into());
-    widget.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    widget.handle_key_event(KeyCode::Enter.into());
 
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert_eq!(widget.selected_provider().unwrap().id, "anthropic");
@@ -95,7 +95,7 @@ fn accounts_custom_provider_accepts_its_own_key_format() {
         widget_with_model_providers(HashMap::from([("custom".into(), custom)]));
     widget.select_provider_by_index(0);
     widget.handle_paste("opaque-custom-key".into());
-    widget.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    widget.handle_key_event(KeyCode::Enter.into());
     assert_eq!(
         widget.completion(),
         Some(AccountsCompletion::ConnectedProvider {

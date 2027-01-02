@@ -107,12 +107,17 @@ fn filter(scope: RecallScope) -> RetrievalFilter {
     }
 }
 
-async fn selections(fixture: &Fixture, scope: &RecallScope) -> Vec<crate::MemorySelection> {
+async fn lexical(fixture: &Fixture, scope: &RecallScope) -> Vec<SearchResult> {
     fixture
         .store
         .lexical_search("RecallService", &filter(scope.clone()))
         .await
         .unwrap()
+}
+
+async fn selections(fixture: &Fixture, scope: &RecallScope) -> Vec<crate::MemorySelection> {
+    lexical(fixture, scope)
+        .await
         .into_iter()
         .map(|item| crate::MemorySelection {
             scope: item.scope,

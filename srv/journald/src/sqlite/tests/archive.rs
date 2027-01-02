@@ -39,17 +39,13 @@ async fn concurrent_appends_reserve_the_writer_before_reading_fenced_state() {
         writers.push(tokio::spawn(async move {
             barrier.wait().await;
             store
-                .append_batch(AppendBatchInput {
-                    process_id: id,
-                    owner_id: owner,
-                    lease_token: lease.lease_token,
-                    expected_next_seq: 0,
-                    items: vec![JournalEntry {
-                        seq: 0,
-                        recorded_at: jiff::Timestamp::now(),
-                        item: message("user", "isolated"),
-                    }],
-                })
+                .append_batch(single_append(
+                    id,
+                    owner,
+                    lease.lease_token,
+                    0,
+                    message("user", "isolated"),
+                ))
                 .await
         }));
     }

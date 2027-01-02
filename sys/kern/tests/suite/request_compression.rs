@@ -1,5 +1,5 @@
 use chaos_kern::ChaosAuth;
-use chaos_kern::test_support::text_input;
+use core_test_support::submit_text_turn;
 use core_test_support::wait_for_completion;
 
 use core_test_support::responses::ev_completed;
@@ -35,9 +35,7 @@ async fn request_body_is_zstd_compressed_for_codex_backend_when_enabled() -> any
     let fixture = builder.build(&server).await?;
     let chaos = std::sync::Arc::clone(&fixture.process);
 
-    chaos
-        .submit(chaos.user_turn(text_input("compress me"), None).await)
-        .await?;
+    submit_text_turn(&chaos, "compress me").await?;
 
     // Wait until the task completes so the request definitely hit the server.
     wait_for_completion(&chaos).await;
@@ -77,9 +75,7 @@ async fn request_body_is_not_compressed_for_api_key_auth_even_when_enabled() -> 
     let fixture = builder.build(&server).await?;
     let chaos = std::sync::Arc::clone(&fixture.process);
 
-    chaos
-        .submit(chaos.user_turn(text_input("do not compress"), None).await)
-        .await?;
+    submit_text_turn(&chaos, "do not compress").await?;
 
     wait_for_completion(&chaos).await;
 

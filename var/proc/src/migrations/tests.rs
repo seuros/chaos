@@ -1,7 +1,6 @@
+use crate::runtime::test_support::user_message_item;
 use chaos_ipc::ProcessId;
 use chaos_ipc::models::ContentItem;
-use chaos_ipc::models::ResponseItem;
-use chaos_ipc::protocol::RolloutItem;
 use pretty_assertions::assert_eq;
 use sqlx::Row;
 use uuid::Uuid;
@@ -81,31 +80,19 @@ INSERT INTO processes (
     .await
     .expect("legacy process row should insert");
 
-    let context_item = RolloutItem::ResponseItem(ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: concat!(
-                "<environment_context>\n",
-                "  <cwd>/old/project</cwd>\n",
-                "</environment_context>\n",
-                "<environment_context>\n",
-                "  <shell>zsh</shell>\n",
-                "</environment_context>"
-            )
-            .to_string(),
-        }],
-        end_turn: None,
-        phase: None,
+    let context_item = user_message_item(ContentItem::InputText {
+        text: concat!(
+            "<environment_context>\n",
+            "  <cwd>/old/project</cwd>\n",
+            "</environment_context>\n",
+            "<environment_context>\n",
+            "  <shell>zsh</shell>\n",
+            "</environment_context>"
+        )
+        .to_string(),
     });
-    let request_item = RolloutItem::ResponseItem(ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "## My request for Chaos: Recover the conversation title".to_string(),
-        }],
-        end_turn: None,
-        phase: None,
+    let request_item = user_message_item(ContentItem::InputText {
+        text: "## My request for Chaos: Recover the conversation title".to_string(),
     });
     for (seq, item) in [context_item, request_item].into_iter().enumerate() {
         sqlx::query(

@@ -6,6 +6,7 @@ use chaos_abi::TurnRequest;
 use chaos_client::ChaosHttpClient;
 use chaos_client::ChaosRequestBuilder;
 use rama::http::StatusCode;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 pub mod anthropic;
@@ -65,6 +66,11 @@ async fn send_for_text(
 fn decode_json(body: &str) -> Result<Value, SpoolError> {
     serde_json::from_str(body)
         .map_err(|e| SpoolError::Translation(format!("decode: {e}; body={body}")))
+}
+
+fn decode_as<T: DeserializeOwned>(value: Value, what: &str) -> Result<T, SpoolError> {
+    serde_json::from_value(value)
+        .map_err(|e| SpoolError::Translation(format!("decode {what}: {e}")))
 }
 
 /// Maps a non-success HTTP status from a spool provider onto a [`SpoolError`].

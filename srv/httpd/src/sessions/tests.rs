@@ -21,9 +21,22 @@ fn request(text: &str) -> TurnRequest {
 }
 
 fn submit_turn(session: &Session, id: &str, text: &str, capacity: &Arc<Semaphore>) -> TurnSnapshot {
-    session
-        .submit(id.into(), request(text), capacity, Duration::from_secs(60))
-        .unwrap()
+    try_submit(session, id, text, capacity, 60).unwrap()
+}
+
+fn try_submit(
+    session: &Session,
+    id: &str,
+    text: &str,
+    capacity: &Arc<Semaphore>,
+    deadline_secs: u64,
+) -> Result<TurnSnapshot, ApiError> {
+    session.submit(
+        id.into(),
+        request(text),
+        capacity,
+        Duration::from_secs(deadline_secs),
+    )
 }
 
 fn complete(id: &str) -> Event {
@@ -51,14 +64,7 @@ async fn poisoned_session_state_rejects_controls_without_releasing_capacity() {
 
     for result in [
         session.turn("first").map(drop),
-        session
-            .submit(
-                "next".into(),
-                request("next"),
-                &capacity,
-                Duration::from_secs(60),
-            )
-            .map(drop),
+        try_submit(&session, "next", "next", &capacity, 60).map(drop),
         session.interrupt("first".into()).map(drop),
         session.events(0).map(drop),
         session.close(),
@@ -87,13 +93,7 @@ async fn retries_are_payload_bound_and_capacity_is_released_only_by_matching_ter
     let repeated = submit_turn(&session, "first", "hello", &capacity);
     assert_eq!(repeated.status, TurnLifecycleState::Accepted);
     assert_eq!(
-        session
-            .submit(
-                "first".into(),
-                request("different"),
-                &capacity,
-                Duration::from_secs(60)
-            )
+        try_submit(&session, "first", "different", &capacity, 60)
             .unwrap_err()
             .code,
         StatusCode::CONFLICT
@@ -108,15 +108,7 @@ async fn retries_are_payload_bound_and_capacity_is_released_only_by_matching_ter
     );
     session.data.lock().unwrap().status = SessionLifecycleState::Closed;
     assert_eq!(
-        session
-            .submit(
-                "first".into(),
-                request("hello"),
-                &capacity,
-                Duration::from_secs(60)
-            )
-            .unwrap()
-            .status,
+        submit_turn(&session, "first", "hello", &capacity).status,
         TurnLifecycleState::Completed
     );
 }
@@ -282,16 +274,7 @@ async fn foreground_completion_waits_for_kernel_background_quiescence() {
         TurnLifecycleState::WaitingBackground
     );
     assert_eq!(capacity.available_permits(), 0);
-    assert!(
-        session
-            .submit(
-                "next".into(),
-                request("next"),
-                &capacity,
-                Duration::from_secs(60)
-            )
-            .is_err()
-    );
+    assert!(try_submit(&session, "next", "next", &capacity, 60).is_err());
     assert!(session.steer("first".into(), "late".into()).await.is_err());
     session.data.lock().unwrap().maybe_finish(true);
     assert_eq!(capacity.available_permits(), 1);
@@ -328,39 +311,18 @@ async fn turn_history_cap_never_discards_deduplication_evidence() {
     let capacity = Arc::new(Semaphore::new(1));
     for index in 0..MAX_TURNS {
         let id = index.to_string();
-        session
-            .submit(
-                id.clone(),
-                request("hello"),
-                &capacity,
-                Duration::from_secs(60),
-            )
-            .unwrap();
+        submit_turn(&session, &id, "hello", &capacity);
         assert!(matches!(commands.try_recv().unwrap(), Command::Turn(_)));
         session.observe(&complete(&id));
     }
     assert_eq!(
-        session
-            .submit(
-                "next".into(),
-                request("hello"),
-                &capacity,
-                Duration::from_secs(60)
-            )
+        try_submit(&session, "next", "hello", &capacity, 60)
             .unwrap_err()
             .code,
         StatusCode::TOO_MANY_REQUESTS
     );
     assert_eq!(
-        session
-            .submit(
-                "0".into(),
-                request("hello"),
-                &capacity,
-                Duration::from_secs(60)
-            )
-            .unwrap()
-            .status,
+        submit_turn(&session, "0", "hello", &capacity).status,
         TurnLifecycleState::Completed
     );
 }
@@ -576,14 +538,7 @@ async fn timeout_with_unconfirmed_shutdown_keeps_reservation_and_does_not_replay
     let (session, commands) = ready_session();
     let capacity = Arc::new(Semaphore::new(1));
     let mut supervisor = start_supervisor(&session, commands, true, Duration::from_secs(3600));
-    session
-        .submit(
-            "first".into(),
-            request("hello"),
-            &capacity,
-            Duration::from_secs(1),
-        )
-        .unwrap();
+    try_submit(&session, "first", "hello", &capacity, 1).unwrap();
     assert!(matches!(
         supervisor.operations.recv().await,
         Some(Operation::Execute(_, _, _))
@@ -602,24 +557,8 @@ async fn timeout_with_unconfirmed_shutdown_keeps_reservation_and_does_not_replay
         session.turn("first").unwrap().status,
         TurnLifecycleState::Unknown
     );
-    assert!(
-        session
-            .submit(
-                "next".into(),
-                request("hello"),
-                &capacity,
-                Duration::from_secs(1)
-            )
-            .is_err()
-    );
-    let duplicate = session
-        .submit(
-            "first".into(),
-            request("hello"),
-            &capacity,
-            Duration::from_secs(1),
-        )
-        .unwrap();
+    assert!(try_submit(&session, "next", "hello", &capacity, 1).is_err());
+    let duplicate = try_submit(&session, "first", "hello", &capacity, 1).unwrap();
     assert_eq!(duplicate.status, TurnLifecycleState::Unknown);
     assert!(supervisor.operations.try_recv().is_err());
     supervisor.task.abort();
@@ -631,14 +570,7 @@ async fn the_turn_deadline_reaches_the_kernel_turn() {
     let (session, commands) = ready_session();
     let capacity = Arc::new(Semaphore::new(1));
     let mut supervisor = start_supervisor(&session, commands, false, Duration::from_secs(3600));
-    session
-        .submit(
-            "first".into(),
-            request("hello"),
-            &capacity,
-            Duration::from_secs(1),
-        )
-        .unwrap();
+    try_submit(&session, "first", "hello", &capacity, 1).unwrap();
     let Some(Operation::Execute(_, _, scope)) = supervisor.operations.recv().await else {
         panic!("expected the turn to execute");
     };
@@ -772,13 +704,7 @@ async fn reused_turn_id_replays_same_payload_and_rejects_another() {
     let accepted = submit_turn(&session, "first", "hello", &capacity);
     assert!(matches!(commands.try_recv().unwrap(), Command::Turn(_)));
     assert_eq!(
-        session
-            .submit(
-                "first".into(),
-                request("something else"),
-                &capacity,
-                Duration::from_secs(60)
-            )
+        try_submit(&session, "first", "something else", &capacity, 60)
             .unwrap_err()
             .code,
         StatusCode::CONFLICT
@@ -792,13 +718,7 @@ async fn reused_turn_id_replays_same_payload_and_rejects_another() {
         TurnLifecycleState::Completed
     );
     assert_eq!(
-        session
-            .submit(
-                "first".into(),
-                request("something else"),
-                &capacity,
-                Duration::from_secs(60)
-            )
+        try_submit(&session, "first", "something else", &capacity, 60)
             .unwrap_err()
             .code,
         StatusCode::CONFLICT
@@ -813,13 +733,7 @@ async fn refused_admission_releases_the_turn_id() {
     submit_turn(&session, "first", "hello", &capacity);
     assert!(matches!(commands.try_recv().unwrap(), Command::Turn(_)));
     assert_eq!(
-        session
-            .submit(
-                "second".into(),
-                request("hello"),
-                &capacity,
-                Duration::from_secs(60)
-            )
+        try_submit(&session, "second", "hello", &capacity, 60)
             .unwrap_err()
             .code,
         StatusCode::CONFLICT
@@ -879,14 +793,7 @@ async fn admission_requires_an_idle_session() {
     {
         let (session, mut commands) = ready_session();
         session.data.lock().unwrap().status = *status;
-        let refused = session
-            .submit(
-                "turn".into(),
-                request("hello"),
-                &capacity,
-                Duration::from_secs(60),
-            )
-            .unwrap_err();
+        let refused = try_submit(&session, "turn", "hello", &capacity, 60).unwrap_err();
         assert_eq!(refused.code, StatusCode::CONFLICT, "{status}");
         assert_eq!(session.data.lock().unwrap().status, *status);
         assert!(commands.try_recv().is_err());

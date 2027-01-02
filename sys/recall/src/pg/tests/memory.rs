@@ -183,11 +183,7 @@ async fn postgres_independent_receipts_do_not_lose_updates_and_charge_is_capped(
     );
     assert!(a.unwrap().applied);
     assert!(b.unwrap().applied);
-    let current = fixture
-        .store
-        .lexical_search("RecallService", &filter(scope.clone()))
-        .await
-        .unwrap();
+    let current = lexical(&fixture, &scope).await;
     assert!((current[0].handle.options.charge - 0.54).abs() < 1e-9);
     fixture
         .store

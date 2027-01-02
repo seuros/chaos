@@ -174,10 +174,7 @@ async fn killed_process_cannot_replay_or_lose_pending_usage() {
     // Fault-inject the storage clock boundary rather than waiting 90 seconds.
     // Operators must NEVER edit lease timestamps this way.
     database.expire(&ready.session_id).await;
-    let (manager, recovered) =
-        SessionManager::restore(8, Duration::from_secs(3600), store.clone(), &capacity)
-            .await
-            .unwrap();
+    let (manager, recovered) = restored(store.clone(), &capacity).await;
     assert!(
         recovered.is_empty(),
         "must not boot any executor after the crash"

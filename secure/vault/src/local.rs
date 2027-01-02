@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::Mutex;
+use std::sync::MutexGuard;
 use std::sync::atomic::Ordering;
 use std::sync::atomic::compiler_fence;
 
@@ -227,11 +228,14 @@ impl LocalSecretsBackend {
         self.secrets_dir().join(LOCAL_SECRETS_FILENAME)
     }
 
-    fn load_file(&self) -> Result<SecretsFile> {
-        let mut state = self
-            .state
+    fn lock_state(&self) -> Result<MutexGuard<'_, VaultState>> {
+        self.state
             .lock()
-            .map_err(|_| anyhow::anyhow!("vault lock poisoned"))?;
+            .map_err(|_| anyhow::anyhow!("vault lock poisoned"))
+    }
+
+    fn load_file(&self) -> Result<SecretsFile> {
+        let mut state = self.lock_state()?;
         if !self.secrets_path().try_exists()? {
             state.snapshot = None;
             return Ok(SecretsFile::new_empty());
@@ -258,10 +262,7 @@ impl LocalSecretsBackend {
     }
 
     fn update<T>(&self, edit: impl FnOnce(&mut SecretsFile) -> T) -> Result<T> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| anyhow::anyhow!("vault lock poisoned"))?;
+        let mut state = self.lock_state()?;
         let _lock = self.lock_file()?;
         let mut file = self.read_locked(&mut state)?;
         let before = file.clone();
@@ -305,10 +306,7 @@ impl LocalSecretsBackend {
 
     #[cfg(test)]
     fn save_file(&self, file: &SecretsFile) -> Result<()> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| anyhow::anyhow!("vault lock poisoned"))?;
+        let mut state = self.lock_state()?;
         let _lock = self.lock_file()?;
         self.write_locked(&mut state, file.clone())
     }

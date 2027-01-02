@@ -1,5 +1,3 @@
-use std::borrow::Cow;
-
 use chaos_ipc::protocol::TurnContextItem;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -7,7 +5,7 @@ use sqlx::migrate::{Migration, Migrator};
 use sqlx::types::Json;
 use sqlx::{ColumnIndex, Connection, Database, Decode, Encode, Executor, IntoArguments, Row, Type};
 
-use super::{POSTGRES_STATE_MIGRATOR, STATE_MIGRATOR};
+use super::{POSTGRES_STATE_MIGRATOR, STATE_MIGRATOR, postgres_schema_before, sqlite_before};
 
 const PROCESS_ID: &str = "01a07d43-796f-7881-a045-fdfe8dbdb79a";
 const INSERT_ENTRY: &str =
@@ -226,14 +224,8 @@ async fn sqlite_turn_provider_upgrade_rejects_invalid_writes() -> anyhow::Result
 }
 
 async fn sqlite_upgrade(version: i64) -> anyhow::Result<()> {
-    let mut connection = sqlx::SqliteConnection::connect("sqlite::memory:").await?;
-    let (before, pending) = split_migrations(&STATE_MIGRATOR, version);
-    Migrator {
-        migrations: Cow::Borrowed(before),
-        ..Migrator::DEFAULT
-    }
-    .run(&mut connection)
-    .await?;
+    let mut connection = sqlite_before(version).await?;
+    let (_, pending) = split_migrations(&STATE_MIGRATOR, version);
     exercise_repair::<sqlx::Sqlite>(&mut connection, pending[0].sql.as_str()).await?;
     STATE_MIGRATOR.run(&mut connection).await?;
     exercise_writes::<sqlx::Sqlite>(&mut connection).await?;
@@ -260,17 +252,8 @@ async fn postgres_upgrade(version: i64) -> anyhow::Result<()> {
     let url = std::env::var("TEST_DATABASE_URL")?;
     let mut connection = sqlx::PgConnection::connect(&url).await?;
     let mut tx = connection.begin().await?;
-    let schema = format!("turn_provider_test_{}", uuid::Uuid::new_v4().simple());
-    // The identifier contains only a fixed prefix and locally generated hex.
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "CREATE SCHEMA {schema}; SET LOCAL search_path = {schema};"
-    )))
-    .execute(&mut *tx)
-    .await?;
-    let (before, pending) = split_migrations(&POSTGRES_STATE_MIGRATOR, version);
-    for step in before {
-        sqlx::raw_sql(step.sql.as_str()).execute(&mut *tx).await?;
-    }
+    postgres_schema_before(&mut tx, "turn_provider_test", version).await?;
+    let (_, pending) = split_migrations(&POSTGRES_STATE_MIGRATOR, version);
     exercise_repair::<sqlx::Postgres>(&mut tx, pending[0].sql.as_str()).await?;
     for step in pending {
         sqlx::raw_sql(step.sql.as_str()).execute(&mut *tx).await?;

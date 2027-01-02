@@ -409,13 +409,7 @@ async fn process_request(
         "/success" => {
             let body = include_str!("assets/success.html");
             HandledRequest::ResponseAndExit {
-                headers: match Header::from_bytes(
-                    &b"Content-Type"[..],
-                    &b"text/html; charset=utf-8"[..],
-                ) {
-                    Ok(header) => vec![header],
-                    Err(_) => Vec::new(),
-                },
+                headers: html_content_type(),
                 body: body.as_bytes().to_vec(),
                 result: Ok(()),
             }
@@ -784,31 +778,23 @@ pub(crate) async fn persist_tokens_async(
     .map_err(|e| io::Error::other(format!("persist task failed: {e}")))?
 }
 
+fn html_content_type() -> Vec<Header> {
+    match Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..]) {
+        Ok(header) => vec![header],
+        Err(_) => Vec::new(),
+    }
+}
+
 fn compose_success_url(port: u16, issuer: &str, id_token: &str, access_token: &str) -> String {
     let token_claims = jwt_auth_claims(id_token);
     let access_claims = jwt_auth_claims(access_token);
 
-    let org_id = token_claims
-        .get("organization_id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let project_id = token_claims
-        .get("project_id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let completed_onboarding = token_claims
-        .get("completed_platform_onboarding")
-        .and_then(JsonValue::as_bool)
-        .unwrap_or(false);
-    let is_org_owner = token_claims
-        .get("is_org_owner")
-        .and_then(JsonValue::as_bool)
-        .unwrap_or(false);
+    let org_id = str_claim(&token_claims, "organization_id");
+    let project_id = str_claim(&token_claims, "project_id");
+    let completed_onboarding = bool_claim(&token_claims, "completed_platform_onboarding");
+    let is_org_owner = bool_claim(&token_claims, "is_org_owner");
     let needs_setup = (!completed_onboarding) && is_org_owner;
-    let plan_type = access_claims
-        .get("chatgpt_plan_type")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let plan_type = str_claim(&access_claims, "chatgpt_plan_type");
 
     let platform_url = if issuer == DEFAULT_ISSUER {
         "https://platform.openai.com"
@@ -825,6 +811,17 @@ fn compose_success_url(port: u16, issuer: &str, id_token: &str, access_token: &s
         ("platform_url", platform_url),
     ]);
     format!("http://127.0.0.1:{port}/success?{qs}")
+}
+
+fn str_claim<'a>(claims: &'a serde_json::Map<String, JsonValue>, key: &str) -> &'a str {
+    claims.get(key).and_then(|v| v.as_str()).unwrap_or("")
+}
+
+fn bool_claim(claims: &serde_json::Map<String, JsonValue>, key: &str) -> bool {
+    claims
+        .get(key)
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(false)
 }
 
 fn jwt_auth_claims(jwt: &str) -> serde_json::Map<String, serde_json::Value> {
@@ -890,13 +887,9 @@ fn login_error_response(
     error_code: Option<&str>,
     error_description: Option<&str>,
 ) -> HandledRequest {
-    let mut headers = Vec::new();
-    if let Ok(header) = Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..]) {
-        headers.push(header);
-    }
     let body = render_login_error_page(message, error_code, error_description);
     HandledRequest::ResponseAndExit {
-        headers,
+        headers: html_content_type(),
         body,
         result: Err(io::Error::new(kind, message.to_string())),
     }

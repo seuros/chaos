@@ -17,6 +17,7 @@ use chaos_kern::auth::AuthCredentialsStoreMode;
 use chaos_kern::auth::CLIENT_ID;
 use chaos_kern::auth::load_auth_dot_json;
 use chaos_kern::auth::save_auth;
+use chaos_pam::LoginServer;
 use chaos_pam::ServerOptions;
 use chaos_pam::run_login_server;
 use core_test_support::skip_if_no_network;
@@ -49,6 +50,21 @@ async fn get_following_redirect(client: &ChaosHttpClient, url: &str) -> Result<C
     } else {
         Ok(resp)
     }
+}
+
+async fn get_ok(url: &str) -> Result<ChaosResponse> {
+    let client = chaos_client::ChaosHttpClient::default_client();
+    let resp = client.get(url).send().await?;
+    assert!(resp.status().is_success());
+    Ok(resp)
+}
+
+async fn expect_permission_denied(server: LoginServer, message: &str) -> io::Error {
+    let result = server.block_until_done().await;
+    assert!(result.is_err(), "{message}");
+    let err = result.unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    err
 }
 
 fn issuer_url(addr: SocketAddr) -> String {
@@ -298,23 +314,15 @@ async fn forced_chatgpt_workspace_id_mismatch_blocks_login() -> Result<()> {
     );
     let login_port = server.actual_port;
 
-    let client = chaos_client::ChaosHttpClient::default_client();
     let url = format!("http://127.0.0.1:{login_port}/auth/callback?code=abc&state={state}");
-    let resp = client.get(&url).send().await?;
-    assert!(resp.status().is_success());
+    let resp = get_ok(&url).await?;
     let body = resp.text().await?;
     assert!(
         body.contains("Login is restricted to workspace id org-required"),
         "error body should mention workspace restriction"
     );
 
-    let result = server.block_until_done().await;
-    assert!(
-        result.is_err(),
-        "login should fail due to workspace mismatch"
-    );
-    let err = result.unwrap_err();
-    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    expect_permission_denied(server, "login should fail due to workspace mismatch").await;
 
     let auth_path = home.auth_path();
     assert!(
@@ -337,12 +345,10 @@ async fn oauth_access_denied_missing_entitlement_blocks_login_with_clear_error()
     let server = run_login_server(opts)?;
     let login_port = server.actual_port;
 
-    let client = chaos_client::ChaosHttpClient::default_client();
     let url = format!(
         "http://127.0.0.1:{login_port}/auth/callback?state={state}&error=access_denied&error_description=missing_chaos_entitlement"
     );
-    let resp = client.get(&url).send().await?;
-    assert!(resp.status().is_success());
+    let resp = get_ok(&url).await?;
     let body = resp.text().await?;
     assert!(
         body.contains("You do not have access to Chaos"),
@@ -361,10 +367,7 @@ async fn oauth_access_denied_missing_entitlement_blocks_login_with_clear_error()
         "known entitlement errors should be mapped to user-facing copy"
     );
 
-    let result = server.block_until_done().await;
-    assert!(result.is_err(), "login should fail for access_denied");
-    let err = result.unwrap_err();
-    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    let err = expect_permission_denied(server, "login should fail for access_denied").await;
     assert!(
         err.to_string()
             .contains("Contact your workspace administrator"),
@@ -392,12 +395,10 @@ async fn oauth_access_denied_unknown_reason_uses_generic_error_page() -> Result<
     let server = run_login_server(opts)?;
     let login_port = server.actual_port;
 
-    let client = chaos_client::ChaosHttpClient::default_client();
     let url = format!(
         "http://127.0.0.1:{login_port}/auth/callback?state={state}&error=access_denied&error_description=some_other_reason"
     );
-    let resp = client.get(&url).send().await?;
-    assert!(resp.status().is_success());
+    let resp = get_ok(&url).await?;
     let body = resp.text().await?;
     assert!(
         body.contains("Sign-in could not be completed"),
@@ -428,10 +429,7 @@ async fn oauth_access_denied_unknown_reason_uses_generic_error_page() -> Result<
         "generic oauth denial should not show the entitlement-specific admin guidance"
     );
 
-    let result = server.block_until_done().await;
-    assert!(result.is_err(), "login should fail for access_denied");
-    let err = result.unwrap_err();
-    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    let err = expect_permission_denied(server, "login should fail for access_denied").await;
     assert!(
         err.to_string()
             .contains("Sign-in failed: some_other_reason"),
@@ -480,10 +478,8 @@ async fn cancels_previous_login_server_when_port_is_in_use() -> Result<()> {
         .expect_err("login server should report cancellation");
     assert_eq!(cancel_result.kind(), io::ErrorKind::Interrupted);
 
-    let client = chaos_client::ChaosHttpClient::default_client();
     let cancel_url = format!("http://127.0.0.1:{login_port}/cancel");
-    let resp = client.get(&cancel_url).send().await?;
-    assert!(resp.status().is_success());
+    get_ok(&cancel_url).await?;
 
     second_server
         .block_until_done()

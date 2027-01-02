@@ -359,10 +359,7 @@ pub(super) fn event(
         resolution_id,
         accounting,
     };
-    let body = serde_json::to_string(&event).map_err(|source| JournalError::Serialize {
-        field: "execution event",
-        source,
-    })?;
+    let body = encode(&event, "execution event")?;
     Ok((event, key, body))
 }
 

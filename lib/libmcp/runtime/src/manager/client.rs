@@ -478,12 +478,19 @@ impl AsyncManagedClient {
         }
     }
 
-    pub(super) fn sandbox_state_snapshot(&self) -> SandboxState {
-        let mut state = self
-            .sandbox_state
+    pub(super) fn has_started(&self) -> bool {
+        self.startup_complete.load(Ordering::Acquire)
+    }
+
+    fn sandbox_state(&self) -> SandboxState {
+        self.sandbox_state
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+            .clone()
+    }
+
+    pub(super) fn sandbox_state_snapshot(&self) -> SandboxState {
+        let mut state = self.sandbox_state();
         state.sandbox_cwd = self
             .cwd
             .read()
@@ -493,7 +500,7 @@ impl AsyncManagedClient {
     }
 
     fn startup_snapshot_while_initializing(&self) -> Option<Vec<ToolInfo>> {
-        if !self.startup_complete.load(Ordering::Acquire) {
+        if !self.has_started() {
             return self.startup_snapshot.clone();
         }
         None
@@ -512,7 +519,7 @@ impl AsyncManagedClient {
 
     pub(super) async fn notify_roots_changed(&self, new_cwd: &Path) -> Result<()> {
         set_cwd(&self.cwd, new_cwd);
-        if !self.startup_complete.load(Ordering::Acquire) {
+        if !self.has_started() {
             return Ok(());
         }
         let managed = self.client().await?;
@@ -530,7 +537,7 @@ impl AsyncManagedClient {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             *current = sandbox_state.clone();
         }
-        if !self.startup_complete.load(Ordering::Acquire) {
+        if !self.has_started() {
             return Ok(());
         }
         let Ok(managed) = self.client().await else {
@@ -546,11 +553,7 @@ impl AsyncManagedClient {
 
     async fn notify_sandbox_state(&self, managed: &ManagedClient) -> Result<()> {
         let _notification_guard = self.sandbox_notification_lock.lock().await;
-        let sandbox_state = self
-            .sandbox_state
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let sandbox_state = self.sandbox_state();
         managed.notify_sandbox_state_change(&sandbox_state).await
     }
 }

@@ -23,6 +23,7 @@ use serde_json::Value;
 use serde_json::json;
 
 use super::SpoolClient;
+use super::decode_as;
 use super::decode_json;
 use super::send_for_text;
 use crate::anthropic::ANTHROPIC_VERSION;
@@ -119,8 +120,7 @@ impl SpoolBackend for AnthropicSpoolBackend {
             let payload = json!({ "requests": requests });
             let url = self.url("/messages/batches");
             let env: BatchEnvelope =
-                serde_json::from_value(self.post_json(&url, payload).await?)
-                    .map_err(|e| SpoolError::Translation(format!("decode submit envelope: {e}")))?;
+                decode_as(self.post_json(&url, payload).await?, "submit envelope")?;
             Ok(env.id)
         })
     }
@@ -131,8 +131,7 @@ impl SpoolBackend for AnthropicSpoolBackend {
     ) -> Pin<Box<dyn Future<Output = Result<SpoolStatusReport, SpoolError>> + Send + '_>> {
         let url = self.url(&format!("/messages/batches/{batch_id}"));
         Box::pin(async move {
-            let env: BatchEnvelope = serde_json::from_value(self.get_json(&url).await?)
-                .map_err(|e| SpoolError::Translation(format!("decode poll envelope: {e}")))?;
+            let env: BatchEnvelope = decode_as(self.get_json(&url).await?, "poll envelope")?;
             let phase = match env.processing_status.as_str() {
                 "in_progress" => SpoolPhase::InProgress,
                 "ended" => SpoolPhase::Completed,
@@ -156,8 +155,8 @@ impl SpoolBackend for AnthropicSpoolBackend {
     ) -> Pin<Box<dyn Future<Output = Result<Vec<SpoolItem>, SpoolError>> + Send + '_>> {
         let envelope_url = self.url(&format!("/messages/batches/{batch_id}"));
         Box::pin(async move {
-            let env: BatchEnvelope = serde_json::from_value(self.get_json(&envelope_url).await?)
-                .map_err(|e| SpoolError::Translation(format!("decode fetch envelope: {e}")))?;
+            let env: BatchEnvelope =
+                decode_as(self.get_json(&envelope_url).await?, "fetch envelope")?;
             let results_url = env
                 .results_url
                 .ok_or_else(|| SpoolError::Other("batch ended but results_url missing".into()))?;

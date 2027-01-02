@@ -110,6 +110,12 @@ impl ToolRouter {
         &self.model_visible_specs
     }
 
+    pub(crate) fn shows(&self, tool_name: &str) -> bool {
+        self.model_visible_specs
+            .iter()
+            .any(|spec| spec.name() == tool_name)
+    }
+
     pub fn tool_supports_parallel(&self, tool_name: &str) -> bool {
         self.specs
             .iter()

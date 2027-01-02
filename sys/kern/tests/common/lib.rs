@@ -22,6 +22,7 @@ use chaos_kern::config::ConfigBuilder;
 use chaos_kern::config::ConfigOverrides;
 use chaos_kern::config::types::McpServerConfig;
 use chaos_kern::config::types::McpServerTransportConfig;
+use chaos_kern::test_support::text_input;
 use chaos_realpath::AbsolutePathBuf;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -267,6 +268,12 @@ pub async fn wait_for_completion(chaos: &Process) {
         matches!(event, chaos_ipc::protocol::EventMsg::TurnComplete(_))
     })
     .await;
+}
+
+pub async fn submit_text_turn(chaos: &Process, text: &str) -> chaos_kern::error::Result<String> {
+    chaos
+        .submit(chaos.user_turn(text_input(text), None).await)
+        .await
 }
 
 pub fn user_turn(

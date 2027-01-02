@@ -2,6 +2,8 @@
 //! Each test uses its own schema and independent pool connections.
 use super::tests::{add, add_task, create, request, transition_request};
 use super::*;
+use crate::runtime::test_support::drop_postgres_test_schema as cleanup;
+use crate::runtime::test_support::postgres_test_schema;
 
 async fn fixture() -> anyhow::Result<(
     RuntimeDbHandle,
@@ -11,21 +13,7 @@ async fn fixture() -> anyhow::Result<(
     PlanningActor,
     String,
 )> {
-    let url = std::env::var("TEST_DATABASE_URL")?;
-    let admin = PgPoolOptions::new()
-        .max_connections(2)
-        .connect(&url)
-        .await?;
-    let schema = format!("planning_test_{}", Uuid::new_v4().simple());
-    // schema is a fixed prefix plus a locally generated UUID, never user input.
-    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
-        .execute(&admin)
-        .await?;
-    let options = PgConnectOptions::from_str(&url)?.options([("search_path", schema.as_str())]);
-    let pool = PgPoolOptions::new()
-        .max_connections(8)
-        .connect_with(options)
-        .await?;
+    let (pool, admin, schema) = postgres_test_schema("planning_test", 2, 8).await?;
     sqlx::raw_sql(include_str!(
         "../../../db/migrate/postgres/0020_planning.sql"
     ))
@@ -49,15 +37,6 @@ async fn fixture() -> anyhow::Result<(
     };
     let workspace = db.planning_create_workspace("ecosystem").await?.id;
     Ok((db, pool, admin, schema, actor, workspace))
-}
-
-async fn cleanup(pool: PgPool, admin: PgPool, schema: &str) -> anyhow::Result<()> {
-    pool.close().await;
-    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
-        .execute(&admin)
-        .await?;
-    admin.close().await;
-    Ok(())
 }
 
 #[tokio::test]

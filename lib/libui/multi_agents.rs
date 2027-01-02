@@ -494,6 +494,25 @@ fn merge_wait_receivers(
     receiver_agents
 }
 
+fn sorted_unnamed_entries<'a>(
+    statuses: impl Iterator<Item = (&'a ProcessId, &'a AgentStatus)>,
+) -> Vec<CollabAgentStatusEntry> {
+    let mut entries = statuses
+        .map(|(process_id, status)| CollabAgentStatusEntry {
+            process_id: *process_id,
+            agent_nickname: None,
+            agent_role: None,
+            status: status.clone(),
+        })
+        .collect::<Vec<_>>();
+    entries.sort_by(|left, right| {
+        left.process_id
+            .to_string()
+            .cmp(&right.process_id.to_string())
+    });
+    entries
+}
+
 fn wait_complete_lines(
     statuses: &HashMap<ProcessId, AgentStatus>,
     agent_statuses: &[CollabAgentStatusEntry],
@@ -503,43 +522,18 @@ fn wait_complete_lines(
     }
 
     let entries = if agent_statuses.is_empty() {
-        let mut entries = statuses
-            .iter()
-            .map(|(process_id, status)| CollabAgentStatusEntry {
-                process_id: *process_id,
-                agent_nickname: None,
-                agent_role: None,
-                status: status.clone(),
-            })
-            .collect::<Vec<_>>();
-        entries.sort_by(|left, right| {
-            left.process_id
-                .to_string()
-                .cmp(&right.process_id.to_string())
-        });
-        entries
+        sorted_unnamed_entries(statuses.iter())
     } else {
         let mut entries = agent_statuses.to_vec();
         let seen = entries
             .iter()
             .map(|entry| entry.process_id)
             .collect::<HashSet<_>>();
-        let mut extras = statuses
-            .iter()
-            .filter(|(process_id, _)| !seen.contains(process_id))
-            .map(|(process_id, status)| CollabAgentStatusEntry {
-                process_id: *process_id,
-                agent_nickname: None,
-                agent_role: None,
-                status: status.clone(),
-            })
-            .collect::<Vec<_>>();
-        extras.sort_by(|left, right| {
-            left.process_id
-                .to_string()
-                .cmp(&right.process_id.to_string())
-        });
-        entries.extend(extras);
+        entries.extend(sorted_unnamed_entries(
+            statuses
+                .iter()
+                .filter(|(process_id, _)| !seen.contains(process_id)),
+        ));
         entries
     };
 

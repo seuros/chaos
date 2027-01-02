@@ -343,7 +343,7 @@ macro_rules! impl_retention {
                 return Err(conflict(reason));
             }
             let snapshot = snapshot!($backend, tx, id, scope, row.1, row.3);
-            let json = serde_json::to_string(&snapshot).map_err(|source| JournalError::Serialize { field: "archive manifest", source })?;
+            let json = encode(&snapshot, "archive manifest")?;
             if json.len() > MAX_EXECUTION_ARCHIVE_BYTES {
                 return Err(conflict("archive evidence exceeds bounded manifest capacity"));
             }

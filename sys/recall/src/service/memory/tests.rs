@@ -37,6 +37,20 @@ impl Fixture {
             .unwrap();
     }
 
+    async fn use_memory(&self, receipt: &str) -> UseOutcome {
+        self.service
+            .use_memory("owner", receipt, &self.scope, "id")
+            .await
+            .unwrap()
+    }
+
+    async fn recalled_memory(&self, receipt: &str) -> MemoryHandle {
+        self.service
+            .recalled_memory("owner", receipt, &self.scope, "id")
+            .await
+            .unwrap()
+    }
+
     async fn recall(&self) -> RecallResponse {
         let mut response = self
             .service
@@ -80,11 +94,7 @@ async fn timestamps_follow_content_and_new_uses_not_reads_or_replays() {
     let receipt = changed.receipt.unwrap().id;
 
     tokio::time::advance(Duration::from_secs(1)).await;
-    let used = fixture
-        .service
-        .use_memory("owner", &receipt, &fixture.scope, "id")
-        .await
-        .unwrap();
+    let used = fixture.use_memory(&receipt).await;
     assert!(used.applied);
     let after_use = fixture.recall().await.matches[0].handle.timestamps;
     assert_eq!(after_use.created_at, timestamps.created_at);
@@ -92,11 +102,7 @@ async fn timestamps_follow_content_and_new_uses_not_reads_or_replays() {
     assert!(after_use.last_used_at.unwrap() > timestamps.updated_at);
 
     tokio::time::advance(Duration::from_secs(1)).await;
-    let opened = fixture
-        .service
-        .recalled_memory("owner", &receipt, &fixture.scope, "id")
-        .await
-        .unwrap();
+    let opened = fixture.recalled_memory(&receipt).await;
     assert_eq!(opened.timestamps, after_use);
     let json = serde_json::to_value(&opened).unwrap();
     assert!(json["created_at"].as_str().unwrap().ends_with('Z'));
@@ -106,11 +112,7 @@ async fn timestamps_follow_content_and_new_uses_not_reads_or_replays() {
             .timestamps,
         after_use
     );
-    let replay = fixture
-        .service
-        .use_memory("owner", &receipt, &fixture.scope, "id")
-        .await
-        .unwrap();
+    let replay = fixture.use_memory(&receipt).await;
     assert!(!replay.applied);
     assert_eq!(
         fixture.recall().await.matches[0].handle.timestamps,
@@ -129,11 +131,7 @@ async fn timestamps_follow_content_and_new_uses_not_reads_or_replays() {
         .await;
     let capped = fixture.recall().await;
     assert_eq!(capped.matches[0].handle.timestamps, after_use);
-    let outcome = fixture
-        .service
-        .use_memory("owner", &capped.receipt.unwrap().id, &fixture.scope, "id")
-        .await
-        .unwrap();
+    let outcome = fixture.use_memory(&capped.receipt.unwrap().id).await;
     assert!(outcome.applied);
     assert_eq!(outcome.charge, 1.0);
     assert!(
@@ -179,11 +177,7 @@ async fn search_and_source_resolution_do_not_reinforce_but_concurrent_use_applie
         response.matches[0].metadata,
         serde_json::json!({"provenance": "verbatim"})
     );
-    let handle = fixture
-        .service
-        .recalled_memory("owner", &receipt, &fixture.scope, "id")
-        .await
-        .unwrap();
+    let handle = fixture.recalled_memory(&receipt).await;
     assert_eq!(handle.options.sources, sources);
     assert_eq!(handle.options.charge, 0.5);
     assert_eq!(fixture.recall().await.matches[0].handle.options.charge, 0.5);
@@ -219,28 +213,12 @@ async fn charge_is_capped_and_replays_return_the_original_outcome() {
         )
         .await;
     let receipt = fixture.recall().await.receipt.unwrap().id;
-    let first = fixture
-        .service
-        .use_memory("owner", &receipt, &fixture.scope, "id")
-        .await
-        .unwrap();
+    let first = fixture.use_memory(&receipt).await;
     assert!(first.applied);
     assert_eq!(first.charge, 1.0);
     let next = fixture.recall().await.receipt.unwrap().id;
-    assert_eq!(
-        fixture
-            .service
-            .use_memory("owner", &next, &fixture.scope, "id")
-            .await
-            .unwrap()
-            .charge,
-        1.0
-    );
-    let replay = fixture
-        .service
-        .use_memory("owner", &receipt, &fixture.scope, "id")
-        .await
-        .unwrap();
+    assert_eq!(fixture.use_memory(&next).await.charge, 1.0);
+    let replay = fixture.use_memory(&receipt).await;
     assert!(!replay.applied);
     assert_eq!(replay.charge, first.charge);
 }

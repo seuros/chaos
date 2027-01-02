@@ -110,14 +110,12 @@ pub fn load_local_wav_with_limit(
     let mut options = OpenOptions::new();
     options.read(true);
     options.custom_flags(libc::O_NONBLOCK);
-    let file = options.open(path).map_err(|source| AudioError::Read {
+    let read_error = |source| AudioError::Read {
         path: path.to_path_buf(),
         source,
-    })?;
-    let metadata = file.metadata().map_err(|source| AudioError::Read {
-        path: path.to_path_buf(),
-        source,
-    })?;
+    };
+    let file = options.open(path).map_err(read_error)?;
+    let metadata = file.metadata().map_err(read_error)?;
     if !metadata.is_file() {
         return Err(AudioError::NotRegularFile {
             path: path.to_path_buf(),
@@ -136,10 +134,7 @@ pub fn load_local_wav_with_limit(
     let read_limit = max_u64.saturating_add(1);
     file.take(read_limit)
         .read_to_end(&mut bytes)
-        .map_err(|source| AudioError::Read {
-            path: path.to_path_buf(),
-            source,
-        })?;
+        .map_err(read_error)?;
     if bytes.len() > max_bytes {
         return Err(AudioError::TooLarge {
             path: path.to_path_buf(),

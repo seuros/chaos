@@ -189,8 +189,7 @@ pub(super) fn convert_content_item_to_value(c: &ContentItem) -> Option<Value> {
             "image_url": { "url": image_url }
         })),
         ContentItem::Document { name, text, .. } => {
-            let text = crate::common::document_text(name.as_deref(), text);
-            Some(serde_json::json!({ "type": "text", "text": text }))
+            Some(crate::common::document_text_part(name.as_deref(), text))
         }
     }
 }

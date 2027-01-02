@@ -22,6 +22,7 @@ use serde_json::Value;
 use serde_json::json;
 
 use super::SpoolClient;
+use super::decode_as;
 use super::decode_json;
 use super::send_for_text;
 use crate::chat_completions::build_request_body;
@@ -147,11 +148,11 @@ impl SpoolBackend for XaiSpoolBackend {
     ) -> Pin<Box<dyn Future<Output = Result<String, SpoolError>> + Send + '_>> {
         Box::pin(async move {
             let create_url = self.url("/batches");
-            let created: CreateBatchResponse = serde_json::from_value(
+            let created: CreateBatchResponse = decode_as(
                 self.post_json(&create_url, json!({ "name": DEFAULT_BATCH_NAME }))
                     .await?,
-            )
-            .map_err(|e| SpoolError::Translation(format!("decode create batch: {e}")))?;
+                "create batch",
+            )?;
 
             let mut batch_requests = Vec::with_capacity(items.len());
             for (custom_id, req) in items {
@@ -181,8 +182,7 @@ impl SpoolBackend for XaiSpoolBackend {
     ) -> Pin<Box<dyn Future<Output = Result<SpoolStatusReport, SpoolError>> + Send + '_>> {
         let url = self.url(&format!("/batches/{batch_id}"));
         Box::pin(async move {
-            let resp: GetBatchResponse = serde_json::from_value(self.get_json(&url).await?)
-                .map_err(|e| SpoolError::Translation(format!("decode poll: {e}")))?;
+            let resp: GetBatchResponse = decode_as(self.get_json(&url).await?, "poll")?;
             let state = resp
                 .state
                 .ok_or_else(|| SpoolError::Translation("batch response missing state".into()))?;
@@ -225,8 +225,7 @@ impl SpoolBackend for XaiSpoolBackend {
                     ),
                     None => format!("{base}?limit={RESULTS_PAGE_SIZE}"),
                 };
-                let page: ResultsPage = serde_json::from_value(self.get_json(&url).await?)
-                    .map_err(|e| SpoolError::Translation(format!("decode results page: {e}")))?;
+                let page: ResultsPage = decode_as(self.get_json(&url).await?, "results page")?;
                 for entry in page.results {
                     out.push((entry.batch_request_id.clone(), decode_entry(&entry)?));
                 }

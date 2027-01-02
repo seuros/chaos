@@ -1,9 +1,10 @@
 use super::*;
+use crate::runtime::test_support::open_sqlite_db;
 
 #[tokio::test]
 async fn settings_cas_and_installation_scoped_revocation() -> anyhow::Result<()> {
     let home = std::env::temp_dir().join(format!("chaos-settings-{}", Uuid::now_v7()));
-    let runtime = RuntimeDbHandle::Sqlite(StateRuntime::init(home.clone(), "test".into()).await?);
+    let runtime = open_sqlite_db(&home).await?;
     let snapshot = runtime.settings_snapshot().await?;
     assert_eq!(snapshot.revision, 0);
     runtime
@@ -49,7 +50,7 @@ async fn settings_cas_and_installation_scoped_revocation() -> anyhow::Result<()>
 #[tokio::test]
 async fn installation_settings_are_scoped_and_revision_checked() -> anyhow::Result<()> {
     let home = std::env::temp_dir().join(format!("chaos-inst-settings-{}", Uuid::now_v7()));
-    let runtime = RuntimeDbHandle::Sqlite(StateRuntime::init(home.clone(), "test".into()).await?);
+    let runtime = open_sqlite_db(&home).await?;
     let empty = runtime.installation_settings_snapshot("one").await?;
     assert_eq!(empty.revision, 0);
     assert_eq!(empty.settings, serde_json::json!({}));

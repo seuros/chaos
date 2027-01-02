@@ -1,10 +1,14 @@
 use std::path::PathBuf;
 
 use chaos_ipc::ProcessId;
+use chaos_ipc::protocol::CompactedItem;
+use chaos_ipc::protocol::RolloutItem;
 use chaos_ipc::protocol::SessionSource;
 use tempfile::TempDir;
 
+use crate::AppendBatchInput;
 use crate::CreateProcessInput;
+use crate::JournalEntry;
 use crate::SqliteJournalStore;
 
 pub(crate) fn cli_process(
@@ -39,6 +43,33 @@ pub(crate) fn bare_cli_process(
         title: None,
         model_provider: None,
         cli_version: None,
+    }
+}
+
+pub(crate) fn compacted(message: &str) -> RolloutItem {
+    RolloutItem::Compacted(CompactedItem {
+        message: message.to_string(),
+        replacement_history: Vec::new(),
+    })
+}
+
+pub(crate) fn single_append(
+    process_id: ProcessId,
+    owner_id: String,
+    lease_token: String,
+    seq: i64,
+    item: RolloutItem,
+) -> AppendBatchInput {
+    AppendBatchInput {
+        process_id,
+        owner_id,
+        lease_token,
+        expected_next_seq: seq,
+        items: vec![JournalEntry {
+            seq,
+            recorded_at: jiff::Timestamp::now(),
+            item,
+        }],
     }
 }
 

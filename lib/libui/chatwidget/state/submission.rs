@@ -222,6 +222,17 @@ impl ChatWidget {
         })
     }
 
+    fn clear_composer_draft(&mut self) {
+        self.set_remote_image_urls(Vec::new());
+        self.bottom_pane.set_composer_text_with_mention_bindings(
+            String::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        self.bottom_pane.set_composer_pending_pastes(Vec::new());
+    }
+
     pub fn restore_process_input_state(&mut self, input_state: Option<ProcessInputState>) {
         if let Some(input_state) = input_state {
             self.current_collaboration_mode = input_state.current_collaboration_mode;
@@ -245,14 +256,7 @@ impl ChatWidget {
                 self.bottom_pane
                     .set_composer_pending_pastes(composer.pending_pastes);
             } else {
-                self.set_remote_image_urls(Vec::new());
-                self.bottom_pane.set_composer_text_with_mention_bindings(
-                    String::new(),
-                    Vec::new(),
-                    Vec::new(),
-                    Vec::new(),
-                );
-                self.bottom_pane.set_composer_pending_pastes(Vec::new());
+                self.clear_composer_draft();
             }
             self.pending_steers.clear();
             self.queued_user_messages = input_state.pending_steers;
@@ -261,14 +265,7 @@ impl ChatWidget {
         } else {
             self.agent_turn_running = false;
             self.pending_steers.clear();
-            self.set_remote_image_urls(Vec::new());
-            self.bottom_pane.set_composer_text_with_mention_bindings(
-                String::new(),
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-            );
-            self.bottom_pane.set_composer_pending_pastes(Vec::new());
+            self.clear_composer_draft();
             self.queued_user_messages.clear();
         }
         self.turn_sleep_inhibitor

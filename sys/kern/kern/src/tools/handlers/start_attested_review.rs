@@ -7,12 +7,13 @@ use crate::client_common::tools::ToolSpec;
 use crate::function_tool::FunctionCallError;
 use crate::reviewer_orchestration::REVIEW_VERDICT_TOOL;
 use crate::reviewer_orchestration::ReviewerSelection;
-use crate::reviewer_orchestration::SessionReviewerBoundary;
 use crate::reviewer_orchestration::build_reviewer_prompt;
 use crate::reviewer_orchestration::resolve_reviewer_binding;
 use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolInvocation;
+use crate::tools::handlers::anyhow_model_error;
 use crate::tools::handlers::extract_function_arguments;
+use crate::tools::handlers::model_error;
 use crate::tools::handlers::parse_arguments;
 use crate::tools::registry::ToolHandler;
 use crate::tools::registry::ToolKind;
@@ -80,11 +81,8 @@ impl ToolHandler for StartAttestedReviewHandler {
         .map_err(anyhow_model_error)?;
         let prompt = build_reviewer_prompt(&args.instructions).map_err(anyhow_model_error)?;
         let owner_process_id = invocation.session.conversation_id.to_string();
-        let orchestrator = SessionReviewerBoundary::orchestrator(
-            invocation.session.clone(),
-            invocation.turn.clone(),
-        )
-        .map_err(anyhow_model_error)?;
+        let orchestrator =
+            crate::tools::handlers::reviewer_orchestrator(&invocation.session, &invocation.turn)?;
         let run = orchestrator
             .start_run(
                 &owner_process_id,
@@ -190,12 +188,4 @@ pub(crate) fn tool() -> ToolSpec {
         ]),
         None,
     )
-}
-
-fn anyhow_model_error(error: anyhow::Error) -> FunctionCallError {
-    FunctionCallError::RespondToModel(format!("{error:#}"))
-}
-
-fn model_error(message: &str) -> FunctionCallError {
-    FunctionCallError::RespondToModel(message.to_string())
 }

@@ -124,11 +124,7 @@ fn model_catalog_json_loads_from_path() -> std::io::Result<()> {
         ..Default::default()
     };
 
-    let config = Config::load_from_base_config_with_overrides(
-        cfg,
-        ConfigOverrides::default(),
-        chaos_home.path().to_path_buf(),
-    )?;
+    let config = load_config_in(cfg, &chaos_home)?;
 
     assert_eq!(config.model_catalog, Some(catalog));
     Ok(())
@@ -145,12 +141,8 @@ fn model_catalog_json_rejects_empty_catalog() -> std::io::Result<()> {
         ..Default::default()
     };
 
-    let err = Config::load_from_base_config_with_overrides(
-        cfg,
-        ConfigOverrides::default(),
-        chaos_home.path().to_path_buf(),
-    )
-    .expect_err("empty custom catalog should fail config load");
+    let err =
+        load_config_in(cfg, &chaos_home).expect_err("empty custom catalog should fail config load");
 
     assert_eq!(err.kind(), ErrorKind::InvalidData);
     assert!(

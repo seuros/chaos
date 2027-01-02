@@ -110,11 +110,7 @@ async fn workflow_turn(
     let router = crate::chaos::built_tools(session, &turn, &[], &caller.cancellation)
         .await
         .map_err(|error| error.to_string())?;
-    if !router
-        .visible_specs()
-        .iter()
-        .any(|spec| spec.name() == "run_workflow")
-    {
+    if !router.shows("run_workflow") {
         return Err("workflows are no longer enabled for this caller".into());
     }
     Ok(turn)

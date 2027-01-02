@@ -267,11 +267,7 @@ async fn build_action(
     let router = crate::chaos::built_tools(session, &turn, &[], cancellation)
         .await
         .map_err(failure)?;
-    if !router
-        .visible_specs()
-        .iter()
-        .any(|spec| spec.name() == "run_synopsis")
-    {
+    if !router.shows("run_synopsis") {
         return Err(failure("agent synopses are not enabled for this caller"));
     }
     let child_depth = check_depth_limit(&turn.session_source, turn.config.agent_max_depth)?;

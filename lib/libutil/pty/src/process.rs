@@ -198,25 +198,21 @@ impl ProcessHandle {
     pub fn terminate(&self) {
         self.request_terminate();
 
-        if let Ok(mut h) = self.reader_handle.lock() {
-            if let Some(handle) = h.take() {
-                handle.abort();
-            }
-        }
+        abort_task(&self.reader_handle);
         if let Ok(mut handles) = self.reader_abort_handles.lock() {
             for handle in handles.drain(..) {
                 handle.abort();
             }
         }
-        if let Ok(mut h) = self.writer_handle.lock() {
-            if let Some(handle) = h.take() {
-                handle.abort();
-            }
-        }
-        if let Ok(mut h) = self.wait_handle.lock() {
-            if let Some(handle) = h.take() {
-                handle.abort();
-            }
+        abort_task(&self.writer_handle);
+        abort_task(&self.wait_handle);
+    }
+}
+
+fn abort_task(task: &StdMutex<Option<JoinHandle<()>>>) {
+    if let Ok(mut h) = task.lock() {
+        if let Some(handle) = h.take() {
+            handle.abort();
         }
     }
 }

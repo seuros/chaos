@@ -22,6 +22,17 @@ fn assert_policy_contains_none(policy: &str, unexpected_fragments: &[&str]) {
     }
 }
 
+fn addressbook_dir_params() -> Vec<(String, std::path::PathBuf)> {
+    std::env::home_dir()
+        .map(|home| {
+            vec![(
+                "ADDRESSBOOK_DIR".to_string(),
+                home.join("Library/Application Support/AddressBook"),
+            )]
+        })
+        .unwrap_or_default()
+}
+
 #[test]
 fn all_none_extensions_emit_no_policy_or_dir_params() {
     let policy = build_seatbelt_extensions(&MacOsSeatbeltProfileExtensions {
@@ -228,15 +239,7 @@ fn contacts_read_only_emit_contacts_read_clauses() {
         ],
     );
 
-    let expected_dir_params = std::env::home_dir()
-        .map(|home| {
-            vec![(
-                "ADDRESSBOOK_DIR".to_string(),
-                home.join("Library/Application Support/AddressBook"),
-            )]
-        })
-        .unwrap_or_default();
-    assert_eq!(expected_dir_params, policy.dir_params);
+    assert_eq!(addressbook_dir_params(), policy.dir_params);
 }
 
 #[test]
@@ -264,15 +267,7 @@ fn contacts_read_write_emit_write_clauses() {
         ],
     );
 
-    let expected_dir_params = std::env::home_dir()
-        .map(|home| {
-            vec![(
-                "ADDRESSBOOK_DIR".to_string(),
-                home.join("Library/Application Support/AddressBook"),
-            )]
-        })
-        .unwrap_or_default();
-    assert_eq!(expected_dir_params, policy.dir_params);
+    assert_eq!(addressbook_dir_params(), policy.dir_params);
 }
 
 #[test]

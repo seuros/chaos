@@ -37,6 +37,13 @@ impl fmt::Display for Utf8StreamParserError {
 
 impl Error for Utf8StreamParserError {}
 
+fn invalid_utf8(err: std::str::Utf8Error) -> Utf8StreamParserError {
+    Utf8StreamParserError::InvalidUtf8 {
+        valid_up_to: err.valid_up_to(),
+        error_len: err.error_len().unwrap_or(0),
+    }
+}
+
 fn error_at_eof(err: std::str::Utf8Error) -> Utf8StreamParserError {
     if let Some(error_len) = err.error_len() {
         return Utf8StreamParserError::InvalidUtf8 {
@@ -104,11 +111,7 @@ where
                     Ok(text) => text,
                     Err(prefix_err) => {
                         self.pending_utf8.truncate(old_len);
-                        let error_len = prefix_err.error_len().unwrap_or(0);
-                        return Err(Utf8StreamParserError::InvalidUtf8 {
-                            valid_up_to: prefix_err.valid_up_to(),
-                            error_len,
-                        });
+                        return Err(invalid_utf8(prefix_err));
                     }
                 };
                 let out = self.inner.push_str(text);
@@ -131,13 +134,7 @@ where
         } else {
             let text = match std::str::from_utf8(&self.pending_utf8) {
                 Ok(text) => text,
-                Err(err) => {
-                    let error_len = err.error_len().unwrap_or(0);
-                    return Err(Utf8StreamParserError::InvalidUtf8 {
-                        valid_up_to: err.valid_up_to(),
-                        error_len,
-                    });
-                }
+                Err(err) => return Err(invalid_utf8(err)),
             };
             let out = self.inner.push_str(text);
             self.pending_utf8.clear();

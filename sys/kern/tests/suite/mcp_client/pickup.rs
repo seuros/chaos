@@ -21,7 +21,6 @@ fn a_login_from_elsewhere_is_picked_up_on_the_next_turn() -> anyhow::Result<()> 
 
 #[expect(clippy::expect_used, reason = "test body run on a large-stack thread")]
 async fn a_login_from_elsewhere_is_picked_up_on_the_next_turn_impl() -> anyhow::Result<()> {
-
     let server = responses::start_mock_server().await;
     let server_name = "play";
     let tool_name = format!("mcp__{server_name}__echo");

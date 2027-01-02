@@ -172,9 +172,7 @@ async fn remote_models_long_model_slug_is_sent_with_high_reasoning() -> Result<(
         ..
     } = test_chaos()
         .with_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(|config| {
-            config.model = Some(requested_model.to_string());
-        })
+        .with_model(requested_model)
         .build(&server)
         .await?;
 
@@ -239,9 +237,7 @@ async fn remote_models_remote_model_uses_exec() -> Result<()> {
 
     let mut builder = test_chaos()
         .with_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(|config| {
-            config.model = Some("gpt-5.1".to_string());
-        });
+        .with_model("gpt-5.1");
     let TestChaos {
         process: chaos,
         cwd,
@@ -332,9 +328,7 @@ async fn remote_models_truncation_policy_without_override_preserves_remote() -> 
 
     let mut builder = test_chaos()
         .with_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(|config| {
-            config.model = Some("gpt-5.1".to_string());
-        });
+        .with_model("gpt-5.1");
     let test = builder.build(&server).await?;
 
     let models_manager = test.process_table.get_models_manager();
@@ -431,9 +425,7 @@ async fn remote_models_apply_remote_base_instructions() -> Result<()> {
 
     let mut builder = test_chaos()
         .with_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(|config| {
-            config.model = Some("gpt-5.1".to_string());
-        });
+        .with_model("gpt-5.1");
     let TestChaos {
         process: chaos,
         cwd,

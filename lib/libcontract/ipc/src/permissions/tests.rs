@@ -12,10 +12,6 @@ const SYMLINKED_TMPDIR_TEST_ENV: &str = "CHAOS_PROTOCOL_TEST_SYMLINKED_TMPDIR";
 
 #[test]
 fn sandbox_conversion_preserves_read_entries_and_cwd_order() {
-    let special = |value, access| VfsEntry {
-        path: VfsPath::Special { value },
-        access,
-    };
     let root = AbsolutePathBuf::from_absolute_path("/readable").expect("absolute path");
     for defaults in [None, Some(false), Some(true)] {
         let access = defaults.map_or(ReadOnlyAccess::FullAccess, |include_platform_defaults| {
@@ -31,10 +27,7 @@ fn sandbox_conversion_preserves_read_entries_and_cwd_order() {
             if defaults == Some(true) {
                 expected.push(special(VfsSpecialPath::Minimal, VfsAccessMode::Read));
             }
-            expected.push(VfsEntry {
-                path: VfsPath::Path { path: root.clone() },
-                access: VfsAccessMode::Read,
-            });
+            expected.push(path_entry(root.clone(), VfsAccessMode::Read));
         }
         let workspace = SandboxPolicy::WorkspaceWrite {
             writable_roots: Vec::new(),
@@ -73,12 +66,10 @@ fn symlink_dir(original: &Path, link: &Path) -> std::io::Result<()> {
 
 #[test]
 fn unknown_special_paths_are_ignored_by_legacy_bridge() -> std::io::Result<()> {
-    let policy = VfsPolicy::restricted(vec![VfsEntry {
-        path: VfsPath::Special {
-            value: VfsSpecialPath::unknown(":future_special_path", None),
-        },
-        access: VfsAccessMode::Write,
-    }]);
+    let policy = VfsPolicy::restricted(vec![special(
+        VfsSpecialPath::unknown(":future_special_path", None),
+        VfsAccessMode::Write,
+    )]);
 
     let sandbox_policy =
         policy.to_sandbox_policy(SocketPolicy::Restricted, Path::new("/tmp/workspace"))?;
@@ -116,16 +107,8 @@ fn declared_root_modes_match_path_resolution_for_every_policy_kind() {
                 let policy = VfsPolicy {
                     kind,
                     entries: vec![
-                        VfsEntry {
-                            path: VfsPath::Special {
-                                value: VfsSpecialPath::CurrentWorkingDirectory,
-                            },
-                            access: first,
-                        },
-                        VfsEntry {
-                            path: VfsPath::Path { path: root.clone() },
-                            access: second,
-                        },
+                        special(VfsSpecialPath::CurrentWorkingDirectory, first),
+                        path_entry(root.clone(), second),
                     ],
                 };
                 let access = policy.resolve_access_with_cwd(&cwd, &cwd);
@@ -147,6 +130,73 @@ fn declared_root_modes_match_path_resolution_for_every_policy_kind() {
     }
 }
 
+fn canonical(path: &Path, what: &str) -> AbsolutePathBuf {
+    let path = path
+        .canonicalize()
+        .unwrap_or_else(|err| panic!("canonicalize {what}: {err:?}"));
+    AbsolutePathBuf::from_absolute_path(path)
+        .unwrap_or_else(|err| panic!("absolute canonical {what}: {err:?}"))
+}
+
+fn assert_blocked_and_chaos_dir_read_only(
+    policy: &VfsPolicy,
+    cwd: &Path,
+    expected_root: &AbsolutePathBuf,
+    expected_blocked: &AbsolutePathBuf,
+    expected_codex: &AbsolutePathBuf,
+) {
+    assert_eq!(
+        policy.get_unreadable_roots_with_cwd(cwd),
+        vec![expected_blocked.clone()]
+    );
+
+    let writable_roots = policy.get_writable_roots_with_cwd(cwd);
+    assert_eq!(writable_roots.len(), 1);
+    assert_eq!(&writable_roots[0].root, expected_root);
+    assert!(
+        writable_roots[0]
+            .read_only_subpaths
+            .contains(expected_blocked)
+    );
+    assert!(
+        writable_roots[0]
+            .read_only_subpaths
+            .contains(expected_codex)
+    );
+}
+
+fn assert_linked_private_carveout_preserved(
+    cwd: &Path,
+    real_root: &Path,
+    link_root: &Path,
+    decoy: &Path,
+) {
+    let link_root =
+        AbsolutePathBuf::from_absolute_path(link_root).expect("absolute symlinked root");
+    let link_private = link_root.join("linked-private");
+    let expected_root = canonical(real_root, "real root");
+    let expected_linked_private = expected_root.join("linked-private");
+    let unexpected_decoy = canonical(decoy, "decoy");
+
+    let policy = VfsPolicy::restricted(vec![
+        path_entry(link_root, VfsAccessMode::Write),
+        path_entry(link_private, VfsAccessMode::None),
+    ]);
+
+    let writable_roots = policy.get_writable_roots_with_cwd(cwd);
+    assert_eq!(writable_roots.len(), 1);
+    assert_eq!(writable_roots[0].root, expected_root);
+    assert_eq!(
+        writable_roots[0].read_only_subpaths,
+        vec![expected_linked_private]
+    );
+    assert!(
+        !writable_roots[0]
+            .read_only_subpaths
+            .contains(&unexpected_decoy)
+    );
+}
+
 #[test]
 fn effective_runtime_roots_canonicalize_symlinked_paths() {
     let cwd = TempDir::new().expect("tempdir");
@@ -162,45 +212,21 @@ fn effective_runtime_roots_canonicalize_symlinked_paths() {
     let link_root =
         AbsolutePathBuf::from_absolute_path(&link_root).expect("absolute symlinked root");
     let link_blocked = link_root.join("blocked");
-    let expected_root = AbsolutePathBuf::from_absolute_path(
-        real_root.canonicalize().expect("canonicalize real root"),
-    )
-    .expect("absolute canonical root");
-    let expected_blocked =
-        AbsolutePathBuf::from_absolute_path(blocked.canonicalize().expect("canonicalize blocked"))
-            .expect("absolute canonical blocked");
-    let expected_codex =
-        AbsolutePathBuf::from_absolute_path(chaos_dir.canonicalize().expect("canonicalize .chaos"))
-            .expect("absolute canonical .chaos");
+    let expected_root = canonical(&real_root, "real root");
+    let expected_blocked = canonical(&blocked, "blocked");
+    let expected_codex = canonical(&chaos_dir, ".chaos");
 
     let policy = VfsPolicy::restricted(vec![
-        VfsEntry {
-            path: VfsPath::Path { path: link_root },
-            access: VfsAccessMode::Write,
-        },
-        VfsEntry {
-            path: VfsPath::Path { path: link_blocked },
-            access: VfsAccessMode::None,
-        },
+        path_entry(link_root, VfsAccessMode::Write),
+        path_entry(link_blocked, VfsAccessMode::None),
     ]);
 
-    assert_eq!(
-        policy.get_unreadable_roots_with_cwd(cwd.path()),
-        vec![expected_blocked.clone()]
-    );
-
-    let writable_roots = policy.get_writable_roots_with_cwd(cwd.path());
-    assert_eq!(writable_roots.len(), 1);
-    assert_eq!(writable_roots[0].root, expected_root);
-    assert!(
-        writable_roots[0]
-            .read_only_subpaths
-            .contains(&expected_blocked)
-    );
-    assert!(
-        writable_roots[0]
-            .read_only_subpaths
-            .contains(&expected_codex)
+    assert_blocked_and_chaos_dir_read_only(
+        &policy,
+        cwd.path(),
+        &expected_root,
+        &expected_blocked,
+        &expected_codex,
     );
 }
 
@@ -221,14 +247,9 @@ fn writable_roots_preserve_symlinked_protected_subpaths() {
             .join(".chaos"),
     )
     .expect("absolute .chaos symlink");
-    let unexpected_decoy =
-        AbsolutePathBuf::from_absolute_path(decoy.canonicalize().expect("canonicalize decoy"))
-            .expect("absolute canonical decoy");
+    let unexpected_decoy = canonical(&decoy, "decoy");
 
-    let policy = VfsPolicy::restricted(vec![VfsEntry {
-        path: VfsPath::Path { path: root },
-        access: VfsAccessMode::Write,
-    }]);
+    let policy = VfsPolicy::restricted(vec![path_entry(root, VfsAccessMode::Write)]);
 
     let writable_roots = policy.get_writable_roots_with_cwd(cwd.path());
     assert_eq!(writable_roots.len(), 1);
@@ -254,41 +275,7 @@ fn writable_roots_preserve_explicit_symlinked_carveouts_under_symlinked_roots() 
     symlink_dir(&real_root, &link_root).expect("create symlinked root");
     symlink_dir(&decoy, &linked_private).expect("create linked-private symlink");
 
-    let link_root =
-        AbsolutePathBuf::from_absolute_path(&link_root).expect("absolute symlinked root");
-    let link_private = link_root.join("linked-private");
-    let expected_root = AbsolutePathBuf::from_absolute_path(
-        real_root.canonicalize().expect("canonicalize real root"),
-    )
-    .expect("absolute canonical root");
-    let expected_linked_private = expected_root.join("linked-private");
-    let unexpected_decoy =
-        AbsolutePathBuf::from_absolute_path(decoy.canonicalize().expect("canonicalize decoy"))
-            .expect("absolute canonical decoy");
-
-    let policy = VfsPolicy::restricted(vec![
-        VfsEntry {
-            path: VfsPath::Path { path: link_root },
-            access: VfsAccessMode::Write,
-        },
-        VfsEntry {
-            path: VfsPath::Path { path: link_private },
-            access: VfsAccessMode::None,
-        },
-    ]);
-
-    let writable_roots = policy.get_writable_roots_with_cwd(cwd.path());
-    assert_eq!(writable_roots.len(), 1);
-    assert_eq!(writable_roots[0].root, expected_root);
-    assert_eq!(
-        writable_roots[0].read_only_subpaths,
-        vec![expected_linked_private]
-    );
-    assert!(
-        !writable_roots[0]
-            .read_only_subpaths
-            .contains(&unexpected_decoy)
-    );
+    assert_linked_private_carveout_preserved(cwd.path(), &real_root, &link_root, &decoy);
 }
 
 #[test]
@@ -303,41 +290,7 @@ fn writable_roots_preserve_explicit_symlinked_carveouts_that_escape_root() {
     symlink_dir(&real_root, &link_root).expect("create symlinked root");
     symlink_dir(&decoy, &linked_private).expect("create linked-private symlink");
 
-    let link_root =
-        AbsolutePathBuf::from_absolute_path(&link_root).expect("absolute symlinked root");
-    let link_private = link_root.join("linked-private");
-    let expected_root = AbsolutePathBuf::from_absolute_path(
-        real_root.canonicalize().expect("canonicalize real root"),
-    )
-    .expect("absolute canonical root");
-    let expected_linked_private = expected_root.join("linked-private");
-    let unexpected_decoy =
-        AbsolutePathBuf::from_absolute_path(decoy.canonicalize().expect("canonicalize decoy"))
-            .expect("absolute canonical decoy");
-
-    let policy = VfsPolicy::restricted(vec![
-        VfsEntry {
-            path: VfsPath::Path { path: link_root },
-            access: VfsAccessMode::Write,
-        },
-        VfsEntry {
-            path: VfsPath::Path { path: link_private },
-            access: VfsAccessMode::None,
-        },
-    ]);
-
-    let writable_roots = policy.get_writable_roots_with_cwd(cwd.path());
-    assert_eq!(writable_roots.len(), 1);
-    assert_eq!(writable_roots[0].root, expected_root);
-    assert_eq!(
-        writable_roots[0].read_only_subpaths,
-        vec![expected_linked_private]
-    );
-    assert!(
-        !writable_roots[0]
-            .read_only_subpaths
-            .contains(&unexpected_decoy)
-    );
+    assert_linked_private_carveout_preserved(cwd.path(), &real_root, &link_root, &decoy);
 }
 
 #[test]
@@ -350,21 +303,12 @@ fn writable_roots_preserve_explicit_symlinked_carveouts_that_alias_root() {
 
     let root = AbsolutePathBuf::from_absolute_path(&root).expect("absolute root");
     let alias = root.join("alias-root");
-    let expected_root = AbsolutePathBuf::from_absolute_path(
-        root.as_path().canonicalize().expect("canonicalize root"),
-    )
-    .expect("absolute canonical root");
+    let expected_root = canonical(root.as_path(), "root");
     let expected_alias = expected_root.join("alias-root");
 
     let policy = VfsPolicy::restricted(vec![
-        VfsEntry {
-            path: VfsPath::Path { path: root },
-            access: VfsAccessMode::Write,
-        },
-        VfsEntry {
-            path: VfsPath::Path { path: alias },
-            access: VfsAccessMode::None,
-        },
+        path_entry(root, VfsAccessMode::Write),
+        path_entry(alias, VfsAccessMode::None),
     ]);
 
     let writable_roots = policy.get_writable_roots_with_cwd(cwd.path());
@@ -404,53 +348,25 @@ fn tmpdir_special_path_canonicalizes_symlinked_tmpdir() {
 
     let link_blocked =
         AbsolutePathBuf::from_absolute_path(link_tmpdir.join("blocked")).expect("link blocked");
-    let expected_root = AbsolutePathBuf::from_absolute_path(
-        real_tmpdir
-            .canonicalize()
-            .expect("canonicalize real tmpdir"),
-    )
-    .expect("absolute canonical tmpdir");
-    let expected_blocked =
-        AbsolutePathBuf::from_absolute_path(blocked.canonicalize().expect("canonicalize blocked"))
-            .expect("absolute canonical blocked");
-    let expected_codex =
-        AbsolutePathBuf::from_absolute_path(chaos_dir.canonicalize().expect("canonicalize .chaos"))
-            .expect("absolute canonical .chaos");
+    let expected_root = canonical(&real_tmpdir, "real tmpdir");
+    let expected_blocked = canonical(&blocked, "blocked");
+    let expected_codex = canonical(&chaos_dir, ".chaos");
 
     unsafe {
         std::env::set_var("TMPDIR", &link_tmpdir);
     }
 
     let policy = VfsPolicy::restricted(vec![
-        VfsEntry {
-            path: VfsPath::Special {
-                value: VfsSpecialPath::Tmpdir,
-            },
-            access: VfsAccessMode::Write,
-        },
-        VfsEntry {
-            path: VfsPath::Path { path: link_blocked },
-            access: VfsAccessMode::None,
-        },
+        special(VfsSpecialPath::Tmpdir, VfsAccessMode::Write),
+        path_entry(link_blocked, VfsAccessMode::None),
     ]);
 
-    assert_eq!(
-        policy.get_unreadable_roots_with_cwd(cwd.path()),
-        vec![expected_blocked.clone()]
-    );
-
-    let writable_roots = policy.get_writable_roots_with_cwd(cwd.path());
-    assert_eq!(writable_roots.len(), 1);
-    assert_eq!(writable_roots[0].root, expected_root);
-    assert!(
-        writable_roots[0]
-            .read_only_subpaths
-            .contains(&expected_blocked)
-    );
-    assert!(
-        writable_roots[0]
-            .read_only_subpaths
-            .contains(&expected_codex)
+    assert_blocked_and_chaos_dir_read_only(
+        &policy,
+        cwd.path(),
+        &expected_root,
+        &expected_blocked,
+        &expected_codex,
     );
 }
 
@@ -462,28 +378,13 @@ fn resolve_access_with_cwd_uses_most_specific_entry() {
     let docs_private_public =
         AbsolutePathBuf::resolve_path_against_base("docs/private/public", cwd.path());
     let policy = VfsPolicy::restricted(vec![
-        VfsEntry {
-            path: VfsPath::Special {
-                value: VfsSpecialPath::CurrentWorkingDirectory,
-            },
-            access: VfsAccessMode::Write,
-        },
-        VfsEntry {
-            path: VfsPath::Path { path: docs.clone() },
-            access: VfsAccessMode::Read,
-        },
-        VfsEntry {
-            path: VfsPath::Path {
-                path: docs_private.clone(),
-            },
-            access: VfsAccessMode::None,
-        },
-        VfsEntry {
-            path: VfsPath::Path {
-                path: docs_private_public.clone(),
-            },
-            access: VfsAccessMode::Write,
-        },
+        special(
+            VfsSpecialPath::CurrentWorkingDirectory,
+            VfsAccessMode::Write,
+        ),
+        path_entry(docs.clone(), VfsAccessMode::Read),
+        path_entry(docs_private.clone(), VfsAccessMode::None),
+        path_entry(docs_private_public.clone(), VfsAccessMode::Write),
     ]);
 
     assert_eq!(
@@ -509,16 +410,11 @@ fn split_only_nested_carveouts_need_direct_runtime_enforcement() {
     let cwd = TempDir::new().expect("tempdir");
     let docs = AbsolutePathBuf::resolve_path_against_base("docs", cwd.path());
     let policy = VfsPolicy::restricted(vec![
-        VfsEntry {
-            path: VfsPath::Special {
-                value: VfsSpecialPath::CurrentWorkingDirectory,
-            },
-            access: VfsAccessMode::Write,
-        },
-        VfsEntry {
-            path: VfsPath::Path { path: docs },
-            access: VfsAccessMode::Read,
-        },
+        special(
+            VfsSpecialPath::CurrentWorkingDirectory,
+            VfsAccessMode::Write,
+        ),
+        path_entry(docs, VfsAccessMode::Read),
     ]);
 
     assert!(policy.needs_direct_runtime_enforcement(SocketPolicy::Restricted, cwd.path(),));
@@ -539,28 +435,13 @@ fn writable_root_declaration_order_does_not_force_direct_runtime_enforcement() {
     // first, and a policy that grants the same access must still be
     // expressible without direct runtime enforcement.
     let policy = VfsPolicy::restricted(vec![
-        VfsEntry {
-            path: VfsPath::Special {
-                value: VfsSpecialPath::Root,
-            },
-            access: VfsAccessMode::Read,
-        },
-        VfsEntry {
-            path: VfsPath::Special {
-                value: VfsSpecialPath::CurrentWorkingDirectory,
-            },
-            access: VfsAccessMode::Write,
-        },
-        VfsEntry {
-            path: VfsPath::Path { path: home },
-            access: VfsAccessMode::Write,
-        },
-        VfsEntry {
-            path: VfsPath::Special {
-                value: VfsSpecialPath::SlashTmp,
-            },
-            access: VfsAccessMode::Write,
-        },
+        special(VfsSpecialPath::Root, VfsAccessMode::Read),
+        special(
+            VfsSpecialPath::CurrentWorkingDirectory,
+            VfsAccessMode::Write,
+        ),
+        path_entry(home, VfsAccessMode::Write),
+        special(VfsSpecialPath::SlashTmp, VfsAccessMode::Write),
     ]);
 
     assert!(!policy.needs_direct_runtime_enforcement(SocketPolicy::Enabled, cwd.path()));
@@ -571,16 +452,8 @@ fn root_write_with_read_only_child_is_not_full_disk_write() {
     let cwd = TempDir::new().expect("tempdir");
     let docs = AbsolutePathBuf::resolve_path_against_base("docs", cwd.path());
     let policy = VfsPolicy::restricted(vec![
-        VfsEntry {
-            path: VfsPath::Special {
-                value: VfsSpecialPath::Root,
-            },
-            access: VfsAccessMode::Write,
-        },
-        VfsEntry {
-            path: VfsPath::Path { path: docs.clone() },
-            access: VfsAccessMode::Read,
-        },
+        special(VfsSpecialPath::Root, VfsAccessMode::Write),
+        path_entry(docs.clone(), VfsAccessMode::Read),
     ]);
 
     assert!(!policy.has_full_disk_write_access());
@@ -603,16 +476,8 @@ fn root_deny_does_not_materialize_as_unreadable_root() {
     )
     .expect("canonical docs");
     let policy = VfsPolicy::restricted(vec![
-        VfsEntry {
-            path: VfsPath::Special {
-                value: VfsSpecialPath::Root,
-            },
-            access: VfsAccessMode::None,
-        },
-        VfsEntry {
-            path: VfsPath::Path { path: docs.clone() },
-            access: VfsAccessMode::Read,
-        },
+        special(VfsSpecialPath::Root, VfsAccessMode::None),
+        path_entry(docs.clone(), VfsAccessMode::Read),
     ]);
 
     assert_eq!(
@@ -633,18 +498,8 @@ fn duplicate_root_deny_prevents_full_disk_write_access() {
         .map(|cwd| absolute_vfs_root_path_for_cwd(&cwd))
         .expect("resolve filesystem root");
     let policy = VfsPolicy::restricted(vec![
-        VfsEntry {
-            path: VfsPath::Special {
-                value: VfsSpecialPath::Root,
-            },
-            access: VfsAccessMode::Write,
-        },
-        VfsEntry {
-            path: VfsPath::Special {
-                value: VfsSpecialPath::Root,
-            },
-            access: VfsAccessMode::None,
-        },
+        special(VfsSpecialPath::Root, VfsAccessMode::Write),
+        special(VfsSpecialPath::Root, VfsAccessMode::None),
     ]);
 
     assert!(!policy.has_full_disk_write_access());
@@ -659,20 +514,9 @@ fn same_specificity_write_override_keeps_full_disk_write_access() {
     let cwd = TempDir::new().expect("tempdir");
     let docs = AbsolutePathBuf::resolve_path_against_base("docs", cwd.path());
     let policy = VfsPolicy::restricted(vec![
-        VfsEntry {
-            path: VfsPath::Special {
-                value: VfsSpecialPath::Root,
-            },
-            access: VfsAccessMode::Write,
-        },
-        VfsEntry {
-            path: VfsPath::Path { path: docs.clone() },
-            access: VfsAccessMode::Read,
-        },
-        VfsEntry {
-            path: VfsPath::Path { path: docs.clone() },
-            access: VfsAccessMode::Write,
-        },
+        special(VfsSpecialPath::Root, VfsAccessMode::Write),
+        path_entry(docs.clone(), VfsAccessMode::Read),
+        path_entry(docs.clone(), VfsAccessMode::Write),
     ]);
 
     assert!(policy.has_full_disk_write_access());
@@ -694,12 +538,7 @@ fn tool_output_write_preserves_ancestor_and_descendant_restrictions() -> std::io
     let output = root.join("output");
     let private = output.join("private");
     std::fs::create_dir_all(&private)?;
-    let baseline = VfsEntry {
-        path: VfsPath::Special {
-            value: VfsSpecialPath::Root,
-        },
-        access: VfsAccessMode::Read,
-    };
+    let baseline = special(VfsSpecialPath::Root, VfsAccessMode::Read);
     let policy = VfsPolicy::restricted(vec![baseline.clone()]);
     assert!(
         policy
@@ -711,13 +550,7 @@ fn tool_output_write_preserves_ancestor_and_descendant_restrictions() -> std::io
         (&private, VfsAccessMode::None),
     ] {
         let path = AbsolutePathBuf::from_absolute_path(directory)?;
-        let policy = VfsPolicy::restricted(vec![
-            baseline.clone(),
-            VfsEntry {
-                path: VfsPath::Path { path },
-                access,
-            },
-        ]);
+        let policy = VfsPolicy::restricted(vec![baseline.clone(), path_entry(path, access)]);
         assert_eq!(policy.with_tool_output_write(&output, &root), policy);
     }
     Ok(())

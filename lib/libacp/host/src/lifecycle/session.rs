@@ -108,19 +108,23 @@ impl Session {
             .handle(SessionLifecycleEvent::Invalidate(active));
     }
 
-    pub fn release(&mut self, turn: &Arc<Turn>) {
-        if self
-            .control
+    fn is_active(&self, turn: &Arc<Turn>) -> bool {
+        self.active()
+            .is_some_and(|active| Arc::ptr_eq(active, turn))
+    }
+
+    fn is_control(&self, turn: &Arc<Turn>) -> bool {
+        self.control
             .as_ref()
             .is_some_and(|control| Arc::ptr_eq(control, turn))
-        {
+    }
+
+    pub fn release(&mut self, turn: &Arc<Turn>) {
+        if self.is_control(turn) {
             self.control = None;
             return;
         }
-        if self
-            .active()
-            .is_some_and(|active| Arc::ptr_eq(active, turn))
-        {
+        if self.is_active(turn) {
             assert!(
                 self.machine.handle(SessionLifecycleEvent::Release).is_ok(),
                 "only an occupied session has an active turn"
@@ -129,15 +133,7 @@ impl Session {
     }
 
     pub fn check(&self, turn: &Arc<Turn>) -> protocol::Result<()> {
-        if self.is_invalid()
-            || !(self
-                .active()
-                .is_some_and(|active| Arc::ptr_eq(active, turn))
-                || self
-                    .control
-                    .as_ref()
-                    .is_some_and(|control| Arc::ptr_eq(control, turn)))
-            || !turn.is_live()
+        if self.is_invalid() || !(self.is_active(turn) || self.is_control(turn)) || !turn.is_live()
         {
             return Err(error("ACP prompt is no longer active"));
         }

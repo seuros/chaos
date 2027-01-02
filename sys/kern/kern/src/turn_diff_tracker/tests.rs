@@ -35,6 +35,15 @@ fn normalize_diff_for_test(input: &str, root: &Path) -> String {
     out
 }
 
+fn add_change(file: &Path, content: &str) -> HashMap<PathBuf, FileChange> {
+    HashMap::from([(
+        file.to_path_buf(),
+        FileChange::Add {
+            content: content.to_string(),
+        },
+    )])
+}
+
 fn move_change(src: &Path, dest: &Path) -> HashMap<PathBuf, FileChange> {
     HashMap::from([(
         src.to_path_buf(),
@@ -52,12 +61,7 @@ fn assert_add_then_update(name: &str, appended: &str) {
     let file = dir.path().join(name);
 
     // First patch: add file (baseline should be /dev/null).
-    let add_changes = HashMap::from([(
-        file.clone(),
-        FileChange::Add {
-            content: "foo\n".to_string(),
-        },
-    )]);
+    let add_changes = add_change(&file, "foo\n");
     acc.on_patch_begin(&add_changes);
 
     // Simulate apply: create the file on disk.

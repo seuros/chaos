@@ -103,6 +103,13 @@ fn ev(msg: EventMsg) -> Event {
     }
 }
 
+async fn expect_cascade_exit(drain: JoinHandle<()>) {
+    timeout(EXIT_TIMEOUT, drain)
+        .await
+        .expect("drain_ops must exit after cascade")
+        .expect("drain_ops panicked");
+}
+
 struct Harness {
     events_tx: mpsc::UnboundedSender<Result<Event, String>>,
     fake: std::sync::Arc<FakeProc>,
@@ -214,10 +221,7 @@ async fn shutdown_complete_cascades_cancel_to_drain_ops() {
         .await
         .expect("forward_events must exit on ShutdownComplete")
         .expect("forward_events panicked");
-    timeout(EXIT_TIMEOUT, drain)
-        .await
-        .expect("drain_ops must exit after cascade")
-        .expect("drain_ops panicked");
+    expect_cascade_exit(drain).await;
     assert!(h.cancel.is_cancelled(), "DropGuard must have fired");
 
     // Both events reached the client.
@@ -257,10 +261,7 @@ async fn forward_events_cascade_on_event_rx_drop_and_on_next_event_error() {
         .await
         .expect("forward_events must exit when event_rx is dropped")
         .expect("forward_events panicked");
-    timeout(EXIT_TIMEOUT, drain)
-        .await
-        .expect("drain_ops must exit after cascade")
-        .expect("drain_ops panicked");
+    expect_cascade_exit(drain).await;
     assert!(h.cancel.is_cancelled());
 
     // (b) drive_next_event error — models a crashed kernel.
@@ -275,10 +276,7 @@ async fn forward_events_cascade_on_event_rx_drop_and_on_next_event_error() {
         .await
         .expect("forward_events must exit on drive_next_event error")
         .expect("forward_events panicked");
-    timeout(EXIT_TIMEOUT, drain2)
-        .await
-        .expect("drain_ops must exit after cascade")
-        .expect("drain_ops panicked");
+    expect_cascade_exit(drain2).await;
     assert!(h2.cancel.is_cancelled());
 
     // The healthy event still reached the client; the error was swallowed.

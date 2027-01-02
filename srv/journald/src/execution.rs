@@ -397,6 +397,10 @@ pub(crate) fn conflict(message: &str) -> JournalError {
     JournalError::ExecutionConflict(message.to_owned())
 }
 
+pub(crate) fn encode(value: &impl Serialize, field: &'static str) -> Result<String, JournalError> {
+    serde_json::to_string(value).map_err(|source| JournalError::Serialize { field, source })
+}
+
 pub(crate) fn decode<T: serde::de::DeserializeOwned>(value: &str) -> Result<T, JournalError> {
     serde_json::from_str(value).map_err(|source| JournalError::Deserialize {
         field: "execution record",

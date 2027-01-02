@@ -3,6 +3,7 @@
 use anyhow::Context;
 use chaos_kern::OPENAI_PROVIDER_ID;
 use chaos_kern::auth::AuthCredentialsStoreMode;
+use chaos_kern::auth::AuthDotJson;
 use chaos_kern::auth::load_auth_dot_json;
 use chaos_pam::ServerOptions;
 use chaos_pam::run_device_code_login;
@@ -10,50 +11,37 @@ use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
-use tempfile::TempDir;
 use wiremock::Mock;
-use wiremock::MockServer;
 use wiremock::Request;
 use wiremock::ResponseTemplate;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
 
+use super::auth_test_support::LoginHarness as DeviceCodeHarness;
 use super::auth_test_support::make_jwt;
 use super::auth_test_support::openai_record;
 use core_test_support::skip_if_no_network;
 
-struct DeviceCodeHarness {
-    chaos_home: TempDir,
-    mock_server: MockServer,
-}
-
 impl DeviceCodeHarness {
-    async fn start() -> Self {
-        Self {
-            chaos_home: tempfile::tempdir().unwrap(),
-            mock_server: MockServer::start().await,
-        }
-    }
-
     async fn mock_usercode_success(&self) {
-        Mock::given(method("POST"))
-            .and(path("/api/accounts/deviceauth/usercode"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        self.mock_post(
+            "/api/accounts/deviceauth/usercode",
+            ResponseTemplate::new(200).set_body_json(json!({
                 "device_auth_id": "device-auth-123",
                 "user_code": "CODE-12345",
                 // NOTE: Interval is kept 0 in order to avoid waiting for the interval to pass
                 "interval": "0"
-            })))
-            .mount(&self.mock_server)
-            .await;
+            })),
+        )
+        .await;
     }
 
     async fn mock_usercode_failure(&self, status: u16) {
-        Mock::given(method("POST"))
-            .and(path("/api/accounts/deviceauth/usercode"))
-            .respond_with(ResponseTemplate::new(status))
-            .mount(&self.mock_server)
-            .await;
+        self.mock_post(
+            "/api/accounts/deviceauth/usercode",
+            ResponseTemplate::new(status),
+        )
+        .await;
     }
 
     async fn mock_poll_token_pending_then_success(&self, first_response_status: u16) {
@@ -77,24 +65,16 @@ impl DeviceCodeHarness {
             .await;
     }
 
-    async fn mock_poll_token_response(&self, endpoint: &str, response: ResponseTemplate) {
-        Mock::given(method("POST"))
-            .and(path(endpoint))
-            .respond_with(response)
-            .mount(&self.mock_server)
-            .await;
-    }
-
     async fn mock_oauth_token(&self, jwt: &str) {
-        Mock::given(method("POST"))
-            .and(path("/oauth/token"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        self.mock_post(
+            "/oauth/token",
+            ResponseTemplate::new(200).set_body_json(json!({
                 "id_token": jwt,
                 "access_token": "access-token-123",
                 "refresh_token": "refresh-token-123"
-            })))
-            .mount(&self.mock_server)
-            .await;
+            })),
+        )
+        .await;
     }
 
     async fn mock_successful_auth_flow(&self, jwt_payload: serde_json::Value) -> String {
@@ -120,6 +100,20 @@ impl DeviceCodeHarness {
         opts.open_browser = false;
         opts
     }
+
+    fn saved_auth(&self) -> anyhow::Result<AuthDotJson> {
+        self.load_auth()
+            .context("auth.json should load after login succeeds")?
+            .context("auth.json written")
+    }
+
+    fn assert_no_auth(&self, message: &str) -> anyhow::Result<()> {
+        let auth = self
+            .load_auth()
+            .context("auth.json should load after login fails")?;
+        assert!(auth.is_none(), "{message}");
+        Ok(())
+    }
 }
 
 #[tokio::test]
@@ -141,9 +135,7 @@ async fn device_code_login_integration_succeeds() -> anyhow::Result<()> {
         .await
         .expect("device code login integration should succeed");
 
-    let auth = load_auth_dot_json(fixture.chaos_home.path(), AuthCredentialsStoreMode::File)
-        .context("auth.json should load after login succeeds")?
-        .context("auth.json written")?;
+    let auth = fixture.saved_auth()?;
     let tokens = openai_record(&auth)
         .tokens
         .clone()
@@ -209,13 +201,7 @@ async fn device_code_login_rejects_workspace_mismatch() -> anyhow::Result<()> {
         .expect_err("device code login should fail when workspace mismatches");
     assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
 
-    let auth = load_auth_dot_json(fixture.chaos_home.path(), AuthCredentialsStoreMode::File)
-        .context("auth.json should load after login fails")?;
-    assert!(
-        auth.is_none(),
-        "auth.json should not be created when workspace validation fails"
-    );
-    Ok(())
+    fixture.assert_no_auth("auth.json should not be created when workspace validation fails")
 }
 
 #[tokio::test]
@@ -236,13 +222,7 @@ async fn device_code_login_integration_handles_usercode_http_failure() -> anyhow
         "unexpected error: {err:?}"
     );
 
-    let auth = load_auth_dot_json(fixture.chaos_home.path(), AuthCredentialsStoreMode::File)
-        .context("auth.json should load after login fails")?;
-    assert!(
-        auth.is_none(),
-        "auth.json should not be created when login fails"
-    );
-    Ok(())
+    fixture.assert_no_auth("auth.json should not be created when login fails")
 }
 
 #[tokio::test]
@@ -259,9 +239,7 @@ async fn device_code_login_integration_persists_without_api_key_on_exchange_fail
         .await
         .expect("device login should succeed without API key exchange");
 
-    let auth = load_auth_dot_json(fixture.chaos_home.path(), AuthCredentialsStoreMode::File)
-        .context("auth.json should load after login succeeds")?
-        .context("auth.json written")?;
+    let auth = fixture.saved_auth()?;
     assert!(openai_record(&auth).api_key.is_none());
     let tokens = openai_record(&auth)
         .tokens
@@ -282,7 +260,7 @@ async fn device_code_login_integration_handles_error_payload() -> anyhow::Result
 
     // // /deviceauth/token → returns error payload with status 401
     fixture
-        .mock_poll_token_response(
+        .mock_post(
             "/api/accounts/deviceauth/token",
             ResponseTemplate::new(401).set_body_json(json!({
                 "error": "authorization_declined",
@@ -304,11 +282,5 @@ async fn device_code_login_integration_handles_error_payload() -> anyhow::Result
         "Expected an authorization_declined / 400 / 404 error, got {err:?}"
     );
 
-    let auth = load_auth_dot_json(fixture.chaos_home.path(), AuthCredentialsStoreMode::File)
-        .context("auth.json should load after login fails")?;
-    assert!(
-        auth.is_none(),
-        "auth.json should not be created when device auth fails"
-    );
-    Ok(())
+    fixture.assert_no_auth("auth.json should not be created when device auth fails")
 }

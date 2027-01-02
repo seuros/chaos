@@ -1,9 +1,9 @@
 use super::*;
+use crate::runtime::test_support::sqlite_db;
 
 #[tokio::test]
 async fn hooks_cas_approval_and_delete_recreate() -> anyhow::Result<()> {
-    let home = tempfile::tempdir()?;
-    let db = RuntimeDbHandle::Sqlite(StateRuntime::init(home.path().into(), "test".into()).await?);
+    let (_home, db) = sqlite_db().await?;
     let definition: HookDefinition = serde_json::from_value(serde_json::json!({
         "event": "before_turn", "command": "printf hello"
     }))?;

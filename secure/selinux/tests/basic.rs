@@ -55,6 +55,28 @@ fn lua_string(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+fn prefix_match(decision: Decision, matched_prefix: &[&str]) -> Evaluation {
+    Evaluation {
+        decision,
+        matched_rules: vec![RuleMatch::PrefixRuleMatch {
+            matched_prefix: tokens(matched_prefix),
+            decision,
+            resolved_program: None,
+            justification: None,
+        }],
+    }
+}
+
+fn check_status_resolving_host(policy: &Policy, program: &str) -> Evaluation {
+    policy.check_with_options(
+        &[program.to_string(), "status".to_string()],
+        &allow_all,
+        &MatchOptions {
+            resolve_host_executables: true,
+        },
+    )
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum RuleSnapshot {
     Prefix(PrefixRule),
@@ -151,15 +173,7 @@ prefix_rule {
     let cmd = tokens(&["git", "status"]);
     let evaluation = policy.check(&cmd, &allow_all);
     assert_eq!(
-        Evaluation {
-            decision: Decision::Allow,
-            matched_rules: vec![RuleMatch::PrefixRuleMatch {
-                matched_prefix: tokens(&["git", "status"]),
-                decision: Decision::Allow,
-                resolved_program: None,
-                justification: None,
-            }],
-        },
+        prefix_match(Decision::Allow, &["git", "status"]),
         evaluation
     );
     Ok(())
@@ -267,18 +281,7 @@ fn add_prefix_rule_extends_policy() -> Result<()> {
     );
 
     let evaluation = policy.check(&tokens(&["ls", "-l", "/some/important/folder"]), &allow_all);
-    assert_eq!(
-        Evaluation {
-            decision: Decision::Prompt,
-            matched_rules: vec![RuleMatch::PrefixRuleMatch {
-                matched_prefix: tokens(&["ls", "-l"]),
-                decision: Decision::Prompt,
-                resolved_program: None,
-                justification: None,
-            }],
-        },
-        evaluation
-    );
+    assert_eq!(prefix_match(Decision::Prompt, &["ls", "-l"]), evaluation);
     Ok(())
 }
 
@@ -337,18 +340,7 @@ prefix_rule {
     );
 
     let status_eval = policy.check(&tokens(&["git", "status"]), &allow_all);
-    assert_eq!(
-        Evaluation {
-            decision: Decision::Prompt,
-            matched_rules: vec![RuleMatch::PrefixRuleMatch {
-                matched_prefix: tokens(&["git"]),
-                decision: Decision::Prompt,
-                resolved_program: None,
-                justification: None,
-            }],
-        },
-        status_eval
-    );
+    assert_eq!(prefix_match(Decision::Prompt, &["git"]), status_eval);
 
     let commit_eval = policy.check(&tokens(&["git", "commit", "-m", "hi"]), &allow_all);
     assert_eq!(
@@ -416,32 +408,10 @@ prefix_rule {
     );
 
     let bash_eval = policy.check(&tokens(&["bash", "-c", "echo", "hi"]), &allow_all);
-    assert_eq!(
-        Evaluation {
-            decision: Decision::Allow,
-            matched_rules: vec![RuleMatch::PrefixRuleMatch {
-                matched_prefix: tokens(&["bash", "-c"]),
-                decision: Decision::Allow,
-                resolved_program: None,
-                justification: None,
-            }],
-        },
-        bash_eval
-    );
+    assert_eq!(prefix_match(Decision::Allow, &["bash", "-c"]), bash_eval);
 
     let sh_eval = policy.check(&tokens(&["sh", "-l", "echo", "hi"]), &allow_all);
-    assert_eq!(
-        Evaluation {
-            decision: Decision::Allow,
-            matched_rules: vec![RuleMatch::PrefixRuleMatch {
-                matched_prefix: tokens(&["sh", "-l"]),
-                decision: Decision::Allow,
-                resolved_program: None,
-                justification: None,
-            }],
-        },
-        sh_eval
-    );
+    assert_eq!(prefix_match(Decision::Allow, &["sh", "-l"]), sh_eval);
     Ok(())
 }
 
@@ -478,15 +448,7 @@ prefix_rule {
 
     let npm_i = policy.check(&tokens(&["npm", "i", "--legacy-peer-deps"]), &allow_all);
     assert_eq!(
-        Evaluation {
-            decision: Decision::Allow,
-            matched_rules: vec![RuleMatch::PrefixRuleMatch {
-                matched_prefix: tokens(&["npm", "i", "--legacy-peer-deps"]),
-                decision: Decision::Allow,
-                resolved_program: None,
-                justification: None,
-            }],
-        },
+        prefix_match(Decision::Allow, &["npm", "i", "--legacy-peer-deps"]),
         npm_i
     );
 
@@ -495,15 +457,7 @@ prefix_rule {
         &allow_all,
     );
     assert_eq!(
-        Evaluation {
-            decision: Decision::Allow,
-            matched_rules: vec![RuleMatch::PrefixRuleMatch {
-                matched_prefix: tokens(&["npm", "install", "--no-save"]),
-                decision: Decision::Allow,
-                resolved_program: None,
-                justification: None,
-            }],
-        },
+        prefix_match(Decision::Allow, &["npm", "install", "--no-save"]),
         npm_install
     );
     Ok(())
@@ -526,15 +480,7 @@ prefix_rule {
     let policy = parser.build();
     let match_eval = policy.check(&tokens(&["git", "status"]), &allow_all);
     assert_eq!(
-        Evaluation {
-            decision: Decision::Allow,
-            matched_rules: vec![RuleMatch::PrefixRuleMatch {
-                matched_prefix: tokens(&["git", "status"]),
-                decision: Decision::Allow,
-                resolved_program: None,
-                justification: None,
-            }],
-        },
+        prefix_match(Decision::Allow, &["git", "status"]),
         match_eval
     );
 
@@ -776,13 +722,7 @@ host_executable {{name = "git", paths = {{"{git_path_literal}"}}}}
     parser.parse("test.rules", &policy_src)?;
     let policy = parser.build();
 
-    let evaluation = policy.check_with_options(
-        &[git_path.clone(), "status".to_string()],
-        &allow_all,
-        &MatchOptions {
-            resolve_host_executables: true,
-        },
-    );
+    let evaluation = check_status_resolving_host(&policy, &git_path);
     assert_eq!(
         evaluation,
         Evaluation {
@@ -833,13 +773,7 @@ host_executable {name = "git", paths = {}}
     let policy = parser.build();
     let git_path = host_absolute_path(&["usr", "bin", "git"]);
 
-    let evaluation = policy.check_with_options(
-        &[git_path.clone(), "status".to_string()],
-        &allow_all,
-        &MatchOptions {
-            resolve_host_executables: true,
-        },
-    );
+    let evaluation = check_status_resolving_host(&policy, &git_path);
     assert_eq!(
         evaluation,
         Evaluation {
@@ -868,13 +802,7 @@ host_executable {{name = "git", paths = {{"{allowed_git_literal}"}}}}
     parser.parse("test.rules", &policy_src)?;
     let policy = parser.build();
 
-    let evaluation = policy.check_with_options(
-        &[other_git.clone(), "status".to_string()],
-        &allow_all,
-        &MatchOptions {
-            resolve_host_executables: true,
-        },
-    );
+    let evaluation = check_status_resolving_host(&policy, &other_git);
     assert_eq!(
         evaluation,
         Evaluation {
@@ -898,13 +826,7 @@ prefix_rule {pattern = {"git"}, decision = "prompt"}
     let policy = parser.build();
     let git_path = host_absolute_path(&["usr", "bin", "git"]);
 
-    let evaluation = policy.check_with_options(
-        &[git_path.clone(), "status".to_string()],
-        &allow_all,
-        &MatchOptions {
-            resolve_host_executables: true,
-        },
-    );
+    let evaluation = check_status_resolving_host(&policy, &git_path);
     assert_eq!(
         evaluation,
         Evaluation {
@@ -935,13 +857,7 @@ host_executable {{name = "git", paths = {{"{git_path_literal}"}}}}
     parser.parse("test.rules", &policy_src)?;
     let policy = parser.build();
 
-    let evaluation = policy.check_with_options(
-        &[git_path.clone(), "status".to_string()],
-        &allow_all,
-        &MatchOptions {
-            resolve_host_executables: true,
-        },
-    );
+    let evaluation = check_status_resolving_host(&policy, &git_path);
     assert_eq!(
         evaluation,
         Evaluation {

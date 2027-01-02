@@ -4,15 +4,7 @@ async fn assert_operator_resolution<S: JournalStore>(store: &S) {
     let lease = bound(store).await;
     let turn_id = Uuid::new_v4();
     store.execution(accept(&lease, turn_id)).await.unwrap();
-    let ExecutionResponse::Session(session) = store
-        .execution(ExecutionRequest::GetSession {
-            session_id: lease.session_id,
-        })
-        .await
-        .unwrap()
-    else {
-        panic!("expected session")
-    };
+    let session = load_session(store, lease.session_id).await;
     let mut requested = ExecutionResolution {
         resolution_id: Uuid::new_v4(),
         expected_process_id: session.process_id,
@@ -31,21 +23,8 @@ async fn assert_operator_resolution<S: JournalStore>(store: &S) {
         store.execution(resolve(requested.clone())).await.is_err(),
         "a live accepted session cannot be resolved"
     );
-    store
-        .execution(ExecutionRequest::Quarantine {
-            lease: lease.clone(),
-        })
-        .await
-        .unwrap();
-    let ExecutionResponse::Session(session) = store
-        .execution(ExecutionRequest::GetSession {
-            session_id: lease.session_id,
-        })
-        .await
-        .unwrap()
-    else {
-        panic!("expected session")
-    };
+    store.execution(quarantine(&lease)).await.unwrap();
+    let session = load_session(store, lease.session_id).await;
     assert!(
         store.execution(resolve(requested.clone())).await.is_err(),
         "the same process/turn mapping cannot reuse a stale quarantine epoch"
@@ -100,24 +79,13 @@ async fn assert_operator_resolution<S: JournalStore>(store: &S) {
             .unwrap(),
         ExecutionResponse::Resolution(Some(record.clone()))
     );
-    let ExecutionResponse::Session(session) = store
-        .execution(ExecutionRequest::GetSession {
-            session_id: lease.session_id,
-        })
-        .await
-        .unwrap()
-    else {
-        panic!("expected session")
-    };
+    let session = load_session(store, lease.session_id).await;
     assert_eq!(session.state, SessionLifecycleState::Closed);
     assert_eq!(session.active_turn_id, None);
     assert_eq!(session.turn_count, 1);
     assert!(matches!(
         store
-            .execution(ExecutionRequest::GetTurn {
-                session_id: lease.session_id,
-                turn_id
-            })
+            .execution(get_turn(lease.session_id, turn_id))
             .await
             .unwrap(),
         ExecutionResponse::Turn(ExecutionTurn {
@@ -134,12 +102,8 @@ async fn assert_operator_resolution<S: JournalStore>(store: &S) {
     // Fail the LAST write (audit insertion), after closure was staged. Its
     // duplicate id must roll back closure and keep the second process reserved.
     let second = bound(store).await;
-    let ExecutionResponse::Session(quarantined) = store
-        .execution(ExecutionRequest::Quarantine {
-            lease: second.clone(),
-        })
-        .await
-        .unwrap()
+    let ExecutionResponse::Session(quarantined) =
+        store.execution(quarantine(&second)).await.unwrap()
     else {
         panic!("expected quarantine")
     };
@@ -157,15 +121,7 @@ async fn assert_operator_resolution<S: JournalStore>(store: &S) {
             .await
             .is_err()
     );
-    let ExecutionResponse::Session(unchanged) = store
-        .execution(ExecutionRequest::GetSession {
-            session_id: second.session_id,
-        })
-        .await
-        .unwrap()
-    else {
-        panic!("expected session")
-    };
+    let unchanged = load_session(store, second.session_id).await;
     assert_eq!(unchanged.state, SessionLifecycleState::Unknown);
     assert_eq!(
         store

@@ -43,6 +43,15 @@ pub struct Agent {
     diagnostic_reader: Option<JoinHandle<()>>,
 }
 
+#[allow(dead_code)]
+fn is_owned_proxy(proxy: &str, ca: &Path) -> bool {
+    proxy
+        .strip_prefix("http://127.0.0.1:")
+        .is_some_and(|port| port.parse::<u16>().is_ok_and(|port| port > 0))
+        && ca.is_absolute()
+        && ca.is_file()
+}
+
 impl Agent {
     pub fn spawn(server: &Path, home: &Path) -> io::Result<Self> {
         Self::spawn_inner(Command::new(server), home, None)
@@ -51,12 +60,7 @@ impl Agent {
     // Shared by opt-in kernel probes, not every executable importing this helper.
     #[allow(dead_code)]
     pub fn spawn_proxied(server: &Path, home: &Path, proxy: &str, ca: &Path) -> io::Result<Self> {
-        if !proxy
-            .strip_prefix("http://127.0.0.1:")
-            .is_some_and(|port| port.parse::<u16>().is_ok_and(|port| port > 0))
-            || !ca.is_absolute()
-            || !ca.is_file()
-        {
+        if !is_owned_proxy(proxy, ca) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "expected owned loopback proxy and absolute CA bundle",
@@ -75,13 +79,7 @@ impl Agent {
         wrapper: &Path,
         args: &[String],
     ) -> io::Result<Self> {
-        if !proxy
-            .strip_prefix("http://127.0.0.1:")
-            .is_some_and(|port| port.parse::<u16>().is_ok_and(|port| port > 0))
-            || !ca.is_absolute()
-            || !ca.is_file()
-            || !wrapper.is_absolute()
-        {
+        if !is_owned_proxy(proxy, ca) || !wrapper.is_absolute() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid constrained probe configuration",

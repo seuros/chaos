@@ -1145,6 +1145,12 @@ fn make_test_tui() -> crate::tui::Tui {
 }
 
 #[cfg(feature = "vt100-tests")]
+async fn press(app: &mut App, tui: &mut crate::tui::Tui, code: KeyCode) {
+    app.handle_key_event(tui, KeyEvent::new(code, KeyModifiers::NONE))
+        .await;
+}
+
+#[cfg(feature = "vt100-tests")]
 fn numbered_rows(label: &str, count: usize) -> Vec<Arc<dyn HistoryCell>> {
     vec![Arc::new(crate::history_cell::PlainHistoryCell::new(
         (0..count)
@@ -2023,8 +2029,7 @@ async fn page_up_scrolls_main_view() {
         }
     }
     for (code, scrolled) in [(KeyCode::Home, true), (KeyCode::End, false)] {
-        app.handle_key_event(&mut tui, KeyEvent::new(code, KeyModifiers::NONE))
-            .await;
+        press(&mut app, &mut tui, code).await;
         assert!(app.overlay.is_none());
         assert_eq!(app.tile_manager.chat_scrollback.is_scrolled(), scrolled);
     }
@@ -2040,8 +2045,7 @@ async fn page_up_keeps_log_panel_priority_when_visible() {
         "L O G S".to_string(),
     ));
 
-    app.handle_key_event(&mut tui, KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE))
-        .await;
+    press(&mut app, &mut tui, KeyCode::PageUp).await;
 
     assert!(
         !matches!(app.overlay, Some(Overlay::Transcript(_))),

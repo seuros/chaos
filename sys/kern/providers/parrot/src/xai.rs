@@ -40,8 +40,12 @@ pub fn is_xai_endpoint(base_url: &str) -> bool {
     })
 }
 
+fn has_host(base_url: &str, host: &str) -> bool {
+    url::Url::parse(base_url).is_ok_and(|url| url.host_str() == Some(host))
+}
+
 fn is_grok_subscription_proxy(base_url: &str) -> bool {
-    url::Url::parse(base_url).is_ok_and(|url| url.host_str() == Some(GROK_SUBSCRIPTION_PROXY_HOST))
+    has_host(base_url, GROK_SUBSCRIPTION_PROXY_HOST)
 }
 
 pub struct XaiAdapter<A: AuthProvider> {
@@ -209,7 +213,7 @@ fn resolve_supports_images(base_url: &str, id: &str, declared: Option<bool>) -> 
 /// Native Responses tools are known on the API, not on the subscription proxy
 /// or arbitrary custom endpoints (including lookalike hosts).
 pub fn native_tools_for_base_url(base_url: &str) -> Vec<String> {
-    if url::Url::parse(base_url).is_ok_and(|url| url.host_str() == Some(XAI_API_HOST)) {
+    if has_host(base_url, XAI_API_HOST) {
         vec!["web_search".to_string(), "x_search".to_string()]
     } else {
         vec![]

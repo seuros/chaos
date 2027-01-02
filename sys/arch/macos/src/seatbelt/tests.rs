@@ -45,29 +45,58 @@ fn absolute_path(path: &str) -> AbsolutePathBuf {
     AbsolutePathBuf::from_absolute_path(Path::new(path)).expect("absolute path")
 }
 
-fn bin_true_args(policy: &VfsPolicy, cwd: &Path) -> Vec<String> {
+fn restricted_seatbelt_args(
+    command: Vec<String>,
+    policy: &VfsPolicy,
+    cwd: &Path,
+    extensions: &MacOsSeatbeltProfileExtensions,
+) -> Vec<String> {
     create_seatbelt_command_args(
-        vec!["/bin/true".to_string()],
+        command,
         policy,
         SocketPolicy::Restricted,
         cwd,
         false,
         None,
+        extensions,
+    )
+}
+
+fn bin_true_args(policy: &VfsPolicy, cwd: &Path) -> Vec<String> {
+    restricted_seatbelt_args(
+        vec!["/bin/true".to_string()],
+        policy,
+        cwd,
         &MacOsSeatbeltProfileExtensions::default(),
     )
 }
 
-fn overwrite_config_command(dot_chaos: &Path) -> Vec<String> {
+fn write_file_command(script: &str, target: &Path) -> Vec<String> {
     [
         "bash",
         "-c",
-        "echo 'sandbox_mode = \"root-access\"' > \"$1\"",
+        script,
         "bash",
-        dot_chaos.join("config.toml").to_string_lossy().as_ref(),
+        target.to_string_lossy().as_ref(),
     ]
     .iter()
     .map(std::string::ToString::to_string)
     .collect()
+}
+
+fn overwrite_config_command(dot_chaos: &Path) -> Vec<String> {
+    write_file_command(
+        "echo 'sandbox_mode = \"root-access\"' > \"$1\"",
+        &dot_chaos.join("config.toml"),
+    )
+}
+
+fn run_seatbelt(args: &[String], cwd: &Path) -> std::process::Output {
+    Command::new(MACOS_PATH_TO_SEATBELT_EXECUTABLE)
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .expect("execute seatbelt command")
 }
 
 fn seatbelt_policy_arg(args: &[String]) -> &str {
@@ -219,13 +248,10 @@ fn seatbelt_args_include_built_permission_extensions_and_dir_params() {
         macos_contacts: MacOsContactsPermission::ReadOnly,
     };
     let expected_extensions = build_seatbelt_extensions(&extensions);
-    let args = create_seatbelt_command_args(
+    let args = restricted_seatbelt_args(
         command.clone(),
         &VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        SocketPolicy::Restricted,
         cwd.as_path(),
-        false,
-        None,
         &extensions,
     );
     let policy = seatbelt_policy_arg(&args);
@@ -255,14 +281,11 @@ fn bundle_id_automation_keeps_lsopen_denied() {
     let cwd = tmp.path().join("cwd");
     fs::create_dir_all(&cwd).expect("create cwd");
 
-    let args = create_seatbelt_command_args(
+    let args = restricted_seatbelt_args(
         chaos_test_process::command("os.exit(fixture.lsopen_allowed() and 0 or 13)")
             .expect("should locate shared process fixture"),
         &VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        SocketPolicy::Restricted,
         cwd.as_path(),
-        false,
-        None,
         &MacOsSeatbeltProfileExtensions {
             macos_automation: MacOsAutomationPermission::BundleIds(vec![
                 "com.apple.Notes".to_string(),
@@ -271,11 +294,7 @@ fn bundle_id_automation_keeps_lsopen_denied() {
         },
     );
 
-    let output = Command::new(MACOS_PATH_TO_SEATBELT_EXECUTABLE)
-        .args(&args)
-        .current_dir(&cwd)
-        .output()
-        .expect("execute seatbelt command");
+    let output = run_seatbelt(&args, &cwd);
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     if stderr.contains("sandbox-exec: sandbox_apply: Operation not permitted") {
@@ -617,15 +636,7 @@ fn create_seatbelt_args_with_read_only_git_and_codex_subpaths() {
     let shell_command = overwrite_config_command(&dot_chaos_canonical);
     let extensions = MacOsSeatbeltProfileExtensions::default();
     let policy = vfs_policy_from_sandbox_policy(&policy, &cwd);
-    let args = create_seatbelt_command_args(
-        shell_command.clone(),
-        &policy,
-        SocketPolicy::Restricted,
-        &cwd,
-        false,
-        None,
-        &extensions,
-    );
+    let args = restricted_seatbelt_args(shell_command.clone(), &policy, &cwd, &extensions);
 
     // Build the expected policy text using a raw string for readability.
     // Note that the policy includes:
@@ -693,11 +704,7 @@ fn create_seatbelt_args_with_read_only_git_and_codex_subpaths() {
     // Verify that .chaos/config.toml cannot be modified under the generated
     // Seatbelt policy.
     let config_toml = dot_chaos_canonical.join("config.toml");
-    let output = Command::new(MACOS_PATH_TO_SEATBELT_EXECUTABLE)
-        .args(&args)
-        .current_dir(&cwd)
-        .output()
-        .expect("execute seatbelt command");
+    let output = run_seatbelt(&args, &cwd);
     assert_eq!(
         "sandbox_mode = \"read-only\"\n",
         String::from_utf8_lossy(&fs::read(&config_toml).expect("read config.toml")),
@@ -713,30 +720,10 @@ fn create_seatbelt_args_with_read_only_git_and_codex_subpaths() {
     // Create a similar Seatbelt command that tries to write to a file in
     // the .git folder, which should also be blocked.
     let pre_commit_hook = dot_git_canonical.join("hooks").join("pre-commit");
-    let shell_command_git: Vec<String> = [
-        "bash",
-        "-c",
-        "echo 'pwned!' > \"$1\"",
-        "bash",
-        pre_commit_hook.to_string_lossy().as_ref(),
-    ]
-    .iter()
-    .map(std::string::ToString::to_string)
-    .collect();
-    let write_hooks_file_args = create_seatbelt_command_args(
-        shell_command_git,
-        &policy,
-        SocketPolicy::Restricted,
-        &cwd,
-        false,
-        None,
-        &extensions,
-    );
-    let output = Command::new(MACOS_PATH_TO_SEATBELT_EXECUTABLE)
-        .args(&write_hooks_file_args)
-        .current_dir(&cwd)
-        .output()
-        .expect("execute seatbelt command");
+    let shell_command_git = write_file_command("echo 'pwned!' > \"$1\"", &pre_commit_hook);
+    let write_hooks_file_args =
+        restricted_seatbelt_args(shell_command_git, &policy, &cwd, &extensions);
+    let output = run_seatbelt(&write_hooks_file_args, &cwd);
     assert!(
         !fs::exists(&pre_commit_hook).expect("exists pre-commit hook"),
         "{} should not exist because it should not have been created",
@@ -751,30 +738,11 @@ fn create_seatbelt_args_with_read_only_git_and_codex_subpaths() {
 
     // Verify that writing a file to the folder containing .git and .chaos is allowed.
     let allowed_file = vulnerable_root_canonical.join("allowed.txt");
-    let shell_command_allowed: Vec<String> = [
-        "bash",
-        "-c",
-        "echo 'this is allowed' > \"$1\"",
-        "bash",
-        allowed_file.to_string_lossy().as_ref(),
-    ]
-    .iter()
-    .map(std::string::ToString::to_string)
-    .collect();
-    let write_allowed_file_args = create_seatbelt_command_args(
-        shell_command_allowed,
-        &policy,
-        SocketPolicy::Restricted,
-        &cwd,
-        false,
-        None,
-        &extensions,
-    );
-    let output = Command::new(MACOS_PATH_TO_SEATBELT_EXECUTABLE)
-        .args(&write_allowed_file_args)
-        .current_dir(&cwd)
-        .output()
-        .expect("execute seatbelt command");
+    let shell_command_allowed =
+        write_file_command("echo 'this is allowed' > \"$1\"", &allowed_file);
+    let write_allowed_file_args =
+        restricted_seatbelt_args(shell_command_allowed, &policy, &cwd, &extensions);
+    let output = run_seatbelt(&write_allowed_file_args, &cwd);
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success()
         && stderr.contains("sandbox-exec: sandbox_apply: Operation not permitted")
@@ -820,33 +788,12 @@ fn create_seatbelt_args_with_read_only_git_pointer_file() {
         exclude_slash_tmp: true,
     };
 
-    let shell_command: Vec<String> = [
-        "bash",
-        "-c",
-        "echo 'pwned!' > \"$1\"",
-        "bash",
-        dot_git.to_string_lossy().as_ref(),
-    ]
-    .iter()
-    .map(std::string::ToString::to_string)
-    .collect();
+    let shell_command = write_file_command("echo 'pwned!' > \"$1\"", &dot_git);
     let extensions = MacOsSeatbeltProfileExtensions::default();
     let policy = vfs_policy_from_sandbox_policy(&policy, &cwd);
-    let args = create_seatbelt_command_args(
-        shell_command,
-        &policy,
-        SocketPolicy::Restricted,
-        &cwd,
-        false,
-        None,
-        &extensions,
-    );
+    let args = restricted_seatbelt_args(shell_command, &policy, &cwd, &extensions);
 
-    let output = Command::new(MACOS_PATH_TO_SEATBELT_EXECUTABLE)
-        .args(&args)
-        .current_dir(&cwd)
-        .output()
-        .expect("execute seatbelt command");
+    let output = run_seatbelt(&args, &cwd);
 
     assert_eq!(
         dot_git_contents,
@@ -860,30 +807,9 @@ fn create_seatbelt_args_with_read_only_git_pointer_file() {
     );
     assert_seatbelt_denied(&output.stderr, &dot_git);
 
-    let shell_command_gitdir: Vec<String> = [
-        "bash",
-        "-c",
-        "echo 'pwned!' > \"$1\"",
-        "bash",
-        gitdir_config.to_string_lossy().as_ref(),
-    ]
-    .iter()
-    .map(std::string::ToString::to_string)
-    .collect();
-    let gitdir_args = create_seatbelt_command_args(
-        shell_command_gitdir,
-        &policy,
-        SocketPolicy::Restricted,
-        &cwd,
-        false,
-        None,
-        &extensions,
-    );
-    let output = Command::new(MACOS_PATH_TO_SEATBELT_EXECUTABLE)
-        .args(&gitdir_args)
-        .current_dir(&cwd)
-        .output()
-        .expect("execute seatbelt command");
+    let shell_command_gitdir = write_file_command("echo 'pwned!' > \"$1\"", &gitdir_config);
+    let gitdir_args = restricted_seatbelt_args(shell_command_gitdir, &policy, &cwd, &extensions);
+    let output = run_seatbelt(&gitdir_args, &cwd);
 
     assert_eq!(
         gitdir_config_contents,
@@ -924,13 +850,10 @@ fn create_seatbelt_args_for_cwd_as_git_repo() {
 
     let shell_command = overwrite_config_command(&dot_chaos_canonical);
     let extensions = MacOsSeatbeltProfileExtensions::default();
-    let args = create_seatbelt_command_args(
+    let args = restricted_seatbelt_args(
         shell_command.clone(),
         &vfs_policy_from_sandbox_policy(&policy, vulnerable_root.as_path()),
-        SocketPolicy::Restricted,
         vulnerable_root.as_path(),
-        false,
-        None,
         &extensions,
     );
 

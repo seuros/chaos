@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use super::user;
+
 const TRIP: &str = "01938d2a-7c4e-7a10-9f5e-1b2c3d4e5f60";
 
 fn sse_reply() -> ResponseTemplate {
@@ -19,16 +21,6 @@ fn sse_reply() -> ResponseTemplate {
     ResponseTemplate::new(200)
         .insert_header("content-type", "text/event-stream")
         .set_body_string(body)
-}
-
-fn user(text: &str) -> ResponseItem {
-    ResponseItem::Message {
-        id: None,
-        role: "user".into(),
-        content: vec![ContentItem::InputText { text: text.into() }],
-        end_turn: None,
-        phase: None,
-    }
 }
 
 fn turn(input: Vec<ResponseItem>, slot: &ContinuationSlot) -> TurnRequest {
@@ -79,6 +71,19 @@ async fn run(
     Ok(done)
 }
 
+async fn first_request(
+    server: &MockServer,
+) -> (Box<dyn ModelAdapter>, ContinuationSlot, Vec<ResponseItem>) {
+    let adapter = chaos_parrot::adapter_for_wire("lsd", server.uri(), String::new(), None)
+        .unwrap_or_else(|| panic!("LSD wire adapter"));
+    let slot = ContinuationSlot::default();
+
+    let reply = run(adapter.as_ref(), turn(vec![user("where am I?")], &slot))
+        .await
+        .unwrap_or_else(|e| panic!("first request: {e}"));
+    (adapter, slot, reply)
+}
+
 async fn bodies(server: &MockServer) -> Vec<Value> {
     server
         .received_requests()
@@ -97,13 +102,7 @@ async fn the_second_request_of_a_turn_continues_the_trip_with_only_the_tool_resu
         .respond_with(sse_reply())
         .mount(&server)
         .await;
-    let adapter = chaos_parrot::adapter_for_wire("lsd", server.uri(), String::new(), None)
-        .unwrap_or_else(|| panic!("LSD wire adapter"));
-    let slot = ContinuationSlot::default();
-
-    let reply = run(adapter.as_ref(), turn(vec![user("where am I?")], &slot))
-        .await
-        .unwrap_or_else(|e| panic!("first request: {e}"));
+    let (adapter, slot, reply) = first_request(&server).await;
     run(adapter.as_ref(), turn(after_reply(reply), &slot))
         .await
         .unwrap_or_else(|e| panic!("second request: {e}"));
@@ -147,13 +146,7 @@ async fn a_lost_trip_is_replayed_in_full_under_the_same_id() {
         .with_priority(2)
         .mount(&server)
         .await;
-    let adapter = chaos_parrot::adapter_for_wire("lsd", server.uri(), String::new(), None)
-        .unwrap_or_else(|| panic!("LSD wire adapter"));
-    let slot = ContinuationSlot::default();
-
-    let reply = run(adapter.as_ref(), turn(vec![user("where am I?")], &slot))
-        .await
-        .unwrap_or_else(|e| panic!("first request: {e}"));
+    let (adapter, slot, reply) = first_request(&server).await;
     let history = after_reply(reply);
     run(adapter.as_ref(), turn(history, &slot))
         .await

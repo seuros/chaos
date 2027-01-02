@@ -7,15 +7,18 @@ struct Editor {
     calls: Mutex<Vec<Value>>,
 }
 
+impl Editor {
+    fn record(&self, request: Value) {
+        self.calls.lock().unwrap().push(request);
+    }
+}
+
 impl FileReader for Editor {
     fn read_text_file(
         &self,
         request: ReadTextFileRequest,
     ) -> protocol::BoxFuture<'_, protocol::Result<ReadTextFileResponse>> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push(serde_json::to_value(&request).unwrap());
+        self.record(serde_json::to_value(&request).unwrap());
         Box::pin(async { Ok(ReadTextFileResponse::new("unsaved editor text")) })
     }
 }
@@ -24,10 +27,7 @@ impl FileWriter for Editor {
         &self,
         request: WriteTextFileRequest,
     ) -> protocol::BoxFuture<'_, protocol::Result<WriteTextFileResponse>> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push(serde_json::to_value(&request).unwrap());
+        self.record(serde_json::to_value(&request).unwrap());
         Box::pin(async { Ok(WriteTextFileResponse::new()) })
     }
 }

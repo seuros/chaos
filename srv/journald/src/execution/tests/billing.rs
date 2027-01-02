@@ -31,10 +31,7 @@ impl Turn {
         );
         let process_id = ProcessId::new();
         store
-            .execution(ExecutionRequest::BindNewProcess {
-                lease: lease.clone(),
-                process_id,
-            })
+            .execution(bind_created_process(&lease, process_id))
             .await
             .unwrap();
         let turn_id = Uuid::new_v4();
@@ -46,13 +43,7 @@ impl Turn {
             })
             .await
             .unwrap();
-        store
-            .execution(ExecutionRequest::Dispatch {
-                lease: lease.clone(),
-                turn_id,
-            })
-            .await
-            .unwrap();
+        store.execution(dispatch(&lease, turn_id)).await.unwrap();
         Self {
             scope,
             lease,
@@ -147,6 +138,13 @@ fn prices() -> ExecutionPriceSchedule {
         source_sha256: "c".repeat(64),
         actor: "operator".into(),
         reason: "verified published provider schedule".into(),
+    }
+}
+
+fn money(currency: &str, nanounits: &str) -> ExecutionMoney {
+    ExecutionMoney {
+        currency: currency.into(),
+        nanounits: nanounits.into(),
     }
 }
 
@@ -249,12 +247,7 @@ async fn assert_price_evidence<S: JournalStore>(store: &S) {
             0 => mismatched_price.provider_id = "other-provider".into(),
             1 => record.model = "requested-not-attested".into(),
             2 => record.service_tier = "requested-not-attested".into(),
-            _ => {
-                record.charged = Some(ExecutionMoney {
-                    currency: "EUR".into(),
-                    nanounits: "1".into(),
-                })
-            }
+            _ => record.charged = Some(money("EUR", "1")),
         }
         record.price_version = Some(mismatched_price.version.clone());
         put_price(store, &turn.scope, mismatched_price)
@@ -269,18 +262,8 @@ async fn assert_price_evidence<S: JournalStore>(store: &S) {
             1 => record.usage.as_mut().unwrap().input_tokens = -1,
             2 => record.usage.as_mut().unwrap().cache_read_input_tokens = 4,
             3 => record.usage.as_mut().unwrap().reasoning_output_tokens = 3,
-            4 => {
-                record.charged = Some(ExecutionMoney {
-                    currency: "USD".into(),
-                    nanounits: "-1".into(),
-                })
-            }
-            _ => {
-                record.charged = Some(ExecutionMoney {
-                    currency: "USD".into(),
-                    nanounits: "01".into(),
-                })
-            }
+            4 => record.charged = Some(money("USD", "-1")),
+            _ => record.charged = Some(money("USD", "01")),
         }
         assert!(store.execution(turn.reconcile(record)).await.is_err());
     }
@@ -290,13 +273,7 @@ async fn assert_price_evidence<S: JournalStore>(store: &S) {
     assert_eq!(store.execution(request).await.unwrap(), first);
     let report = turn.report(store).await;
     assert_eq!(report.records.len(), 1);
-    assert_eq!(
-        report.records[0].estimated,
-        Some(ExecutionMoney {
-            currency: "USD".into(),
-            nanounits: "1".into()
-        })
-    );
+    assert_eq!(report.records[0].estimated, Some(money("USD", "1")));
 }
 
 async fn assert_receipt_fencing<S: JournalStore>(store: &S) {
@@ -407,10 +384,7 @@ async fn assert_native_receipts_and_limit<S: JournalStore>(store: &S) {
     let mut initial = evidence(unknown);
     initial.usage = None;
     initial.price_version = None;
-    initial.charged = Some(ExecutionMoney {
-        currency: "USD".into(),
-        nanounits: "71".into(),
-    });
+    initial.charged = Some(money("USD", "71"));
     let saved = store
         .execution(turn.reconcile(initial.clone()))
         .await

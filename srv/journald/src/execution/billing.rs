@@ -327,6 +327,22 @@ pub(super) async fn archive_evidence(
     ]))
 }
 
+async fn lock_session_in_scope(
+    tx: &mut sqlx::PgConnection,
+    session_id: &str,
+    scope: &str,
+) -> Result<(), JournalError> {
+    let owner: Option<String> =
+        sqlx::query_scalar("SELECT scope FROM execution_sessions WHERE session_id = $1 FOR UPDATE")
+            .bind(session_id)
+            .fetch_optional(tx)
+            .await?;
+    if owner.as_deref() != Some(scope) {
+        return Err(JournalError::ExecutionNotFound);
+    }
+    Ok(())
+}
+
 impl crate::PostgresJournalStore {
     pub(crate) async fn execute_billing(
         &self,
@@ -350,11 +366,7 @@ impl crate::PostgresJournalStore {
                 if bound.is_none() {
                     return Err(JournalError::ExecutionNotFound);
                 }
-                let json =
-                    serde_json::to_string(&schedule).map_err(|source| JournalError::Serialize {
-                        field: "price schedule",
-                        source,
-                    })?;
+                let json = encode(&schedule, "price schedule")?;
                 sqlx::query(
                     "INSERT INTO execution_price_schedules
                             (scope, version, schedule_json, created_at_ms) VALUES ($1,$2,$3,$4)
@@ -386,15 +398,7 @@ impl crate::PostgresJournalStore {
             } => {
                 let session_id = session_id.to_string();
                 let turn_id = turn_id.to_string();
-                let owner: Option<String> = sqlx::query_scalar(
-                    "SELECT scope FROM execution_sessions WHERE session_id = $1 FOR UPDATE",
-                )
-                .bind(&session_id)
-                .fetch_optional(&mut *tx)
-                .await?;
-                if owner.as_deref() != Some(scope.as_str()) {
-                    return Err(JournalError::ExecutionNotFound);
-                }
+                lock_session_in_scope(&mut tx, &session_id, &scope).await?;
                 let present: Option<String> = sqlx::query_scalar(
                     "SELECT turn_id FROM execution_turns WHERE session_id = $1 AND turn_id = $2",
                 )
@@ -424,15 +428,7 @@ impl crate::PostgresJournalStore {
             } => {
                 let session_id = session_id.to_string();
                 let turn_id = turn_id.to_string();
-                let owner: Option<String> = sqlx::query_scalar(
-                    "SELECT scope FROM execution_sessions WHERE session_id = $1 FOR UPDATE",
-                )
-                .bind(&session_id)
-                .fetch_optional(&mut *tx)
-                .await?;
-                if owner.as_deref() != Some(scope.as_str()) {
-                    return Err(JournalError::ExecutionNotFound);
-                }
+                lock_session_in_scope(&mut tx, &session_id, &scope).await?;
                 let original: Option<String> = sqlx::query_scalar("SELECT record_json FROM execution_reconciliations WHERE reconciliation_id = $1")
                             .bind(record.reconciliation_id.to_string()).fetch_optional(&mut *tx).await?;
                 if let Some(original) = original {
@@ -500,26 +496,21 @@ impl crate::PostgresJournalStore {
                 } else {
                     None
                 };
-                let key = serde_json::to_string(&(
-                    "external-provider-receipt/v1",
-                    &scope,
-                    &invocation.provider_id,
-                    &record.provider_receipt_id,
-                ))
-                .map_err(|source| JournalError::Serialize {
-                    field: "external receipt identity",
-                    source,
-                })?;
+                let key = encode(
+                    &(
+                        "external-provider-receipt/v1",
+                        &scope,
+                        &invocation.provider_id,
+                        &record.provider_receipt_id,
+                    ),
+                    "external receipt identity",
+                )?;
                 let saved = ExecutionReconciliationRecord {
                     request: record,
                     estimated,
                     recorded_at_ms: now,
                 };
-                let json =
-                    serde_json::to_string(&saved).map_err(|source| JournalError::Serialize {
-                        field: "reconciliation",
-                        source,
-                    })?;
+                let json = encode(&saved, "reconciliation")?;
                 let changed = sqlx::query("INSERT INTO execution_reconciliations
                             (reconciliation_id, scope, session_id, turn_id, invocation_id, receipt_key, record_json, created_at_ms)
                             VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING")

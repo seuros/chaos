@@ -3,6 +3,15 @@ use chaos_ipc::models::MacOsContactsPermission;
 use chaos_ipc::models::MacOsPreferencesPermission;
 use chaos_ipc::models::PermissionProfile;
 use chaos_ipc::request_permissions::RequestPermissionProfile;
+use chaos_realpath::AbsolutePathBuf;
+
+fn quoted_paths(paths: &[AbsolutePathBuf]) -> String {
+    paths
+        .iter()
+        .map(|path| format!("`{}`", path.display()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 pub fn format_additional_permissions_rule(
     additional_permissions: &PermissionProfile,
@@ -18,20 +27,10 @@ pub fn format_additional_permissions_rule(
     }
     if let Some(file_system) = additional_permissions.file_system.as_ref() {
         if let Some(read) = file_system.read.as_ref() {
-            let reads = read
-                .iter()
-                .map(|path| format!("`{}`", path.display()))
-                .collect::<Vec<_>>()
-                .join(", ");
-            parts.push(format!("read {reads}"));
+            parts.push(format!("read {}", quoted_paths(read)));
         }
         if let Some(write) = file_system.write.as_ref() {
-            let writes = write
-                .iter()
-                .map(|path| format!("`{}`", path.display()))
-                .collect::<Vec<_>>()
-                .join(", ");
-            parts.push(format!("write {writes}"));
+            parts.push(format!("write {}", quoted_paths(write)));
         }
     }
     if let Some(macos) = additional_permissions.macos.as_ref() {

@@ -3,25 +3,13 @@ use chaos_ipc::protocol::CompactedItem;
 use pretty_assertions::assert_eq;
 
 fn meta(tools: Option<Vec<DynamicToolSpec>>, memory_mode: Option<&str>) -> RolloutItem {
-    RolloutItem::SessionMeta(SessionMetaLine {
-        meta: SessionMeta {
-            id: ProcessId::new(),
-            forked_from_id: None,
-            timestamp: jiff::Timestamp::UNIX_EPOCH.to_string(),
-            cwd: PathBuf::new(),
-            originator: String::new(),
-            cli_version: String::new(),
-            source: SessionSource::Cli,
-            agent_nickname: None,
-            agent_role: None,
-            model_provider: None,
-            base_instructions: None,
-            dynamic_tools: tools,
-            memory_mode: memory_mode.map(str::to_string),
-            protected_context: None,
-        },
-        git: None,
-    })
+    session_meta_item(
+        ProcessId::new(),
+        jiff::Timestamp::UNIX_EPOCH.to_string(),
+        tools,
+        memory_mode.map(str::to_string),
+        None,
+    )
 }
 
 fn compacted() -> RolloutItem {

@@ -77,6 +77,36 @@ impl AgentSession for Replay {
     }
 }
 
+async fn connect_saved(
+    server: AgentServer,
+    capacity: usize,
+) -> (
+    AcpConnection,
+    mpsc::Receiver<SessionNotification>,
+    JoinHandle<Result<(), HostError>>,
+) {
+    let (a, b) = tokio::io::duplex(capacity);
+    let (reader, writer) = tokio::io::split(b);
+    let task = tokio::spawn(async move { server.serve(reader, writer).await });
+    let (reader, writer) = tokio::io::split(a);
+    let (connection, updates) =
+        AcpConnection::connect(reader, writer, ConnectionOptions::default())
+            .await
+            .unwrap();
+    (connection, updates, task)
+}
+
+fn spawn_load(
+    connection: &AcpConnection,
+) -> JoinHandle<Result<protocol::v1::schema::LoadSessionResponse, GuestError>> {
+    let client = connection.client();
+    tokio::spawn(async move {
+        client
+            .request(LoadSessionRequest::new("durable-id", "/workspace"))
+            .await
+    })
+}
+
 #[tokio::test]
 async fn failed_replay_with_unconfirmed_cleanup_has_a_bounded_connection_failure() {
     let observations = Arc::new(Observations::default());
@@ -88,14 +118,7 @@ async fn failed_replay_with_unconfirmed_cleanup_has_a_bounded_connection_failure
         })
         .build()
         .unwrap();
-    let (a, b) = tokio::io::duplex(8192);
-    let (reader, writer) = tokio::io::split(b);
-    let task = tokio::spawn(async move { server.serve(reader, writer).await });
-    let (reader, writer) = tokio::io::split(a);
-    let (connection, _updates) =
-        AcpConnection::connect(reader, writer, ConnectionOptions::default())
-            .await
-            .unwrap();
+    let (connection, _updates, task) = connect_saved(server, 8192).await;
     assert!(
         connection
             .client()
@@ -120,22 +143,8 @@ async fn settings_and_prompts_cannot_enter_a_partially_replayed_session() {
     let server = AgentServer::builder(SavedBackend(observations.clone()))
         .build()
         .unwrap();
-    let (a, b) = tokio::io::duplex(64 * 1024);
-    let (reader, writer) = tokio::io::split(b);
-    let task = tokio::spawn(async move { server.serve(reader, writer).await });
-    let (reader, writer) = tokio::io::split(a);
-    let (connection, mut updates) =
-        AcpConnection::connect(reader, writer, ConnectionOptions::default())
-            .await
-            .unwrap();
-    let loading = {
-        let client = connection.client();
-        tokio::spawn(async move {
-            client
-                .request(LoadSessionRequest::new("durable-id", "/workspace"))
-                .await
-        })
-    };
+    let (connection, mut updates, task) = connect_saved(server, 64 * 1024).await;
+    let loading = spawn_load(&connection);
     observations.metadata_started.notified().await;
     let client = connection.client();
     assert!(
@@ -180,22 +189,8 @@ async fn replay_backpressures_a_tiny_queue_and_finishes_before_load_response() {
         })
         .build()
         .unwrap();
-    let (a, b) = tokio::io::duplex(1024);
-    let (reader, writer) = tokio::io::split(b);
-    let task = tokio::spawn(async move { server.serve(reader, writer).await });
-    let (reader, writer) = tokio::io::split(a);
-    let (connection, mut updates) =
-        AcpConnection::connect(reader, writer, ConnectionOptions::default())
-            .await
-            .unwrap();
-    let pending = {
-        let client = connection.client();
-        tokio::spawn(async move {
-            client
-                .request(LoadSessionRequest::new("durable-id", "/workspace"))
-                .await
-        })
-    };
+    let (connection, mut updates, task) = connect_saved(server, 1024).await;
+    let pending = spawn_load(&connection);
     for index in 0..128 {
         let update = serde_json::to_value(updates.recv().await.unwrap()).unwrap();
         assert_eq!(update["sessionId"], "durable-id");

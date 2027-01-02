@@ -1,4 +1,6 @@
 use super::*;
+use crate::runtime::test_support::open_sqlite_db as open_database;
+use crate::runtime::test_support::sqlite_db;
 use crate::runtime::test_support::test_process_metadata;
 use serde_json::json;
 use std::path::Path;
@@ -30,16 +32,9 @@ pub(super) async fn owner(db: &RuntimeDbHandle, home: &Path) -> anyhow::Result<P
 }
 
 async fn fixture() -> anyhow::Result<(tempfile::TempDir, RuntimeDbHandle, ProcessId)> {
-    let home = tempfile::tempdir()?;
-    let db = open_database(home.path()).await?;
+    let (home, db) = sqlite_db().await?;
     let process = owner(&db, home.path()).await?;
     Ok((home, db, process))
-}
-
-async fn open_database(home: &Path) -> anyhow::Result<RuntimeDbHandle> {
-    Ok(RuntimeDbHandle::Sqlite(
-        StateRuntime::init(home.into(), "test".into()).await?,
-    ))
 }
 
 pub(super) async fn contract(db: &RuntimeDbHandle, process: ProcessId) -> anyhow::Result<()> {

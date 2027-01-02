@@ -49,12 +49,9 @@ fn read_only_turn(test: &TestChaos, items: Vec<UserInput>, model: String) -> Op 
 }
 
 async fn build_chatgpt_session(server: &MockServer, model: &str) -> Result<TestChaos> {
-    let model = model.to_string();
     test_chaos()
         .with_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(move |config| {
-            config.model = Some(model);
-        })
+        .with_model(model)
         .build(server)
         .await
 }
@@ -646,9 +643,7 @@ async fn model_switch_to_smaller_model_updates_token_context_window() -> Result<
 
     let mut builder = test_chaos()
         .with_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(|config| {
-            config.model = Some(large_model_slug.to_string());
-        });
+        .with_model(large_model_slug);
     let test = builder.build(&server).await?;
 
     let models_manager = test.process_table.get_models_manager();

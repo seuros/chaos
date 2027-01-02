@@ -95,6 +95,10 @@ fn payload(result: &Value) -> Result<Value> {
     )?)
 }
 
+async fn workflow_status(server: &Server, session: &str, run_id: &Value) -> Result<Value> {
+    payload(&call(server, session, "workflow_status", json!({"run_id":run_id})).await?)
+}
+
 fn condition() -> Value {
     json!({"tree":{
         "type":"condition","id":"check","pointer":"/input","predicate":{"op":"exists"}
@@ -194,17 +198,7 @@ async fn factory_synchronous_runs_cannot_be_read_or_cancelled_by_another_owner()
         assert_eq!(denied["isError"], true, "{denied}");
         assert!(denied.to_string().contains("unknown run"), "{denied}");
     }
-    let status = payload(
-        &call(
-            server,
-            "owner",
-            "workflow_status",
-            json!({
-                "run_id":first["run_id"]
-            }),
-        )
-        .await?,
-    )?;
+    let status = workflow_status(server, "owner", &first["run_id"]).await?;
     assert_eq!(status["run_id"], first["run_id"]);
     assert_eq!(status["status"]["outcome"], "success");
 
@@ -219,17 +213,7 @@ async fn factory_synchronous_runs_cannot_be_read_or_cancelled_by_another_owner()
     let refused = call(server, "owner", "run_workflow", condition()).await?;
     assert_eq!(refused["isError"], true, "{refused}");
     // Disabling admission cannot erase retained owned status.
-    let retained = payload(
-        &call(
-            server,
-            "owner",
-            "workflow_status",
-            json!({
-                "run_id":first["run_id"]
-            }),
-        )
-        .await?,
-    )?;
+    let retained = workflow_status(server, "owner", &first["run_id"]).await?;
     assert_eq!(retained["run_id"], first["run_id"]);
     let foreign_run = payload(&call(server, "foreign", "run_workflow", condition()).await?)?;
     assert_eq!(foreign_run["status"]["outcome"], "success");
@@ -281,17 +265,7 @@ async fn factory_optional_tasks_preserve_origin_and_enforce_sdk_task_ownership()
     assert!(completed.get("error").is_none(), "{completed}");
     let snapshot = payload(&completed["result"])?;
     assert_eq!(snapshot["status"]["outcome"], "success");
-    let status = payload(
-        &call(
-            server,
-            "task-owner",
-            "workflow_status",
-            json!({
-                "run_id":snapshot["run_id"]
-            }),
-        )
-        .await?,
-    )?;
+    let status = workflow_status(server, "task-owner", &snapshot["run_id"]).await?;
     assert_eq!(status["run_id"], snapshot["run_id"]);
     // Optional means the same current-protocol client can still call normally.
     let synchronous = payload(&call(server, "task-owner", "run_workflow", condition()).await?)?;

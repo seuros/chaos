@@ -182,12 +182,7 @@ async fn assert_lineage_and_fencing<S: JournalStore>(store: &S) {
     store.execution(committed.clone()).await.unwrap();
     let pending = began(store.execution(begin(&turn, grandchild)).await.unwrap());
     assert!(
-        store
-            .execution(ExecutionRequest::Close {
-                lease: turn.lease.clone()
-            })
-            .await
-            .is_err(),
+        store.execution(close(&turn.lease)).await.is_err(),
         "pending child/root execution cannot silently close"
     );
     store
@@ -199,12 +194,7 @@ async fn assert_lineage_and_fencing<S: JournalStore>(store: &S) {
         ))
         .await
         .unwrap();
-    store
-        .execution(ExecutionRequest::Close {
-            lease: turn.lease.clone(),
-        })
-        .await
-        .unwrap();
+    store.execution(close(&turn.lease)).await.unwrap();
     assert!(
         store
             .execution(complete(&turn, grandchild, pending.request.invocation_id))
@@ -255,10 +245,7 @@ async fn assert_lineage_and_fencing<S: JournalStore>(store: &S) {
     for process_id in [child, grandchild] {
         assert!(
             store
-                .execution(ExecutionRequest::BindProcess {
-                    lease: lease.clone(),
-                    process_id,
-                })
+                .execution(bind_process(&lease, process_id))
                 .await
                 .is_err(),
             "lineage ownership must survive closure permanently"
@@ -316,10 +303,7 @@ async fn assert_root_binding_and_capacity<S: JournalStore>(store: &S) {
         "accepted but not dispatched roots cannot boot children"
     );
     store
-        .execution(ExecutionRequest::Dispatch {
-            lease: turn.lease.clone(),
-            turn_id: turn.turn_id,
-        })
+        .execution(dispatch(&turn.lease, turn.turn_id))
         .await
         .unwrap();
     assert!(

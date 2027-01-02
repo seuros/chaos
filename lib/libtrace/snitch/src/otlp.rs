@@ -1,3 +1,4 @@
+use crate::config::OtelHttpProtocol;
 use crate::config::OtelTlsConfig;
 use crate::rama_otel_client::RamaOtelClient;
 use rama::tls::client::{ClientAuth, ClientAuthData, TlsClientConfig};
@@ -107,6 +108,13 @@ fn build_tls_config(tls: &OtelTlsConfig) -> Result<TlsClientConfig, OtelHttpClie
 /// `HttpClient` trait. Exporters outside Tokio use a shared background runtime
 /// to drive the async client. Construction validates configured TLS files and
 /// fails instead of falling back to default trust or anonymous authentication.
+pub(crate) fn http_protocol(protocol: &OtelHttpProtocol) -> opentelemetry_otlp::Protocol {
+    match protocol {
+        OtelHttpProtocol::Binary => opentelemetry_otlp::Protocol::HttpBinary,
+        OtelHttpProtocol::Json => opentelemetry_otlp::Protocol::HttpJson,
+    }
+}
+
 pub(crate) fn build_http_client(
     tls: &OtelTlsConfig,
     _timeout_var: &str,

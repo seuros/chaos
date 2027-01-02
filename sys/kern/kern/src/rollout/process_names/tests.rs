@@ -250,20 +250,7 @@ async fn sqlite_store_keeps_name_filters_and_lookup_ordering() -> std::io::Resul
 /// Names resolve in the caller's home, not the process root.
 #[tokio::test]
 async fn process_names_follow_the_storage_home_not_the_process_root() {
-    let root_home = tempfile::tempdir().unwrap();
-    let other_home = tempfile::tempdir().unwrap();
-    for home in [&root_home, &other_home] {
-        crate::test_support::bootstrap_sqlite(home.path()).unwrap();
-    }
-    let url = |home: &tempfile::TempDir| {
-        format!("sqlite://{}", home.path().join("chaos.sqlite").display())
-    };
-    crate::runtime_db::mount_root_for(&url(&root_home), root_home.path())
-        .await
-        .unwrap();
-    crate::runtime_db::mount_vfs_for(&url(&other_home), other_home.path())
-        .await
-        .unwrap();
+    let (root_home, other_home) = crate::test_support::mounted_root_and_other_home().await;
 
     let process_id = ProcessId::new();
     crate::rollout::recorder::journal_client_for(other_home.path())

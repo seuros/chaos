@@ -123,8 +123,7 @@ async fn mouse_scroll_routes_into_thread_and_reaches_both_ends() {
             ),
         )
         .await;
-        app.handle_key_event(&mut tui, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-            .await;
+        press(&mut app, &mut tui, KeyCode::Enter).await;
         let id = app.tile_manager.find_pane(PaneKind::ToolList).unwrap();
         assert_eq!(app.tile_manager.focused(), Some(id));
         if let Some(previous) = tools {
@@ -143,8 +142,7 @@ async fn mouse_scroll_routes_into_thread_and_reaches_both_ends() {
     app.refresh_tool_list(false);
     assert!(ops.try_recv().is_err(), "closed agents cannot reload tools");
     app.handle_key_event(&mut tui, palette).await;
-    app.handle_key_event(&mut tui, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
-        .await;
+    press(&mut app, &mut tui, KeyCode::Esc).await;
     app.handle_key_event(
         &mut tui,
         KeyEvent::new_with_kind(KeyCode::Esc, KeyModifiers::NONE, KeyEventKind::Repeat),
@@ -194,11 +192,9 @@ async fn mouse_scroll_routes_into_thread_and_reaches_both_ends() {
     assert!(app.tile_manager.chat_scrollback.is_scrolled());
     // Typing is paste-burst buffered; a cursor move flushes it without a
     // wall-clock sleep or leaving scrollback.
-    app.handle_key_event(&mut tui, KeyEvent::new(KeyCode::Right, KeyModifiers::NONE))
-        .await;
+    press(&mut app, &mut tui, KeyCode::Right).await;
     assert_eq!(app.chat_widget.composer_text_with_pending(), "draftq");
-    app.handle_key_event(&mut tui, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
-        .await;
+    press(&mut app, &mut tui, KeyCode::Esc).await;
     assert!(!app.tile_manager.chat_scrollback.is_scrolled());
     assert!(!app.backtrack.primed());
     send(&mut app, &mut tui, wheel(MouseEventKind::ScrollUp)).await;
@@ -299,11 +295,7 @@ async fn mouse_scroll_does_not_open_an_empty_thread_or_scroll_past_live_end() {
     // Moving dispatch before global keys must still honor plugin close requests.
     app.tile_manager
         .open_or_focus(PaneKind::ToolList, ratatui::layout::Direction::Horizontal);
-    app.handle_key_event(
-        &mut tui,
-        KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE),
-    )
-    .await;
+    press(&mut app, &mut tui, KeyCode::Char('q')).await;
     assert!(app.tile_manager.find_pane(PaneKind::ToolList).is_none());
 }
 
@@ -342,8 +334,7 @@ async fn scrollback_preserves_composer_and_position_during_output_then_restores_
 
     // Even without a Tui draw between wheel and End, skipped native inserts
     // require a rebuild. Otherwise quick wheel gestures can lose new output.
-    app.handle_key_event(&mut tui, KeyEvent::new(KeyCode::End, KeyModifiers::NONE))
-        .await;
+    press(&mut app, &mut tui, KeyCode::End).await;
     assert!(!app.tile_manager.chat_scrollback.is_scrolled());
     assert!(app.tile_manager.needs_inline_history_restore());
     app.tile_manager.mark_inline_history_restored();

@@ -164,6 +164,16 @@ fn web_search_item(
     })
 }
 
+fn mcp_tool_call_begin(id: &str, call_id: &str, invocation: &McpInvocation) -> Event {
+    event(
+        id,
+        EventMsg::McpToolCallBegin(McpToolCallBeginEvent {
+            call_id: call_id.to_string(),
+            invocation: invocation.clone(),
+        }),
+    )
+}
+
 fn mcp_tool_call_item(
     server: &str,
     tool: &str,
@@ -416,13 +426,7 @@ fn mcp_tool_call_begin_and_end_emit_item_events() {
 
     assert_begin_end_lifecycle(
         &mut ep,
-        &event(
-            "m1",
-            EventMsg::McpToolCallBegin(McpToolCallBeginEvent {
-                call_id: "call-1".to_string(),
-                invocation: invocation.clone(),
-            }),
-        ),
+        &mcp_tool_call_begin("m1", "call-1", &invocation),
         Some("item_0"),
         mcp_tool_call_item(
             "server_a",
@@ -472,13 +476,7 @@ fn mcp_tool_call_failure_sets_failed_status() {
 
     assert_begin_end_lifecycle(
         &mut ep,
-        &event(
-            "m3",
-            EventMsg::McpToolCallBegin(McpToolCallBeginEvent {
-                call_id: "call-2".to_string(),
-                invocation: invocation.clone(),
-            }),
-        ),
+        &mcp_tool_call_begin("m3", "call-2", &invocation),
         Some("item_0"),
         mcp_tool_call_item(
             "server_b",
@@ -524,13 +522,7 @@ fn mcp_tool_call_defaults_arguments_and_preserves_structured_content() {
 
     assert_begin_end_lifecycle(
         &mut ep,
-        &event(
-            "m5",
-            EventMsg::McpToolCallBegin(McpToolCallBeginEvent {
-                call_id: "call-3".to_string(),
-                invocation: invocation.clone(),
-            }),
-        ),
+        &mcp_tool_call_begin("m5", "call-3", &invocation),
         Some("item_0"),
         mcp_tool_call_item(
             "server_c",

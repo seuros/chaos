@@ -648,6 +648,16 @@ impl McpConnectionManager {
         }
     }
 
+    async fn client_for_tool(&self, server: &str, tool: &str) -> Result<ManagedClient> {
+        let client = self.client_by_name(server).await?;
+        if !client.tool_filter.allows(tool) {
+            return Err(anyhow!(
+                "tool '{tool}' is disabled for MCP server '{server}'"
+            ));
+        }
+        Ok(client)
+    }
+
     async fn client_by_name(&self, name: &str) -> Result<ManagedClient> {
         self.async_client(name)
             .ok_or_else(|| anyhow!("unknown MCP server '{name}'"))?
@@ -682,9 +692,7 @@ impl McpConnectionManager {
     pub async fn servers_awaiting_login(&self) -> Vec<String> {
         let mut servers = Vec::new();
         for (server_name, client) in self.clients_snapshot() {
-            if client
-                .startup_complete
-                .load(std::sync::atomic::Ordering::Acquire)
+            if client.has_started()
                 && let Err(error) = client.client().await
                 && is_mcp_client_auth_required_error(&error)
             {
@@ -699,10 +707,7 @@ impl McpConnectionManager {
         let clients = self.clients_snapshot();
         let mut statuses = HashMap::with_capacity(clients.len());
         for (server_name, client) in clients {
-            let status = if !client
-                .startup_complete
-                .load(std::sync::atomic::Ordering::Acquire)
-            {
+            let status = if !client.has_started() {
                 McpStartupStatus::Starting
             } else {
                 match client.client().await {
@@ -724,10 +729,7 @@ impl McpConnectionManager {
     pub async fn server_infos(&self) -> HashMap<String, McpServerInfo> {
         let mut infos = HashMap::new();
         for (server_name, client) in self.clients_snapshot() {
-            if !client
-                .startup_complete
-                .load(std::sync::atomic::Ordering::Acquire)
-            {
+            if !client.has_started() {
                 continue;
             }
             if let Ok(client) = client.client().await {
@@ -759,10 +761,7 @@ impl McpConnectionManager {
     pub async fn server_versions(&self) -> HashMap<String, String> {
         let mut versions = HashMap::new();
         for (server_name, client) in self.clients_snapshot() {
-            if !client
-                .startup_complete
-                .load(std::sync::atomic::Ordering::Acquire)
-            {
+            if !client.has_started() {
                 continue;
             }
             if let Ok(client) = client.client().await {
@@ -957,12 +956,7 @@ impl McpConnectionManager {
         arguments: Option<serde_json::Value>,
         meta: Option<serde_json::Value>,
     ) -> Result<CallToolResult> {
-        let client = self.client_by_name(server).await?;
-        if !client.tool_filter.allows(tool) {
-            return Err(anyhow!(
-                "tool '{tool}' is disabled for MCP server '{server}'"
-            ));
-        }
+        let client = self.client_for_tool(server, tool).await?;
 
         // Reject Required tools on the sync path up front with an actionable
         // error rather than letting the server return a task and then failing late.
@@ -1142,12 +1136,7 @@ impl McpConnectionManager {
         ttl: Option<u64>,
     ) -> Result<mcp_guest::protocol::Task> {
         let meta = reject_reserved_review_provenance(meta)?;
-        let client = self.client_by_name(server).await?;
-        if !client.tool_filter.allows(tool) {
-            return Err(anyhow!(
-                "tool '{tool}' is disabled for MCP server '{server}'"
-            ));
-        }
+        let client = self.client_for_tool(server, tool).await?;
 
         // Validate taskSupport before making the wire call. Forbidden means the
         // server will reject task-augmented calls for this tool; Required/Optional

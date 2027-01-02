@@ -349,6 +349,11 @@ pub(crate) fn document_text(name: Option<&str>, text: &str) -> String {
     format!("{header}{text}")
 }
 
+/// A document as the plain text part chat-style providers accept.
+pub(crate) fn document_text_part(name: Option<&str>, text: &str) -> Value {
+    serde_json::json!({"type": "text", "text": document_text(name, text)})
+}
+
 /// The event that opens an assistant message before its first text delta.
 pub(crate) fn assistant_message_added() -> chaos_abi::TurnEvent {
     chaos_abi::TurnEvent::OutputItemAdded(ResponseItem::Message {

@@ -56,10 +56,7 @@ impl Fixture {
             recovery_only: false,
         });
         let capacity = Arc::new(Semaphore::new(1));
-        let (manager, recovered) =
-            SessionManager::restore(8, Duration::from_secs(3600), store.clone(), &capacity)
-                .await
-                .unwrap();
+        let (manager, recovered) = restored(store.clone(), &capacity).await;
         assert!(recovered.is_empty());
         let manager = Arc::new(manager);
         let process_id = ProcessId::new();
@@ -119,6 +116,27 @@ impl Fixture {
         };
         turn
     }
+
+    async fn assert_unresolved(&self) {
+        assert!(matches!(
+            self.store
+                .call(ExecutionRequest::GetResolution {
+                    session_id: Uuid::parse_str(&self.session.id).unwrap()
+                })
+                .await
+                .unwrap(),
+            ExecutionResponse::Resolution(None)
+        ));
+    }
+}
+
+pub(in crate::sessions) async fn restored(
+    store: Arc<Store>,
+    capacity: &Arc<Semaphore>,
+) -> (SessionManager, Vec<crate::sessions::durable::Recovered>) {
+    SessionManager::restore(8, Duration::from_secs(3600), store, capacity)
+        .await
+        .unwrap()
 }
 
 async fn operation(supervisor: &mut SupervisorFixture) -> Operation {
@@ -249,14 +267,7 @@ async fn failed_terminal_commit_stays_unknown_across_restart_and_cannot_replay()
     fixture.db.expire(&fixture.session.id).await;
 
     let capacity = Arc::new(Semaphore::new(1));
-    let (manager, recovered) = SessionManager::restore(
-        8,
-        Duration::from_secs(3600),
-        fixture.store.clone(),
-        &capacity,
-    )
-    .await
-    .unwrap();
+    let (manager, recovered) = restored(fixture.store.clone(), &capacity).await;
     assert!(
         recovered.is_empty(),
         "unknown work must not create a supervisor"
@@ -322,14 +333,7 @@ async fn orderly_handoff_restores_outcomes_and_only_dispatches_a_fresh_turn() {
     fixture.manager.wait_stopped().await;
 
     let capacity = Arc::new(Semaphore::new(1));
-    let (manager, mut recovered) = SessionManager::restore(
-        8,
-        Duration::from_secs(3600),
-        fixture.store.clone(),
-        &capacity,
-    )
-    .await
-    .unwrap();
+    let (manager, mut recovered) = restored(fixture.store.clone(), &capacity).await;
     let session = manager.get(&fixture.session.id).unwrap();
     let (_, mut commands, resume) = recovered.pop().unwrap();
     assert_eq!(
@@ -428,10 +432,7 @@ async fn restart_during_creation_or_boot_cannot_manufacture_or_resume_work() {
         }
         fixture.db.expire(&id.to_string()).await;
         let capacity = Arc::new(Semaphore::new(1));
-        let (manager, recovered) =
-            SessionManager::restore(8, Duration::from_secs(3600), store, &capacity)
-                .await
-                .unwrap();
+        let (manager, recovered) = restored(store, &capacity).await;
         assert!(
             recovered.is_empty(),
             "interrupted boot must not start another kernel"

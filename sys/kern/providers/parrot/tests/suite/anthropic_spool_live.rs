@@ -6,44 +6,24 @@
 
 use std::time::Duration;
 
-use chaos_abi::ContentItem;
-use chaos_abi::ResponseItem;
 use chaos_abi::SpoolBackend;
 use chaos_abi::SpoolPhase;
 use chaos_abi::TurnRequest;
 use chaos_abi::TurnResult;
 use chaos_parrot::endpoint::batches::AnthropicSpoolBackend;
-use serde_json::Map;
 use tokio::time::sleep;
+
+use super::spool_request;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(15);
 const OVERALL_BUDGET: Duration = Duration::from_secs(30 * 60);
 
 fn build_request(prompt: &str) -> TurnRequest {
-    let mut extensions = Map::new();
-    extensions.insert("max_output_tokens".into(), serde_json::json!(64));
-    TurnRequest {
-        ephemeral: Vec::new(),
-        continuation: None,
-        model: String::new(),
-        instructions: "Reply with a single short sentence.".into(),
-        input: vec![ResponseItem::Message {
-            id: None,
-            role: "user".into(),
-            content: vec![ContentItem::InputText {
-                text: prompt.into(),
-            }],
-            end_turn: None,
-            phase: None,
-        }],
-        tools: vec![],
-        parallel_tool_calls: false,
-        reasoning: None,
-        output_schema: None,
-        verbosity: None,
-        turn_state: None,
-        extensions,
-    }
+    let mut request = spool_request(prompt);
+    request
+        .extensions
+        .insert("max_output_tokens".into(), serde_json::json!(64));
+    request
 }
 
 #[tokio::test]

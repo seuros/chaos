@@ -313,6 +313,13 @@ fn search_or_list_files(
     }
 }
 
+fn without_flags(candidates: Vec<&String>) -> Vec<&String> {
+    candidates
+        .into_iter()
+        .filter(|p| !p.starts_with('-'))
+        .collect()
+}
+
 fn parse_fd_query_and_path(tail: &[String]) -> (Option<String>, Option<String>) {
     let args_no_connector = trim_at_connector(tail);
     // fd has several flags that take values (e.g., -t/--type, -e/--extension).
@@ -329,10 +336,7 @@ fn parse_fd_query_and_path(tail: &[String]) -> (Option<String>, Option<String>) 
             "--search-path",
         ],
     );
-    let non_flags: Vec<&String> = candidates
-        .into_iter()
-        .filter(|p| !p.starts_with('-'))
-        .collect();
+    let non_flags = without_flags(candidates);
     match non_flags.as_slice() {
         [one] => {
             if is_pathish(one) {
@@ -704,10 +708,7 @@ pub fn summarize_main_tokens(main_cmd: &[String]) -> ParsedCommand {
                     "--max-depth",
                 ],
             );
-            let non_flags: Vec<&String> = candidates
-                .into_iter()
-                .filter(|p| !p.starts_with('-'))
-                .collect();
+            let non_flags = without_flags(candidates);
             if has_files_flag {
                 let path = non_flags.first().map(|s| short_display_path(s));
                 ParsedCommand::ListFiles {
@@ -764,10 +765,7 @@ pub fn summarize_main_tokens(main_cmd: &[String]) -> ParsedCommand {
                     "--path-to-ignore",
                 ],
             );
-            let non_flags: Vec<&String> = candidates
-                .into_iter()
-                .filter(|p| !p.starts_with('-'))
-                .collect();
+            let non_flags = without_flags(candidates);
             let query = non_flags.first().cloned().map(String::from);
             let path = non_flags.get(1).map(|s| short_display_path(s));
             ParsedCommand::Search {

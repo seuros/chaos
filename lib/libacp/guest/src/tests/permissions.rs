@@ -36,14 +36,24 @@ async fn ask(peer: &mut Peer, id: &str, session: &str) {
     .await;
 }
 
-#[tokio::test]
-async fn cancellation_resolves_all_pending_permissions_and_is_session_scoped() {
-    let (decisions, mut pending) = mpsc::unbounded_channel();
-    let (connection, _updates, mut peer) = connect(ConnectionOptions {
+async fn connect_controlled() -> (
+    AcpConnection,
+    mpsc::Receiver<SessionNotification>,
+    Peer,
+    mpsc::UnboundedReceiver<(SessionId, Decision)>,
+) {
+    let (decisions, pending) = mpsc::unbounded_channel();
+    let (connection, updates, peer) = connect(ConnectionOptions {
         permissions: Arc::new(ControlledPermissions(decisions)),
         ..Default::default()
     })
     .await;
+    (connection, updates, peer, pending)
+}
+
+#[tokio::test]
+async fn cancellation_resolves_all_pending_permissions_and_is_session_scoped() {
+    let (connection, _updates, mut peer, mut pending) = connect_controlled().await;
     let mut cancelled = Vec::new();
     for id in ["p1", "p2"] {
         ask(&mut peer, id, "s1").await;
@@ -94,12 +104,7 @@ async fn cancellation_resolves_all_pending_permissions_and_is_session_scoped() {
 
 #[tokio::test]
 async fn ready_application_approval_loses_to_cancellation_before_response_submission() {
-    let (decisions, mut pending) = mpsc::unbounded_channel();
-    let (connection, _updates, mut peer) = connect(ConnectionOptions {
-        permissions: Arc::new(ControlledPermissions(decisions)),
-        ..Default::default()
-    })
-    .await;
+    let (connection, _updates, mut peer, mut pending) = connect_controlled().await;
     ask(&mut peer, "race", "s1").await;
     let (_, decision) = pending.recv().await.expect("pending permission");
     // This current-thread test makes both branches ready before the handler

@@ -1,12 +1,10 @@
 use std::collections::HashMap;
-use std::env;
 use std::path::Path;
 use std::path::PathBuf;
 
 use anyhow::Context;
 use chaos_ipc::api::SettingsScope;
 use chaos_ipc::protocol::FileChange;
-use chaos_kern::spawn::CHAOS_SANDBOX_NETWORK_DISABLED_ENV_VAR;
 use chaos_kern::user_settings;
 use chaos_mcpd::ApprovalElicitationAction;
 use chaos_mcpd::ChaosToolParams;
@@ -29,19 +27,14 @@ use mcp_test_support::create_enable_tools_sse_response;
 use mcp_test_support::create_final_assistant_message_sse_response;
 use mcp_test_support::create_mock_responses_server;
 
-// Allow ample time on slower CI or under load to avoid flakes.
-const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+use super::DEFAULT_READ_TIMEOUT;
+use super::request;
 
 /// Test that patch approval triggers an elicitation request to the MCP and that
 /// sending the approval applies the patch, as expected.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_patch_approval_triggers_elicitation() {
-    if env::var(CHAOS_SANDBOX_NETWORK_DISABLED_ENV_VAR).is_ok() {
-        println!(
-            "Skipping test because it cannot execute when network is disabled in a Chaos sandbox."
-        );
-        return;
-    }
+    skip_if_no_network!();
 
     if let Err(err) = patch_approval_triggers_elicitation().await {
         panic!("failure: {err}");
@@ -390,12 +383,7 @@ fn create_expected_patch_approval_elicitation_request_params(
 /// not configured instead of silently falling back to the default.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn test_chaos_tool_provider_override() {
-    if env::var(CHAOS_SANDBOX_NETWORK_DISABLED_ENV_VAR).is_ok() {
-        println!(
-            "Skipping test because it cannot execute when network is disabled in a Chaos sandbox."
-        );
-        return;
-    }
+    skip_if_no_network!();
     if let Err(err) = chaos_tool_provider_override().await {
         panic!("failure: {err}");
     }
@@ -593,12 +581,7 @@ pub(super) async fn seed_mock_provider(chaos_home: &Path, server_uri: &str) -> a
 /// final tool output.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn test_chaos_tool_task_augmented_call() {
-    if env::var(CHAOS_SANDBOX_NETWORK_DISABLED_ENV_VAR).is_ok() {
-        println!(
-            "Skipping test because it cannot execute when network is disabled in a Chaos sandbox."
-        );
-        return;
-    }
+    skip_if_no_network!();
     if let Err(err) = chaos_tool_task_augmented_call().await {
         panic!("failure: {err}");
     }
@@ -635,21 +618,16 @@ async fn chaos_tool_task_augmented_call() -> anyhow::Result<()> {
     );
     mcp.send_initialized_notification().await?;
 
-    let request_id = mcp
-        .send_custom_request(
-            "tools/call",
-            Some(json!({
-                "name": "chaos",
-                "arguments": { "prompt": "say hi" },
-                "task": { "ttl": 60_000 }
-            })),
-        )
-        .await?;
-    let response = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_response_message(request_id),
+    let response = request(
+        &mut mcp,
+        "tools/call",
+        Some(json!({
+            "name": "chaos",
+            "arguments": { "prompt": "say hi" },
+            "task": { "ttl": 60_000 }
+        })),
     )
-    .await??;
+    .await?;
     let task = response
         .result
         .as_ref()
@@ -670,14 +648,8 @@ async fn chaos_tool_task_augmented_call() -> anyhow::Result<()> {
             "task did not settle before timeout"
         );
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        let get_id = mcp
-            .send_custom_request("tasks/get", Some(json!({ "taskId": task_id })))
-            .await?;
-        let get_response = timeout(
-            DEFAULT_READ_TIMEOUT,
-            mcp.read_stream_until_response_message(get_id),
-        )
-        .await??;
+        let get_response =
+            request(&mut mcp, "tasks/get", Some(json!({ "taskId": task_id }))).await?;
         status = get_response
             .result
             .as_ref()
@@ -688,14 +660,8 @@ async fn chaos_tool_task_augmented_call() -> anyhow::Result<()> {
     }
     assert_eq!(status, "completed");
 
-    let result_id = mcp
-        .send_custom_request("tasks/result", Some(json!({ "taskId": task_id })))
-        .await?;
-    let result_response = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_response_message(result_id),
-    )
-    .await??;
+    let result_response =
+        request(&mut mcp, "tasks/result", Some(json!({ "taskId": task_id }))).await?;
     let result = result_response.result.context("tasks/result payload")?;
     assert_eq!(
         result

@@ -1,8 +1,8 @@
 use super::*;
+use crate::runtime::test_support::init_runtime;
 use crate::runtime::test_support::test_process_metadata;
-use crate::runtime::test_support::unique_temp_dir;
+use crate::runtime::test_support::user_message_item;
 use chaos_ipc::models::ContentItem;
-use chaos_ipc::models::ResponseItem;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::GitInfo;
 use chaos_ipc::protocol::SessionMeta;
@@ -14,12 +14,53 @@ use std::path::PathBuf;
 mod archive;
 mod rollout_metadata;
 
+async fn load_process(runtime: &StateRuntime, process_id: ProcessId) -> ProcessMetadata {
+    runtime
+        .get_process(process_id)
+        .await
+        .expect("thread should load")
+        .expect("thread should exist")
+}
+
+async fn stored_memory_mode(runtime: &StateRuntime, process_id: ProcessId) -> String {
+    sqlx::query_scalar("SELECT memory_mode FROM processes WHERE id = ?")
+        .bind(process_id.to_string())
+        .fetch_one(runtime.pool.as_ref())
+        .await
+        .expect("memory mode should be readable")
+}
+
+fn session_meta_item(
+    process_id: ProcessId,
+    timestamp: String,
+    dynamic_tools: Option<Vec<DynamicToolSpec>>,
+    memory_mode: Option<String>,
+    git: Option<GitInfo>,
+) -> RolloutItem {
+    RolloutItem::SessionMeta(SessionMetaLine {
+        meta: SessionMeta {
+            id: process_id,
+            forked_from_id: None,
+            timestamp,
+            cwd: PathBuf::new(),
+            originator: String::new(),
+            cli_version: String::new(),
+            source: SessionSource::Cli,
+            agent_nickname: None,
+            agent_role: None,
+            model_provider: None,
+            base_instructions: None,
+            dynamic_tools,
+            memory_mode,
+            protected_context: None,
+        },
+        git,
+    })
+}
+
 #[tokio::test]
 async fn list_processes_includes_rows_without_derived_user_message() {
-    let chaos_home = unique_temp_dir();
-    let runtime = StateRuntime::init(chaos_home.clone(), "test-provider".to_string())
-        .await
-        .expect("runtime db should initialize");
+    let (chaos_home, runtime) = init_runtime().await;
     let process_id =
         ProcessId::from_string("00000000-0000-0000-0000-000000000122").expect("valid process id");
     let mut metadata = test_process_metadata(&chaos_home, process_id, chaos_home.clone());
@@ -49,10 +90,7 @@ async fn list_processes_includes_rows_without_derived_user_message() {
 
 #[tokio::test]
 async fn upsert_thread_keeps_creation_memory_mode_for_existing_rows() {
-    let chaos_home = unique_temp_dir();
-    let runtime = StateRuntime::init(chaos_home.clone(), "test-provider".to_string())
-        .await
-        .expect("runtime db should initialize");
+    let (chaos_home, runtime) = init_runtime().await;
     let process_id =
         ProcessId::from_string("00000000-0000-0000-0000-000000000123").expect("valid thread id");
     let mut metadata = test_process_metadata(&chaos_home, process_id, chaos_home.clone());
@@ -62,11 +100,7 @@ async fn upsert_thread_keeps_creation_memory_mode_for_existing_rows() {
         .await
         .expect("initial insert should succeed");
 
-    let memory_mode: String = sqlx::query_scalar("SELECT memory_mode FROM processes WHERE id = ?")
-        .bind(process_id.to_string())
-        .fetch_one(runtime.pool.as_ref())
-        .await
-        .expect("memory mode should be readable");
+    let memory_mode = stored_memory_mode(&runtime, process_id).await;
     assert_eq!(memory_mode, "disabled");
 
     metadata.title = "updated title".to_string();
@@ -75,20 +109,13 @@ async fn upsert_thread_keeps_creation_memory_mode_for_existing_rows() {
         .await
         .expect("upsert should succeed");
 
-    let memory_mode: String = sqlx::query_scalar("SELECT memory_mode FROM processes WHERE id = ?")
-        .bind(process_id.to_string())
-        .fetch_one(runtime.pool.as_ref())
-        .await
-        .expect("memory mode should remain readable");
+    let memory_mode = stored_memory_mode(&runtime, process_id).await;
     assert_eq!(memory_mode, "disabled");
 }
 
 #[tokio::test]
 async fn apply_rollout_items_restores_memory_mode_from_session_meta() {
-    let chaos_home = unique_temp_dir();
-    let runtime = StateRuntime::init(chaos_home.clone(), "test-provider".to_string())
-        .await
-        .expect("runtime db should initialize");
+    let (chaos_home, runtime) = init_runtime().await;
     let process_id =
         ProcessId::from_string("00000000-0000-0000-0000-000000000456").expect("valid thread id");
     let metadata = test_process_metadata(&chaos_home, process_id, chaos_home.clone());
@@ -99,25 +126,13 @@ async fn apply_rollout_items_restores_memory_mode_from_session_meta() {
         .expect("initial upsert should succeed");
 
     let builder = ProcessMetadataBuilder::new(process_id, metadata.created_at, SessionSource::Cli);
-    let items = vec![RolloutItem::SessionMeta(SessionMetaLine {
-        meta: SessionMeta {
-            id: process_id,
-            forked_from_id: None,
-            timestamp: metadata.created_at.to_string(),
-            cwd: PathBuf::new(),
-            originator: String::new(),
-            cli_version: String::new(),
-            source: SessionSource::Cli,
-            agent_nickname: None,
-            agent_role: None,
-            model_provider: None,
-            base_instructions: None,
-            dynamic_tools: None,
-            memory_mode: Some("polluted".to_string()),
-            protected_context: None,
-        },
-        git: None,
-    })];
+    let items = vec![session_meta_item(
+        process_id,
+        metadata.created_at.to_string(),
+        None,
+        Some("polluted".to_string()),
+        None,
+    )];
 
     runtime
         .apply_rollout_items(&builder, &items, None, None)
@@ -135,10 +150,7 @@ async fn apply_rollout_items_restores_memory_mode_from_session_meta() {
 
 #[tokio::test]
 async fn apply_rollout_items_projects_persisted_user_response() {
-    let chaos_home = unique_temp_dir();
-    let runtime = StateRuntime::init(chaos_home.clone(), "test-provider".to_string())
-        .await
-        .expect("runtime db should initialize");
+    let (chaos_home, runtime) = init_runtime().await;
     let process_id =
         ProcessId::from_string("00000000-0000-0000-0000-000000000458").expect("valid thread id");
     let mut metadata = test_process_metadata(&chaos_home, process_id, chaos_home.clone());
@@ -150,20 +162,14 @@ async fn apply_rollout_items_projects_persisted_user_response() {
         .expect("initial upsert should succeed");
 
     let builder = ProcessMetadataBuilder::new(process_id, metadata.created_at, SessionSource::Cli);
-    let items = vec![RolloutItem::ResponseItem(ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: concat!(
-                "<environment_context>\n",
-                "  <cwd>/tmp/project</cwd>\n",
-                "</environment_context>\n\n",
-                "## My request for FreeChaOS: Keep resume fast"
-            )
-            .to_string(),
-        }],
-        end_turn: None,
-        phase: None,
+    let items = vec![user_message_item(ContentItem::InputText {
+        text: concat!(
+            "<environment_context>\n",
+            "  <cwd>/tmp/project</cwd>\n",
+            "</environment_context>\n\n",
+            "## My request for FreeChaOS: Keep resume fast"
+        )
+        .to_string(),
     })];
 
     runtime
@@ -171,11 +177,7 @@ async fn apply_rollout_items_projects_persisted_user_response() {
         .await
         .expect("apply_rollout_items should succeed");
 
-    let persisted = runtime
-        .get_process(process_id)
-        .await
-        .expect("thread should load")
-        .expect("thread should exist");
+    let persisted = load_process(&runtime, process_id).await;
     assert_eq!(
         persisted.first_user_message.as_deref(),
         Some("Keep resume fast")
@@ -185,10 +187,7 @@ async fn apply_rollout_items_projects_persisted_user_response() {
 
 #[tokio::test]
 async fn apply_rollout_items_preserves_existing_git_branch_and_fills_missing_git_fields() {
-    let chaos_home = unique_temp_dir();
-    let runtime = StateRuntime::init(chaos_home.clone(), "test-provider".to_string())
-        .await
-        .expect("runtime db should initialize");
+    let (chaos_home, runtime) = init_runtime().await;
     let process_id =
         ProcessId::from_string("00000000-0000-0000-0000-000000000457").expect("valid thread id");
     let mut metadata = test_process_metadata(&chaos_home, process_id, chaos_home.clone());
@@ -201,40 +200,24 @@ async fn apply_rollout_items_preserves_existing_git_branch_and_fills_missing_git
 
     let created_at = metadata.created_at.to_string();
     let builder = ProcessMetadataBuilder::new(process_id, metadata.created_at, SessionSource::Cli);
-    let items = vec![RolloutItem::SessionMeta(SessionMetaLine {
-        meta: SessionMeta {
-            id: process_id,
-            forked_from_id: None,
-            timestamp: created_at,
-            cwd: PathBuf::new(),
-            originator: String::new(),
-            cli_version: String::new(),
-            source: SessionSource::Cli,
-            agent_nickname: None,
-            agent_role: None,
-            model_provider: None,
-            base_instructions: None,
-            dynamic_tools: None,
-            memory_mode: None,
-            protected_context: None,
-        },
-        git: Some(GitInfo {
+    let items = vec![session_meta_item(
+        process_id,
+        created_at,
+        None,
+        None,
+        Some(GitInfo {
             commit_hash: Some("rollout-sha".to_string()),
             branch: Some("rollout-branch".to_string()),
             repository_url: Some("git@example.com:seuros/chaos.git".to_string()),
         }),
-    })];
+    )];
 
     runtime
         .apply_rollout_items(&builder, &items, None, None)
         .await
         .expect("apply_rollout_items should succeed");
 
-    let persisted = runtime
-        .get_process(process_id)
-        .await
-        .expect("thread should load")
-        .expect("thread should exist");
+    let persisted = load_process(&runtime, process_id).await;
     assert_eq!(persisted.git_sha.as_deref(), Some("rollout-sha"));
     assert_eq!(persisted.git_branch.as_deref(), Some("sqlite-branch"));
     assert_eq!(
@@ -245,10 +228,7 @@ async fn apply_rollout_items_preserves_existing_git_branch_and_fills_missing_git
 
 #[tokio::test]
 async fn touch_process_updated_at_updates_only_updated_at() {
-    let chaos_home = unique_temp_dir();
-    let runtime = StateRuntime::init(chaos_home.clone(), "test-provider".to_string())
-        .await
-        .expect("runtime db should initialize");
+    let (chaos_home, runtime) = init_runtime().await;
     let process_id =
         ProcessId::from_string("00000000-0000-0000-0000-000000000791").expect("valid thread id");
     let mut metadata = test_process_metadata(&chaos_home, process_id, chaos_home.clone());
@@ -267,11 +247,7 @@ async fn touch_process_updated_at_updates_only_updated_at() {
         .expect("touch should succeed");
     assert!(touched);
 
-    let persisted = runtime
-        .get_process(process_id)
-        .await
-        .expect("thread should load")
-        .expect("thread should exist");
+    let persisted = load_process(&runtime, process_id).await;
     assert_eq!(persisted.updated_at, touched_at);
     assert_eq!(persisted.title, "original title");
     assert_eq!(
@@ -282,10 +258,7 @@ async fn touch_process_updated_at_updates_only_updated_at() {
 
 #[tokio::test]
 async fn apply_rollout_items_uses_override_updated_at_when_provided() {
-    let chaos_home = unique_temp_dir();
-    let runtime = StateRuntime::init(chaos_home.clone(), "test-provider".to_string())
-        .await
-        .expect("runtime db should initialize");
+    let (chaos_home, runtime) = init_runtime().await;
     let process_id =
         ProcessId::from_string("00000000-0000-0000-0000-000000000792").expect("valid thread id");
     let metadata = test_process_metadata(&chaos_home, process_id, chaos_home.clone());
@@ -317,11 +290,7 @@ async fn apply_rollout_items_uses_override_updated_at_when_provided() {
         .await
         .expect("apply_rollout_items should succeed");
 
-    let persisted = runtime
-        .get_process(process_id)
-        .await
-        .expect("thread should load")
-        .expect("thread should exist");
+    let persisted = load_process(&runtime, process_id).await;
     assert_eq!(persisted.tokens_used, 321);
     assert_eq!(persisted.updated_at, override_updated_at);
 }

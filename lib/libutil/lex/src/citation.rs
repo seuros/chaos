@@ -1,3 +1,4 @@
+use crate::ExtractedInlineTag;
 use crate::InlineHiddenTagParser;
 use crate::InlineTagSpec;
 use crate::StreamTextChunk;
@@ -52,23 +53,24 @@ impl Default for CitationStreamParser {
     }
 }
 
+fn citation_bodies(
+    inner: StreamTextChunk<ExtractedInlineTag<CitationTag>>,
+) -> StreamTextChunk<String> {
+    StreamTextChunk {
+        visible_text: inner.visible_text,
+        extracted: inner.extracted.into_iter().map(|tag| tag.content).collect(),
+    }
+}
+
 impl StreamTextParser for CitationStreamParser {
     type Extracted = String;
 
     fn push_str(&mut self, chunk: &str) -> StreamTextChunk<Self::Extracted> {
-        let inner = self.inner.push_str(chunk);
-        StreamTextChunk {
-            visible_text: inner.visible_text,
-            extracted: inner.extracted.into_iter().map(|tag| tag.content).collect(),
-        }
+        citation_bodies(self.inner.push_str(chunk))
     }
 
     fn finish(&mut self) -> StreamTextChunk<Self::Extracted> {
-        let inner = self.inner.finish();
-        StreamTextChunk {
-            visible_text: inner.visible_text,
-            extracted: inner.extracted.into_iter().map(|tag| tag.content).collect(),
-        }
+        citation_bodies(self.inner.finish())
     }
 }
 

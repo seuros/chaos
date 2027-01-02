@@ -12,11 +12,7 @@ async fn postgres_reindex_moves_every_document_to_the_new_model() {
     let scope = RecallScope::Project("project".into());
     fixture.store.index(doc(scope.clone(), "a")).await.unwrap();
     fixture.store.index(doc(scope.clone(), "b")).await.unwrap();
-    let before = fixture
-        .store
-        .lexical_search("RecallService", &filter(scope.clone()))
-        .await
-        .unwrap();
+    let before = lexical(&fixture, &scope).await;
     assert_matches!(
         fixture.store.bind_model(Embedder.fingerprint()).await,
         Err(RecallError::ModelMismatch)

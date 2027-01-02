@@ -119,14 +119,7 @@ async fn terminal_event_is_not_exposed_before_replay_commit_or_used_as_completio
     let _ = supervisor.task.await;
     fixture.db.expire(&fixture.session.id).await;
     let capacity = Arc::new(Semaphore::new(1));
-    let (manager, recovered) = SessionManager::restore(
-        8,
-        Duration::from_secs(3600),
-        fixture.store.clone(),
-        &capacity,
-    )
-    .await
-    .unwrap();
+    let (manager, recovered) = restored(fixture.store.clone(), &capacity).await;
     assert!(
         recovered.is_empty(),
         "replay never dispatches an accepted prompt"
@@ -211,14 +204,7 @@ async fn bounded_replay_survives_takeover_and_sse_cannot_fall_back_to_memory() {
     );
     fixture.db.expire(&fixture.session.id).await;
     let capacity = Arc::new(Semaphore::new(1));
-    let (manager, recovered) = SessionManager::restore(
-        8,
-        Duration::from_secs(3600),
-        fixture.store.clone(),
-        &capacity,
-    )
-    .await
-    .unwrap();
+    let (manager, recovered) = restored(fixture.store.clone(), &capacity).await;
     assert!(recovered.is_empty());
     let restored = manager.get(&fixture.session.id).unwrap();
     let after = restored.read_events(before.next_cursor - 1).await.unwrap();

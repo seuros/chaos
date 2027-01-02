@@ -3,6 +3,7 @@ use chaos_ipc::account::PlanType;
 use chaos_ipc::protocol::CreditsSnapshot;
 use chaos_ipc::protocol::RateLimitWindow;
 use rama::http::HeaderMap;
+use rama::http::header::AsHeaderName;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::fmt::Display;
@@ -266,7 +267,10 @@ fn parse_header_bool(headers: &HeaderMap, name: &str) -> Option<bool> {
     }
 }
 
-fn parse_header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+pub(crate) fn parse_header_str<'a>(
+    headers: &'a HeaderMap,
+    name: impl AsHeaderName,
+) -> Option<&'a str> {
     headers.get(name)?.to_str().ok()
 }
 

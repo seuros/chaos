@@ -570,7 +570,7 @@ fn normalize_absolute_path_for_trust(path: &Path) -> io::Result<AbsolutePathBuf>
     AbsolutePathBuf::from_absolute_path(crate::runtime_db::normalize_cwd_for_runtime_db(path))
 }
 
-fn strip_global_mcp_servers(value: &mut TomlValue) {
+pub(crate) fn strip_global_mcp_servers(value: &mut TomlValue) {
     let Some(table) = value.as_table_mut() else {
         return;
     };

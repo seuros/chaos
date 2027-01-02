@@ -27,12 +27,16 @@ fn append_params(cwd: &Path, process_id: &str, start_index: u64) -> Value {
     })
 }
 
+fn server(home: &tempfile::TempDir) -> Arc<ImportOperator> {
+    Arc::new(ImportOperator {
+        home: home.path().to_path_buf(),
+    })
+}
+
 #[tokio::test]
 async fn every_import_tool_refuses_without_the_operator_principal() {
     let home = home();
-    let server = Arc::new(ImportOperator {
-        home: home.path().to_path_buf(),
-    });
+    let server = server(&home);
     let cwd = tempfile::tempdir().unwrap();
     let id = ProcessId::new().to_string();
     let tools: [(Handler<ImportOperator>, Value); 4] = [
@@ -65,9 +69,7 @@ async fn every_import_tool_refuses_without_the_operator_principal() {
 #[tokio::test]
 async fn the_operator_imports_and_resumes_a_session() {
     let home = home();
-    let server = Arc::new(ImportOperator {
-        home: home.path().to_path_buf(),
-    });
+    let server = server(&home);
     let session = operator();
     let cwd = tempfile::tempdir().unwrap();
     let id = ProcessId::new().to_string();
@@ -98,9 +100,7 @@ async fn the_operator_imports_and_resumes_a_session() {
 #[tokio::test]
 async fn a_refusal_is_a_bad_request_not_a_failure() {
     let home = home();
-    let server = Arc::new(ImportOperator {
-        home: home.path().to_path_buf(),
-    });
+    let server = server(&home);
     let cwd = tempfile::tempdir().unwrap();
     let err = call(
         &server,

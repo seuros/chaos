@@ -6,6 +6,7 @@ use super::VfsPolicy;
 use super::VfsSpecialPath;
 use crate::protocol::ReadOnlyAccess;
 use crate::protocol::SandboxPolicy;
+use chaos_realpath::AbsolutePathBuf;
 
 impl From<&SandboxPolicy> for SocketPolicy {
     fn from(value: &SandboxPolicy) -> Self {
@@ -51,19 +52,28 @@ impl From<&SandboxPolicy> for VfsPolicy {
                 if !exclude_tmpdir_env_var {
                     entries.push(special(VfsSpecialPath::Tmpdir, VfsAccessMode::Write));
                 }
-                entries.extend(writable_roots.iter().cloned().map(|path| VfsEntry {
-                    path: VfsPath::Path { path },
-                    access: VfsAccessMode::Write,
-                }));
+                entries.extend(
+                    writable_roots
+                        .iter()
+                        .cloned()
+                        .map(|path| path_entry(path, VfsAccessMode::Write)),
+                );
                 VfsPolicy::restricted(entries)
             }
         }
     }
 }
 
-fn special(value: VfsSpecialPath, access: VfsAccessMode) -> VfsEntry {
+pub(crate) fn special(value: VfsSpecialPath, access: VfsAccessMode) -> VfsEntry {
     VfsEntry {
         path: VfsPath::Special { value },
+        access,
+    }
+}
+
+pub(crate) fn path_entry(path: AbsolutePathBuf, access: VfsAccessMode) -> VfsEntry {
+    VfsEntry {
+        path: VfsPath::Path { path },
         access,
     }
 }
@@ -81,10 +91,12 @@ fn read_only_entries(access: &ReadOnlyAccess) -> Vec<VfsEntry> {
             if *include_platform_defaults {
                 entries.push(special(VfsSpecialPath::Minimal, VfsAccessMode::Read));
             }
-            entries.extend(readable_roots.iter().cloned().map(|path| VfsEntry {
-                path: VfsPath::Path { path },
-                access: VfsAccessMode::Read,
-            }));
+            entries.extend(
+                readable_roots
+                    .iter()
+                    .cloned()
+                    .map(|path| path_entry(path, VfsAccessMode::Read)),
+            );
         }
     }
     entries

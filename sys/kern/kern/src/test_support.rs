@@ -14,6 +14,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
 use chaos_ipc::config_types::CollaborationModeMask;
+use chaos_ipc::config_types::ModeKind;
 use chaos_ipc::config_types::ReasoningSummary;
 use chaos_ipc::config_types::Verbosity;
 use chaos_ipc::models::ContentItem;
@@ -28,6 +29,11 @@ use chaos_ipc::openai_models::ModelsResponse;
 use chaos_ipc::openai_models::ReasoningEffort;
 use chaos_ipc::openai_models::ReasoningEffortPreset;
 use chaos_ipc::openai_models::TruncationPolicyConfig;
+use chaos_ipc::protocol::EventMsg;
+use chaos_ipc::protocol::RolloutItem;
+use chaos_ipc::protocol::TurnCompleteEvent;
+use chaos_ipc::protocol::TurnStartedEvent;
+use chaos_ipc::user_input::UserInput;
 use std::sync::LazyLock;
 use tokio::time::Duration;
 use tokio::time::Instant;
@@ -347,6 +353,31 @@ pub fn assistant_msg(text: &str) -> ResponseItem {
         end_turn: None,
         phase: None,
     }
+}
+
+/// Build a user input holding a single text item.
+pub fn text_input(text: &str) -> Vec<UserInput> {
+    vec![UserInput::Text {
+        text: text.to_string(),
+        text_elements: Vec::new(),
+    }]
+}
+
+/// Build a journal `TurnStarted` item for `turn_id` with the given context window.
+pub fn turn_started(turn_id: impl Into<String>, model_context_window: i64) -> RolloutItem {
+    RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+        turn_id: turn_id.into(),
+        model_context_window: Some(model_context_window),
+        collaboration_mode_kind: ModeKind::Default,
+    }))
+}
+
+/// Build a journal `TurnComplete` item for `turn_id` with no agent message.
+pub fn turn_complete(turn_id: impl Into<String>) -> RolloutItem {
+    RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+        turn_id: turn_id.into(),
+        last_agent_message: None,
+    }))
 }
 
 /// Point a test home at a SQLite database inside it, unless storage is already

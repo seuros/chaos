@@ -3,6 +3,10 @@ use super::*;
 use crate::protocol::CompactedItem;
 use crate::protocol::InitialHistory;
 use crate::protocol::ResumedHistory;
+use crate::test_support::assistant_msg;
+use crate::test_support::turn_complete;
+use crate::test_support::turn_started;
+use crate::test_support::user_msg;
 use chaos_ipc::ProcessId;
 use chaos_ipc::models::ContentItem;
 use chaos_ipc::models::ResponseItem;
@@ -126,49 +130,6 @@ async fn observed_context_window_is_persisted_on_receipt_and_restores_policy_and
     assert_eq!(second.context_window, Some(250_000));
 }
 
-fn user_message(text: &str) -> ResponseItem {
-    ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: text.to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    }
-}
-
-fn assistant_message(text: &str) -> ResponseItem {
-    ResponseItem::Message {
-        id: None,
-        role: "assistant".to_string(),
-        content: vec![ContentItem::OutputText {
-            text: text.to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    }
-}
-
-fn turn_started(turn_id: impl Into<String>, model_context_window: i64) -> RolloutItem {
-    RolloutItem::EventMsg(EventMsg::TurnStarted(
-        chaos_ipc::protocol::TurnStartedEvent {
-            turn_id: turn_id.into(),
-            model_context_window: Some(model_context_window),
-            collaboration_mode_kind: ModeKind::Default,
-        },
-    ))
-}
-
-fn turn_complete(turn_id: impl Into<String>) -> RolloutItem {
-    RolloutItem::EventMsg(EventMsg::TurnComplete(
-        chaos_ipc::protocol::TurnCompleteEvent {
-            turn_id: turn_id.into(),
-            last_agent_message: None,
-        },
-    ))
-}
-
 fn turn_interrupted(turn_id: impl Into<String>) -> RolloutItem {
     RolloutItem::EventMsg(EventMsg::TurnAborted(
         chaos_ipc::protocol::TurnAbortedEvent {
@@ -203,7 +164,7 @@ fn compacted(message: &str, replacement_history: Vec<ResponseItem>) -> RolloutIt
 }
 
 fn compacted_summary(summary: &str) -> RolloutItem {
-    compacted(summary, vec![user_message(summary)])
+    compacted(summary, vec![user_msg(summary)])
 }
 
 fn context_turn_id(item: &TurnContextItem) -> String {
@@ -375,10 +336,10 @@ async fn reconstruct_history_rollback_keeps_history_and_metadata_in_sync_for_com
     rolled_back_context_item.turn_id = Some("rolled-back-turn".to_string());
     rolled_back_context_item.model = "rolled-back-model".to_string();
     let rolled_back_turn_id = context_turn_id(&rolled_back_context_item);
-    let turn_one_user = user_message("turn 1 user");
-    let turn_one_assistant = assistant_message("turn 1 assistant");
-    let turn_two_user = user_message("turn 2 user");
-    let turn_two_assistant = assistant_message("turn 2 assistant");
+    let turn_one_user = user_msg("turn 1 user");
+    let turn_one_assistant = assistant_msg("turn 1 assistant");
+    let turn_two_user = user_msg("turn 2 user");
+    let turn_two_assistant = assistant_msg("turn 2 assistant");
 
     let rollout_items = vec![
         turn_started(first_turn_id.clone(), 128_000),
@@ -419,9 +380,9 @@ async fn reconstruct_history_rollback_keeps_history_and_metadata_in_sync_for_inc
     let first_context_item = turn_context.to_turn_context_item();
     let first_turn_id = context_turn_id(&first_context_item);
     let incomplete_turn_id = "incomplete-rolled-back-turn".to_string();
-    let turn_one_user = user_message("turn 1 user");
-    let turn_one_assistant = assistant_message("turn 1 assistant");
-    let turn_two_user = user_message("turn 2 user");
+    let turn_one_user = user_msg("turn 1 user");
+    let turn_one_assistant = assistant_msg("turn 1 assistant");
+    let turn_two_user = user_msg("turn 2 user");
 
     let rollout_items = vec![
         turn_started(first_turn_id.clone(), 128_000),
@@ -460,11 +421,11 @@ async fn reconstruct_history_rollback_skips_non_user_turns_for_history_and_metad
     let first_turn_id = context_turn_id(&first_context_item);
     let second_turn_id = "rolled-back-user-turn".to_string();
     let standalone_turn_id = "standalone-turn".to_string();
-    let turn_one_user = user_message("turn 1 user");
-    let turn_one_assistant = assistant_message("turn 1 assistant");
-    let turn_two_user = user_message("turn 2 user");
-    let turn_two_assistant = assistant_message("turn 2 assistant");
-    let standalone_assistant = assistant_message("standalone assistant");
+    let turn_one_user = user_msg("turn 1 user");
+    let turn_one_assistant = assistant_msg("turn 1 assistant");
+    let turn_two_user = user_msg("turn 2 user");
+    let turn_two_assistant = assistant_msg("turn 2 assistant");
+    let standalone_assistant = assistant_msg("standalone assistant");
 
     let rollout_items = vec![
         turn_started(first_turn_id.clone(), 128_000),
@@ -510,8 +471,8 @@ async fn reconstruct_history_rollback_clears_history_and_metadata_when_exceeding
         turn_started(only_turn_id.clone(), 128_000),
         user_message_event("only user"),
         RolloutItem::TurnContext(only_context_item),
-        RolloutItem::ResponseItem(user_message("only user")),
-        RolloutItem::ResponseItem(assistant_message("only assistant")),
+        RolloutItem::ResponseItem(user_msg("only user")),
+        RolloutItem::ResponseItem(assistant_msg("only assistant")),
         turn_complete(only_turn_id),
         rolled_back(99),
     ];
@@ -585,13 +546,13 @@ async fn rollback_of_turn_that_compacted_keeps_the_turns_before_it() {
     let (session, turn) = crate::chaos::tests::make_session_and_context().await;
     let items = vec![
         turn_started("a", 950_000),
-        RolloutItem::ResponseItem(user_message("user A")),
-        RolloutItem::ResponseItem(assistant_message("reply A")),
+        RolloutItem::ResponseItem(user_msg("user A")),
+        RolloutItem::ResponseItem(assistant_msg("reply A")),
         turn_complete("a"),
         turn_started("b", 950_000),
-        RolloutItem::ResponseItem(user_message("user B")),
+        RolloutItem::ResponseItem(user_msg("user B")),
         compacted_summary("summary"),
-        RolloutItem::ResponseItem(assistant_message("reply B")),
+        RolloutItem::ResponseItem(assistant_msg("reply B")),
         turn_complete("b"),
         rolled_back(1),
     ];
@@ -600,7 +561,7 @@ async fn rollback_of_turn_that_compacted_keeps_the_turns_before_it() {
         .await;
     assert_eq!(
         rebuilt.history,
-        vec![user_message("user A"), assistant_message("reply A")]
+        vec![user_msg("user A"), assistant_msg("reply A")]
     );
     assert_eq!(rebuilt.pressure_window_number, 0);
 }
@@ -629,24 +590,22 @@ async fn rollback_of_compacted_turn_restores_prior_checkpoint_pressure_control_a
     // trailing contextual `<user_shell_command>` non-user turn that must not absorb the rollback.
     let items_with_prior_checkpoint = vec![
         turn_started("a", 950_000),
-        RolloutItem::ResponseItem(user_message("user A0")),
+        RolloutItem::ResponseItem(user_msg("user A0")),
         compacted_summary("summary A"),
-        RolloutItem::ResponseItem(assistant_message("reply A1")),
-        RolloutItem::ResponseItem(assistant_message("reply A2")),
+        RolloutItem::ResponseItem(assistant_msg("reply A1")),
+        RolloutItem::ResponseItem(assistant_msg("reply A2")),
         RolloutItem::CompactionControl(window_one_deferral.clone()),
         turn_complete("a"),
         turn_started("b", 950_000),
         compacted_summary("pre-sampling B"),
         RolloutItem::TurnContext(turn.to_turn_context_item()),
-        RolloutItem::ResponseItem(user_message("user B")),
+        RolloutItem::ResponseItem(user_msg("user B")),
         compacted_summary("mid-turn B"),
         RolloutItem::CompactionControl(rolled_back_window_two_control),
-        RolloutItem::ResponseItem(assistant_message("reply B")),
+        RolloutItem::ResponseItem(assistant_msg("reply B")),
         turn_complete("b"),
         turn_started("shell", 950_000),
-        RolloutItem::ResponseItem(user_message(
-            "<user_shell_command>echo 42</user_shell_command>",
-        )),
+        RolloutItem::ResponseItem(user_msg("<user_shell_command>echo 42</user_shell_command>")),
         turn_complete("shell"),
         rolled_back(1),
     ];
@@ -656,9 +615,9 @@ async fn rollback_of_compacted_turn_restores_prior_checkpoint_pressure_control_a
     assert_eq!(
         rebuilt.history,
         vec![
-            user_message("summary A"),
-            assistant_message("reply A1"),
-            assistant_message("reply A2"),
+            user_msg("summary A"),
+            assistant_msg("reply A1"),
+            assistant_msg("reply A2"),
         ]
     );
     assert_eq!(rebuilt.pressure_window_number, 1);
@@ -679,18 +638,18 @@ async fn rollback_of_compacted_turn_restores_prior_checkpoint_pressure_control_a
     };
     let items_with_followup_turn = vec![
         turn_started("a", 950_000),
-        RolloutItem::ResponseItem(user_message("user A")),
-        RolloutItem::ResponseItem(assistant_message("reply A")),
+        RolloutItem::ResponseItem(user_msg("user A")),
+        RolloutItem::ResponseItem(assistant_msg("reply A")),
         turn_complete("a"),
         turn_started("b-incomplete", 950_000),
-        RolloutItem::ResponseItem(user_message("user B")),
+        RolloutItem::ResponseItem(user_msg("user B")),
         RolloutItem::CompactionControl(rolled_back_window_zero_deferral),
         compacted_summary("summary B"),
-        RolloutItem::ResponseItem(assistant_message("trailing reply B without TurnComplete")),
+        RolloutItem::ResponseItem(assistant_msg("trailing reply B without TurnComplete")),
         rolled_back(1),
         turn_started("c", 950_000),
-        RolloutItem::ResponseItem(user_message("user C")),
-        RolloutItem::ResponseItem(assistant_message("reply C")),
+        RolloutItem::ResponseItem(user_msg("user C")),
+        RolloutItem::ResponseItem(assistant_msg("reply C")),
         turn_complete("c"),
     ];
     let rebuilt_followup = session
@@ -699,10 +658,10 @@ async fn rollback_of_compacted_turn_restores_prior_checkpoint_pressure_control_a
     assert_eq!(
         rebuilt_followup.history,
         vec![
-            user_message("user A"),
-            assistant_message("reply A"),
-            user_message("user C"),
-            assistant_message("reply C"),
+            user_msg("user A"),
+            assistant_msg("reply A"),
+            user_msg("user C"),
+            assistant_msg("reply C"),
         ]
     );
     assert_eq!(rebuilt_followup.pressure_window_number, 0);
@@ -711,14 +670,14 @@ async fn rollback_of_compacted_turn_restores_prior_checkpoint_pressure_control_a
 
     // Unbracketed rollouts (no `TurnStarted`) also drop rolled-back compactions while keeping
     // leading contextual session-prefix items.
-    let prefix_ctx = user_message("<environment_context>ctx</environment_context>");
+    let prefix_ctx = user_msg("<environment_context>ctx</environment_context>");
     let unbracketed_items = vec![
         RolloutItem::ResponseItem(prefix_ctx.clone()),
-        RolloutItem::ResponseItem(user_message("user A")),
-        RolloutItem::ResponseItem(assistant_message("reply A")),
-        RolloutItem::ResponseItem(user_message("user B")),
+        RolloutItem::ResponseItem(user_msg("user A")),
+        RolloutItem::ResponseItem(assistant_msg("reply A")),
+        RolloutItem::ResponseItem(user_msg("user B")),
         compacted_summary("summary B"),
-        RolloutItem::ResponseItem(assistant_message("reply B")),
+        RolloutItem::ResponseItem(assistant_msg("reply B")),
         rolled_back(1),
     ];
     let rebuilt_unbracketed = session
@@ -728,8 +687,8 @@ async fn rollback_of_compacted_turn_restores_prior_checkpoint_pressure_control_a
         rebuilt_unbracketed.history,
         vec![
             prefix_ctx.clone(),
-            user_message("user A"),
-            assistant_message("reply A"),
+            user_msg("user A"),
+            assistant_msg("reply A"),
         ]
     );
     assert_eq!(rebuilt_unbracketed.pressure_window_number, 0);
@@ -752,7 +711,7 @@ async fn rollback_counts_user_messages_not_turns() {
     // A live turn records the response item first, then the matching event.
     let prompt = |text: &str| {
         [
-            RolloutItem::ResponseItem(user_message(text)),
+            RolloutItem::ResponseItem(user_msg(text)),
             user_message_event(text),
         ]
     };
@@ -760,27 +719,23 @@ async fn rollback_counts_user_messages_not_turns() {
     let journal = |num_turns: u32| {
         let mut items = vec![turn_started("a", 950_000), context.clone()];
         items.extend(prompt("user A"));
-        items.push(RolloutItem::ResponseItem(assistant_message("reply A")));
+        items.push(RolloutItem::ResponseItem(assistant_msg("reply A")));
         items.push(turn_complete("a"));
         items.push(turn_started("b", 950_000));
         items.push(context.clone());
         items.extend(prompt("user B"));
-        items.push(RolloutItem::ResponseItem(assistant_message("working on B")));
+        items.push(RolloutItem::ResponseItem(assistant_msg("working on B")));
         items.push(compacted_summary("summary B"));
         items.extend(prompt("user B, typed mid-turn"));
-        items.push(RolloutItem::ResponseItem(assistant_message("reply B")));
+        items.push(RolloutItem::ResponseItem(assistant_msg("reply B")));
         items.push(turn_complete("b"));
         items.push(rolled_back(num_turns));
         items
     };
 
     for (num_turns, history, window_number) in [
-        (1, vec![user_message("summary B")], 1),
-        (
-            2,
-            vec![user_message("user A"), assistant_message("reply A")],
-            0,
-        ),
+        (1, vec![user_msg("summary B")], 1),
+        (2, vec![user_msg("user A"), assistant_msg("reply A")], 0),
         (3, Vec::new(), 0),
     ] {
         let rebuilt = session
@@ -801,22 +756,22 @@ async fn rollback_counts_user_messages_not_turns() {
     let rebuilt = session
         .reconstruct_history_from_rollout(&turn, &items)
         .await;
-    assert_eq!(rebuilt.history, vec![user_message("user A")]);
+    assert_eq!(rebuilt.history, vec![user_msg("user A")]);
 }
 
 #[tokio::test]
 async fn a_second_rollback_counts_only_messages_the_first_one_left() {
     let (session, turn) = crate::chaos::tests::make_session_and_context().await;
     let items = vec![
-        RolloutItem::ResponseItem(user_message("user A")),
-        RolloutItem::ResponseItem(assistant_message("reply A")),
-        RolloutItem::ResponseItem(user_message("user B")),
-        RolloutItem::ResponseItem(assistant_message("reply B")),
-        RolloutItem::ResponseItem(user_message("user C")),
-        RolloutItem::ResponseItem(assistant_message("reply C")),
+        RolloutItem::ResponseItem(user_msg("user A")),
+        RolloutItem::ResponseItem(assistant_msg("reply A")),
+        RolloutItem::ResponseItem(user_msg("user B")),
+        RolloutItem::ResponseItem(assistant_msg("reply B")),
+        RolloutItem::ResponseItem(user_msg("user C")),
+        RolloutItem::ResponseItem(assistant_msg("reply C")),
         rolled_back(2),
-        RolloutItem::ResponseItem(user_message("user D")),
-        RolloutItem::ResponseItem(assistant_message("reply D")),
+        RolloutItem::ResponseItem(user_msg("user D")),
+        RolloutItem::ResponseItem(assistant_msg("reply D")),
         rolled_back(1),
     ];
     let rebuilt = session
@@ -824,7 +779,7 @@ async fn a_second_rollback_counts_only_messages_the_first_one_left() {
         .await;
     assert_eq!(
         rebuilt.history,
-        vec![user_message("user A"), assistant_message("reply A")]
+        vec![user_msg("user A"), assistant_msg("reply A")]
     );
 
     let mut all_gone = items;
@@ -839,14 +794,14 @@ async fn a_second_rollback_counts_only_messages_the_first_one_left() {
 async fn rollback_drops_a_compaction_ahead_of_a_prompt_whose_event_came_first() {
     let (session, turn) = crate::chaos::tests::make_session_and_context().await;
     let items = vec![
-        RolloutItem::ResponseItem(user_message("user A")),
-        RolloutItem::ResponseItem(assistant_message("reply A")),
+        RolloutItem::ResponseItem(user_msg("user A")),
+        RolloutItem::ResponseItem(assistant_msg("reply A")),
         turn_started("b", 950_000),
         compacted_summary("summary"),
         RolloutItem::TurnContext(turn.to_turn_context_item()),
         user_message_event("user B"),
-        RolloutItem::ResponseItem(user_message("user B")),
-        RolloutItem::ResponseItem(assistant_message("reply B")),
+        RolloutItem::ResponseItem(user_msg("user B")),
+        RolloutItem::ResponseItem(assistant_msg("reply B")),
         rolled_back(1),
     ];
     let rebuilt = session
@@ -854,7 +809,7 @@ async fn rollback_drops_a_compaction_ahead_of_a_prompt_whose_event_came_first() 
         .await;
     assert_eq!(
         rebuilt.history,
-        vec![user_message("user A"), assistant_message("reply A")]
+        vec![user_msg("user A"), assistant_msg("reply A")]
     );
     assert_eq!(rebuilt.pressure_window_number, 0);
 }
@@ -862,13 +817,13 @@ async fn rollback_drops_a_compaction_ahead_of_a_prompt_whose_event_came_first() 
 #[tokio::test]
 async fn rollback_keeps_a_finished_turn_that_had_no_user_message() {
     let (session, turn) = crate::chaos::tests::make_session_and_context().await;
-    let shell = user_message("<user_shell_command>echo 42</user_shell_command>");
+    let shell = user_msg("<user_shell_command>echo 42</user_shell_command>");
     let items = vec![
         turn_started("shell", 950_000),
         RolloutItem::ResponseItem(shell.clone()),
         turn_complete("shell"),
-        RolloutItem::ResponseItem(user_message("user A")),
-        RolloutItem::ResponseItem(assistant_message("reply A")),
+        RolloutItem::ResponseItem(user_msg("user A")),
+        RolloutItem::ResponseItem(assistant_msg("reply A")),
         rolled_back(1),
     ];
     let rebuilt = session
@@ -904,8 +859,8 @@ async fn rollback_of_a_steer_keeps_the_wake_and_work_that_opened_its_turn() {
     };
     let journal = |work: &[ResponseItem]| {
         let mut items = vec![
-            RolloutItem::ResponseItem(user_message("user A")),
-            RolloutItem::ResponseItem(assistant_message("reply A")),
+            RolloutItem::ResponseItem(user_msg("user A")),
+            RolloutItem::ResponseItem(assistant_msg("reply A")),
             turn_started("wake", 950_000),
             RolloutItem::TurnContext(turn.to_turn_context_item()),
         ];
@@ -913,9 +868,9 @@ async fn rollback_of_a_steer_keeps_the_wake_and_work_that_opened_its_turn() {
         // A model switch inside the turn records another context.
         items.push(RolloutItem::TurnContext(turn.to_turn_context_item()));
         items.extend([
-            RolloutItem::ResponseItem(user_message("steer")),
+            RolloutItem::ResponseItem(user_msg("steer")),
             user_message_event("steer"),
-            RolloutItem::ResponseItem(assistant_message("reply to steer")),
+            RolloutItem::ResponseItem(assistant_msg("reply to steer")),
             turn_complete("wake"),
             rolled_back(1),
         ]);
@@ -925,7 +880,7 @@ async fn rollback_of_a_steer_keeps_the_wake_and_work_that_opened_its_turn() {
         let rebuilt = session
             .reconstruct_history_from_rollout(&turn, &journal(&work))
             .await;
-        let mut expected = vec![user_message("user A"), assistant_message("reply A")];
+        let mut expected = vec![user_msg("user A"), assistant_msg("reply A")];
         expected.extend(work);
         assert_eq!(rebuilt.history, expected);
     }
@@ -948,11 +903,11 @@ async fn a_decision_made_before_the_last_compaction_is_not_restored() {
         })
     };
     let mut items = vec![
-        RolloutItem::ResponseItem(user_message("user A")),
-        RolloutItem::ResponseItem(user_message("user B")),
+        RolloutItem::ResponseItem(user_msg("user A")),
+        RolloutItem::ResponseItem(user_msg("user B")),
         compacted_summary("summary B"),
         rolled_back(1),
-        RolloutItem::ResponseItem(user_message("user C")),
+        RolloutItem::ResponseItem(user_msg("user C")),
         control(CompactionControlAction::DeferOnce),
         control(CompactionControlAction::CompactNow),
         compacted_summary("summary C"),
@@ -981,17 +936,17 @@ async fn rollback_of_a_message_typed_during_a_manual_compaction_keeps_the_compac
     // A standalone task prepares no context, so nothing it records belongs to the message.
     let (session, turn) = crate::chaos::tests::make_session_and_context().await;
     let items = vec![
-        RolloutItem::ResponseItem(user_message("user A")),
+        RolloutItem::ResponseItem(user_msg("user A")),
         turn_started("compact", 950_000),
         compacted_summary("summary"),
-        RolloutItem::ResponseItem(user_message("typed meanwhile")),
+        RolloutItem::ResponseItem(user_msg("typed meanwhile")),
         turn_complete("compact"),
         rolled_back(1),
     ];
     let rebuilt = session
         .reconstruct_history_from_rollout(&turn, &items)
         .await;
-    assert_eq!(rebuilt.history, vec![user_message("summary")]);
+    assert_eq!(rebuilt.history, vec![user_msg("summary")]);
     assert_eq!(rebuilt.pressure_window_number, 1);
 }
 
@@ -1003,29 +958,29 @@ async fn state_of_a_finished_or_crashed_turn_does_not_reach_a_later_rollback() {
 
     // The turn crashed before its prompt, and the rollback cuts ahead of where it started.
     let crashed = vec![
-        RolloutItem::ResponseItem(assistant_message("kept")),
-        RolloutItem::ResponseItem(user_message("user A")),
-        RolloutItem::ResponseItem(assistant_message("reply A")),
+        RolloutItem::ResponseItem(assistant_msg("kept")),
+        RolloutItem::ResponseItem(user_msg("user A")),
+        RolloutItem::ResponseItem(assistant_msg("reply A")),
         started.clone(),
         RolloutItem::TurnContext(turn.to_turn_context_item()),
         rollback.clone(),
-        RolloutItem::ResponseItem(user_message("user C")),
+        RolloutItem::ResponseItem(user_msg("user C")),
         rollback.clone(),
     ];
     // The turn's prompt was journaled only as an event.
     let event_only = vec![
         started,
         user_message_event("user B"),
-        RolloutItem::ResponseItem(assistant_message("kept")),
+        RolloutItem::ResponseItem(assistant_msg("kept")),
         turn_complete("b"),
-        RolloutItem::ResponseItem(user_message("user C")),
+        RolloutItem::ResponseItem(user_msg("user C")),
         rollback,
     ];
     for (name, items) in [("crashed", crashed), ("event only", event_only)] {
         let rebuilt = session
             .reconstruct_history_from_rollout(&turn, &items)
             .await;
-        assert_eq!(rebuilt.history, vec![assistant_message("kept")], "{name}");
+        assert_eq!(rebuilt.history, vec![assistant_msg("kept")], "{name}");
     }
 }
 
@@ -1047,14 +1002,14 @@ async fn live_process_rollback_and_resume_after_compacted_turn_preserve_earlier_
         .persist_rollout_items(&[
             turn_started(turn_a_id.clone(), 950_000),
             RolloutItem::TurnContext(first_ctx.clone()),
-            RolloutItem::ResponseItem(user_message("user A")),
-            RolloutItem::ResponseItem(assistant_message("reply A")),
+            RolloutItem::ResponseItem(user_msg("user A")),
+            RolloutItem::ResponseItem(assistant_msg("reply A")),
             turn_complete(turn_a_id),
             turn_started("turn-b", 950_000),
             RolloutItem::TurnContext(second_ctx),
-            RolloutItem::ResponseItem(user_message("user B")),
+            RolloutItem::ResponseItem(user_msg("user B")),
             compacted_summary("summary B"),
-            RolloutItem::ResponseItem(assistant_message("reply B")),
+            RolloutItem::ResponseItem(assistant_msg("reply B")),
             turn_complete("turn-b"),
         ])
         .await;
@@ -1063,7 +1018,7 @@ async fn live_process_rollback_and_resume_after_compacted_turn_preserve_earlier_
     handlers::process_rollback(&session, "rollback-1".to_string(), 1).await;
     assert_eq!(
         session.clone_history().await.raw_items(),
-        vec![user_message("user A"), assistant_message("reply A")]
+        vec![user_msg("user A"), assistant_msg("reply A")]
     );
     assert_eq!(session.state.lock().await.pressure.window_number(), 0);
 
@@ -1072,7 +1027,7 @@ async fn live_process_rollback_and_resume_after_compacted_turn_preserve_earlier_
     resume_history(&resumed, process_id, persisted).await;
     assert_eq!(
         resumed.clone_history().await.raw_items(),
-        vec![user_message("user A"), assistant_message("reply A")]
+        vec![user_msg("user A"), assistant_msg("reply A")]
     );
     assert_eq!(resumed.state.lock().await.pressure.window_number(), 0);
     assert_eq!(
@@ -1273,11 +1228,11 @@ async fn resumed_session_preserves_reflex_window_id_and_claim_across_compaction_
 
     session_a
         .replace_compacted_history(
-            vec![user_message("distilled summary")],
+            vec![user_msg("distilled summary")],
             Some(turn_a.to_turn_context_item()),
             CompactedItem {
                 message: "distilled summary".to_string(),
-                replacement_history: vec![user_message("distilled summary")],
+                replacement_history: vec![user_msg("distilled summary")],
             },
         )
         .await;
@@ -1466,10 +1421,7 @@ async fn rollback_of_turn_with_compaction_reflex_clears_reminder_claim_and_spoof
     session
         .record_conversation_items(
             turn.as_ref(),
-            &[
-                user_message("turn 1 user"),
-                assistant_message("turn 1 reply"),
-            ],
+            &[user_msg("turn 1 user"), assistant_msg("turn 1 reply")],
         )
         .await;
     let window_id = {
@@ -1507,8 +1459,8 @@ async fn rollback_of_turn_with_compaction_reflex_clears_reminder_claim_and_spoof
         &resumed,
         process_id,
         vec![
-            RolloutItem::ResponseItem(user_message(&spoof_body)),
-            RolloutItem::ResponseItem(assistant_message(&spoof_body)),
+            RolloutItem::ResponseItem(user_msg(&spoof_body)),
+            RolloutItem::ResponseItem(assistant_msg(&spoof_body)),
         ],
     )
     .await;

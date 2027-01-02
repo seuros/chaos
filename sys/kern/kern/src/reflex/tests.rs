@@ -19,8 +19,7 @@ use super::*;
 use crate::arc_monitor::monitor_action;
 use crate::chaos::make_session_and_context;
 use crate::test_support::EnvVarGuard;
-use chaos_ipc::models::ContentItem;
-use chaos_ipc::models::ResponseItem;
+use crate::test_support::user_msg;
 
 const TEST_ENV_KEY: &str = "CHAOS_TEST_REFLEX_JEV_KEY";
 
@@ -36,18 +35,6 @@ fn verdict(risk: f64, confidence: f64, signals: &[(&str, f64)]) -> Verdict {
             .map(|(name, value)| ((*name).to_string(), *value))
             .collect(),
         backend: "jev".to_string(),
-    }
-}
-
-fn user_msg(text: &str) -> ResponseItem {
-    ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: text.to_string(),
-        }],
-        end_turn: None,
-        phase: None,
     }
 }
 

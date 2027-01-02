@@ -23,6 +23,25 @@ impl TextArea {
         self.replace_range_raw(range, text);
     }
 
+    pub(super) fn cursor_after_replace(
+        &self,
+        start: usize,
+        end: usize,
+        inserted_len: usize,
+        diff: isize,
+    ) -> usize {
+        if self.cursor_pos < start {
+            // Cursor was before the edited range – no shift.
+            self.cursor_pos
+        } else if self.cursor_pos <= end {
+            // Cursor was inside the replaced range – move to end of the new text.
+            start + inserted_len
+        } else {
+            // Cursor was after the replaced range – shift by the length diff.
+            ((self.cursor_pos as isize) + diff) as usize
+        }
+    }
+
     pub(super) fn replace_range_raw(&mut self, range: Range<usize>, text: &str) {
         assert!(range.start <= range.end);
         let start = range.start.clamp(0, self.text.len());
@@ -39,18 +58,9 @@ impl TextArea {
         self.preferred_col = None;
         self.update_elements_after_replace(start, end, inserted_len);
 
-        // Update the cursor position to account for the edit.
-        self.cursor_pos = if self.cursor_pos < start {
-            // Cursor was before the edited range – no shift.
-            self.cursor_pos
-        } else if self.cursor_pos <= end {
-            // Cursor was inside the replaced range – move to end of the new text.
-            start + inserted_len
-        } else {
-            // Cursor was after the replaced range – shift by the length diff.
-            ((self.cursor_pos as isize) + diff) as usize
-        }
-        .min(self.text.len());
+        self.cursor_pos = self
+            .cursor_after_replace(start, end, inserted_len, diff)
+            .min(self.text.len());
 
         // Ensure cursor is not inside an element
         self.cursor_pos = self.clamp_pos_to_nearest_boundary(self.cursor_pos);

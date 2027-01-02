@@ -78,10 +78,7 @@ impl RequestUserInputOverlay {
         let Some(answer) = self.answers().get(idx) else {
             return false;
         };
-        let has_options = question
-            .options
-            .as_ref()
-            .is_some_and(|options| !options.is_empty());
+        let has_options = Self::question_has_options(question);
         if has_options {
             answer.options_state.selected_idx.is_some() && answer.answer_committed
         } else {

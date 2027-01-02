@@ -1,25 +1,18 @@
 use std::sync::Arc;
 
 use super::*;
-use chaos_vfs::MountConfig;
 use sqlx::Row;
 
 use crate::provider::BackendCronStorage;
 
 #[tokio::test]
 async fn submit_manifest_persists_in_progress_row_with_batch_id() {
-    let tmp = tempfile::tempdir().expect("tmp");
-    let provider = ChaosVfs::from_config(MountConfig::sqlite_home(tmp.path()))
-        .await
-        .expect("provider");
+    let (_tmp, provider) = sqlite_provider().await;
     let pool = provider.sqlite_pool().expect("sqlite pool");
     let store = BackendSpoolStore::from_provider(&provider);
     let cron = BackendCronStorage::from_provider(&provider);
 
-    let backend = Arc::new(RecordingBackend::new());
-    let recorder = backend.clone();
-    let mut registry = SpoolRegistry::new();
-    registry.register(backend);
+    let (recorder, registry) = recording_registry();
 
     let items = vec![
         ("item-1".to_string(), dummy_turn_request("mock-1")),
@@ -60,10 +53,7 @@ async fn submit_manifest_persists_in_progress_row_with_batch_id() {
 
 #[tokio::test]
 async fn submit_manifest_persists_failures_for_missing_and_failing_backends() {
-    let tmp = tempfile::tempdir().expect("tmp");
-    let provider = ChaosVfs::from_config(MountConfig::sqlite_home(tmp.path()))
-        .await
-        .expect("provider");
+    let (_tmp, provider) = sqlite_provider().await;
     let pool = provider.sqlite_pool().expect("sqlite pool");
     let store = BackendSpoolStore::from_provider(&provider);
     let cron = BackendCronStorage::from_provider(&provider);
@@ -115,10 +105,7 @@ async fn submit_manifest_persists_failures_for_missing_and_failing_backends() {
 
 #[tokio::test]
 async fn submit_manifest_replaces_terminal_payload_with_fresh_in_progress_state() {
-    let tmp = tempfile::tempdir().expect("tmp");
-    let provider = ChaosVfs::from_config(MountConfig::sqlite_home(tmp.path()))
-        .await
-        .expect("provider");
+    let (_tmp, provider) = sqlite_provider().await;
     let pool = provider.sqlite_pool().expect("sqlite pool");
     let store = BackendSpoolStore::from_provider(&provider);
     let cron = BackendCronStorage::from_provider(&provider);
@@ -176,10 +163,7 @@ async fn submit_manifest_replaces_terminal_payload_with_fresh_in_progress_state(
 
 #[tokio::test]
 async fn submit_manifest_rejects_empty_batches() {
-    let tmp = tempfile::tempdir().expect("tmp");
-    let provider = ChaosVfs::from_config(MountConfig::sqlite_home(tmp.path()))
-        .await
-        .expect("provider");
+    let (_tmp, provider) = sqlite_provider().await;
     let store = BackendSpoolStore::from_provider(&provider);
     let cron = BackendCronStorage::from_provider(&provider);
     let backend = Arc::new(RecordingBackend::new());

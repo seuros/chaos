@@ -356,11 +356,7 @@ impl Session {
             return;
         }
         if owner_pending() {
-            self.services
-                .internal_task_store
-                .continuation_finished(&context.sub_id)
-                .await;
-            let _ = self.checkpoint_background_tasks().await;
+            self.abandon_continuation(&context.sub_id).await;
             return;
         }
         // Only runner admission consumes an opt-in wait. A queued success alone
@@ -379,15 +375,19 @@ impl Session {
             }
         };
         if !still_ready {
-            self.services
-                .internal_task_store
-                .continuation_finished(&context.sub_id)
-                .await;
-            let _ = self.checkpoint_background_tasks().await;
+            self.abandon_continuation(&context.sub_id).await;
             return;
         }
         self.spawn_task(context, Vec::new(), crate::tasks::RegularTask::Completion)
             .await;
+    }
+
+    async fn abandon_continuation(&self, turn_id: &str) {
+        self.services
+            .internal_task_store
+            .continuation_finished(turn_id)
+            .await;
+        let _ = self.checkpoint_background_tasks().await;
     }
 
     /// The model stopped asking to be woken for `(server, uri)`: withdraw a wake still waiting

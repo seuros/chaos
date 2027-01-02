@@ -14,6 +14,12 @@ use sqlx::SqlitePool;
 
 mod saga;
 
+const LIST_SQL: &str = "\
+    SELECT manifest_id, backend, batch_id, status, request_count, payload_json, \
+            result_json, raw_result, error, submitted_at, completed_at, \
+            created_at, updated_at, saga_json \
+     FROM spool_jobs ORDER BY created_at DESC, manifest_id DESC";
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub(crate) struct SpoolRow {
     pub manifest_id: String,
@@ -202,14 +208,9 @@ impl SpoolStore {
     }
 
     pub async fn list(&self) -> anyhow::Result<Vec<SpoolRow>> {
-        let rows = sqlx::query_as::<_, SpoolRow>(
-            "SELECT manifest_id, backend, batch_id, status, request_count, payload_json, \
-                    result_json, raw_result, error, submitted_at, completed_at, \
-                    created_at, updated_at, saga_json \
-             FROM spool_jobs ORDER BY created_at DESC, manifest_id DESC",
-        )
-        .fetch_all(&self.pool)
-        .await?;
+        let rows = sqlx::query_as::<_, SpoolRow>(LIST_SQL)
+            .fetch_all(&self.pool)
+            .await?;
         Ok(rows)
     }
 }
@@ -384,14 +385,9 @@ impl PostgresSpoolStore {
     }
 
     pub async fn list(&self) -> anyhow::Result<Vec<SpoolRow>> {
-        let rows = sqlx::query_as::<_, SpoolRow>(
-            "SELECT manifest_id, backend, batch_id, status, request_count, payload_json, \
-                    result_json, raw_result, error, submitted_at, completed_at, \
-                    created_at, updated_at, saga_json \
-             FROM spool_jobs ORDER BY created_at DESC, manifest_id DESC",
-        )
-        .fetch_all(&self.pool)
-        .await?;
+        let rows = sqlx::query_as::<_, SpoolRow>(LIST_SQL)
+            .fetch_all(&self.pool)
+            .await?;
         Ok(rows)
     }
 }

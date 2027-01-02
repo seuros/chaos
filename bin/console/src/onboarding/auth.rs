@@ -145,6 +145,37 @@ fn numbered_item_lines(
     vec![title_line, description_line]
 }
 
+fn render_cancellable_link(
+    mut lines: Vec<Line<'_>>,
+    area: Rect,
+    buf: &mut Buffer,
+    url: Option<&str>,
+) {
+    lines.push("  Press Esc to cancel".dim().into());
+    crate::onboarding::render_wrapped(lines, area, buf);
+
+    // Wrap cyan+underlined URL cells with OSC 8 so the terminal treats
+    // the entire region as a single clickable hyperlink.
+    if let Some(url) = url {
+        mark_url_hyperlink(buf, area, url);
+    }
+}
+
+fn picker_window(
+    area_height: u16,
+    has_error: bool,
+    row_height: u16,
+    selected: usize,
+    len: usize,
+) -> (usize, usize) {
+    let reserved = if has_error { 8 } else { 6 };
+    let visible = usize::from(area_height.saturating_sub(reserved) / row_height).max(1);
+    let start = selected
+        .saturating_sub(visible / 2)
+        .min(len.saturating_sub(visible));
+    (visible, start)
+}
+
 fn push_error_line(lines: &mut Vec<Line<'static>>, error: Option<String>) {
     if let Some(error) = error {
         lines.push("".into());
@@ -669,9 +700,7 @@ impl AccountsWidget {
         lines.push("  Enter select · 1–9 shortcut · Esc back".dim().into());
         push_error_line(&mut lines, error);
 
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .render(area, buf);
+        crate::onboarding::render_wrapped(lines, area, buf);
     }
 
     fn render_pick_mode(&self, area: Rect, buf: &mut Buffer) {
@@ -717,11 +746,13 @@ impl AccountsWidget {
             .iter()
             .position(|o| *o == self.highlighted_mode)
             .unwrap_or(0);
-        let reserved = if self.error_message().is_some() { 8 } else { 6 };
-        let visible = usize::from(area.height.saturating_sub(reserved) / 3).max(1);
-        let start = selected
-            .saturating_sub(visible / 2)
-            .min(options.len().saturating_sub(visible));
+        let (visible, start) = picker_window(
+            area.height,
+            self.error_message().is_some(),
+            3,
+            selected,
+            options.len(),
+        );
         if options.len() > visible {
             lines[1] = format!(
                 "  Showing {}–{} of {} options",
@@ -783,9 +814,7 @@ impl AccountsWidget {
         lines.push("  Press Esc to go back".dim().into());
         push_error_line(&mut lines, self.error_message());
 
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .render(area, buf);
+        crate::onboarding::render_wrapped(lines, area, buf);
     }
 
     fn render_continue_in_browser(&self, area: Rect, buf: &mut Buffer) {
@@ -825,16 +854,7 @@ impl AccountsWidget {
             None
         };
 
-        lines.push("  Press Esc to cancel".dim().into());
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .render(area, buf);
-
-        // Wrap cyan+underlined URL cells with OSC 8 so the terminal treats
-        // the entire region as a single clickable hyperlink.
-        if let Some(url) = &auth_url {
-            mark_url_hyperlink(buf, area, url);
-        }
+        render_cancellable_link(lines, area, buf, auth_url.as_deref());
     }
 
     fn render_chatgpt_success_message(&self, area: Rect, buf: &mut Buffer) {
@@ -856,9 +876,7 @@ impl AccountsWidget {
                 .into(),
         ];
 
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .render(area, buf);
+        crate::onboarding::render_wrapped(lines, area, buf);
     }
 
     fn render_chatgpt_success(&self, area: Rect, buf: &mut Buffer) {
@@ -876,9 +894,7 @@ impl AccountsWidget {
                 .into(),
         ];
 
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .render(area, buf);
+        crate::onboarding::render_wrapped(lines, area, buf);
     }
 
     fn render_api_key_configured(&self, area: Rect, buf: &mut Buffer, provider: &AccountProvider) {
@@ -894,9 +910,7 @@ impl AccountsWidget {
             .into(),
         ];
 
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .render(area, buf);
+        crate::onboarding::render_wrapped(lines, area, buf);
     }
 
     fn render_api_key_entry(&self, area: Rect, buf: &mut Buffer, state: &ApiKeyInputState) {

@@ -3,6 +3,7 @@ use chaos_ipc::account::PlanType;
 use chaos_ipc::protocol::CreditsSnapshot;
 use chaos_ipc::protocol::RateLimitWindow;
 use rama::http::HeaderMap;
+use rama::http::header::AsHeaderName;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::fmt::Display;
@@ -266,7 +267,10 @@ fn parse_header_bool(headers: &HeaderMap, name: &str) -> Option<bool> {
     }
 }
 
-fn parse_header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+pub(crate) fn parse_header_str<'a>(
+    headers: &'a HeaderMap,
+    name: impl AsHeaderName,
+) -> Option<&'a str> {
     headers.get(name)?.to_str().ok()
 }
 
@@ -310,23 +314,24 @@ fn select_header_prefix(
         .unwrap_or_else(|| candidates[0].clone())
 }
 
+fn default_header_prefixes(use_openai_codex_headers: bool) -> Vec<String> {
+    if use_openai_codex_headers {
+        return vec!["x-codex".to_string(), "x-chaos".to_string()];
+    }
+    vec!["x-chaos".to_string()]
+}
+
 fn header_prefix_candidates(
     requested_limit: Option<&str>,
     use_openai_codex_headers: bool,
 ) -> Vec<String> {
     let Some(requested_limit) = requested_limit else {
-        if use_openai_codex_headers {
-            return vec!["x-codex".to_string(), "x-chaos".to_string()];
-        }
-        return vec!["x-chaos".to_string()];
+        return default_header_prefixes(use_openai_codex_headers);
     };
 
     let normalized = normalize_limit_id(requested_limit);
     if matches!(normalized.as_str(), "chaos" | "codex") {
-        if use_openai_codex_headers {
-            return vec!["x-codex".to_string(), "x-chaos".to_string()];
-        }
-        return vec!["x-chaos".to_string()];
+        return default_header_prefixes(use_openai_codex_headers);
     }
     let hyphenated = normalized.replace('_', "-");
     let suffix = normalized

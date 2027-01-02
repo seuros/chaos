@@ -185,14 +185,7 @@ impl SessionManager {
                 continue;
             }
             let mut done = session.done.subscribe();
-            let finished = tokio::time::timeout_at(deadline, async {
-                while !*done.borrow_and_update() {
-                    if done.changed().await.is_err() {
-                        break;
-                    }
-                }
-            })
-            .await;
+            let finished = tokio::time::timeout_at(deadline, raised(&mut done)).await;
             if finished.is_err() {
                 session.data.lock().unwrap().mark_unknown();
                 if let Some(owner) = session.ledger.get() {
@@ -726,17 +719,19 @@ impl SessionData {
         }
     }
 
+    fn is_active(&self, id: &str) -> bool {
+        self.active.as_ref().map(|turn| turn.id.as_str()) == Some(id)
+    }
+
     fn require_active(&self, id: &str) -> Result<(), ApiError> {
-        if self.status != SessionLifecycleState::Running
-            || self.active.as_ref().map(|turn| turn.id.as_str()) != Some(id)
-        {
+        if self.status != SessionLifecycleState::Running || !self.is_active(id) {
             return Err(ApiError::conflict("expected turn is not active"));
         }
         Ok(())
     }
 
     fn finish_turn(&mut self, id: &str, outcome: TurnLifecycleState) {
-        if self.active.as_ref().map(|turn| turn.id.as_str()) != Some(id) {
+        if !self.is_active(id) {
             return;
         }
         let status = &mut self.turns.get_mut(id).unwrap().snapshot.status;
@@ -748,7 +743,7 @@ impl SessionData {
     }
 
     fn settle_turn(&mut self, id: &str) {
-        if self.active.as_ref().map(|turn| turn.id.as_str()) != Some(id) {
+        if !self.is_active(id) {
             return;
         }
         self.active = None;
@@ -856,6 +851,14 @@ impl SessionData {
     }
 }
 
+async fn raised(flag: &mut watch::Receiver<bool>) {
+    while !*flag.borrow_and_update() {
+        if flag.changed().await.is_err() {
+            break;
+        }
+    }
+}
+
 fn replay_value(event: &Event) -> (serde_json::Value, usize) {
     let value = serde_json::to_value(event).expect("kernel Event is JSON serializable");
     let bytes = value.to_string().len();
@@ -879,10 +882,7 @@ fn bounded_text(text: &str, limit: usize) -> (String, bool) {
 }
 
 fn fingerprint(request: &TurnRequest) -> String {
-    Sha256::digest(serde_json::to_vec(request).unwrap())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    crate::hex(&Sha256::digest(serde_json::to_vec(request).unwrap()))
 }
 
 fn claim_fingerprint(fingerprint: &str) -> u64 {

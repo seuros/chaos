@@ -33,21 +33,24 @@ pub(crate) fn test_session_telemetry() -> SessionTelemetry {
 pub(crate) fn build_metrics_with_defaults(
     default_tags: &[(&str, &str)],
 ) -> Result<(MetricsClient, InMemoryMetricExporter)> {
-    let exporter = InMemoryMetricExporter::default();
-    let mut config = MetricsConfig::in_memory("test", "chaos-cli", CHAOS_VERSION, exporter.clone());
-    for (key, value) in default_tags {
-        config = config.with_tag(*key, *value)?;
-    }
-    let metrics = MetricsClient::new(config)?;
-    Ok((metrics, exporter))
+    build_metrics(default_tags, false)
 }
 
 pub(crate) fn build_runtime_metrics_with_defaults(
     default_tags: &[(&str, &str)],
 ) -> Result<(MetricsClient, InMemoryMetricExporter)> {
+    build_metrics(default_tags, true)
+}
+
+fn build_metrics(
+    default_tags: &[(&str, &str)],
+    runtime_reader: bool,
+) -> Result<(MetricsClient, InMemoryMetricExporter)> {
     let exporter = InMemoryMetricExporter::default();
-    let mut config = MetricsConfig::in_memory("test", "chaos-cli", CHAOS_VERSION, exporter.clone())
-        .with_runtime_reader();
+    let mut config = MetricsConfig::in_memory("test", "chaos-cli", CHAOS_VERSION, exporter.clone());
+    if runtime_reader {
+        config = config.with_runtime_reader();
+    }
     for (key, value) in default_tags {
         config = config.with_tag(*key, *value)?;
     }
@@ -79,6 +82,17 @@ pub(crate) fn find_metric<'a>(
     None
 }
 
+fn expect_metric<'a>(resource_metrics: &'a ResourceMetrics, name: &str) -> &'a Metric {
+    find_metric(resource_metrics, name).unwrap_or_else(|| panic!("metric {name} missing"))
+}
+
+pub(crate) fn attr_map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|(key, value)| (key.to_string(), value.to_string()))
+        .collect()
+}
+
 pub(crate) fn attributes_to_map<'a>(
     attributes: impl Iterator<Item = &'a KeyValue>,
 ) -> BTreeMap<String, String> {
@@ -91,8 +105,7 @@ pub(crate) fn histogram_data(
     resource_metrics: &ResourceMetrics,
     name: &str,
 ) -> (Vec<f64>, Vec<u64>, f64, u64) {
-    let metric =
-        find_metric(resource_metrics, name).unwrap_or_else(|| panic!("metric {name} missing"));
+    let metric = expect_metric(resource_metrics, name);
     match metric.data() {
         AggregatedMetrics::F64(data) => match data {
             MetricData::Histogram(histogram) => {
@@ -113,8 +126,7 @@ pub(crate) fn counter_value_and_attributes(
     resource_metrics: &ResourceMetrics,
     name: &str,
 ) -> (u64, BTreeMap<String, String>) {
-    let metric =
-        find_metric(resource_metrics, name).unwrap_or_else(|| panic!("metric {name} missing"));
+    let metric = expect_metric(resource_metrics, name);
     match metric.data() {
         AggregatedMetrics::U64(data) => match data {
             MetricData::Sum(sum) => {
@@ -144,8 +156,7 @@ pub(crate) fn histogram_attributes(
     resource_metrics: &ResourceMetrics,
     name: &str,
 ) -> BTreeMap<String, String> {
-    let metric =
-        find_metric(resource_metrics, name).unwrap_or_else(|| panic!("metric {name} missing"));
+    let metric = expect_metric(resource_metrics, name);
     match metric.data() {
         AggregatedMetrics::F64(data) => match data {
             MetricData::Histogram(histogram) => {

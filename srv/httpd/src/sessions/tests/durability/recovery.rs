@@ -1,7 +1,7 @@
 use super::*;
 use crate::sessions::durable::recovery::ResolveRequest;
+use crate::test_support::body_bytes;
 use rama::Service;
-use rama::http::body::util::BodyExt;
 use rama::http::{Body, Request};
 use serde_json::{Value, json};
 
@@ -55,10 +55,7 @@ impl Fixture {
 
     pub(super) async fn restored(&self) -> (Arc<SessionManager>, Arc<Session>, Arc<Semaphore>) {
         let capacity = Arc::new(Semaphore::new(1));
-        let (manager, recovered) =
-            SessionManager::restore(8, Duration::from_secs(3600), self.store.clone(), &capacity)
-                .await
-                .unwrap();
+        let (manager, recovered) = restored(self.store.clone(), &capacity).await;
         assert!(recovered.is_empty(), "recovery never boots an executor");
         let session = manager.get(&self.session.id).unwrap();
         (Arc::new(manager), session, capacity)
@@ -106,7 +103,7 @@ async fn recovery_rejects_ordinary_credentials_and_stale_or_unconfirmed_targets(
     let (_home, state) = state(&fixture).await;
     let inspection = serve(&state, "GET", &fixture.session, Body::empty(), false).await;
     assert_eq!(inspection.status(), StatusCode::OK);
-    let bytes = inspection.into_body().collect().await.unwrap().to_bytes();
+    let bytes = body_bytes(inspection).await;
     let view: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(view["recovery"]["can_resolve"], true);
     assert_eq!(
@@ -169,16 +166,7 @@ async fn recovery_rejects_ordinary_credentials_and_stale_or_unconfirmed_targets(
         fixture.session.snapshot().status,
         SessionLifecycleState::Unknown
     );
-    assert!(matches!(
-        fixture
-            .store
-            .call(ExecutionRequest::GetResolution {
-                session_id: Uuid::parse_str(&fixture.session.id).unwrap()
-            })
-            .await
-            .unwrap(),
-        ExecutionResponse::Resolution(None)
-    ));
+    fixture.assert_unresolved().await;
     fixture.db.close().await;
 }
 
@@ -236,16 +224,7 @@ async fn failed_resolution_rolls_back_audit_terminal_outcome_and_capacity_releas
         fixture.persisted_turn(&id).await.state,
         TurnLifecycleState::Unknown
     );
-    assert!(matches!(
-        fixture
-            .store
-            .call(ExecutionRequest::GetResolution {
-                session_id: Uuid::parse_str(&fixture.session.id).unwrap()
-            })
-            .await
-            .unwrap(),
-        ExecutionResponse::Resolution(None)
-    ));
+    fixture.assert_unresolved().await;
     fixture.db.clear_transition_fault().await;
     assert!(
         fixture.session.resolve(request.clone()).await.is_err(),
@@ -288,16 +267,7 @@ async fn disconnected_resolution_is_audited_retry_safe_and_never_replays_after_r
         )
         .await
     });
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        wait_until(&fixture.session, |_| {
-            fixture.session.admission.try_lock().is_err()
-        }),
-    )
-    .await
-    .unwrap();
-    caller.abort();
-    let _ = caller.await;
+    abort_once_admitting(&fixture, caller).await;
     assert_eq!(fixture.manager.ingress.available_permits(), 15);
     write_lock.release().await;
     status(&fixture.session, SessionLifecycleState::Closed).await;

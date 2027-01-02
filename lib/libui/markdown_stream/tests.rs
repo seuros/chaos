@@ -1,5 +1,9 @@
 use super::*;
 use crate::history_cell::{AgentMessageCell, HistoryCell};
+use crate::render::line_utils::line_plain_text;
+use crate::test_support::full_markdown_render;
+use crate::test_support::loose_vs_tight_deltas;
+use crate::test_support::loose_vs_tight_rendered_lines;
 use crate::test_support::plain_line_strings;
 
 async fn no_commit_until_newline() {
@@ -114,12 +118,7 @@ async fn e2e_stream_blockquote_nested_uses_success_color() {
     let non_blank: Vec<_> = out
         .into_iter()
         .filter(|l| {
-            let s = l
-                .spans
-                .iter()
-                .map(|sp| sp.content.clone())
-                .collect::<Vec<_>>()
-                .join("");
+            let s = line_plain_text(l);
             let t = s.trim();
             // Ignore quote-only blank lines like ">" inserted at paragraph boundaries.
             !(t.is_empty() || t == ">")
@@ -149,13 +148,9 @@ async fn e2e_stream_nested_mixed_lists_ordered_marker_is_light_blue() {
     ];
     let out = super::simulate_stream_markdown_for_tests(&md, true);
     // Find the line that contains the third-level ordered text
-    let find_idx = out.iter().position(|l| {
-        l.spans
-            .iter()
-            .map(|s| s.content.clone())
-            .collect::<String>()
-            .contains("Third level (ordered)")
-    });
+    let find_idx = out
+        .iter()
+        .position(|l| line_plain_text(l).contains("Third level (ordered)"));
     let idx = find_idx.expect("expected third-level ordered line");
     let line = &out[idx];
     // Expect at least one span on this line to carry the ordered-list
@@ -182,12 +177,7 @@ async fn e2e_stream_blockquote_wrap_preserves_success_style() {
     let non_blank: Vec<_> = wrapped
         .into_iter()
         .filter(|l| {
-            let s = l
-                .spans
-                .iter()
-                .map(|sp| sp.content.clone())
-                .collect::<Vec<_>>()
-                .join("");
+            let s = line_plain_text(l);
             !s.trim().is_empty()
         })
         .collect();
@@ -213,16 +203,7 @@ async fn heading_starts_on_new_line_when_following_paragraph() {
     let mut c = super::MarkdownStreamCollector::new(None, &super::test_cwd());
     c.push_delta("Hello.\n");
     let out1 = c.commit_complete_lines();
-    let s1: Vec<String> = out1
-        .iter()
-        .map(|l| {
-            l.spans
-                .iter()
-                .map(|s| s.content.clone())
-                .collect::<Vec<_>>()
-                .join("")
-        })
-        .collect();
+    let s1 = plain_line_strings(&out1);
     assert!(
         out1.is_empty(),
         "trailing paragraph remains mutable: {s1:?}"
@@ -230,32 +211,15 @@ async fn heading_starts_on_new_line_when_following_paragraph() {
 
     c.push_delta("## Heading\n");
     let out2 = c.commit_complete_lines();
-    let s2: Vec<String> = out2
-        .iter()
-        .map(|l| {
-            l.spans
-                .iter()
-                .map(|s| s.content.clone())
-                .collect::<Vec<_>>()
-                .join("")
-        })
-        .collect();
+    let s2 = plain_line_strings(&out2);
     assert_eq!(
         s2,
         vec!["Hello.", "", "## Heading"],
         "the next block closes the preceding paragraph"
     );
 
-    let line_to_string = |l: &ratatui::text::Line<'_>| -> String {
-        l.spans
-            .iter()
-            .map(|s| s.content.clone())
-            .collect::<Vec<_>>()
-            .join("")
-    };
-
-    assert_eq!(line_to_string(&out2[0]), "Hello.");
-    assert_eq!(line_to_string(&out2[2]), "## Heading");
+    assert_eq!(line_plain_text(&out2[0]), "Hello.");
+    assert_eq!(line_plain_text(&out2[2]), "## Heading");
 }
 
 #[cfg(test)]
@@ -271,16 +235,7 @@ async fn heading_not_inlined_when_split_across_chunks() {
     // Introduce the newline that completes the paragraph and the start of the heading.
     c.push_delta("\n## Adding Bird subcommand");
     let out1 = c.commit_complete_lines();
-    let s1: Vec<String> = out1
-        .iter()
-        .map(|l| {
-            l.spans
-                .iter()
-                .map(|s| s.content.clone())
-                .collect::<Vec<_>>()
-                .join("")
-        })
-        .collect();
+    let s1 = plain_line_strings(&out1);
     assert_eq!(
         s1,
         Vec::<String>::new(),
@@ -290,16 +245,7 @@ async fn heading_not_inlined_when_split_across_chunks() {
     // Now finish the heading line with the trailing newline.
     c.push_delta("\n");
     let out2 = c.commit_complete_lines();
-    let s2: Vec<String> = out2
-        .iter()
-        .map(|l| {
-            l.spans
-                .iter()
-                .map(|s| s.content.clone())
-                .collect::<Vec<_>>()
-                .join("")
-        })
-        .collect();
+    let s2 = plain_line_strings(&out2);
     assert_eq!(
         s2,
         vec!["Sounds good!", "", "## Adding Bird subcommand"],
@@ -307,19 +253,8 @@ async fn heading_not_inlined_when_split_across_chunks() {
     );
 
     // Sanity check raw markdown rendering for a simple line does not produce spurious extras.
-    let mut rendered: Vec<ratatui::text::Line<'static>> = Vec::new();
-    let test_cwd = super::test_cwd();
-    crate::markdown::append_markdown("Hello.\n", None, Some(test_cwd.as_path()), &mut rendered);
-    let rendered_strings: Vec<String> = rendered
-        .iter()
-        .map(|l| {
-            l.spans
-                .iter()
-                .map(|s| s.content.clone())
-                .collect::<Vec<_>>()
-                .join("")
-        })
-        .collect();
+    let rendered = full_markdown_render("Hello.\n");
+    let rendered_strings = plain_line_strings(&rendered);
     assert_eq!(
         rendered_strings,
         vec!["Hello."],
@@ -409,9 +344,7 @@ async fn utf8_boundary_safety_and_wide_chars() {
     let streamed = simulate_stream_markdown_for_tests(&deltas, true);
     let streamed_str = plain_line_strings(&streamed);
 
-    let mut rendered_all: Vec<ratatui::text::Line<'static>> = Vec::new();
-    let test_cwd = super::test_cwd();
-    crate::markdown::append_markdown(input, None, Some(test_cwd.as_path()), &mut rendered_all);
+    let rendered_all = full_markdown_render(input);
     let rendered_all_str = plain_line_strings(&rendered_all);
 
     assert_eq!(
@@ -523,9 +456,7 @@ async fn loose_list_with_split_dashes_matches_full_render() {
     let streamed_strs = plain_line_strings(&streamed);
 
     let full: String = deltas.iter().copied().collect();
-    let mut rendered_all: Vec<ratatui::text::Line<'static>> = Vec::new();
-    let test_cwd = super::test_cwd();
-    crate::markdown::append_markdown(&full, None, Some(test_cwd.as_path()), &mut rendered_all);
+    let rendered_all = full_markdown_render(&full);
     let rendered_all_strs = plain_line_strings(&rendered_all);
 
     assert_eq!(
@@ -537,98 +468,17 @@ async fn loose_list_with_split_dashes_matches_full_render() {
 #[cfg(test)]
 async fn loose_vs_tight_list_items_streaming_matches_full() {
     // Deltas extracted from the session log around 2025-08-27T00:33:18.216Z
-    let deltas = vec![
-        "\n\n",
-        "Loose",
-        " vs",
-        ".",
-        " tight",
-        " list",
-        " items",
-        ":\n",
-        "1",
-        ".",
-        " Tight",
-        " item",
-        "\n",
-        "2",
-        ".",
-        " Another",
-        " tight",
-        " item",
-        "\n\n",
-        "1",
-        ".",
-        " Loose",
-        " item",
-        " with",
-        " its",
-        " own",
-        " paragraph",
-        ".\n\n",
-        "  ",
-        " This",
-        " paragraph",
-        " belongs",
-        " to",
-        " the",
-        " same",
-        " list",
-        " item",
-        ".\n\n",
-        "2",
-        ".",
-        " Second",
-        " loose",
-        " item",
-        " with",
-        " a",
-        " nested",
-        " list",
-        " after",
-        " a",
-        " blank",
-        " line",
-        ".\n\n",
-        "  ",
-        " -",
-        " Nested",
-        " bullet",
-        " under",
-        " a",
-        " loose",
-        " item",
-        "\n",
-        "  ",
-        " -",
-        " Another",
-        " nested",
-        " bullet",
-        "\n\n",
-    ];
+    let deltas = loose_vs_tight_deltas();
 
     let streamed = simulate_stream_markdown_for_tests(&deltas, true);
     let streamed_strs = plain_line_strings(&streamed);
 
     // Compute a full render for diagnostics only.
     let full: String = deltas.iter().copied().collect();
-    let mut rendered_all: Vec<ratatui::text::Line<'static>> = Vec::new();
-    let test_cwd = super::test_cwd();
-    crate::markdown::append_markdown(&full, None, Some(test_cwd.as_path()), &mut rendered_all);
+    let _rendered_all = full_markdown_render(&full);
 
     // Also assert exact expected plain strings for clarity.
-    let expected = vec![
-        "Loose vs. tight list items:".to_string(),
-        "".to_string(),
-        "1. Tight item".to_string(),
-        "2. Another tight item".to_string(),
-        "3. Loose item with its own paragraph.".to_string(),
-        "".to_string(),
-        "   This paragraph belongs to the same list item.".to_string(),
-        "4. Second loose item with a nested list after a blank line.".to_string(),
-        "    - Nested bullet under a loose item".to_string(),
-        "    - Another nested bullet".to_string(),
-    ];
+    let expected = loose_vs_tight_rendered_lines();
     assert_eq!(
         streamed_strs, expected,
         "expected exact rendered lines for loose/tight section"
@@ -640,9 +490,7 @@ async fn assert_streamed_equals_full(deltas: &[&str]) {
     let streamed = simulate_stream_markdown_for_tests(deltas, true);
     let streamed_strs = plain_line_strings(&streamed);
     let full: String = deltas.iter().copied().collect();
-    let mut rendered: Vec<ratatui::text::Line<'static>> = Vec::new();
-    let test_cwd = super::test_cwd();
-    crate::markdown::append_markdown(&full, None, Some(test_cwd.as_path()), &mut rendered);
+    let rendered = full_markdown_render(&full);
     let rendered_strs = plain_line_strings(&rendered);
     assert_eq!(streamed_strs, rendered_strs, "full:\n---\n{full}\n---");
 }

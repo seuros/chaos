@@ -19,30 +19,11 @@ use pretty_assertions::assert_eq;
 use rama::futures;
 
 fn turn(model: &str) -> TurnRequest {
-    TurnRequest {
-        ephemeral: Vec::new(),
-        continuation: None,
-        model: model.into(),
-        instructions: String::new(),
-        input: vec![],
-        tools: vec![],
-        parallel_tool_calls: false,
-        reasoning: None,
-        output_schema: None,
-        verbosity: None,
-        turn_state: None,
-        extensions: serde_json::Map::new(),
-    }
+    crate::endpoint::test_support::empty_turn_request(model)
 }
 
 fn user(text: &str) -> ResponseItem {
-    ResponseItem::Message {
-        id: None,
-        role: "user".into(),
-        content: vec![ContentItem::InputText { text: text.into() }],
-        end_turn: None,
-        phase: None,
-    }
+    crate::endpoint::test_support::text_message("user", text)
 }
 
 fn assistant(text: &str) -> ResponseItem {
@@ -403,13 +384,7 @@ fn partial_usage_is_unknown_rather_than_zero() {
 }
 
 fn developer(text: &str) -> ResponseItem {
-    ResponseItem::Message {
-        id: None,
-        role: "developer".into(),
-        content: vec![ContentItem::InputText { text: text.into() }],
-        end_turn: None,
-        phase: None,
-    }
+    crate::endpoint::test_support::text_message("developer", text)
 }
 
 fn shell_tool() -> chaos_abi::ToolDef {

@@ -23,7 +23,6 @@ use crate::tools::spec::ToolsConfigParams;
 use crate::tools::spec::build_specs;
 use crate::turn_diff_tracker::TurnDiffTracker;
 use chaos_ipc::ProcessId;
-use chaos_ipc::models::ContentItem;
 use chaos_ipc::models::FunctionCallOutputBody;
 use chaos_ipc::models::ResponseInputItem;
 use chaos_ipc::models::ResponseItem;
@@ -54,6 +53,12 @@ async fn persistent_session_and_context() -> (tempfile::TempDir, crate::chaos::S
     (home, session, turn)
 }
 
+#[derive(Debug, Deserialize)]
+struct SpawnAgentResult {
+    agent_id: String,
+    nickname: Option<String>,
+}
+
 struct ValidationCase {
     name: &'static str,
     tool_name: &'static str,
@@ -75,6 +80,17 @@ fn invocation(
         tool_namespace: None,
         payload,
     }
+}
+
+fn first_allowed_sandbox_policy(
+    constraint: &crate::config::Constrained<SandboxPolicy>,
+    base: SandboxPolicy,
+    candidates: [SandboxPolicy; 3],
+) -> SandboxPolicy {
+    candidates
+        .into_iter()
+        .find(|candidate| *candidate != base && constraint.can_set(candidate).is_ok())
+        .unwrap_or(base)
 }
 
 fn function_payload(args: serde_json::Value) -> ToolPayload {
@@ -117,19 +133,7 @@ where
 }
 
 fn system_input_text(items: &[ResponseItem]) -> String {
-    items
-        .iter()
-        .filter_map(|item| match item {
-            ResponseItem::Message { role, content, .. } if role == "system" => Some(content),
-            _ => None,
-        })
-        .flat_map(|content| content.iter())
-        .filter_map(|item| match item {
-            ContentItem::InputText { text } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    crate::chaos::developer_input_texts(items).join("\n")
 }
 
 fn attach_process_manager(session: &mut crate::chaos::Session) -> ProcessTable {
@@ -138,14 +142,68 @@ fn attach_process_manager(session: &mut crate::chaos::Session) -> ProcessTable {
     manager
 }
 
+async fn session_with_started_agent() -> (
+    tempfile::TempDir,
+    crate::chaos::Session,
+    TurnContext,
+    ProcessTable,
+    crate::process_table::NewProcess,
+) {
+    let (home, mut session, turn) = persistent_session_and_context().await;
+    let manager = attach_process_manager(&mut session);
+    let config = turn.config.as_ref().clone();
+    let thread = manager.start_process(config).await.expect("start thread");
+    (home, session, turn, manager, thread)
+}
+
+fn wait_agent_invocation(
+    session: crate::chaos::Session,
+    turn: TurnContext,
+    agent_id: ProcessId,
+    timeout_ms: i64,
+) -> ToolInvocation {
+    invocation(
+        Arc::new(session),
+        Arc::new(turn),
+        "wait_agent",
+        function_payload(json!({
+            "ids": [agent_id.to_string()],
+            "timeout_ms": timeout_ms
+        })),
+    )
+}
+
+fn expected_child_config(turn: &TurnContext) -> crate::config::Config {
+    let mut expected = (*turn.config).clone();
+    expected.model = Some(turn.model_info.slug.clone());
+    expected.model_provider = turn.provider.clone();
+    expected.model_reasoning_effort = turn.reasoning_effort;
+    expected.model_reasoning_summary = Some(turn.reasoning_summary);
+    expected.developer_instructions = turn.developer_instructions.clone();
+    expected.compact_prompt = turn.compact_prompt.clone();
+    expected.permissions.shell_environment_policy = turn.shell_environment_policy.clone();
+    expected.alcatraz_exe = turn.alcatraz_exe.clone();
+    expected.cwd = turn.cwd.clone();
+    expected
+        .permissions
+        .approval_policy
+        .set(ApprovalPolicy::Interactive)
+        .expect("approval policy set");
+    expected
+        .permissions
+        .sandbox_policy
+        .set(
+            turn.vfs_policy
+                .to_sandbox_policy(turn.socket_policy, &turn.cwd)
+                .expect("sandbox policy projection"),
+        )
+        .expect("sandbox policy set");
+    expected
+}
+
 fn set_depth_limited_sub_agent_source(session: &crate::chaos::Session, turn: &mut TurnContext) {
     let max_depth = turn.config.agent_max_depth;
-    turn.session_source = SessionSource::SubAgent(SubAgentSource::ProcessSpawn {
-        parent_process_id: session.conversation_id,
-        depth: max_depth,
-        agent_nickname: None,
-        agent_role: None,
-    });
+    turn.session_source = process_spawn_source(session.conversation_id, max_depth, None);
 }
 
 async fn invoke_validation_handler<F, S>(
@@ -318,15 +376,8 @@ async fn collab_input_handlers_reject_message_and_items_together() {
 
 #[tokio::test]
 async fn spawn_agent_uses_scout_role_and_preserves_approval_policy() {
-    #[derive(Debug, Deserialize)]
-    struct SpawnAgentResult {
-        agent_id: String,
-        nickname: Option<String>,
-    }
-
     let (_home, mut session, mut turn) = persistent_session_and_context().await;
-    let manager = process_table();
-    session.services.agent_control = manager.agent_control();
+    let manager = attach_process_manager(&mut session);
     let mut config = (*turn.config).clone();
     let provider = built_in_model_providers()["openai"].clone();
     config.model_provider_id = "openai".to_string();
@@ -395,20 +446,17 @@ async fn spawn_agent_errors_when_manager_dropped() {
 
 #[tokio::test]
 async fn spawn_agent_reapplies_runtime_sandbox_after_role_config() {
-    fn pick_allowed_sandbox_policy(
-        constraint: &crate::config::Constrained<SandboxPolicy>,
-        base: SandboxPolicy,
-    ) -> SandboxPolicy {
-        let candidates = [
-            SandboxPolicy::RootAccess,
-            SandboxPolicy::new_workspace_write_policy(),
-            SandboxPolicy::new_read_only_policy(),
-        ];
-        candidates
-            .into_iter()
-            .find(|candidate| *candidate != base && constraint.can_set(candidate).is_ok())
-            .unwrap_or(base)
-    }
+    let pick_allowed_sandbox_policy = |constraint, base| {
+        first_allowed_sandbox_policy(
+            constraint,
+            base,
+            [
+                SandboxPolicy::RootAccess,
+                SandboxPolicy::new_workspace_write_policy(),
+                SandboxPolicy::new_read_only_policy(),
+            ],
+        )
+    };
 
     let (session, mut turn) = make_session_and_context().await;
     let expected_sandbox = pick_allowed_sandbox_policy(
@@ -472,25 +520,14 @@ async fn collab_spawn_and_resume_reject_when_depth_limit_is_exceeded() {
 
 #[tokio::test]
 async fn spawn_agent_allows_depth_up_to_configured_max_depth() {
-    #[derive(Debug, Deserialize)]
-    struct SpawnAgentResult {
-        agent_id: String,
-        nickname: Option<String>,
-    }
-
     let (_home, mut session, mut turn) = persistent_session_and_context().await;
-    let manager = process_table();
-    session.services.agent_control = manager.agent_control();
+    let _manager = attach_process_manager(&mut session);
 
     let mut config = (*turn.config).clone();
     config.agent_max_depth = DEFAULT_AGENT_MAX_DEPTH + 1;
     turn.config = Arc::new(config);
-    turn.session_source = SessionSource::SubAgent(SubAgentSource::ProcessSpawn {
-        parent_process_id: session.conversation_id,
-        depth: DEFAULT_AGENT_MAX_DEPTH,
-        agent_nickname: None,
-        agent_role: None,
-    });
+    turn.session_source =
+        process_spawn_source(session.conversation_id, DEFAULT_AGENT_MAX_DEPTH, None);
 
     let invocation = invocation(
         Arc::new(session),
@@ -573,11 +610,7 @@ async fn collab_agent_lookup_handlers_report_missing_agents() {
 
 #[tokio::test]
 async fn send_input_interrupts_before_prompt() {
-    let (_home, mut session, turn) = persistent_session_and_context().await;
-    let manager = process_table();
-    session.services.agent_control = manager.agent_control();
-    let config = turn.config.as_ref().clone();
-    let thread = manager.start_process(config).await.expect("start thread");
+    let (_home, session, turn, manager, thread) = session_with_started_agent().await;
     let agent_id = thread.process_id;
     let invocation = invocation(
         Arc::new(session),
@@ -630,11 +663,7 @@ fn parse_collab_input_rejects_local_audio() {
 
 #[tokio::test]
 async fn send_input_accepts_structured_items() {
-    let (_home, mut session, turn) = persistent_session_and_context().await;
-    let manager = process_table();
-    session.services.agent_control = manager.agent_control();
-    let config = turn.config.as_ref().clone();
-    let thread = manager.start_process(config).await.expect("start thread");
+    let (_home, session, turn, manager, thread) = session_with_started_agent().await;
     let agent_id = thread.process_id;
     let invocation = invocation(
         Arc::new(session),
@@ -731,8 +760,7 @@ async fn spawned_subagent_alone_can_message_its_supervisor() {
     }
 
     let (_home, mut session, mut turn) = persistent_session_and_context().await;
-    let manager = process_table();
-    session.services.agent_control = manager.agent_control();
+    let manager = attach_process_manager(&mut session);
     let parent_thread = manager
         .start_process(turn.config.as_ref().clone())
         .await
@@ -744,12 +772,7 @@ async fn spawned_subagent_alone_can_message_its_supervisor() {
         .session
         .suspend_completion_wakes(chaos_ipc::background_tasks::WakePolicy::Interrupted)
         .await;
-    turn.session_source = SessionSource::SubAgent(SubAgentSource::ProcessSpawn {
-        parent_process_id: supervisor_id,
-        depth: 1,
-        agent_nickname: None,
-        agent_role: None,
-    });
+    turn.session_source = process_spawn_source(supervisor_id, 1, None);
     let session = Arc::new(session);
     let child_turn = Arc::new(turn);
     let child_system = system_input_text(&session.build_initial_context(&child_turn).await);
@@ -826,11 +849,7 @@ async fn spawned_subagent_alone_can_message_its_supervisor() {
 
 #[tokio::test]
 async fn resume_agent_noops_for_active_agent() {
-    let (_home, mut session, turn) = persistent_session_and_context().await;
-    let manager = process_table();
-    session.services.agent_control = manager.agent_control();
-    let config = turn.config.as_ref().clone();
-    let thread = manager.start_process(config).await.expect("start thread");
+    let (_home, session, turn, manager, thread) = session_with_started_agent().await;
     let agent_id = thread.process_id;
     let status_before = manager.agent_control().get_status(agent_id).await;
     let invocation = invocation(
@@ -863,8 +882,7 @@ async fn resume_agent_noops_for_active_agent() {
 #[tokio::test]
 async fn resume_agent_restores_closed_agent_and_accepts_send_input() {
     let (_home, mut session, turn) = persistent_session_and_context().await;
-    let manager = process_table();
-    session.services.agent_control = manager.agent_control();
+    let manager = attach_process_manager(&mut session);
     let config = turn.config.as_ref().clone();
     let thread = manager
         .resume_process_with_history(
@@ -976,8 +994,7 @@ async fn wait_agent_rejects_empty_ids() {
 #[tokio::test]
 async fn wait_agent_returns_not_found_for_missing_agents() {
     let (mut session, turn) = make_session_and_context().await;
-    let manager = process_table();
-    session.services.agent_control = manager.agent_control();
+    let _manager = attach_process_manager(&mut session);
     let id_a = ProcessId::new();
     let id_b = ProcessId::new();
     let invocation = invocation(
@@ -1009,20 +1026,11 @@ async fn wait_agent_returns_not_found_for_missing_agents() {
 #[tokio::test]
 async fn wait_agent_times_out_when_status_is_not_final() {
     let (mut session, turn) = make_session_and_context().await;
-    let manager = process_table();
-    session.services.agent_control = manager.agent_control();
+    let manager = attach_process_manager(&mut session);
     let (agent_id, _status_tx) = manager
         .insert_status_only_process_for_tests(AgentStatus::Running)
         .await;
-    let invocation = invocation(
-        Arc::new(session),
-        Arc::new(turn),
-        "wait_agent",
-        function_payload(json!({
-            "ids": [agent_id.to_string()],
-            "timeout_ms": MIN_WAIT_TIMEOUT_MS
-        })),
-    );
+    let invocation = wait_agent_invocation(session, turn, agent_id, MIN_WAIT_TIMEOUT_MS);
     tokio::time::pause();
     let wait = WaitAgentHandler.handle(invocation);
     tokio::pin!(wait);
@@ -1047,20 +1055,11 @@ async fn wait_agent_times_out_when_status_is_not_final() {
 #[tokio::test]
 async fn wait_agent_clamps_short_timeouts_to_minimum() {
     let (mut session, turn) = make_session_and_context().await;
-    let manager = process_table();
-    session.services.agent_control = manager.agent_control();
+    let manager = attach_process_manager(&mut session);
     let (agent_id, _status_tx) = manager
         .insert_status_only_process_for_tests(AgentStatus::Running)
         .await;
-    let invocation = invocation(
-        Arc::new(session),
-        Arc::new(turn),
-        "wait_agent",
-        function_payload(json!({
-            "ids": [agent_id.to_string()],
-            "timeout_ms": 10
-        })),
-    );
+    let invocation = wait_agent_invocation(session, turn, agent_id, 10);
 
     tokio::time::pause();
     let started = Instant::now();
@@ -1092,21 +1091,12 @@ async fn wait_agent_clamps_short_timeouts_to_minimum() {
 #[tokio::test]
 async fn wait_agent_returns_final_status_without_timeout() {
     let (mut session, turn) = make_session_and_context().await;
-    let manager = process_table();
-    session.services.agent_control = manager.agent_control();
+    let manager = attach_process_manager(&mut session);
     let (agent_id, _status_tx) = manager
         .insert_status_only_process_for_tests(AgentStatus::Shutdown)
         .await;
 
-    let invocation = invocation(
-        Arc::new(session),
-        Arc::new(turn),
-        "wait_agent",
-        function_payload(json!({
-            "ids": [agent_id.to_string()],
-            "timeout_ms": 1000
-        })),
-    );
+    let invocation = wait_agent_invocation(session, turn, agent_id, 1000);
     tokio::time::pause();
     let started = Instant::now();
     let output = WaitAgentHandler
@@ -1130,20 +1120,11 @@ async fn wait_agent_returns_final_status_without_timeout() {
 #[tokio::test]
 async fn wait_agent_returns_when_status_becomes_final() {
     let (mut session, turn) = make_session_and_context().await;
-    let manager = process_table();
-    session.services.agent_control = manager.agent_control();
+    let manager = attach_process_manager(&mut session);
     let (agent_id, status_tx) = manager
         .insert_status_only_process_for_tests(AgentStatus::PendingInit)
         .await;
-    let invocation = invocation(
-        Arc::new(session),
-        Arc::new(turn),
-        "wait_agent",
-        function_payload(json!({
-            "ids": [agent_id.to_string()],
-            "timeout_ms": MIN_WAIT_TIMEOUT_MS
-        })),
-    );
+    let invocation = wait_agent_invocation(session, turn, agent_id, MIN_WAIT_TIMEOUT_MS);
 
     tokio::time::pause();
     let started = Instant::now();
@@ -1169,11 +1150,7 @@ async fn wait_agent_returns_when_status_becomes_final() {
 
 #[tokio::test]
 async fn close_agent_submits_shutdown_and_returns_status() {
-    let (_home, mut session, turn) = persistent_session_and_context().await;
-    let manager = process_table();
-    session.services.agent_control = manager.agent_control();
-    let config = turn.config.as_ref().clone();
-    let thread = manager.start_process(config).await.expect("start thread");
+    let (_home, session, turn, manager, thread) = session_with_started_agent().await;
     let agent_id = thread.process_id;
     let status_before = manager.agent_control().get_status(agent_id).await;
 
@@ -1205,20 +1182,17 @@ async fn close_agent_submits_shutdown_and_returns_status() {
 
 #[tokio::test]
 async fn build_agent_spawn_config_uses_turn_context_values() {
-    fn pick_allowed_sandbox_policy(
-        constraint: &crate::config::Constrained<SandboxPolicy>,
-        base: SandboxPolicy,
-    ) -> SandboxPolicy {
-        let candidates = [
-            SandboxPolicy::new_read_only_policy(),
-            SandboxPolicy::new_workspace_write_policy(),
-            SandboxPolicy::RootAccess,
-        ];
-        candidates
-            .into_iter()
-            .find(|candidate| *candidate != base && constraint.can_set(candidate).is_ok())
-            .unwrap_or(base)
-    }
+    let pick_allowed_sandbox_policy = |constraint, base| {
+        first_allowed_sandbox_policy(
+            constraint,
+            base,
+            [
+                SandboxPolicy::new_read_only_policy(),
+                SandboxPolicy::new_workspace_write_policy(),
+                SandboxPolicy::RootAccess,
+            ],
+        )
+    };
 
     let (_session, mut turn) = make_session_and_context().await;
     let base_instructions = BaseInstructions {
@@ -1251,31 +1225,8 @@ async fn build_agent_spawn_config_uses_turn_context_values() {
         config.minion_instructions.as_deref(),
         Some("child-defaults")
     );
-    let mut expected = (*turn.config).clone();
+    let mut expected = expected_child_config(&turn);
     expected.base_instructions = Some(base_instructions.text);
-    expected.model = Some(turn.model_info.slug.clone());
-    expected.model_provider = turn.provider.clone();
-    expected.model_reasoning_effort = turn.reasoning_effort;
-    expected.model_reasoning_summary = Some(turn.reasoning_summary);
-    expected.developer_instructions = turn.developer_instructions.clone();
-    expected.compact_prompt = turn.compact_prompt.clone();
-    expected.permissions.shell_environment_policy = turn.shell_environment_policy.clone();
-    expected.alcatraz_exe = turn.alcatraz_exe.clone();
-    expected.cwd = turn.cwd.clone();
-    expected
-        .permissions
-        .approval_policy
-        .set(ApprovalPolicy::Interactive)
-        .expect("approval policy set");
-    expected
-        .permissions
-        .sandbox_policy
-        .set(
-            turn.vfs_policy
-                .to_sandbox_policy(turn.socket_policy, &turn.cwd)
-                .expect("sandbox policy projection"),
-        )
-        .expect("sandbox policy set");
     expected.permissions.vfs_policy = vfs_policy;
     expected.permissions.socket_policy = socket_policy;
     assert_eq!(config, expected);
@@ -1314,31 +1265,8 @@ async fn build_agent_resume_config_clears_base_instructions() {
         Some("child-defaults")
     );
 
-    let mut expected = (*turn.config).clone();
+    let mut expected = expected_child_config(&turn);
     expected.base_instructions = None;
-    expected.model = Some(turn.model_info.slug.clone());
-    expected.model_provider = turn.provider.clone();
-    expected.model_reasoning_effort = turn.reasoning_effort;
-    expected.model_reasoning_summary = Some(turn.reasoning_summary);
-    expected.developer_instructions = turn.developer_instructions.clone();
-    expected.compact_prompt = turn.compact_prompt.clone();
-    expected.permissions.shell_environment_policy = turn.shell_environment_policy.clone();
-    expected.alcatraz_exe = turn.alcatraz_exe.clone();
-    expected.cwd = turn.cwd.clone();
-    expected
-        .permissions
-        .approval_policy
-        .set(ApprovalPolicy::Interactive)
-        .expect("approval policy set");
-    expected
-        .permissions
-        .sandbox_policy
-        .set(
-            turn.vfs_policy
-                .to_sandbox_policy(turn.socket_policy, &turn.cwd)
-                .expect("sandbox policy projection"),
-        )
-        .expect("sandbox policy set");
     assert_eq!(config, expected);
 }
 

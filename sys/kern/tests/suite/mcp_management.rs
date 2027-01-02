@@ -1,3 +1,5 @@
+use core_test_support::sse_final_message;
+use core_test_support::sse_with_event;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -36,17 +38,17 @@ fn management_responses(calls: &[(&str, &str, Value)]) -> Vec<String> {
     let mut bodies = calls
         .iter()
         .map(|(call_id, name, args)| {
-            responses::sse(vec![
-                responses::ev_response_created(call_id),
+            sse_with_event(
+                call_id,
                 responses::ev_function_call(call_id, name, &args.to_string()),
-                responses::ev_completed(call_id),
-            ])
+            )
         })
         .collect::<Vec<_>>();
-    bodies.push(responses::sse(vec![
-        responses::ev_assistant_message("done", "MCP tools updated without restarting."),
-        responses::ev_completed("done"),
-    ]));
+    bodies.push(sse_final_message(
+        "done",
+        "MCP tools updated without restarting.",
+        "done",
+    ));
     bodies
 }
 
@@ -409,10 +411,7 @@ async fn required_startup_failure_preserves_active_tools() -> anyhow::Result<()>
                 ),
                 responses::ev_completed("echo-preserved"),
             ]),
-            responses::sse(vec![
-                responses::ev_assistant_message("done", "Previous MCP generation preserved."),
-                responses::ev_completed("done"),
-            ]),
+            sse_final_message("done", "Previous MCP generation preserved.", "done"),
         ],
     )
     .await;

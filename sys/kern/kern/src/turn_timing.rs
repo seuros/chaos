@@ -79,24 +79,22 @@ impl TurnTimingState {
 
 impl TurnTimingStateInner {
     fn record_turn_ttft(&mut self) -> Option<Duration> {
-        if self.first_token_at.is_some() {
-            return None;
-        }
-        let started_at = self.started_at?;
-        let first_token_at = Instant::now();
-        self.first_token_at = Some(first_token_at);
-        Some(first_token_at.duration_since(started_at))
+        record_first(&mut self.first_token_at, self.started_at)
     }
 
     fn record_turn_ttfm(&mut self) -> Option<Duration> {
-        if self.first_message_at.is_some() {
-            return None;
-        }
-        let started_at = self.started_at?;
-        let first_message_at = Instant::now();
-        self.first_message_at = Some(first_message_at);
-        Some(first_message_at.duration_since(started_at))
+        record_first(&mut self.first_message_at, self.started_at)
     }
+}
+
+fn record_first(first_at: &mut Option<Instant>, started_at: Option<Instant>) -> Option<Duration> {
+    if first_at.is_some() {
+        return None;
+    }
+    let started_at = started_at?;
+    let now = Instant::now();
+    *first_at = Some(now);
+    Some(now.duration_since(started_at))
 }
 
 fn response_event_records_turn_ttft(event: &ResponseEvent) -> bool {

@@ -1,11 +1,9 @@
 use std::sync::Arc;
 
 use super::*;
-use mcp_host::{AuthenticatedPrincipal, HTTP_BEARER_PRINCIPAL_SOURCE};
 use pretty_assertions::assert_eq;
 
-use crate::operator::OPERATOR_PRINCIPAL;
-use crate::operator::testing::{Handler, call, home, operator};
+use crate::operator::testing::{Handler, assert_refuses_non_operators, call, home, operator};
 
 fn project_key(dir: &Path) -> String {
     trust_admin::normalize_project_path(dir)
@@ -14,22 +12,17 @@ fn project_key(dir: &Path) -> String {
         .to_string()
 }
 
+fn server(home: &tempfile::TempDir) -> Arc<TrustOperator> {
+    Arc::new(TrustOperator {
+        home: home.path().to_path_buf(),
+    })
+}
+
 #[tokio::test]
 async fn every_trust_tool_refuses_without_the_operator_principal() {
     let home = home();
-    let server = Arc::new(TrustOperator {
-        home: home.path().to_path_buf(),
-    });
+    let server = server(&home);
     let project = tempfile::tempdir().unwrap();
-    let callers = [
-        None,
-        // The right subject from another source is not the operator token.
-        Some(AuthenticatedPrincipal::new("api-key", OPERATOR_PRINCIPAL)),
-        Some(AuthenticatedPrincipal::new(
-            HTTP_BEARER_PRINCIPAL_SOURCE,
-            "someone-else",
-        )),
-    ];
     let tools: [(Handler<TrustOperator>, Value); 6] = [
         (list_handler, json!({})),
         (
@@ -48,17 +41,7 @@ async fn every_trust_tool_refuses_without_the_operator_principal() {
         (plan_handler, json!({"manifest": {}, "digest": "x"})),
         (apply_handler, json!({"manifest": {}, "digest": "x"})),
     ];
-    for caller in callers {
-        for (handler, params) in &tools {
-            let err = call(&server, &caller, *handler, params.clone())
-                .await
-                .unwrap_err();
-            assert!(
-                err.contains("requires the operator token"),
-                "{caller:?}: {err}"
-            );
-        }
-    }
+    assert_refuses_non_operators(&server, "someone-else", &tools).await;
     let listing = trust_admin::list(home.path()).await.unwrap();
     assert!(listing.entries.is_empty());
 }
@@ -66,9 +49,7 @@ async fn every_trust_tool_refuses_without_the_operator_principal() {
 #[tokio::test]
 async fn operator_sets_exports_plans_and_applies() {
     let home = home();
-    let server = Arc::new(TrustOperator {
-        home: home.path().to_path_buf(),
-    });
+    let server = server(&home);
     let session = operator();
     let project = tempfile::tempdir().unwrap();
     let key = project_key(project.path());
@@ -130,9 +111,7 @@ async fn operator_sets_exports_plans_and_applies() {
 #[tokio::test]
 async fn apply_refuses_held_grants_unless_partial_is_explicit() {
     let home = home();
-    let server = Arc::new(TrustOperator {
-        home: home.path().to_path_buf(),
-    });
+    let server = server(&home);
     let session = operator();
     let present = tempfile::tempdir().unwrap();
     let missing = present.path().join("gone");

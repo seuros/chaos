@@ -9,6 +9,7 @@ use core_test_support::responses::ev_response_created;
 use core_test_support::streaming_sse::StreamingSseChunk;
 use core_test_support::streaming_sse::StreamingSseServer;
 use core_test_support::streaming_sse::start_streaming_sse_server;
+use core_test_support::submit_text_turn;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
 use core_test_support::wait_for_completion;
@@ -85,6 +86,12 @@ fn assert_second_prompt_only_in_second_request(requests: &[Vec<u8>]) {
     assert!(second_texts.iter().any(|text| text == "second prompt"));
 }
 
+pub(super) fn compatible_provider_near_compaction(config: &mut chaos_kern::config::Config) {
+    config.model_provider.name = "compatible".into();
+    config.model_context_window = Some(262_144);
+    config.model_auto_compact_token_limit = Some(200_000);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "TODO(aibrahim): flaky"]
 async fn injected_user_input_triggers_follow_up_request_with_deltas() {
@@ -112,20 +119,14 @@ async fn injected_user_input_triggers_follow_up_request_with_deltas() {
 
     let chaos = build_test(&server).await.process;
 
-    chaos
-        .submit(chaos.user_turn(text_input("first prompt"), None).await)
-        .await
-        .unwrap();
+    submit_text_turn(&chaos, "first prompt").await.unwrap();
 
     wait_for_event(&chaos, |event| {
         matches!(event, EventMsg::AgentMessageContentDelta(_))
     })
     .await;
 
-    chaos
-        .submit(chaos.user_turn(text_input("second prompt"), None).await)
-        .await
-        .unwrap();
+    submit_text_turn(&chaos, "second prompt").await.unwrap();
 
     let _ = gate_completed_tx.send(());
 
@@ -269,11 +270,7 @@ async fn user_input_submitted_during_post_sampling_finishing_is_answered_exactly
 async fn user_input_submitted_during_finishing_over_the_limit_is_answered_after_compaction() {
     let server = responses::start_mock_server().await;
     let test = test_chaos()
-        .with_config(|config| {
-            config.model_provider.name = "compatible".into();
-            config.model_context_window = Some(262_144);
-            config.model_auto_compact_token_limit = Some(200_000);
-        })
+        .with_config(compatible_provider_near_compaction)
         .build(&server)
         .await
         .expect("build");

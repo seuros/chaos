@@ -237,21 +237,7 @@ impl PickerState {
             Some(token)
         };
 
-        let request_token = self.allocate_request_token();
-        let cancellation = self.pagination.loading.begin(PendingLoad {
-            request_token,
-            search_token,
-        });
-        self.request_frame();
-
-        (self.page_loader)(PageLoadRequest {
-            cursor: None,
-            request_token,
-            search_token,
-            default_provider: self.default_provider.clone(),
-            sort_key: self.sort_key,
-            cancellation,
-        });
+        self.request_page(None, search_token);
     }
 
     pub(super) async fn handle_background_event(&mut self, event: BackgroundEvent) -> Result<()> {
@@ -395,12 +381,7 @@ impl PickerState {
             self.search_state.clear();
             return;
         }
-        if !self.filtered_rows.is_empty() {
-            self.search_state.clear();
-            return;
-        }
-        if self.pagination.reached_scan_limit || self.pagination.next_cursor.is_none() {
-            self.search_state.clear();
+        if self.clear_search_if_settled() {
             return;
         }
         let token = self.allocate_search_token();
@@ -408,16 +389,21 @@ impl PickerState {
         self.load_more_if_needed(LoadTrigger::Search { token });
     }
 
+    fn clear_search_if_settled(&mut self) -> bool {
+        let settled = !self.filtered_rows.is_empty()
+            || self.pagination.reached_scan_limit
+            || self.pagination.next_cursor.is_none();
+        if settled {
+            self.search_state.clear();
+        }
+        settled
+    }
+
     fn continue_search_if_needed(&mut self) {
         let Some(token) = self.search_state.active_token() else {
             return;
         };
-        if !self.filtered_rows.is_empty() {
-            self.search_state.clear();
-            return;
-        }
-        if self.pagination.reached_scan_limit || self.pagination.next_cursor.is_none() {
-            self.search_state.clear();
+        if self.clear_search_if_settled() {
             return;
         }
         self.load_more_if_needed(LoadTrigger::Search { token });
@@ -502,11 +488,15 @@ impl PickerState {
         let Some(cursor) = self.pagination.next_cursor.clone() else {
             return;
         };
-        let request_token = self.allocate_request_token();
         let search_token = match trigger {
             LoadTrigger::Scroll => None,
             LoadTrigger::Search { token } => Some(token),
         };
+        self.request_page(Some(cursor), search_token);
+    }
+
+    fn request_page(&mut self, cursor: Option<Cursor>, search_token: Option<usize>) {
+        let request_token = self.allocate_request_token();
         let cancellation = self.pagination.loading.begin(PendingLoad {
             request_token,
             search_token,
@@ -514,7 +504,7 @@ impl PickerState {
         self.request_frame();
 
         (self.page_loader)(PageLoadRequest {
-            cursor: Some(cursor),
+            cursor,
             request_token,
             search_token,
             default_provider: self.default_provider.clone(),

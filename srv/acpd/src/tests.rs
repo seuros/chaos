@@ -82,6 +82,18 @@ impl Fixture {
             .unwrap();
     }
 
+    fn two_models(&mut self) {
+        self.config.model_catalog = Some(
+            serde_json::from_value(json!({
+                "models":[
+                    chaos_kern::test_support::test_model_info("mock-model"),
+                    chaos_kern::test_support::test_model_info("mock-second")
+                ]
+            }))
+            .unwrap(),
+        );
+    }
+
     fn patch(&self, name: &str, replacement: &str) -> (std::path::PathBuf, String) {
         let file = self.cwd.path().join(name);
         std::fs::write(&file, "before\n").unwrap();
@@ -114,6 +126,23 @@ async fn serve(config: Config) -> (DuplexStream, JoinHandle<Result<(), acp_host:
         native_runtime().block_on(Box::pin(host.serve(reader, writer)))
     });
     (a, task)
+}
+
+fn first_then(
+    first: String,
+    rest: String,
+    count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) -> impl Fn(&wiremock::Request) -> wiremock::ResponseTemplate + Send + Sync + 'static {
+    move |_: &wiremock::Request| {
+        let body = if count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            first.clone()
+        } else {
+            rest.clone()
+        };
+        wiremock::ResponseTemplate::new(200)
+            .insert_header("content-type", "text/event-stream")
+            .set_body_string(body)
+    }
 }
 
 fn response(id: &str, text: &str) -> String {

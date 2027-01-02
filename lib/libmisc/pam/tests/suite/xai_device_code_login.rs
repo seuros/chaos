@@ -2,34 +2,20 @@
 
 use chaos_ipc::api::AuthMode;
 use chaos_kern::auth::AuthCredentialsStoreMode;
-use chaos_kern::auth::load_auth_dot_json;
 use chaos_pam::XaiDeviceCodeOptions;
 use chaos_pam::complete_xai_device_code_login;
 use chaos_pam::request_xai_device_code;
 use serde_json::json;
-use tempfile::TempDir;
 use wiremock::Mock;
-use wiremock::MockServer;
 use wiremock::ResponseTemplate;
 use wiremock::matchers::body_string_contains;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
 
+use super::auth_test_support::LoginHarness as XaiDeviceCodeHarness;
 use super::auth_test_support::make_jwt;
 
-struct XaiDeviceCodeHarness {
-    chaos_home: TempDir,
-    mock_server: MockServer,
-}
-
 impl XaiDeviceCodeHarness {
-    async fn start() -> Self {
-        Self {
-            chaos_home: tempfile::tempdir().unwrap(),
-            mock_server: MockServer::start().await,
-        }
-    }
-
     fn options(&self) -> XaiDeviceCodeOptions {
         let mut options = XaiDeviceCodeOptions::new(
             self.chaos_home.path().to_path_buf(),
@@ -113,9 +99,7 @@ async fn xai_device_code_login_persists_provider_scoped_oauth() {
         .await
         .unwrap();
 
-    let auth = load_auth_dot_json(harness.chaos_home.path(), AuthCredentialsStoreMode::File)
-        .unwrap()
-        .unwrap();
+    let auth = harness.load_auth().unwrap().unwrap();
     let record = auth.provider_record("xai").unwrap();
     assert_eq!(record.auth_mode, Some(AuthMode::Xai));
     assert!(record.api_key.is_none());
@@ -135,13 +119,14 @@ async fn xai_device_code_login_uses_access_token_identity_when_id_token_is_omitt
         "sub": "xai-access-user",
         "email": "access-token@example.com"
     }));
-    Mock::given(method("POST"))
-        .and(path("/oauth2/token"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "access_token": access_token,
-            "refresh_token": "xai-refresh-token"
-        })))
-        .mount(&harness.mock_server)
+    harness
+        .mock_post(
+            "/oauth2/token",
+            ResponseTemplate::new(200).set_body_json(json!({
+                "access_token": access_token,
+                "refresh_token": "xai-refresh-token"
+            })),
+        )
         .await;
 
     let options = harness.options();
@@ -150,9 +135,7 @@ async fn xai_device_code_login_uses_access_token_identity_when_id_token_is_omitt
         .await
         .unwrap();
 
-    let auth = load_auth_dot_json(harness.chaos_home.path(), AuthCredentialsStoreMode::File)
-        .unwrap()
-        .unwrap();
+    let auth = harness.load_auth().unwrap().unwrap();
     let tokens = auth.provider_record("xai").unwrap().tokens.unwrap();
     assert_eq!(tokens.account_id.as_deref(), Some("xai-access-user"));
     assert_eq!(
@@ -165,15 +148,16 @@ async fn xai_device_code_login_uses_access_token_identity_when_id_token_is_omitt
 async fn xai_device_code_login_rejects_untrusted_verification_origin() {
     let harness = XaiDeviceCodeHarness::start().await;
     harness.mock_discovery().await;
-    Mock::given(method("POST"))
-        .and(path("/oauth2/device/code"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "device_code": "device-secret",
-            "user_code": "GROK-CODE",
-            "verification_uri": "https://attacker.example/device",
-            "expires_in": 900
-        })))
-        .mount(&harness.mock_server)
+    harness
+        .mock_post(
+            "/oauth2/device/code",
+            ResponseTemplate::new(200).set_body_json(json!({
+                "device_code": "device-secret",
+                "user_code": "GROK-CODE",
+                "verification_uri": "https://attacker.example/device",
+                "expires_in": 900
+            })),
+        )
         .await;
 
     let error = request_xai_device_code(&harness.options())
@@ -187,13 +171,14 @@ async fn xai_device_code_login_does_not_persist_denied_authorization() {
     let harness = XaiDeviceCodeHarness::start().await;
     harness.mock_discovery().await;
     harness.mock_device_code().await;
-    Mock::given(method("POST"))
-        .and(path("/oauth2/token"))
-        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
-            "error": "access_denied",
-            "error_description": "The user denied the request"
-        })))
-        .mount(&harness.mock_server)
+    harness
+        .mock_post(
+            "/oauth2/token",
+            ResponseTemplate::new(400).set_body_json(json!({
+                "error": "access_denied",
+                "error_description": "The user denied the request"
+            })),
+        )
         .await;
 
     let options = harness.options();
@@ -202,9 +187,5 @@ async fn xai_device_code_login_does_not_persist_denied_authorization() {
         .await
         .unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
-    assert!(
-        load_auth_dot_json(harness.chaos_home.path(), AuthCredentialsStoreMode::File)
-            .unwrap()
-            .is_none()
-    );
+    assert!(harness.load_auth().unwrap().is_none());
 }

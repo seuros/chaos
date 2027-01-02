@@ -1,9 +1,9 @@
 use super::*;
+use crate::runtime::test_support::sqlite_db;
 
 pub(super) async fn fixture()
 -> anyhow::Result<(tempfile::TempDir, RuntimeDbHandle, PlanningActor, Workspace)> {
-    let home = tempfile::tempdir()?;
-    let db = RuntimeDbHandle::Sqlite(StateRuntime::init(home.path().into(), "test".into()).await?);
+    let (home, db) = sqlite_db().await?;
     let actor = PlanningActor {
         session: "session-one".into(),
         installation: "machine-one".into(),
@@ -23,6 +23,17 @@ pub(super) fn request(
         expected_revision: revision,
         change,
     }
+}
+
+pub(super) fn clarification(plan: &str, task: Option<&str>, text: String) -> PlanMutation {
+    request(
+        Some(plan),
+        None,
+        PlanChange::Clarify {
+            task: task.map(str::to_owned),
+            text,
+        },
+    )
 }
 
 pub(super) async fn create(
@@ -47,26 +58,63 @@ pub(super) async fn create(
         .plan)
 }
 
+pub(super) fn add_task(
+    plan: &str,
+    revision: i16,
+    title: &str,
+    parent: Option<&str>,
+    position: i64,
+) -> PlanMutation {
+    request(
+        Some(plan),
+        Some(revision),
+        PlanChange::AddTask {
+            title: title.into(),
+            body: String::new(),
+            parent: parent.map(str::to_owned),
+            position,
+        },
+    )
+}
+
+pub(super) fn transition_request(
+    plan: &str,
+    task: &str,
+    event: TaskEvent,
+    reason: &str,
+) -> PlanMutation {
+    request(
+        Some(plan),
+        None,
+        PlanChange::Transition {
+            task: task.into(),
+            task_revision: 1,
+            event,
+            reason: reason.into(),
+        },
+    )
+}
+
+async fn transition_task(
+    db: &RuntimeDbHandle,
+    actor: &PlanningActor,
+    plan: &str,
+    task: &str,
+    event: TaskEvent,
+    reason: &str,
+) -> anyhow::Result<MutationResult> {
+    db.planning_mutate(actor, &transition_request(plan, task, event, reason))
+        .await
+}
+
 pub(super) async fn add(
     db: &RuntimeDbHandle,
     actor: &PlanningActor,
     plan: &str,
     revision: i16,
 ) -> anyhow::Result<MutationResult> {
-    db.planning_mutate(
-        actor,
-        &request(
-            Some(plan),
-            Some(revision),
-            PlanChange::AddTask {
-                title: "task".into(),
-                body: String::new(),
-                parent: None,
-                position: 0,
-            },
-        ),
-    )
-    .await
+    db.planning_mutate(actor, &add_task(plan, revision, "task", None, 0))
+        .await
 }
 
 pub(super) async fn content_roundtrip(
@@ -107,27 +155,13 @@ pub(super) async fn content_roundtrip(
         .task
         .expect("created task");
     for index in 0..53 {
-        let mutation = request(
-            Some(&plan.id),
-            None,
-            PlanChange::Clarify {
-                task: Some("T1".into()),
-                text: format!("Clarification {index}"),
-            },
-        );
+        let mutation = clarification(&plan.id, Some("T1"), format!("Clarification {index}"));
         db.planning_mutate(actor, &mutation).await?;
         db.planning_mutate(actor, &mutation).await?;
     }
     db.planning_mutate(
         actor,
-        &request(
-            Some(&plan.id),
-            None,
-            PlanChange::Clarify {
-                task: None,
-                text: "Plan clarification".into(),
-            },
-        ),
+        &clarification(&plan.id, None, "Plan clarification".into()),
     )
     .await?;
     let detail = db.planning_detail(&plan.id).await?;
@@ -185,16 +219,7 @@ async fn bodies_and_clarifications_are_separate_from_summaries() -> anyhow::Resu
 async fn identities_revisions_history_and_retry() -> anyhow::Result<()> {
     let (_home, db, actor, workspace) = fixture().await?;
     let plan = create(&db, &actor, &workspace.id).await?;
-    let mutation = request(
-        Some(&plan.id),
-        Some(1),
-        PlanChange::AddTask {
-            title: "first".into(),
-            body: String::new(),
-            parent: None,
-            position: 10,
-        },
-    );
+    let mutation = add_task(&plan.id, 1, "first", None, 10);
     let first = db.planning_mutate(&actor, &mutation).await?;
     assert_eq!(first, db.planning_mutate(&actor, &mutation).await?);
     let before = db.planning_history(&plan.id, 0).await?;
@@ -208,20 +233,7 @@ async fn identities_revisions_history_and_retry() -> anyhow::Result<()> {
         position: 0,
     };
     assert!(db.planning_mutate(&actor, &reused).await.is_err());
-    db.planning_mutate(
-        &actor,
-        &request(
-            Some(&plan.id),
-            None,
-            PlanChange::Transition {
-                task: "T1".into(),
-                task_revision: 1,
-                event: TaskEvent::Cancel,
-                reason: "not needed".into(),
-            },
-        ),
-    )
-    .await?;
+    transition_task(&db, &actor, &plan.id, "T1", TaskEvent::Cancel, "not needed").await?;
     add(&db, &actor, &plan.id, 2).await?;
     let read = db.planning_read(&plan.id, 0).await?;
     assert_eq!(read.tasks[0].task.reference, "T2");
@@ -238,20 +250,8 @@ async fn task_details_targets_and_bounded_tree_pages() -> anyhow::Result<()> {
     for revision in 1..=52 {
         add(&db, &actor, &plan.id, revision).await?;
     }
-    db.planning_mutate(
-        &actor,
-        &request(
-            Some(&plan.id),
-            Some(53),
-            PlanChange::AddTask {
-                title: "Nested".into(),
-                body: String::new(),
-                parent: Some("T1".into()),
-                position: 0,
-            },
-        ),
-    )
-    .await?;
+    db.planning_mutate(&actor, &add_task(&plan.id, 53, "Nested", Some("T1"), 0))
+        .await?;
     let first = db.planning_read(&plan.id, 0).await?;
     assert_eq!(first.tasks.len(), 50);
     assert_eq!(first.next_offset, Some(50));
@@ -330,21 +330,9 @@ async fn transitions_notes_and_terminal_plan() -> anyhow::Result<()> {
     add(&db, &actor, &plan.id, 1).await?;
     for (event, reason) in [(TaskEvent::Complete, "invalid"), (TaskEvent::Start, " ")] {
         assert!(
-            db.planning_mutate(
-                &actor,
-                &request(
-                    Some(&plan.id),
-                    None,
-                    PlanChange::Transition {
-                        task: "T1".into(),
-                        task_revision: 1,
-                        event,
-                        reason: reason.into(),
-                    }
-                )
-            )
-            .await
-            .is_err()
+            transition_task(&db, &actor, &plan.id, "T1", event, reason)
+                .await
+                .is_err()
         );
     }
     for _ in 0..2 {
@@ -420,20 +408,7 @@ async fn transitions_notes_and_terminal_plan() -> anyhow::Result<()> {
         ),
     )
     .await?;
-    db.planning_mutate(
-        &actor,
-        &request(
-            Some(&plan.id),
-            None,
-            PlanChange::Transition {
-                task: "T1".into(),
-                task_revision: 1,
-                event: TaskEvent::Start,
-                reason: "working".into(),
-            },
-        ),
-    )
-    .await?;
+    transition_task(&db, &actor, &plan.id, "T1", TaskEvent::Start, "working").await?;
     Ok(())
 }
 
@@ -442,20 +417,8 @@ async fn containment_and_backend_boundaries() -> anyhow::Result<()> {
     let (_home, db, actor, workspace) = fixture().await?;
     let plan = create(&db, &actor, &workspace.id).await?;
     add(&db, &actor, &plan.id, 1).await?;
-    db.planning_mutate(
-        &actor,
-        &request(
-            Some(&plan.id),
-            Some(2),
-            PlanChange::AddTask {
-                title: "child".into(),
-                body: String::new(),
-                parent: Some("T1".into()),
-                position: 0,
-            },
-        ),
-    )
-    .await?;
+    db.planning_mutate(&actor, &add_task(&plan.id, 2, "child", Some("T1"), 0))
+        .await?;
     assert!(
         db.planning_mutate(
             &actor,
@@ -517,45 +480,14 @@ async fn concurrent_revision_winner_and_independent_tasks() -> anyhow::Result<()
     let plan = create(&db, &actor, &workspace.id).await?;
     add(&db, &actor, &plan.id, 1).await?;
     add(&db, &actor, &plan.id, 2).await?;
-    let one = request(
-        Some(&plan.id),
-        None,
-        PlanChange::Transition {
-            task: "T1".into(),
-            task_revision: 1,
-            event: TaskEvent::Start,
-            reason: "one".into(),
-        },
-    );
-    let two = request(
-        Some(&plan.id),
-        None,
-        PlanChange::Transition {
-            task: "T1".into(),
-            task_revision: 1,
-            event: TaskEvent::Cancel,
-            reason: "two".into(),
-        },
-    );
+    let one = transition_request(&plan.id, "T1", TaskEvent::Start, "one");
+    let two = transition_request(&plan.id, "T1", TaskEvent::Cancel, "two");
     let (a, b) = tokio::join!(
         db.planning_mutate(&actor, &one),
         db.planning_mutate(&actor, &two)
     );
     assert_ne!(a.is_ok(), b.is_ok());
-    db.planning_mutate(
-        &actor,
-        &request(
-            Some(&plan.id),
-            None,
-            PlanChange::Transition {
-                task: "T2".into(),
-                task_revision: 1,
-                event: TaskEvent::Start,
-                reason: "independent".into(),
-            },
-        ),
-    )
-    .await?;
+    transition_task(&db, &actor, &plan.id, "T2", TaskEvent::Start, "independent").await?;
     Ok(())
 }
 
@@ -573,16 +505,7 @@ async fn attachment_and_installation_scoped_checkouts() -> anyhow::Result<()> {
         Some(plan.id.clone())
     );
     assert_eq!(db.planning_attachment("child").await?, None);
-    let change = request(
-        Some(&plan.id),
-        Some(1),
-        PlanChange::AddTask {
-            title: "new".into(),
-            body: String::new(),
-            parent: None,
-            position: 0,
-        },
-    );
+    let change = add_task(&plan.id, 1, "new", None, 0);
     db.planning_attach(&actor.session, None).await?;
     assert!(
         db.planning_mutate_attached(&actor, &change, &plan.id)

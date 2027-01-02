@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use chaos_ipc::ProcessId;
-use sqlx::{Row, SqlitePool};
+use sqlx::Row;
 
 use super::codec::serialize_item;
 use crate::error::JournalError;
@@ -9,27 +9,13 @@ use crate::lease_policy::{LeaseRow, column};
 use crate::model::{EntrySeq, JournalEntry};
 use crate::store::journal_item_type;
 
-pub(super) async fn ensure_process_exists(
-    pool: &SqlitePool,
+pub(super) async fn ensure_process_exists<'e>(
+    executor: impl sqlx::SqliteExecutor<'e>,
     process_id: &ProcessId,
 ) -> Result<(), JournalError> {
     let exists = sqlx::query("SELECT 1 FROM processes WHERE id = ?")
         .bind(process_id.to_string())
-        .fetch_optional(pool)
-        .await?;
-    if exists.is_some() {
-        return Ok(());
-    }
-    Err(JournalError::ProcessNotFound(*process_id))
-}
-
-pub(super) async fn ensure_process_exists_in_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    process_id: &ProcessId,
-) -> Result<(), JournalError> {
-    let exists = sqlx::query("SELECT 1 FROM processes WHERE id = ?")
-        .bind(process_id.to_string())
-        .fetch_optional(&mut **tx)
+        .fetch_optional(executor)
         .await?;
     if exists.is_some() {
         return Ok(());

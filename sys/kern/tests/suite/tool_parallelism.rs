@@ -1,15 +1,13 @@
 #![allow(clippy::unwrap_used)]
 
-use chaos_ipc::protocol::SandboxPolicy;
-use chaos_kern::test_support::text_input;
 use chaos_test_fixtures::TEST_MODEL;
-use core_test_support::user_turn;
+use core_test_support::sse_final_message;
+use core_test_support::submit_root_turn;
 use core_test_support::wait_for_completion;
 use std::fs;
 use std::time::Duration;
 use std::time::Instant;
 
-use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
@@ -31,14 +29,7 @@ use tokio::sync::oneshot;
 async fn run_turn(test: &TestChaos, prompt: &str) -> anyhow::Result<()> {
     let session_model = test.session_configured.model.clone();
 
-    test.process
-        .submit(user_turn(
-            text_input(prompt),
-            test.cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(&test.process, prompt, test.cwd.path(), session_model).await?;
 
     wait_for_completion(&test.process).await;
 
@@ -63,6 +54,16 @@ fn assert_parallel_duration(actual: Duration) {
         actual < Duration::from_millis(1_600),
         "expected parallel execution to finish quickly, got {actual:?}"
     );
+}
+
+fn two_calls_response(response_id: &str, calls: [(&str, &str, &str); 2]) -> String {
+    let [first, second] = calls;
+    sse(vec![
+        json!({"type": "response.created", "response": {"id": response_id}}),
+        ev_function_call(first.0, first.1, first.2),
+        ev_function_call(second.0, second.1, second.2),
+        ev_completed(response_id),
+    ])
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -92,27 +93,23 @@ async fn read_file_tools_run_in_parallel() -> anyhow::Result<()> {
     })
     .to_string();
 
-    let warmup_first = sse(vec![
-        json!({"type": "response.created", "response": {"id": "resp-warm-1"}}),
-        ev_function_call("warm-call-1", "test_sync_tool", &warmup_args),
-        ev_function_call("warm-call-2", "test_sync_tool", &warmup_args),
-        ev_completed("resp-warm-1"),
-    ]);
-    let warmup_second = sse(vec![
-        ev_assistant_message("warm-msg-1", "warmup complete"),
-        ev_completed("resp-warm-2"),
-    ]);
+    let warmup_first = two_calls_response(
+        "resp-warm-1",
+        [
+            ("warm-call-1", "test_sync_tool", &warmup_args),
+            ("warm-call-2", "test_sync_tool", &warmup_args),
+        ],
+    );
+    let warmup_second = sse_final_message("warm-msg-1", "warmup complete", "resp-warm-2");
 
-    let first_response = sse(vec![
-        json!({"type": "response.created", "response": {"id": "resp-1"}}),
-        ev_function_call("call-1", "test_sync_tool", &parallel_args),
-        ev_function_call("call-2", "test_sync_tool", &parallel_args),
-        ev_completed("resp-1"),
-    ]);
-    let second_response = sse(vec![
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-2"),
-    ]);
+    let first_response = two_calls_response(
+        "resp-1",
+        [
+            ("call-1", "test_sync_tool", &parallel_args),
+            ("call-2", "test_sync_tool", &parallel_args),
+        ],
+    );
+    let second_response = sse_final_message("msg-1", "done", "resp-2");
     mount_sse_sequence(
         &server,
         vec![warmup_first, warmup_second, first_response, second_response],
@@ -144,16 +141,14 @@ async fn shell_tools_run_in_parallel() -> anyhow::Result<()> {
     let args_one = serde_json::to_string(&shell_args)?;
     let args_two = serde_json::to_string(&shell_args)?;
 
-    let first_response = sse(vec![
-        json!({"type": "response.created", "response": {"id": "resp-1"}}),
-        ev_function_call("call-1", "shell_command", &args_one),
-        ev_function_call("call-2", "shell_command", &args_two),
-        ev_completed("resp-1"),
-    ]);
-    let second_response = sse(vec![
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-2"),
-    ]);
+    let first_response = two_calls_response(
+        "resp-1",
+        [
+            ("call-1", "shell_command", &args_one),
+            ("call-2", "shell_command", &args_two),
+        ],
+    );
+    let second_response = sse_final_message("msg-1", "done", "resp-2");
     mount_sse_sequence(&server, vec![first_response, second_response]).await;
 
     let duration = run_turn_and_measure(&test, "run shell_command twice").await?;
@@ -180,16 +175,14 @@ async fn mixed_parallel_tools_run_in_parallel() -> anyhow::Result<()> {
         "timeout_ms": 1_000,
     }))?;
 
-    let first_response = sse(vec![
-        json!({"type": "response.created", "response": {"id": "resp-1"}}),
-        ev_function_call("call-1", "test_sync_tool", &sync_args),
-        ev_function_call("call-2", "shell_command", &shell_args),
-        ev_completed("resp-1"),
-    ]);
-    let second_response = sse(vec![
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-2"),
-    ]);
+    let first_response = two_calls_response(
+        "resp-1",
+        [
+            ("call-1", "test_sync_tool", &sync_args),
+            ("call-2", "shell_command", &shell_args),
+        ],
+    );
+    let second_response = sse_final_message("msg-1", "done", "resp-2");
     mount_sse_sequence(&server, vec![first_response, second_response]).await;
 
     let duration = run_turn_and_measure(&test, "mix tools").await?;
@@ -221,14 +214,8 @@ async fn tool_results_grouped() -> anyhow::Result<()> {
         ]),
     )
     .await;
-    let tool_output_request = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
-    )
-    .await;
+    let tool_output_request =
+        mount_sse_once(&server, sse_final_message("msg-1", "done", "resp-2")).await;
 
     run_turn(&test, "run shell three times").await?;
 
@@ -305,10 +292,7 @@ async fn shell_tools_start_before_response_completed_when_stream_delayed() -> an
         ev_shell_command_call_with_args("call-4", &args),
     ]);
     let second_chunk = sse(vec![ev_completed(first_response_id)]);
-    let follow_up = sse(vec![
-        ev_assistant_message("msg-1", "done"),
-        ev_completed(second_response_id),
-    ]);
+    let follow_up = sse_final_message("msg-1", "done", second_response_id);
 
     let (first_gate_tx, first_gate_rx) = oneshot::channel();
     let (completion_gate_tx, completion_gate_rx) = oneshot::channel();
@@ -337,14 +321,13 @@ async fn shell_tools_start_before_response_completed_when_stream_delayed() -> an
         .await?;
 
     let session_model = test.session_configured.model.clone();
-    test.process
-        .submit(user_turn(
-            text_input("stream delayed completion"),
-            test.cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &test.process,
+        "stream delayed completion",
+        test.cwd.path(),
+        session_model,
+    )
+    .await?;
 
     let _ = first_gate_tx.send(());
     let _ = follow_up_gate_tx.send(());

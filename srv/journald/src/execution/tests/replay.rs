@@ -49,17 +49,9 @@ async fn stored(store: &SqliteJournalStore, lease: &ExecutionLease) -> Vec<(i64,
     .unwrap()
 }
 
-async fn sqlite() -> (tempfile::TempDir, SqliteJournalStore) {
-    let home = tempfile::tempdir().unwrap();
-    let store = SqliteJournalStore::open(&home.path().join("journal.sqlite"))
-        .await
-        .unwrap();
-    (home, store)
-}
-
 #[tokio::test]
 async fn count_eviction_deletes_exactly_the_evicted_range_and_reports_coverage() {
-    let (_home, store) = sqlite().await;
+    let (_home, store) = sqlite_store().await;
     let lease = bound(&store).await;
     let empty = read(&store, &lease, 0).await.unwrap();
     assert!(!empty.gap);
@@ -97,7 +89,7 @@ async fn count_eviction_deletes_exactly_the_evicted_range_and_reports_coverage()
 
 #[tokio::test]
 async fn byte_eviction_keeps_the_newest_records_within_budget() {
-    let (_home, store) = sqlite().await;
+    let (_home, store) = sqlite_store().await;
     let lease = bound(&store).await;
     let body = "a".repeat(60 * 1024);
     for after in 0..20 {
@@ -116,7 +108,7 @@ async fn byte_eviction_keeps_the_newest_records_within_budget() {
 
 #[tokio::test]
 async fn a_window_no_appends_explain_refuses_to_restore() {
-    let (_home, store) = sqlite().await;
+    let (_home, store) = sqlite_store().await;
     let lease = bound(&store).await;
     for after in 0..3 {
         append(&store, &lease, after, "small").await;

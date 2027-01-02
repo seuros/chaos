@@ -1,4 +1,10 @@
 use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::Stylize;
+use ratatui::text::Span;
+
+pub(super) fn gutter() -> Span<'static> {
+    "▌ ".fg(crate::theme::accent_color())
+}
 
 pub(super) struct FormLayout {
     pub title: Rect,

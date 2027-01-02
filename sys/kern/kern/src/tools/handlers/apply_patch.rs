@@ -8,7 +8,6 @@ use crate::chaos::Session;
 use crate::chaos::TurnContext;
 use crate::client_common::tools::FreeformTool;
 use crate::client_common::tools::FreeformToolFormat;
-use crate::client_common::tools::ResponsesApiTool;
 use crate::client_common::tools::ToolSpec;
 use crate::function_tool::FunctionCallError;
 use crate::sandboxing::effective_vfs_policy;
@@ -109,6 +108,60 @@ async fn effective_patch_permissions(
     (file_paths, effective_additional_permissions, vfs_policy)
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn run_verified_patch(
+    session: &Arc<Session>,
+    turn: &Arc<TurnContext>,
+    tracker: Option<&SharedTurnDiffTracker>,
+    call_id: &str,
+    tool_name: &str,
+    changes: ApplyPatchAction,
+    editor: Option<crate::tools::editor::PreparedPatch>,
+    timeout_ms: Option<u64>,
+) -> Result<FunctionToolOutput, FunctionCallError> {
+    let (file_paths, effective_additional_permissions, vfs_policy) =
+        effective_patch_permissions(session.as_ref(), turn.as_ref(), &changes).await;
+    match apply_patch::apply_patch(turn.as_ref(), &vfs_policy, changes).await {
+        InternalApplyPatchInvocation::Output(item) => {
+            let content = item?;
+            Ok(FunctionToolOutput::from_text(content, Some(true)))
+        }
+        InternalApplyPatchInvocation::DelegateToExec(apply) => {
+            let changes = convert_apply_patch_to_protocol(&apply.action);
+            let emitter = ToolEmitter::apply_patch(changes.clone(), apply.auto_approved);
+            let event_ctx = ToolEventCtx::new(session.as_ref(), turn.as_ref(), call_id, tracker);
+            emitter.begin(event_ctx).await;
+
+            let req = ApplyPatchRequest {
+                editor,
+                action: apply.action,
+                file_paths,
+                changes,
+                exec_approval_requirement: apply.exec_approval_requirement,
+                additional_permissions: effective_additional_permissions.additional_permissions,
+                permissions_preapproved: effective_additional_permissions.permissions_preapproved,
+                timeout_ms,
+            };
+
+            let mut orchestrator = ToolOrchestrator::new();
+            let mut runtime = ApplyPatchRuntime::new();
+            let tool_ctx = ToolCtx {
+                session: session.clone(),
+                turn: turn.clone(),
+                call_id: call_id.to_string(),
+                tool_name: tool_name.to_string(),
+            };
+            let out = orchestrator
+                .run(&mut runtime, &req, &tool_ctx, turn.as_ref())
+                .await
+                .map(|result| result.output);
+            let event_ctx = ToolEventCtx::new(session.as_ref(), turn.as_ref(), call_id, tracker);
+            let content = emitter.finish(event_ctx, out).await?;
+            Ok(FunctionToolOutput::from_text(content, Some(true)))
+        }
+    }
+}
+
 impl ToolHandler for ApplyPatchHandler {
     type Output = FunctionToolOutput;
 
@@ -158,11 +211,7 @@ impl ToolHandler for ApplyPatchHandler {
         // Avoid building temporary ExecParams/command vectors; derive directly from inputs.
         let cwd = turn.cwd.clone();
         let command = vec!["apply_patch".to_string(), patch_input.clone()];
-        let editor = session
-            .services
-            .editor_files
-            .for_turn(&turn.sub_id)
-            .map_err(|error| FunctionCallError::RespondToModel(error.to_string()))?;
+        let editor = crate::tools::editor::for_turn(&session, &turn)?;
         let (verified, editor_patch) = if let Some(editor) = editor {
             let (action, prepared) =
                 crate::tools::editor::prepare_patch(&session, &turn, editor, &patch_input)
@@ -180,60 +229,17 @@ impl ToolHandler for ApplyPatchHandler {
         };
         match verified {
             chaos_diff::MaybeApplyPatchVerified::Body(changes) => {
-                let (file_paths, effective_additional_permissions, vfs_policy) =
-                    effective_patch_permissions(session.as_ref(), turn.as_ref(), &changes).await;
-                match apply_patch::apply_patch(turn.as_ref(), &vfs_policy, changes).await {
-                    InternalApplyPatchInvocation::Output(item) => {
-                        let content = item?;
-                        Ok(FunctionToolOutput::from_text(content, Some(true)))
-                    }
-                    InternalApplyPatchInvocation::DelegateToExec(apply) => {
-                        let changes = convert_apply_patch_to_protocol(&apply.action);
-                        let emitter =
-                            ToolEmitter::apply_patch(changes.clone(), apply.auto_approved);
-                        let event_ctx = ToolEventCtx::new(
-                            session.as_ref(),
-                            turn.as_ref(),
-                            &call_id,
-                            Some(&tracker),
-                        );
-                        emitter.begin(event_ctx).await;
-
-                        let req = ApplyPatchRequest {
-                            editor: editor_patch,
-                            action: apply.action,
-                            file_paths,
-                            changes,
-                            exec_approval_requirement: apply.exec_approval_requirement,
-                            additional_permissions: effective_additional_permissions
-                                .additional_permissions,
-                            permissions_preapproved: effective_additional_permissions
-                                .permissions_preapproved,
-                            timeout_ms: None,
-                        };
-
-                        let mut orchestrator = ToolOrchestrator::new();
-                        let mut runtime = ApplyPatchRuntime::new();
-                        let tool_ctx = ToolCtx {
-                            session: session.clone(),
-                            turn: turn.clone(),
-                            call_id: call_id.clone(),
-                            tool_name: tool_name.to_string(),
-                        };
-                        let out = orchestrator
-                            .run(&mut runtime, &req, &tool_ctx, turn.as_ref())
-                            .await
-                            .map(|result| result.output);
-                        let event_ctx = ToolEventCtx::new(
-                            session.as_ref(),
-                            turn.as_ref(),
-                            &call_id,
-                            Some(&tracker),
-                        );
-                        let content = emitter.finish(event_ctx, out).await?;
-                        Ok(FunctionToolOutput::from_text(content, Some(true)))
-                    }
-                }
+                run_verified_patch(
+                    &session,
+                    &turn,
+                    Some(&tracker),
+                    &call_id,
+                    &tool_name,
+                    changes,
+                    editor_patch,
+                    None,
+                )
+                .await
             }
             chaos_diff::MaybeApplyPatchVerified::CorrectnessError(parse_error) => {
                 Err(FunctionCallError::RespondToModel(format!(
@@ -266,12 +272,7 @@ pub(crate) async fn intercept_apply_patch(
     call_id: &str,
     tool_name: &str,
 ) -> Result<Option<FunctionToolOutput>, FunctionCallError> {
-    if session
-        .services
-        .editor_files
-        .for_turn(&turn.sub_id)
-        .map_err(|error| FunctionCallError::RespondToModel(error.to_string()))?
-        .is_some()
+    if crate::tools::editor::for_turn(&session, &turn)?.is_some()
         && !matches!(
             chaos_diff::maybe_parse_apply_patch(command),
             chaos_diff::MaybeApplyPatch::NotApplyPatch
@@ -292,59 +293,11 @@ pub(crate) async fn intercept_apply_patch(
                     turn.as_ref(),
                 )
                 .await;
-            let (approval_keys, effective_additional_permissions, vfs_policy) =
-                effective_patch_permissions(session.as_ref(), turn.as_ref(), &changes).await;
-            match apply_patch::apply_patch(turn.as_ref(), &vfs_policy, changes).await {
-                InternalApplyPatchInvocation::Output(item) => {
-                    let content = item?;
-                    Ok(Some(FunctionToolOutput::from_text(content, Some(true))))
-                }
-                InternalApplyPatchInvocation::DelegateToExec(apply) => {
-                    let changes = convert_apply_patch_to_protocol(&apply.action);
-                    let emitter = ToolEmitter::apply_patch(changes.clone(), apply.auto_approved);
-                    let event_ctx = ToolEventCtx::new(
-                        session.as_ref(),
-                        turn.as_ref(),
-                        call_id,
-                        tracker.as_ref().copied(),
-                    );
-                    emitter.begin(event_ctx).await;
-
-                    let req = ApplyPatchRequest {
-                        editor: None,
-                        action: apply.action,
-                        file_paths: approval_keys,
-                        changes,
-                        exec_approval_requirement: apply.exec_approval_requirement,
-                        additional_permissions: effective_additional_permissions
-                            .additional_permissions,
-                        permissions_preapproved: effective_additional_permissions
-                            .permissions_preapproved,
-                        timeout_ms,
-                    };
-
-                    let mut orchestrator = ToolOrchestrator::new();
-                    let mut runtime = ApplyPatchRuntime::new();
-                    let tool_ctx = ToolCtx {
-                        session: session.clone(),
-                        turn: turn.clone(),
-                        call_id: call_id.to_string(),
-                        tool_name: tool_name.to_string(),
-                    };
-                    let out = orchestrator
-                        .run(&mut runtime, &req, &tool_ctx, turn.as_ref())
-                        .await
-                        .map(|result| result.output);
-                    let event_ctx = ToolEventCtx::new(
-                        session.as_ref(),
-                        turn.as_ref(),
-                        call_id,
-                        tracker.as_ref().copied(),
-                    );
-                    let content = emitter.finish(event_ctx, out).await?;
-                    Ok(Some(FunctionToolOutput::from_text(content, Some(true))))
-                }
-            }
+            run_verified_patch(
+                &session, &turn, tracker, call_id, tool_name, changes, None, timeout_ms,
+            )
+            .await
+            .map(Some)
         }
         chaos_diff::MaybeApplyPatchVerified::CorrectnessError(parse_error) => {
             Err(FunctionCallError::RespondToModel(format!(
@@ -384,9 +337,9 @@ pub(crate) fn create_apply_patch_json_tool() -> ToolSpec {
         )),
     );
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "apply_patch".to_string(),
-        description: r#"Use the `apply_patch` tool to edit files.
+    ToolSpec::function(
+        "apply_patch",
+        r#"Use the `apply_patch` tool to edit files.
 Your patch language is a stripped‑down, file‑oriented diff format designed to be easy to parse
 and safe to apply. You can think of it as a high‑level envelope:
 
@@ -460,17 +413,11 @@ It is important to remember:
 - You must include a header with your intended action (Add/Delete/Update)
 - You must prefix new lines with `+` even when creating a new file
 - File references can only be relative, NEVER ABSOLUTE.
-"#
-        .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["input".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+"#,
+        properties,
+        Some(vec!["input".to_string()]),
+        None,
+    )
 }
 
 #[cfg(test)]

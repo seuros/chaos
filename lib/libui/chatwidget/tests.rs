@@ -32,15 +32,18 @@ use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::LocalImageAttachment;
 use crate::bottom_pane::MentionBinding;
 use crate::history_cell::UserHistoryCell;
+use crate::render::line_utils::line_plain_text;
 use crate::render::renderable::Renderable;
 #[cfg(feature = "vt100-tests")]
 use crate::test_backend::VT100Backend;
 use crate::test_support::make_app_event_sender;
 use crate::test_support::make_app_event_sender_with_rx;
+use crate::test_support::plain_line_strings;
 use crate::tui::FrameRequester;
 use chaos_ipc::ProcessId;
 use chaos_ipc::account::PlanType;
 use chaos_ipc::config_types::CollaborationMode;
+use chaos_ipc::config_types::CollaborationModeMask;
 use chaos_ipc::config_types::ModeKind;
 use chaos_ipc::config_types::Settings;
 use chaos_ipc::items::AgentMessageContent;
@@ -132,6 +135,7 @@ use chaos_kern::models_manager::manager::ModelsManager;
 use chaos_realpath::AbsolutePathBuf;
 use chaos_snitch::RuntimeMetricsSummary;
 use chaos_snitch::SessionTelemetry;
+use chaos_sudoers::ApprovalPreset;
 use chaos_sudoers::builtin_approval_presets;
 use chaos_sysinfo::terminal::TerminalName;
 use crossterm::event::KeyCode;
@@ -513,24 +517,9 @@ async fn resumed_initial_messages_render_history() {
     let (mut chat, mut rx, _ops) = make_chatwidget_manual(None).await;
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: Some(vec![
+    let configured = session_configured(
+        conversation_id,
+        Some(vec![
             EventMsg::UserMessage(UserMessageEvent {
                 message: "hello from user".to_string(),
                 images: None,
@@ -542,23 +531,14 @@ async fn resumed_initial_messages_render_history() {
                 phase: None,
             }),
         ]),
-        network_proxy: None,
-    };
+    );
 
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    configure_session(&mut chat, "initial", configured);
 
     let cells = drain_insert_history(&mut rx);
     let mut merged_lines = Vec::new();
     for lines in cells {
-        let text = lines
-            .iter()
-            .flat_map(|line| line.spans.iter())
-            .map(|span| span.content.clone())
-            .collect::<String>();
-        merged_lines.push(text);
+        merged_lines.push(plain_line_strings(&lines).concat());
     }
 
     let text_blob = merged_lines.join("\n");
@@ -614,13 +594,7 @@ async fn process_snapshot_replay_does_not_duplicate_agent_message_history() {
             }),
         }),
     });
-    chat.handle_codex_event_replay(Event {
-        id: "turn-1".into(),
-        msg: EventMsg::AgentMessage(AgentMessageEvent {
-            message: "assistant reply".to_string(),
-            phase: None,
-        }),
-    });
+    replay_agent_message(&mut chat, "turn-1", "assistant reply");
 
     let cells = drain_insert_history(&mut rx);
     assert_eq!(
@@ -644,24 +618,9 @@ async fn replayed_item_completed_user_message_renders_history_cell() {
     let text_elements = vec![TextElement::new((0..5).into(), Some("hello".to_string()))];
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: Some(vec![EventMsg::ItemCompleted(ItemCompletedEvent {
+    let configured = session_configured(
+        conversation_id,
+        Some(vec![EventMsg::ItemCompleted(ItemCompletedEvent {
             process_id: conversation_id,
             turn_id: "turn-1".to_string(),
             item: TurnItem::UserMessage(UserMessageItem {
@@ -677,13 +636,9 @@ async fn replayed_item_completed_user_message_renders_history_cell() {
                 ],
             }),
         })]),
-        network_proxy: None,
-    };
+    );
 
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    configure_session(&mut chat, "initial", configured);
 
     let user_cell = first_user_cell(&mut rx, |cell| {
         (
@@ -713,45 +668,19 @@ async fn replayed_user_message_preserves_text_elements_and_local_images() {
     let local_images = vec![PathBuf::from("/tmp/replay.png")];
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: Some(vec![EventMsg::UserMessage(UserMessageEvent {
+    let configured = session_configured(
+        conversation_id,
+        Some(vec![EventMsg::UserMessage(UserMessageEvent {
             message: message.clone(),
             images: None,
             text_elements: text_elements.clone(),
             local_images: local_images.clone(),
         })]),
-        network_proxy: None,
-    };
+    );
 
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    configure_session(&mut chat, "initial", configured);
 
-    let user_cell = first_user_cell(&mut rx, |cell| {
-        (
-            cell.message.clone(),
-            cell.text_elements.clone(),
-            cell.local_image_paths.clone(),
-            cell.remote_image_urls.clone(),
-        )
-    });
+    let user_cell = first_user_cell_parts(&mut rx);
 
     let (stored_message, stored_elements, stored_images, stored_remote_image_urls) =
         user_cell.expect("expected a replayed user history cell");
@@ -769,36 +698,17 @@ async fn replayed_user_message_preserves_remote_image_urls() {
     let remote_image_urls = vec!["https://example.com/image.png".to_string()];
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: Some(vec![EventMsg::UserMessage(UserMessageEvent {
+    let configured = session_configured(
+        conversation_id,
+        Some(vec![EventMsg::UserMessage(UserMessageEvent {
             message: message.clone(),
             images: Some(remote_image_urls.clone()),
             text_elements: Vec::new(),
             local_images: Vec::new(),
         })]),
-        network_proxy: None,
-    };
+    );
 
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    configure_session(&mut chat, "initial", configured);
 
     let user_cell = first_user_cell(&mut rx, |cell| {
         (
@@ -819,16 +729,11 @@ async fn replayed_user_message_preserves_remote_image_urls() {
 async fn session_configured_syncs_widget_config_permissions_and_cwd() {
     let (mut chat, _rx, _ops) = make_chatwidget_manual(None).await;
 
-    chat.config
-        .permissions
-        .approval_policy
-        .set(ApprovalPolicy::Interactive)
-        .expect("set approval policy");
-    chat.config
-        .permissions
-        .sandbox_policy
-        .set(SandboxPolicy::new_workspace_write_policy())
-        .expect("set sandbox policy");
+    set_config_permissions(
+        &mut chat,
+        ApprovalPolicy::Interactive,
+        SandboxPolicy::new_workspace_write_policy(),
+    );
     chat.config.cwd = PathBuf::from("/home/user/main");
 
     let expected_sandbox = SandboxPolicy::new_read_only_policy();
@@ -852,10 +757,7 @@ async fn session_configured_syncs_widget_config_permissions_and_cwd() {
         network_proxy: None,
     };
 
-    chat.handle_codex_event(Event {
-        id: "session-configured".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    configure_session(&mut chat, "session-configured", configured);
 
     assert_eq!(
         chat.config_ref().permissions.approval_policy.value(),
@@ -875,36 +777,17 @@ async fn replayed_user_message_with_only_remote_images_renders_history_cell() {
     let remote_image_urls = vec!["https://example.com/remote-only.png".to_string()];
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: Some(vec![EventMsg::UserMessage(UserMessageEvent {
+    let configured = session_configured(
+        conversation_id,
+        Some(vec![EventMsg::UserMessage(UserMessageEvent {
             message: String::new(),
             images: Some(remote_image_urls.clone()),
             text_elements: Vec::new(),
             local_images: Vec::new(),
         })]),
-        network_proxy: None,
-    };
+    );
 
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    configure_session(&mut chat, "initial", configured);
 
     let user_cell = first_user_cell(&mut rx, |cell| {
         (cell.message.clone(), cell.remote_image_urls.clone())
@@ -923,36 +806,17 @@ async fn replayed_user_message_with_only_local_images_does_not_render_history_ce
     let local_images = vec![PathBuf::from("/tmp/replay-local-only.png")];
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: Some(vec![EventMsg::UserMessage(UserMessageEvent {
+    let configured = session_configured(
+        conversation_id,
+        Some(vec![EventMsg::UserMessage(UserMessageEvent {
             message: String::new(),
             images: None,
             text_elements: Vec::new(),
             local_images,
         })]),
-        network_proxy: None,
-    };
+    );
 
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    configure_session(&mut chat, "initial", configured);
 
     let mut found_user_history_cell = false;
     while let Ok(ev) = rx.try_recv() {
@@ -1001,30 +865,8 @@ async fn submission_preserves_text_elements_and_local_images() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(None).await;
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: None,
-        network_proxy: None,
-    };
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    let configured = session_configured(conversation_id, None);
+    configure_session(&mut chat, "initial", configured);
     drain_insert_history(&mut rx);
 
     let placeholder = "[Image #1]";
@@ -1039,10 +881,7 @@ async fn submission_preserves_text_elements_and_local_images() {
         .set_composer_text(text.clone(), text_elements.clone(), local_images.clone());
     chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
-    let items = match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => items,
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    };
+    let items = next_user_turn_items(&mut op_rx);
     assert_eq!(items.len(), 2);
     assert_eq!(
         items[0],
@@ -1058,14 +897,7 @@ async fn submission_preserves_text_elements_and_local_images() {
         }
     );
 
-    let user_cell = first_user_cell(&mut rx, |cell| {
-        (
-            cell.message.clone(),
-            cell.text_elements.clone(),
-            cell.local_image_paths.clone(),
-            cell.remote_image_urls.clone(),
-        )
-    });
+    let user_cell = first_user_cell_parts(&mut rx);
 
     let (stored_message, stored_elements, stored_images, stored_remote_image_urls) =
         user_cell.expect("expected submitted user history cell");
@@ -1080,30 +912,8 @@ async fn submission_with_remote_and_local_images_keeps_local_placeholder_numberi
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(None).await;
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: None,
-        network_proxy: None,
-    };
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    let configured = session_configured(conversation_id, None);
+    configure_session(&mut chat, "initial", configured);
     drain_insert_history(&mut rx);
 
     let remote_url = "https://example.com/remote.png".to_string();
@@ -1122,10 +932,7 @@ async fn submission_with_remote_and_local_images_keeps_local_placeholder_numberi
     assert_eq!(chat.bottom_pane.composer_text(), "[Image #2] submit mixed");
     chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
-    let items = match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => items,
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    };
+    let items = next_user_turn_items(&mut op_rx);
     assert_eq!(items.len(), 3);
     assert_eq!(
         items[0],
@@ -1148,14 +955,7 @@ async fn submission_with_remote_and_local_images_keeps_local_placeholder_numberi
     );
     assert_eq!(text_elements[0].placeholder(&text), Some("[Image #2]"));
 
-    let user_cell = first_user_cell(&mut rx, |cell| {
-        (
-            cell.message.clone(),
-            cell.text_elements.clone(),
-            cell.local_image_paths.clone(),
-            cell.remote_image_urls.clone(),
-        )
-    });
+    let user_cell = first_user_cell_parts(&mut rx);
 
     let (stored_message, stored_elements, stored_images, stored_remote_image_urls) =
         user_cell.expect("expected submitted user history cell");
@@ -1170,30 +970,8 @@ async fn enter_with_only_remote_images_submits_user_turn() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(None).await;
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: None,
-        network_proxy: None,
-    };
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    let configured = session_configured(conversation_id, None);
+    configure_session(&mut chat, "initial", configured);
     drain_insert_history(&mut rx);
 
     let remote_url = "https://example.com/remote-only.png".to_string();
@@ -1230,30 +1008,8 @@ async fn shift_enter_with_only_remote_images_does_not_submit_user_turn() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(None).await;
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: None,
-        network_proxy: None,
-    };
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    let configured = session_configured(conversation_id, None);
+    configure_session(&mut chat, "initial", configured);
     drain_insert_history(&mut rx);
 
     let remote_url = "https://example.com/remote-only.png".to_string();
@@ -1271,30 +1027,8 @@ async fn enter_with_only_remote_images_does_not_submit_when_modal_is_active() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(None).await;
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: None,
-        network_proxy: None,
-    };
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    let configured = session_configured(conversation_id, None);
+    configure_session(&mut chat, "initial", configured);
     drain_insert_history(&mut rx);
 
     let remote_url = "https://example.com/remote-only.png".to_string();
@@ -1312,30 +1046,8 @@ async fn enter_with_only_remote_images_does_not_submit_when_input_disabled() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(None).await;
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: None,
-        network_proxy: None,
-    };
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    let configured = session_configured(conversation_id, None);
+    configure_session(&mut chat, "initial", configured);
     drain_insert_history(&mut rx);
 
     let remote_url = "https://example.com/remote-only.png".to_string();
@@ -1368,19 +1080,7 @@ async fn submission_preserves_selected_skill_path_binding() {
     );
     chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "please use $figma now".to_string(),
-                text_elements: vec![TextElement::new(
-                    (11..17).into(),
-                    Some("$figma".to_string()),
-                )],
-            }]
-        ),
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    assert_user_turn_with_figma_mention(&mut op_rx, "please use $figma now");
 
     chat.on_interrupted_turn(TurnAbortReason::Interrupted);
 
@@ -1448,30 +1148,8 @@ async fn blocked_image_restore_preserves_mention_bindings() {
 async fn blocked_image_restore_with_remote_images_keeps_local_placeholder_mapping() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(None).await;
 
-    let first_placeholder = "[Image #2]";
-    let second_placeholder = "[Image #3]";
-    let text = format!("{first_placeholder} first\n{second_placeholder} second");
-    let second_start = text.find(second_placeholder).expect("second placeholder");
-    let text_elements = vec![
-        TextElement::new(
-            (0..first_placeholder.len()).into(),
-            Some(first_placeholder.to_string()),
-        ),
-        TextElement::new(
-            (second_start..second_start + second_placeholder.len()).into(),
-            Some(second_placeholder.to_string()),
-        ),
-    ];
-    let local_images = vec![
-        LocalImageAttachment {
-            placeholder: first_placeholder.to_string(),
-            path: PathBuf::from("/tmp/blocked-first.png"),
-        },
-        LocalImageAttachment {
-            placeholder: second_placeholder.to_string(),
-            path: PathBuf::from("/tmp/blocked-second.png"),
-        },
-    ];
+    let (text, text_elements, local_images) =
+        two_image_message("/tmp/blocked-first.png", "/tmp/blocked-second.png");
     let remote_image_urls = vec!["https://example.com/blocked-remote.png".to_string()];
 
     chat.restore_blocked_image_submission(
@@ -1492,30 +1170,8 @@ async fn blocked_image_restore_with_remote_images_keeps_local_placeholder_mappin
 async fn queued_restore_with_remote_images_keeps_local_placeholder_mapping() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(None).await;
 
-    let first_placeholder = "[Image #2]";
-    let second_placeholder = "[Image #3]";
-    let text = format!("{first_placeholder} first\n{second_placeholder} second");
-    let second_start = text.find(second_placeholder).expect("second placeholder");
-    let text_elements = vec![
-        TextElement::new(
-            (0..first_placeholder.len()).into(),
-            Some(first_placeholder.to_string()),
-        ),
-        TextElement::new(
-            (second_start..second_start + second_placeholder.len()).into(),
-            Some(second_placeholder.to_string()),
-        ),
-    ];
-    let local_images = vec![
-        LocalImageAttachment {
-            placeholder: first_placeholder.to_string(),
-            path: PathBuf::from("/tmp/queued-first.png"),
-        },
-        LocalImageAttachment {
-            placeholder: second_placeholder.to_string(),
-            path: PathBuf::from("/tmp/queued-second.png"),
-        },
-    ];
+    let (text, text_elements, local_images) =
+        two_image_message("/tmp/queued-first.png", "/tmp/queued-second.png");
     let remote_image_urls = vec!["https://example.com/queued-remote.png".to_string()];
 
     chat.restore_user_message_to_composer(UserMessage {
@@ -1560,26 +1216,18 @@ async fn interrupted_turn_restores_queued_messages_with_images_and_elements() {
     )];
     let existing_images = vec![PathBuf::from("/tmp/existing.png")];
 
-    chat.queued_user_messages.push_back(UserMessage {
-        text: first_text,
-        local_images: vec![LocalImageAttachment {
-            placeholder: first_placeholder.to_string(),
-            path: first_images[0].clone(),
-        }],
-        remote_image_urls: Vec::new(),
-        text_elements: first_elements,
-        mention_bindings: Vec::new(),
-    });
-    chat.queued_user_messages.push_back(UserMessage {
-        text: second_text,
-        local_images: vec![LocalImageAttachment {
-            placeholder: second_placeholder.to_string(),
-            path: second_images[0].clone(),
-        }],
-        remote_image_urls: Vec::new(),
-        text_elements: second_elements,
-        mention_bindings: Vec::new(),
-    });
+    chat.queued_user_messages.push_back(queued_image_message(
+        first_text,
+        first_placeholder,
+        first_images[0].clone(),
+        first_elements,
+    ));
+    chat.queued_user_messages.push_back(queued_image_message(
+        second_text,
+        second_placeholder,
+        second_images[0].clone(),
+        second_elements,
+    ));
     chat.refresh_pending_input_preview();
 
     chat.bottom_pane
@@ -1587,13 +1235,7 @@ async fn interrupted_turn_restores_queued_messages_with_images_and_elements() {
 
     // When interrupted, queued messages are merged into the composer; image placeholders
     // must be renumbered to match the combined local image list.
-    chat.handle_codex_event(Event {
-        id: "interrupt".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "interrupt", TurnAbortReason::Interrupted);
 
     let first = "[Image #1] first".to_string();
     let second = "[Image #2] second".to_string();
@@ -1651,13 +1293,7 @@ async fn interrupted_turn_restore_keeps_active_mode_for_resubmission() {
     });
     chat.refresh_pending_input_preview();
 
-    chat.handle_codex_event(Event {
-        id: "interrupt".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "interrupt", TurnAbortReason::Interrupted);
 
     assert_eq!(chat.bottom_pane.composer_text(), "Implement the plan.");
     assert!(chat.queued_user_messages.is_empty());
@@ -1665,16 +1301,7 @@ async fn interrupted_turn_restore_keeps_active_mode_for_resubmission() {
 
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
 
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn {
-            collaboration_mode: Some(CollaborationMode { mode, .. }),
-            personality: None,
-            ..
-        } => assert_eq!(mode, expected_mode),
-        other => {
-            panic!("expected Op::UserTurn with active mode, got {other:?}")
-        }
-    }
+    assert_user_turn_mode(&mut op_rx, expected_mode);
     assert_eq!(chat.active_collaboration_mode_kind(), expected_mode);
 }
 
@@ -1694,53 +1321,17 @@ async fn remap_placeholders_uses_attachment_labels() {
         ),
     ];
 
-    let attachments = vec![
-        LocalImageAttachment {
-            placeholder: placeholder_one.to_string(),
-            path: PathBuf::from("/tmp/one.png"),
-        },
-        LocalImageAttachment {
-            placeholder: placeholder_two.to_string(),
-            path: PathBuf::from("/tmp/two.png"),
-        },
-    ];
     let message = UserMessage {
         text,
         text_elements: elements,
-        local_images: attachments,
+        local_images: remap_test_attachments(),
         remote_image_urls: vec!["https://example.com/a.png".to_string()],
         mention_bindings: Vec::new(),
     };
     let mut next_label = 3usize;
     let remapped = remap_placeholders_for_message(message, &mut next_label);
 
-    assert_eq!(remapped.text, "[Image #4] before [Image #3]");
-    assert_eq!(
-        remapped.text_elements,
-        vec![
-            TextElement::new(
-                (0.."[Image #4]".len()).into(),
-                Some("[Image #4]".to_string()),
-            ),
-            TextElement::new(
-                ("[Image #4] before ".len().."[Image #4] before [Image #3]".len()).into(),
-                Some("[Image #3]".to_string()),
-            ),
-        ]
-    );
-    assert_eq!(
-        remapped.local_images,
-        vec![
-            LocalImageAttachment {
-                placeholder: "[Image #3]".to_string(),
-                path: PathBuf::from("/tmp/one.png"),
-            },
-            LocalImageAttachment {
-                placeholder: "[Image #4]".to_string(),
-                path: PathBuf::from("/tmp/two.png"),
-            },
-        ]
-    );
+    assert_remapped_to_labels_three_and_four(&remapped);
     assert_eq!(
         remapped.remote_image_urls,
         vec!["https://example.com/a.png".to_string()]
@@ -1760,53 +1351,17 @@ async fn remap_placeholders_uses_byte_ranges_when_placeholder_missing() {
         ),
     ];
 
-    let attachments = vec![
-        LocalImageAttachment {
-            placeholder: placeholder_one.to_string(),
-            path: PathBuf::from("/tmp/one.png"),
-        },
-        LocalImageAttachment {
-            placeholder: placeholder_two.to_string(),
-            path: PathBuf::from("/tmp/two.png"),
-        },
-    ];
     let message = UserMessage {
         text,
         text_elements: elements,
-        local_images: attachments,
+        local_images: remap_test_attachments(),
         remote_image_urls: Vec::new(),
         mention_bindings: Vec::new(),
     };
     let mut next_label = 3usize;
     let remapped = remap_placeholders_for_message(message, &mut next_label);
 
-    assert_eq!(remapped.text, "[Image #4] before [Image #3]");
-    assert_eq!(
-        remapped.text_elements,
-        vec![
-            TextElement::new(
-                (0.."[Image #4]".len()).into(),
-                Some("[Image #4]".to_string()),
-            ),
-            TextElement::new(
-                ("[Image #4] before ".len().."[Image #4] before [Image #3]".len()).into(),
-                Some("[Image #3]".to_string()),
-            ),
-        ]
-    );
-    assert_eq!(
-        remapped.local_images,
-        vec![
-            LocalImageAttachment {
-                placeholder: "[Image #3]".to_string(),
-                path: PathBuf::from("/tmp/one.png"),
-            },
-            LocalImageAttachment {
-                placeholder: "[Image #4]".to_string(),
-                path: PathBuf::from("/tmp/two.png"),
-            },
-        ]
-    );
+    assert_remapped_to_labels_three_and_four(&remapped);
 }
 
 /// Entering review mode uses the hint provided by the review request.
@@ -1859,13 +1414,7 @@ async fn live_agent_message_renders_during_review_mode() {
     );
     let _ = drain_insert_history(&mut rx);
 
-    chat.handle_codex_event(Event {
-        id: "review-message".into(),
-        msg: EventMsg::AgentMessage(AgentMessageEvent {
-            message: "Review progress update".to_string(),
-            phase: None,
-        }),
-    });
+    agent_message(&mut chat, "review-message", "Review progress update");
 
     let inserted = drain_insert_history(&mut rx);
     assert_eq!(inserted.len(), 1);
@@ -1887,13 +1436,7 @@ async fn process_snapshot_replay_preserves_agent_message_during_review_mode() {
     });
     let _ = drain_insert_history(&mut rx);
 
-    chat.handle_codex_event_replay(Event {
-        id: "review-message".into(),
-        msg: EventMsg::AgentMessage(AgentMessageEvent {
-            message: "Review progress update".to_string(),
-            phase: None,
-        }),
-    });
+    replay_agent_message(&mut chat, "review-message", "Review progress update");
 
     let inserted = drain_insert_history(&mut rx);
     assert_eq!(inserted.len(), 1);
@@ -2020,12 +1563,7 @@ async fn turn_started_uses_runtime_context_window_before_first_token_count() {
         .last()
         .expect("status output inserted")
         .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>()
-        })
+        .map(line_plain_text)
         .find(|line| line.contains("Context window"))
         .expect("context window line");
 
@@ -2077,6 +1615,16 @@ async fn helpers_are_available_and_do_not_panic() {
     let tx = make_app_event_sender();
     let cfg = test_config().await;
     let resolved_model = chaos_kern::test_support::get_model_offline(cfg.model.as_deref());
+    let mut w = construct_chatwidget(cfg, tx, resolved_model);
+    // Basic construction sanity.
+    let _ = &mut w;
+}
+
+fn construct_chatwidget(
+    cfg: Config,
+    app_event_tx: AppEventSender,
+    resolved_model: String,
+) -> ChatWidget {
     let session_telemetry = test_session_telemetry(&cfg, resolved_model.as_str());
     let process_table = Arc::new(
         chaos_kern::test_support::process_table_with_models_provider(
@@ -2089,7 +1637,7 @@ async fn helpers_are_available_and_do_not_panic() {
     let init = ChatWidgetInit {
         config: cfg,
         frame_requester: FrameRequester::test_dummy(),
-        app_event_tx: tx,
+        app_event_tx,
         initial_user_message: None,
         enhanced_keys_supported: false,
         auth_manager,
@@ -2100,9 +1648,7 @@ async fn helpers_are_available_and_do_not_panic() {
         halluacinate: None,
         resumed_session: None,
     };
-    let mut w = ChatWidget::new(init, process_table);
-    // Basic construction sanity.
-    let _ = &mut w;
+    ChatWidget::new(init, process_table)
 }
 
 fn test_session_telemetry(config: &Config, model: &str) -> SessionTelemetry {
@@ -2377,6 +1923,42 @@ pub async fn make_chatwidget_manual_with_sender() -> (
     (widget, app_event_tx, rx, op_rx)
 }
 
+fn session_configured(
+    session_id: ProcessId,
+    initial_messages: Option<Vec<EventMsg>>,
+) -> chaos_ipc::protocol::SessionConfiguredEvent {
+    chaos_ipc::protocol::SessionConfiguredEvent {
+        session_id,
+        forked_from_id: None,
+        process_name: None,
+        model: "test-model".to_string(),
+        model_provider_id: "test-provider".to_string(),
+        service_tier: None,
+        approval_policy: ApprovalPolicy::Headless,
+        approvals_reviewer: ApprovalsReviewer::User,
+        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
+        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
+            &SandboxPolicy::new_read_only_policy(),
+        ),
+        cwd: PathBuf::from("/home/user/project"),
+        reasoning_effort: Some(ReasoningEffortConfig::default()),
+        history_log_id: 0,
+        history_entry_count: 0,
+        initial_messages,
+        network_proxy: None,
+    }
+}
+
+fn abort_turn(chat: &mut ChatWidget, id: &str, reason: TurnAbortReason) {
+    chat.handle_codex_event(Event {
+        id: id.into(),
+        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
+            turn_id: "turn-1".to_string(),
+            reason,
+        }),
+    });
+}
+
 fn first_user_cell<T>(
     rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
     read: impl FnOnce(&UserHistoryCell) -> T,
@@ -2430,11 +2012,379 @@ fn lines_to_single_string(lines: &[ratatui::text::Line<'static>]) -> String {
     s
 }
 
-fn line_to_single_string(line: &ratatui::text::Line<'static>) -> String {
-    line.spans
+fn next_user_turn_items(op_rx: &mut tokio::sync::mpsc::UnboundedReceiver<Op>) -> Vec<UserInput> {
+    match next_submit_op(op_rx) {
+        Op::UserTurn { items, .. } => items,
+        other => panic!("expected Op::UserTurn, got {other:?}"),
+    }
+}
+
+fn assert_user_turn_text(op_rx: &mut tokio::sync::mpsc::UnboundedReceiver<Op>, text: &str) {
+    assert_eq!(
+        next_user_turn_items(op_rx),
+        vec![UserInput::Text {
+            text: text.to_string(),
+            text_elements: Vec::new(),
+        }]
+    );
+}
+
+fn assert_user_turn_mode(
+    op_rx: &mut tokio::sync::mpsc::UnboundedReceiver<Op>,
+    expected_mode: ModeKind,
+) {
+    match next_submit_op(op_rx) {
+        Op::UserTurn {
+            collaboration_mode: Some(CollaborationMode { mode, .. }),
+            personality: None,
+            ..
+        } => assert_eq!(mode, expected_mode),
+        other => {
+            panic!("expected Op::UserTurn with collaboration mode, got {other:?}")
+        }
+    }
+}
+
+fn plan_mask(chat: &ChatWidget) -> CollaborationModeMask {
+    collaboration_modes::mask_for_kind(chat.models_manager.as_ref(), ModeKind::Plan)
+        .expect("expected plan collaboration mask")
+}
+
+fn enter_plan_mode(chat: &mut ChatWidget) {
+    let plan_mask = plan_mask(chat);
+    chat.set_collaboration_mask(plan_mask);
+}
+
+fn set_config_permissions(chat: &mut ChatWidget, approval: ApprovalPolicy, sandbox: SandboxPolicy) {
+    chat.config
+        .permissions
+        .approval_policy
+        .set(approval)
+        .expect("set approval policy");
+    chat.config
+        .permissions
+        .sandbox_policy
+        .set(sandbox)
+        .expect("set sandbox policy");
+}
+
+fn approval_preset(id: &str) -> ApprovalPreset {
+    builtin_approval_presets()
+        .into_iter()
+        .find(|preset| preset.id == id)
+        .expect("approval preset exists")
+}
+
+fn assert_live_permission_update(
+    op_rx: &mut tokio::sync::mpsc::UnboundedReceiver<Op>,
+    selected: &ApprovalPreset,
+) {
+    assert_eq!(
+        op_rx.try_recv().expect("live permission update submitted"),
+        Op::UpdatePermissions {
+            scope: PermissionUpdateScope::Session,
+            expected_revision: None,
+            approval_policy: Some(selected.approval),
+            sandbox_policy: Some(selected.sandbox.clone()),
+            grants: PermissionGrantUpdate::Unchanged,
+        }
+    );
+}
+
+fn cells_display_text(cells: &[Vec<ratatui::text::Line<'static>>]) -> String {
+    cells
         .iter()
-        .map(|span| span.content.as_ref())
+        .flatten()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn render_test_terminal(
+    chat: &ChatWidget,
+    width: u16,
+) -> ratatui::Terminal<ratatui::backend::TestBackend> {
+    let height = chat.desired_height(width);
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
+        .expect("create terminal");
+    terminal
+        .draw(|f| chat.render(f.area(), f.buffer_mut()))
+        .expect("draw chatwidget");
+    terminal
+}
+
+#[cfg(feature = "vt100-tests")]
+fn render_vt100_screen(chat: &ChatWidget, width: u16) -> String {
+    // Call desired_height first and use that exact height for rendering.
+    let height = chat.desired_height(width);
+    // Use ratatui::Terminal::new (not custom_terminal) so the viewport area
+    // is correctly initialized from the backend size on construction.
+    let mut terminal =
+        ratatui::Terminal::new(VT100Backend::new(width, height)).expect("create terminal");
+    terminal
+        .draw(|f| chat.render(f.area(), f.buffer_mut()))
+        .expect("draw chatwidget");
+    terminal.backend().vt100().screen().contents()
+}
+
+#[cfg(feature = "vt100-tests")]
+fn draw_chat(term: &mut crate::custom_terminal::Terminal<VT100Backend>, chat: &ChatWidget) {
+    term.draw(|f| {
+        chat.render(f.area(), f.buffer_mut());
+    })
+    .unwrap();
+}
+
+fn rendered_rows_contain(chat: &ChatWidget, height: u16, needle: &str) -> bool {
+    crate::test_render::render_to_first_char_string(chat, Rect::new(0, 0, 80, height))
+        .lines()
+        .any(|row| row.contains(needle))
+}
+
+fn agent_message(chat: &mut ChatWidget, id: &str, message: &str) {
+    chat.handle_codex_event(Event {
+        id: id.into(),
+        msg: EventMsg::AgentMessage(AgentMessageEvent {
+            message: message.into(),
+            phase: None,
+        }),
+    });
+}
+
+fn agent_reasoning(chat: &mut ChatWidget, id: &str, text: &str) {
+    chat.handle_codex_event(Event {
+        id: id.into(),
+        msg: EventMsg::AgentReasoning(AgentReasoningEvent { text: text.into() }),
+    });
+}
+
+fn assert_user_turn_with_figma_mention(
+    op_rx: &mut tokio::sync::mpsc::UnboundedReceiver<Op>,
+    text: &str,
+) {
+    assert_eq!(
+        next_user_turn_items(op_rx),
+        vec![UserInput::Text {
+            text: text.to_string(),
+            text_elements: vec![TextElement::new(
+                (11..17).into(),
+                Some("$figma".to_string()),
+            )],
+        }]
+    );
+}
+
+fn replay_agent_message(chat: &mut ChatWidget, id: &str, message: &str) {
+    chat.handle_codex_event_replay(Event {
+        id: id.into(),
+        msg: EventMsg::AgentMessage(AgentMessageEvent {
+            message: message.into(),
+            phase: None,
+        }),
+    });
+}
+
+fn replay_turn_started(chat: &mut ChatWidget, id: &str) {
+    chat.handle_codex_event_replay(Event {
+        id: id.into(),
+        msg: EventMsg::TurnStarted(TurnStartedEvent {
+            turn_id: "turn-1".to_string(),
+            model_context_window: None,
+            collaboration_mode_kind: ModeKind::Default,
+        }),
+    });
+}
+
+fn request_reasoning_scope_input(chat: &mut ChatWidget) {
+    chat.handle_request_user_input_now(RequestUserInputEvent {
+        call_id: "call-1".to_string(),
+        turn_id: "turn-1".to_string(),
+        questions: vec![RequestUserInputQuestion {
+            id: "reasoning_scope".to_string(),
+            header: "Reasoning scope".to_string(),
+            question: "Which reasoning scope should I use?".to_string(),
+            is_other: false,
+            is_secret: false,
+            options: Some(vec![RequestUserInputQuestionOption {
+                label: "Plan only".to_string(),
+                description: "Update only Plan mode.".to_string(),
+            }]),
+        }],
+    });
+}
+
+fn assert_reasoning_scope_input_notification(chat: &ChatWidget) {
+    assert_matches!(
+        chat.pending_notification,
+        Some(Notification::UserInputRequested {
+            question_count: 1,
+            summary: Some(ref summary),
+        }) if summary == "Reasoning scope"
+    );
+}
+
+fn two_image_message(
+    first_path: &str,
+    second_path: &str,
+) -> (String, Vec<TextElement>, Vec<LocalImageAttachment>) {
+    let first_placeholder = "[Image #2]";
+    let second_placeholder = "[Image #3]";
+    let text = format!("{first_placeholder} first\n{second_placeholder} second");
+    let second_start = text.find(second_placeholder).expect("second placeholder");
+    let text_elements = vec![
+        TextElement::new(
+            (0..first_placeholder.len()).into(),
+            Some(first_placeholder.to_string()),
+        ),
+        TextElement::new(
+            (second_start..second_start + second_placeholder.len()).into(),
+            Some(second_placeholder.to_string()),
+        ),
+    ];
+    let local_images = vec![
+        LocalImageAttachment {
+            placeholder: first_placeholder.to_string(),
+            path: PathBuf::from(first_path),
+        },
+        LocalImageAttachment {
+            placeholder: second_placeholder.to_string(),
+            path: PathBuf::from(second_path),
+        },
+    ];
+    (text, text_elements, local_images)
+}
+
+fn queued_image_message(
+    text: String,
+    placeholder: &str,
+    path: PathBuf,
+    text_elements: Vec<TextElement>,
+) -> UserMessage {
+    UserMessage {
+        text,
+        local_images: vec![LocalImageAttachment {
+            placeholder: placeholder.to_string(),
+            path,
+        }],
+        remote_image_urls: Vec::new(),
+        text_elements,
+        mention_bindings: Vec::new(),
+    }
+}
+
+fn remap_test_attachments() -> Vec<LocalImageAttachment> {
+    vec![
+        LocalImageAttachment {
+            placeholder: "[Image #1]".to_string(),
+            path: PathBuf::from("/tmp/one.png"),
+        },
+        LocalImageAttachment {
+            placeholder: "[Image #2]".to_string(),
+            path: PathBuf::from("/tmp/two.png"),
+        },
+    ]
+}
+
+fn assert_remapped_to_labels_three_and_four(remapped: &UserMessage) {
+    assert_eq!(remapped.text, "[Image #4] before [Image #3]");
+    assert_eq!(
+        remapped.text_elements,
+        vec![
+            TextElement::new(
+                (0.."[Image #4]".len()).into(),
+                Some("[Image #4]".to_string()),
+            ),
+            TextElement::new(
+                ("[Image #4] before ".len().."[Image #4] before [Image #3]".len()).into(),
+                Some("[Image #3]".to_string()),
+            ),
+        ]
+    );
+    assert_eq!(
+        remapped.local_images,
+        vec![
+            LocalImageAttachment {
+                placeholder: "[Image #3]".to_string(),
+                path: PathBuf::from("/tmp/one.png"),
+            },
+            LocalImageAttachment {
+                placeholder: "[Image #4]".to_string(),
+                path: PathBuf::from("/tmp/two.png"),
+            },
+        ]
+    );
+}
+
+fn configure_session(
+    chat: &mut ChatWidget,
+    id: &str,
+    configured: chaos_ipc::protocol::SessionConfiguredEvent,
+) {
+    chat.handle_codex_event(Event {
+        id: id.into(),
+        msg: EventMsg::SessionConfigured(configured),
+    });
+}
+
+fn first_user_cell_parts(
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
+) -> Option<(String, Vec<TextElement>, Vec<PathBuf>, Vec<String>)> {
+    first_user_cell(rx, |cell| {
+        (
+            cell.message.clone(),
+            cell.text_elements.clone(),
+            cell.local_image_paths.clone(),
+            cell.remote_image_urls.clone(),
+        )
+    })
+}
+
+fn websocket_timing_log(rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>) -> String {
+    drain_insert_history(rx)
+        .iter()
+        .map(|lines| lines_to_single_string(lines))
+        .find(|line| line.contains("WebSocket timing:"))
+        .expect("expected websocket timing log")
+}
+
+fn rate_window(used_percent: f64, window_minutes: i64, resets_at: i64) -> Option<RateLimitWindow> {
+    Some(RateLimitWindow {
+        used_percent,
+        window_minutes: Some(window_minutes),
+        resets_at: Some(resets_at),
+    })
+}
+
+fn submit_composer_text(chat: &mut ChatWidget, text: &str) {
+    chat.bottom_pane
+        .set_composer_text(text.to_string(), Vec::new(), Vec::new());
+    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+}
+
+fn added_file_change(path: &str, content: &str) -> HashMap<PathBuf, FileChange> {
+    let mut changes = HashMap::new();
+    changes.insert(
+        PathBuf::from(path),
+        FileChange::Add {
+            content: content.to_string(),
+        },
+    );
+    changes
+}
+
+fn cells_to_single_string(cells: &[Vec<ratatui::text::Line<'static>>]) -> String {
+    cells
+        .iter()
+        .map(|lines| lines_to_single_string(lines))
         .collect()
+}
+
+fn cells_joined_by_newline(cells: &[Vec<ratatui::text::Line<'static>>]) -> String {
+    cells
+        .iter()
+        .map(|lines| lines_to_single_string(lines))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]
@@ -2471,11 +2421,7 @@ async fn collab_spawn_end_shows_requested_model_and_effort() {
     });
 
     let cells = drain_insert_history(&mut rx);
-    let rendered = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let rendered = cells_joined_by_newline(&cells);
 
     assert!(
         rendered.contains("Spawned Robie [scout] (gpt-5 high)"),
@@ -2571,11 +2517,7 @@ async fn rate_limit_snapshot_keeps_prior_credits_when_missing_from_headers() {
     chat.on_rate_limit_snapshot(Some(RateLimitSnapshot {
         limit_id: None,
         limit_name: None,
-        primary: Some(RateLimitWindow {
-            used_percent: 80.0,
-            window_minutes: Some(60),
-            resets_at: Some(123),
-        }),
+        primary: rate_window(80.0, 60, 123),
         secondary: None,
         credits: None,
         plan_type: None,
@@ -2623,16 +2565,8 @@ async fn rate_limit_snapshot_updates_and_retains_plan_type() {
     chat.on_rate_limit_snapshot(Some(RateLimitSnapshot {
         limit_id: None,
         limit_name: None,
-        primary: Some(RateLimitWindow {
-            used_percent: 25.0,
-            window_minutes: Some(30),
-            resets_at: Some(123),
-        }),
-        secondary: Some(RateLimitWindow {
-            used_percent: 15.0,
-            window_minutes: Some(300),
-            resets_at: Some(234),
-        }),
+        primary: rate_window(25.0, 30, 123),
+        secondary: rate_window(15.0, 300, 234),
         credits: None,
         plan_type: Some(PlanType::Pro),
     }));
@@ -2641,16 +2575,8 @@ async fn rate_limit_snapshot_updates_and_retains_plan_type() {
     chat.on_rate_limit_snapshot(Some(RateLimitSnapshot {
         limit_id: None,
         limit_name: None,
-        primary: Some(RateLimitWindow {
-            used_percent: 30.0,
-            window_minutes: Some(60),
-            resets_at: Some(456),
-        }),
-        secondary: Some(RateLimitWindow {
-            used_percent: 18.0,
-            window_minutes: Some(300),
-            resets_at: Some(567),
-        }),
+        primary: rate_window(30.0, 60, 456),
+        secondary: rate_window(18.0, 300, 567),
         credits: None,
         plan_type: None,
     }));
@@ -2664,16 +2590,8 @@ async fn statusline_ctx_exposes_weekly_rate_limit_window() {
     chat.on_rate_limit_snapshot(Some(RateLimitSnapshot {
         limit_id: Some("chaos".to_string()),
         limit_name: Some("chaos".to_string()),
-        primary: Some(RateLimitWindow {
-            used_percent: 8.0,
-            window_minutes: Some(300),
-            resets_at: Some(1_778_843_500),
-        }),
-        secondary: Some(RateLimitWindow {
-            used_percent: 12.0,
-            window_minutes: Some(10_080),
-            resets_at: Some(1_779_182_173),
-        }),
+        primary: rate_window(8.0, 300, 1_778_843_500),
+        secondary: rate_window(12.0, 10_080, 1_779_182_173),
         credits: None,
         plan_type: Some(PlanType::Pro),
     }));
@@ -2701,11 +2619,7 @@ async fn rate_limit_snapshots_keep_separate_entries_per_limit_id() {
     chat.on_rate_limit_snapshot(Some(RateLimitSnapshot {
         limit_id: Some("chaos".to_string()),
         limit_name: Some("chaos".to_string()),
-        primary: Some(RateLimitWindow {
-            used_percent: 20.0,
-            window_minutes: Some(300),
-            resets_at: Some(100),
-        }),
+        primary: rate_window(20.0, 300, 100),
         secondary: None,
         credits: Some(CreditsSnapshot {
             has_credits: true,
@@ -2718,11 +2632,7 @@ async fn rate_limit_snapshots_keep_separate_entries_per_limit_id() {
     chat.on_rate_limit_snapshot(Some(RateLimitSnapshot {
         limit_id: Some("chaos_other".to_string()),
         limit_name: Some("chaos_other".to_string()),
-        primary: Some(RateLimitWindow {
-            used_percent: 90.0,
-            window_minutes: Some(60),
-            resets_at: Some(200),
-        }),
+        primary: rate_window(90.0, 60, 200),
         secondary: None,
         credits: None,
         plan_type: Some(PlanType::Pro),
@@ -2851,20 +2761,7 @@ async fn submit_user_message_with_mode_sets_coding_collaboration_mode() {
         .expect("expected default collaboration mode");
     chat.submit_user_message_with_mode("Implement the plan.".to_string(), default_mode);
 
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn {
-            collaboration_mode:
-                Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    ..
-                }),
-            personality: None,
-            ..
-        } => {}
-        other => {
-            panic!("expected Op::UserTurn with default collab mode, got {other:?}")
-        }
-    }
+    assert_user_turn_mode(&mut op_rx, ModeKind::Default);
 }
 
 #[cfg(test)]
@@ -3064,29 +2961,9 @@ async fn user_input_notification_overrides_pending_agent_turn_complete_notificat
     chat.notify(Notification::AgentTurnComplete {
         response: "done".to_string(),
     });
-    chat.handle_request_user_input_now(RequestUserInputEvent {
-        call_id: "call-1".to_string(),
-        turn_id: "turn-1".to_string(),
-        questions: vec![RequestUserInputQuestion {
-            id: "reasoning_scope".to_string(),
-            header: "Reasoning scope".to_string(),
-            question: "Which reasoning scope should I use?".to_string(),
-            is_other: false,
-            is_secret: false,
-            options: Some(vec![RequestUserInputQuestionOption {
-                label: "Plan only".to_string(),
-                description: "Update only Plan mode.".to_string(),
-            }]),
-        }],
-    });
+    request_reasoning_scope_input(&mut chat);
 
-    assert_matches!(
-        chat.pending_notification,
-        Some(Notification::UserInputRequested {
-            question_count: 1,
-            summary: Some(ref summary),
-        }) if summary == "Reasoning scope"
-    );
+    assert_reasoning_scope_input_notification(&chat);
 }
 
 #[cfg(test)]
@@ -3094,29 +2971,9 @@ async fn handle_request_user_input_sets_pending_notification() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.1-codex-max")).await;
     chat.config.tui_notifications = Notifications::Custom(vec!["user-input-requested".to_string()]);
 
-    chat.handle_request_user_input_now(RequestUserInputEvent {
-        call_id: "call-1".to_string(),
-        turn_id: "turn-1".to_string(),
-        questions: vec![RequestUserInputQuestion {
-            id: "reasoning_scope".to_string(),
-            header: "Reasoning scope".to_string(),
-            question: "Which reasoning scope should I use?".to_string(),
-            is_other: false,
-            is_secret: false,
-            options: Some(vec![RequestUserInputQuestionOption {
-                label: "Plan only".to_string(),
-                description: "Update only Plan mode.".to_string(),
-            }]),
-        }],
-    });
+    request_reasoning_scope_input(&mut chat);
 
-    assert_matches!(
-        chat.pending_notification,
-        Some(Notification::UserInputRequested {
-            question_count: 1,
-            summary: Some(ref summary),
-        }) if summary == "Reasoning scope"
-    );
+    assert_reasoning_scope_input_notification(&chat);
 }
 
 #[cfg(test)]
@@ -3178,10 +3035,7 @@ async fn plan_reasoning_scope_popup_plan_only_does_not_update_all_modes_reasonin
 async fn submit_user_message_with_mode_errors_when_mode_changes_during_running_turn() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(Some("gpt-5")).await;
     chat.process_id = Some(ProcessId::new());
-    let plan_mask =
-        collaboration_modes::mask_for_kind(chat.models_manager.as_ref(), ModeKind::Plan)
-            .expect("expected plan collaboration mask");
-    chat.set_collaboration_mask(plan_mask);
+    enter_plan_mode(&mut chat);
     chat.on_task_started();
 
     let default_mode = collaboration_modes::default_mask(chat.models_manager.as_ref())
@@ -3191,11 +3045,7 @@ async fn submit_user_message_with_mode_errors_when_mode_changes_during_running_t
     assert_eq!(chat.active_collaboration_mode_kind(), ModeKind::Plan);
     assert!(chat.queued_user_messages.is_empty());
     assert_matches!(op_rx.try_recv(), Err(TryRecvError::Empty));
-    let rendered = drain_insert_history(&mut rx)
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let rendered = cells_joined_by_newline(&drain_insert_history(&mut rx));
     assert!(
         rendered.contains("Cannot switch collaboration mode while a turn is running."),
         "expected running-turn error message, got: {rendered:?}"
@@ -3206,9 +3056,7 @@ async fn submit_user_message_with_mode_errors_when_mode_changes_during_running_t
 async fn submit_user_message_with_mode_allows_same_mode_during_running_turn() {
     let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(Some("gpt-5")).await;
     chat.process_id = Some(ProcessId::new());
-    let plan_mask =
-        collaboration_modes::mask_for_kind(chat.models_manager.as_ref(), ModeKind::Plan)
-            .expect("expected plan collaboration mask");
+    let plan_mask = plan_mask(&chat);
     chat.set_collaboration_mask(plan_mask.clone());
     chat.on_task_started();
 
@@ -3216,30 +3064,14 @@ async fn submit_user_message_with_mode_allows_same_mode_during_running_turn() {
 
     assert_eq!(chat.active_collaboration_mode_kind(), ModeKind::Plan);
     assert!(chat.queued_user_messages.is_empty());
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn {
-            collaboration_mode:
-                Some(CollaborationMode {
-                    mode: ModeKind::Plan,
-                    ..
-                }),
-            personality: None,
-            ..
-        } => {}
-        other => {
-            panic!("expected Op::UserTurn with plan collab mode, got {other:?}")
-        }
-    }
+    assert_user_turn_mode(&mut op_rx, ModeKind::Plan);
 }
 
 #[cfg(test)]
 async fn submit_user_message_with_mode_submits_when_plan_stream_is_not_active() {
     let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(Some("gpt-5")).await;
     chat.process_id = Some(ProcessId::new());
-    let plan_mask =
-        collaboration_modes::mask_for_kind(chat.models_manager.as_ref(), ModeKind::Plan)
-            .expect("expected plan collaboration mask");
-    chat.set_collaboration_mask(plan_mask);
+    enter_plan_mode(&mut chat);
 
     let default_mode = collaboration_modes::default_mask(chat.models_manager.as_ref())
         .expect("expected default collaboration mode");
@@ -3250,25 +3082,13 @@ async fn submit_user_message_with_mode_submits_when_plan_stream_is_not_active() 
 
     assert_eq!(chat.active_collaboration_mode_kind(), expected_mode);
     assert!(chat.queued_user_messages.is_empty());
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn {
-            collaboration_mode: Some(CollaborationMode { mode, .. }),
-            personality: None,
-            ..
-        } => assert_eq!(mode, expected_mode),
-        other => {
-            panic!("expected Op::UserTurn with default collab mode, got {other:?}")
-        }
-    }
+    assert_user_turn_mode(&mut op_rx, expected_mode);
 }
 
 #[cfg(test)]
 async fn plan_implementation_popup_skips_replayed_turn_complete() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5")).await;
-    let plan_mask =
-        collaboration_modes::mask_for_kind(chat.models_manager.as_ref(), ModeKind::Plan)
-            .expect("expected plan collaboration mask");
-    chat.set_collaboration_mask(plan_mask);
+    enter_plan_mode(&mut chat);
 
     chat.replay_initial_messages(vec![EventMsg::TurnComplete(TurnCompleteEvent {
         turn_id: "turn-1".to_string(),
@@ -3285,10 +3105,7 @@ async fn plan_implementation_popup_skips_replayed_turn_complete() {
 #[cfg(test)]
 async fn plan_implementation_popup_shows_once_when_replay_precedes_live_turn_complete() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5")).await;
-    let plan_mask =
-        collaboration_modes::mask_for_kind(chat.models_manager.as_ref(), ModeKind::Plan)
-            .expect("expected plan collaboration mask");
-    chat.set_collaboration_mask(plan_mask);
+    enter_plan_mode(&mut chat);
 
     chat.on_task_started();
     chat.on_plan_delta("- Step 1\n- Step 2\n".to_string());
@@ -3358,10 +3175,7 @@ async fn replayed_process_rollback_emits_ordered_app_event() {
 #[cfg(test)]
 async fn plan_implementation_popup_skips_when_messages_queued() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5")).await;
-    let plan_mask =
-        collaboration_modes::mask_for_kind(chat.models_manager.as_ref(), ModeKind::Plan)
-            .expect("expected plan collaboration mask");
-    chat.set_collaboration_mask(plan_mask);
+    enter_plan_mode(&mut chat);
     chat.bottom_pane.set_task_running(true);
     chat.queue_user_message("Queued message".into());
 
@@ -3377,10 +3191,7 @@ async fn plan_implementation_popup_skips_when_messages_queued() {
 #[cfg(test)]
 async fn plan_implementation_popup_skips_without_proposed_plan() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5")).await;
-    let plan_mask =
-        collaboration_modes::mask_for_kind(chat.models_manager.as_ref(), ModeKind::Plan)
-            .expect("expected plan collaboration mask");
-    chat.set_collaboration_mask(plan_mask);
+    enter_plan_mode(&mut chat);
 
     chat.on_task_started();
     chat.on_plan_update(PlanUpdate {
@@ -3409,10 +3220,7 @@ async fn plan_implementation_popup_skips_without_proposed_plan() {
 #[cfg(test)]
 async fn plan_implementation_popup_shows_after_proposed_plan_output() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5")).await;
-    let plan_mask =
-        collaboration_modes::mask_for_kind(chat.models_manager.as_ref(), ModeKind::Plan)
-            .expect("expected plan collaboration mask");
-    chat.set_collaboration_mask(plan_mask);
+    enter_plan_mode(&mut chat);
 
     chat.on_task_started();
     chat.on_plan_delta("- Step 1\n- Step 2\n".to_string());
@@ -3429,10 +3237,7 @@ async fn plan_implementation_popup_shows_after_proposed_plan_output() {
 #[cfg(test)]
 async fn plan_implementation_popup_skips_when_steer_follows_proposed_plan() {
     let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(Some("gpt-5")).await;
-    let plan_mask =
-        collaboration_modes::mask_for_kind(chat.models_manager.as_ref(), ModeKind::Plan)
-            .expect("expected plan collaboration mask");
-    chat.set_collaboration_mask(plan_mask);
+    enter_plan_mode(&mut chat);
     chat.process_id = Some(ProcessId::new());
 
     chat.on_task_started();
@@ -3442,20 +3247,9 @@ async fn plan_implementation_popup_skips_when_steer_follows_proposed_plan() {
 "
         .to_string(),
     );
-    chat.bottom_pane
-        .set_composer_text("Please continue.".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "Please continue.");
 
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "Please continue.".to_string(),
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    assert_user_turn_text(&mut op_rx, "Please continue.");
 
     complete_user_message(&mut chat, "user-1", "Please continue.");
     chat.on_task_complete(None, false);
@@ -3470,10 +3264,7 @@ async fn plan_implementation_popup_skips_when_steer_follows_proposed_plan() {
 #[cfg(test)]
 async fn plan_implementation_popup_shows_after_new_plan_follows_steer() {
     let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(Some("gpt-5")).await;
-    let plan_mask =
-        collaboration_modes::mask_for_kind(chat.models_manager.as_ref(), ModeKind::Plan)
-            .expect("expected plan collaboration mask");
-    chat.set_collaboration_mask(plan_mask);
+    enter_plan_mode(&mut chat);
     chat.process_id = Some(ProcessId::new());
 
     chat.on_task_started();
@@ -3482,20 +3273,9 @@ async fn plan_implementation_popup_shows_after_new_plan_follows_steer() {
 "
         .to_string(),
     );
-    chat.bottom_pane
-        .set_composer_text("Please revise.".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "Please revise.");
 
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "Please revise.".to_string(),
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    assert_user_turn_text(&mut op_rx, "Please revise.");
 
     complete_user_message(&mut chat, "user-1", "Please revise.");
     chat.on_plan_item_completed(
@@ -3517,26 +3297,13 @@ async fn exec_approval_emits_proposed_command_and_decision_history() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(None).await;
 
     // Trigger an exec approval request with a short, single-line command
-    let ev = ExecApprovalRequestEvent {
-        call_id: "call-short".into(),
-        approval_id: Some("call-short".into()),
-        turn_id: "turn-short".into(),
-        command: vec!["bash".into(), "-lc".into(), "echo hello world".into()],
-        cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-        reason: Some(
-            "this is a test reason such as one that would be produced by the model".into(),
-        ),
-        network_approval_context: None,
-        proposed_execpolicy_amendment: None,
-        proposed_network_policy_amendments: None,
-        additional_permissions: None,
-        available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
-        parsed_cmd: vec![],
-    };
-    chat.handle_codex_event(Event {
-        id: "sub-short".into(),
-        msg: EventMsg::ExecApprovalRequest(ev),
-    });
+    let ev = exec_approval_request(
+        "short",
+        vec!["bash".into(), "-lc".into(), "echo hello world".into()],
+        Some(EXEC_APPROVAL_REASON),
+        vec![ReviewDecision::Approved, ReviewDecision::Abort],
+    );
+    request_exec_approval(&mut chat, "sub-short", ev);
 
     let proposed_cells = drain_insert_history(&mut rx);
     assert!(
@@ -3565,25 +3332,21 @@ async fn exec_approval_emits_proposed_command_and_decision_history() {
 async fn exec_approval_uses_approval_id_when_present() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(None).await;
 
-    chat.handle_codex_event(Event {
-        id: "sub-short".into(),
-        msg: EventMsg::ExecApprovalRequest(ExecApprovalRequestEvent {
-            call_id: "call-parent".into(),
-            approval_id: Some("approval-subcommand".into()),
-            turn_id: "turn-short".into(),
-            command: vec!["bash".into(), "-lc".into(), "echo hello world".into()],
-            cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-            reason: Some(
-                "this is a test reason such as one that would be produced by the model".into(),
-            ),
-            network_approval_context: None,
-            proposed_execpolicy_amendment: None,
-            proposed_network_policy_amendments: None,
-            additional_permissions: None,
-            available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
-            parsed_cmd: vec![],
-        }),
-    });
+    let ev = ExecApprovalRequestEvent {
+        call_id: "call-parent".into(),
+        approval_id: Some("approval-subcommand".into()),
+        turn_id: "turn-short".into(),
+        command: vec!["bash".into(), "-lc".into(), "echo hello world".into()],
+        cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        reason: Some(EXEC_APPROVAL_REASON.into()),
+        network_approval_context: None,
+        proposed_execpolicy_amendment: None,
+        proposed_network_policy_amendments: None,
+        additional_permissions: None,
+        available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
+        parsed_cmd: vec![],
+    };
+    request_exec_approval(&mut chat, "sub-short", ev);
 
     chat.handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
 
@@ -3608,38 +3371,20 @@ async fn exec_approval_decision_truncates_multiline_and_long_commands() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(None).await;
 
     // Multiline command: modal should show full command, history records decision only
-    let ev_multi = ExecApprovalRequestEvent {
-        call_id: "call-multi".into(),
-        approval_id: Some("call-multi".into()),
-        turn_id: "turn-multi".into(),
-        command: vec!["bash".into(), "-lc".into(), "echo line1\necho line2".into()],
-        cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-        reason: Some(
-            "this is a test reason such as one that would be produced by the model".into(),
-        ),
-        network_approval_context: None,
-        proposed_execpolicy_amendment: None,
-        proposed_network_policy_amendments: None,
-        additional_permissions: None,
-        available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
-        parsed_cmd: vec![],
-    };
-    chat.handle_codex_event(Event {
-        id: "sub-multi".into(),
-        msg: EventMsg::ExecApprovalRequest(ev_multi),
-    });
+    let ev_multi = exec_approval_request(
+        "multi",
+        vec!["bash".into(), "-lc".into(), "echo line1\necho line2".into()],
+        Some(EXEC_APPROVAL_REASON),
+        vec![ReviewDecision::Approved, ReviewDecision::Abort],
+    );
+    request_exec_approval(&mut chat, "sub-multi", ev_multi);
     let proposed_multi = drain_insert_history(&mut rx);
     assert!(
         proposed_multi.is_empty(),
         "expected multiline approval request to render via modal without emitting history cells"
     );
 
-    let area = Rect::new(0, 0, 80, chat.desired_height(80));
-    let mut buf = ratatui::buffer::Buffer::empty(area);
-    chat.render(area, &mut buf);
-    let saw_first_line = crate::test_render::buffer_to_first_char_string(&buf)
-        .lines()
-        .any(|row| row.contains("echo line1"));
+    let saw_first_line = rendered_rows_contain(&chat, chat.desired_height(80), "echo line1");
     assert!(
         saw_first_line,
         "expected modal to show first line of multiline snippet"
@@ -3657,24 +3402,13 @@ async fn exec_approval_decision_truncates_multiline_and_long_commands() {
 
     // Very long single-line command: decision snippet should be truncated <= 80 chars with trailing ...
     let long = format!("echo {}", "a".repeat(200));
-    let ev_long = ExecApprovalRequestEvent {
-        call_id: "call-long".into(),
-        approval_id: Some("call-long".into()),
-        turn_id: "turn-long".into(),
-        command: vec!["bash".into(), "-lc".into(), long],
-        cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-        reason: None,
-        network_approval_context: None,
-        proposed_execpolicy_amendment: None,
-        proposed_network_policy_amendments: None,
-        additional_permissions: None,
-        available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
-        parsed_cmd: vec![],
-    };
-    chat.handle_codex_event(Event {
-        id: "sub-long".into(),
-        msg: EventMsg::ExecApprovalRequest(ev_long),
-    });
+    let ev_long = exec_approval_request(
+        "long",
+        vec!["bash".into(), "-lc".into(), long],
+        None,
+        vec![ReviewDecision::Approved, ReviewDecision::Abort],
+    );
+    request_exec_approval(&mut chat, "sub-long", ev_long);
     let proposed_long = drain_insert_history(&mut rx);
     assert!(
         proposed_long.is_empty(),
@@ -3794,6 +3528,88 @@ fn request_patch_approval(
             grant_root: None,
         }),
     });
+}
+
+fn begin_patch_apply(
+    chat: &mut ChatWidget,
+    id: &str,
+    call_id: &str,
+    turn_id: &str,
+    auto_approved: bool,
+    changes: HashMap<PathBuf, FileChange>,
+) {
+    chat.handle_codex_event(Event {
+        id: id.into(),
+        msg: EventMsg::PatchApplyBegin(PatchApplyBeginEvent {
+            call_id: call_id.into(),
+            turn_id: turn_id.into(),
+            auto_approved,
+            changes,
+        }),
+    });
+}
+
+fn end_patch_apply(
+    chat: &mut ChatWidget,
+    id: &str,
+    call_id: &str,
+    turn_id: &str,
+    stdout: &str,
+    changes: HashMap<PathBuf, FileChange>,
+) {
+    chat.handle_codex_event(Event {
+        id: id.into(),
+        msg: EventMsg::PatchApplyEnd(PatchApplyEndEvent {
+            call_id: call_id.into(),
+            turn_id: turn_id.into(),
+            stdout: stdout.into(),
+            stderr: String::new(),
+            success: true,
+            changes,
+            status: CorePatchApplyStatus::Completed,
+        }),
+    });
+}
+
+const EXEC_APPROVAL_REASON: &str =
+    "this is a test reason such as one that would be produced by the model";
+
+fn exec_approval_request(
+    name: &str,
+    command: Vec<String>,
+    reason: Option<&str>,
+    available_decisions: Vec<ReviewDecision>,
+) -> ExecApprovalRequestEvent {
+    ExecApprovalRequestEvent {
+        call_id: format!("call-{name}"),
+        approval_id: Some(format!("call-{name}")),
+        turn_id: format!("turn-{name}"),
+        command,
+        cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        reason: reason.map(Into::into),
+        network_approval_context: None,
+        proposed_execpolicy_amendment: None,
+        proposed_network_policy_amendments: None,
+        additional_permissions: None,
+        available_decisions,
+        parsed_cmd: vec![],
+    }
+}
+
+fn request_exec_approval(chat: &mut ChatWidget, id: &str, ev: ExecApprovalRequestEvent) {
+    chat.handle_codex_event(Event {
+        id: id.into(),
+        msg: EventMsg::ExecApprovalRequest(ev),
+    });
+}
+
+fn execpolicy_decisions(prefix: Vec<String>) -> Vec<ReviewDecision> {
+    ExecApprovalRequestEvent::default_available_decisions(
+        None,
+        Some(&ExecPolicyAmendment::new(prefix)),
+        None,
+        None,
+    )
 }
 
 fn stream_error(chat: &mut ChatWidget, id: &str, message: &str, details: Option<&str>) {
@@ -4162,9 +3978,7 @@ async fn enqueueing_history_prompt_multiple_times_is_stable() {
     chat.process_id = Some(ProcessId::new());
 
     // Submit an initial prompt to seed history.
-    chat.bottom_pane
-        .set_composer_text("repeat me".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "repeat me");
 
     // Simulate an active task so further submissions are queued.
     chat.bottom_pane.set_task_running(true);
@@ -4243,10 +4057,7 @@ async fn buffered_markdown_keeps_status_visible_until_completion() {
         Some(MessagePhase::Commentary),
     );
     let cells = drain_insert_history(&mut rx);
-    let rendered = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let rendered = cells_to_single_string(&cells);
     assert!(rendered.contains("Term"));
     assert!(rendered.contains(": Description"));
     assert!(chat.bottom_pane.status_indicator_visible());
@@ -4302,10 +4113,7 @@ async fn commentary_completion_restores_status_indicator_before_exec_begin() {
 #[cfg(test)]
 async fn plan_completion_restores_status_indicator_after_streaming_plan_output() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(None).await;
-    let plan_mask =
-        collaboration_modes::mask_for_kind(chat.models_manager.as_ref(), ModeKind::Plan)
-            .expect("expected plan collaboration mask");
-    chat.set_collaboration_mask(plan_mask);
+    enter_plan_mode(&mut chat);
 
     chat.on_task_started();
     assert_eq!(chat.bottom_pane.status_indicator_visible(), true);
@@ -4341,12 +4149,7 @@ async fn preamble_keeps_working_status_snapshot() {
         Some(MessagePhase::Commentary),
     );
 
-    let height = chat.desired_height(80);
-    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, height))
-        .expect("create terminal");
-    terminal
-        .draw(|f| chat.render(f.area(), f.buffer_mut()))
-        .expect("draw preamble + status widget");
+    let terminal = render_test_terminal(&chat, 80);
     assert_snapshot!("preamble_keeps_working_status", terminal.backend());
 }
 
@@ -4378,13 +4181,7 @@ async fn exec_begin_restores_working_status_snapshot() {
 
     begin_exec_startup(&mut chat, "call-1", "proc-1", "sleep 2");
 
-    let width: u16 = 80;
-    let height = chat.desired_height(width);
-    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
-        .expect("create terminal");
-    terminal
-        .draw(|f| chat.render(f.area(), f.buffer_mut()))
-        .expect("draw chatwidget");
+    let terminal = render_test_terminal(&chat, 80);
     assert_snapshot!("exec_begin_restores_working_status", terminal.backend());
 }
 
@@ -4392,17 +4189,12 @@ async fn exec_begin_restores_working_status_snapshot() {
 async fn steer_enter_queues_while_plan_stream_is_active() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(None).await;
     chat.process_id = Some(ProcessId::new());
-    let plan_mask =
-        collaboration_modes::mask_for_kind(chat.models_manager.as_ref(), ModeKind::Plan)
-            .expect("expected plan collaboration mask");
-    chat.set_collaboration_mask(plan_mask);
+    enter_plan_mode(&mut chat);
     chat.on_task_started();
     chat.on_plan_delta("- Step 1".to_string());
     let _ = drain_insert_history(&mut rx);
 
-    chat.bottom_pane
-        .set_composer_text("queued submission".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "queued submission");
 
     assert_eq!(chat.active_collaboration_mode_kind(), ModeKind::Plan);
     assert_eq!(chat.queued_user_messages.len(), 1);
@@ -4421,9 +4213,7 @@ async fn steer_enter_uses_pending_steers_while_turn_is_running_without_streaming
     chat.process_id = Some(ProcessId::new());
     chat.on_task_started();
 
-    chat.bottom_pane
-        .set_composer_text("queued while running".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "queued while running");
 
     assert!(chat.queued_user_messages.is_empty());
     assert_eq!(chat.pending_steers.len(), 1);
@@ -4431,10 +4221,7 @@ async fn steer_enter_uses_pending_steers_while_turn_is_running_without_streaming
         chat.pending_steers.front().unwrap().user_message.text,
         "queued while running"
     );
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { .. } => {}
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    next_user_turn_items(&mut op_rx);
     assert!(drain_insert_history(&mut rx).is_empty());
 
     complete_user_message(&mut chat, "user-1", "queued while running");
@@ -4454,12 +4241,7 @@ async fn steer_enter_uses_pending_steers_while_final_answer_stream_is_active() {
     // user presses Enter while the final answer is still streaming.
     chat.on_agent_message_delta("Final answer line\n".to_string());
 
-    chat.bottom_pane.set_composer_text(
-        "queued while streaming".to_string(),
-        Vec::new(),
-        Vec::new(),
-    );
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "queued while streaming");
 
     assert!(chat.queued_user_messages.is_empty());
     assert_eq!(chat.pending_steers.len(), 1);
@@ -4467,10 +4249,7 @@ async fn steer_enter_uses_pending_steers_while_final_answer_stream_is_active() {
         chat.pending_steers.front().unwrap().user_message.text,
         "queued while streaming"
     );
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { .. } => {}
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    next_user_turn_items(&mut op_rx);
     assert!(drain_insert_history(&mut rx).is_empty());
 
     complete_user_message(&mut chat, "user-1", "queued while streaming");
@@ -4488,12 +4267,7 @@ async fn failed_pending_steer_submit_does_not_add_pending_preview() {
     chat.on_task_started();
     drop(op_rx);
 
-    chat.bottom_pane.set_composer_text(
-        "queued while streaming".to_string(),
-        Vec::new(),
-        Vec::new(),
-    );
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "queued while streaming");
 
     assert!(chat.pending_steers.is_empty());
     assert!(chat.queued_user_messages.is_empty());
@@ -4621,10 +4395,7 @@ async fn item_completed_pops_pending_steer_with_local_image_and_text_elements() 
         mention_bindings: Vec::new(),
     });
 
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { .. } => {}
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    next_user_turn_items(&mut op_rx);
 
     assert_eq!(chat.pending_steers.len(), 1);
     let pending = chat.pending_steers.front().unwrap();
@@ -4649,14 +4420,7 @@ async fn item_completed_pops_pending_steer_with_local_image_and_text_elements() 
 
     assert!(chat.pending_steers.is_empty());
 
-    let user_cell = first_user_cell(&mut rx, |cell| {
-        (
-            cell.message.clone(),
-            cell.text_elements.clone(),
-            cell.local_image_paths.clone(),
-            cell.remote_image_urls.clone(),
-        )
-    });
+    let user_cell = first_user_cell_parts(&mut rx);
 
     let (stored_message, stored_elements, stored_images, stored_remote_image_urls) =
         user_cell.expect("expected pending steer user history cell");
@@ -4679,12 +4443,8 @@ async fn steer_enter_during_final_stream_preserves_follow_up_prompts_in_order() 
     // user submits multiple follow-up prompts.
     chat.on_agent_message_delta("Final answer line\n".to_string());
 
-    chat.bottom_pane
-        .set_composer_text("first follow-up".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    chat.bottom_pane
-        .set_composer_text("second follow-up".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "first follow-up");
+    submit_composer_text(&mut chat, "second follow-up");
 
     assert!(chat.queued_user_messages.is_empty());
     assert_eq!(chat.pending_steers.len(), 2);
@@ -4697,28 +4457,8 @@ async fn steer_enter_during_final_stream_preserves_follow_up_prompts_in_order() 
         "second follow-up"
     );
 
-    let first_items = match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => items,
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    };
-    assert_eq!(
-        first_items,
-        vec![UserInput::Text {
-            text: "first follow-up".to_string(),
-            text_elements: Vec::new(),
-        }]
-    );
-    let second_items = match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => items,
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    };
-    assert_eq!(
-        second_items,
-        vec![UserInput::Text {
-            text: "second follow-up".to_string(),
-            text_elements: Vec::new(),
-        }]
-    );
+    assert_user_turn_text(&mut op_rx, "first follow-up");
+    assert_user_turn_text(&mut op_rx, "second follow-up");
     assert!(drain_insert_history(&mut rx).is_empty());
 
     complete_user_message(&mut chat, "user-1", "first follow-up");
@@ -4751,24 +4491,10 @@ async fn manual_interrupt_restores_pending_steers_to_composer() {
         .to_string(),
     );
 
-    chat.bottom_pane.set_composer_text(
-        "queued while streaming".to_string(),
-        Vec::new(),
-        Vec::new(),
-    );
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "queued while streaming");
 
     assert_eq!(chat.pending_steers.len(), 1);
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "queued while streaming".to_string(),
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    assert_user_turn_text(&mut op_rx, "queued while streaming");
     assert!(drain_insert_history(&mut rx).is_empty());
 
     chat.on_interrupted_turn(TurnAbortReason::Interrupted);
@@ -4792,34 +4518,12 @@ async fn esc_interrupt_sends_all_pending_steers_immediately_and_keeps_existing_d
     chat.on_task_started();
     chat.on_agent_message_delta("Final answer line\n".to_string());
 
-    chat.bottom_pane
-        .set_composer_text("first pending steer".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "first pending steer".to_string(),
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    submit_composer_text(&mut chat, "first pending steer");
+    assert_user_turn_text(&mut op_rx, "first pending steer");
 
-    chat.bottom_pane
-        .set_composer_text("second pending steer".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "second pending steer");
 
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "second pending steer".to_string(),
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    assert_user_turn_text(&mut op_rx, "second pending steer");
 
     chat.queued_user_messages
         .push_back(UserMessage::from("queued draft".to_string()));
@@ -4832,16 +4536,7 @@ async fn esc_interrupt_sends_all_pending_steers_immediately_and_keeps_existing_d
 
     chat.on_interrupted_turn(TurnAbortReason::Interrupted);
 
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "first pending steer\nsecond pending steer".to_string(),
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected merged pending steers to submit, got {other:?}"),
-    }
+    assert_user_turn_text(&mut op_rx, "first pending steer\nsecond pending steer");
 
     assert!(chat.pending_steers.is_empty());
     assert_eq!(chat.bottom_pane.composer_text(), "still editing");
@@ -4870,13 +4565,8 @@ async fn esc_with_pending_steers_overrides_agent_command_interrupt_behavior() {
     chat.process_id = Some(ProcessId::new());
     chat.on_task_started();
 
-    chat.bottom_pane
-        .set_composer_text("pending steer".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { .. } => {}
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    submit_composer_text(&mut chat, "pending steer");
+    next_user_turn_items(&mut op_rx);
 
     chat.bottom_pane
         .set_composer_text("/agent ".to_string(), Vec::new(), Vec::new());
@@ -4908,19 +4598,7 @@ async fn manual_interrupt_restores_pending_steer_mention_bindings_to_composer() 
     );
     chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "please use $figma".to_string(),
-                text_elements: vec![TextElement::new(
-                    (11..17).into(),
-                    Some("$figma".to_string()),
-                )],
-            }]
-        ),
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    assert_user_turn_with_figma_mention(&mut op_rx, "please use $figma");
 
     chat.on_interrupted_turn(TurnAbortReason::Interrupted);
 
@@ -4940,23 +4618,12 @@ async fn manual_interrupt_restores_pending_steers_before_queued_messages() {
         .to_string(),
     );
 
-    chat.bottom_pane
-        .set_composer_text("pending steer".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "pending steer");
     chat.queued_user_messages
         .push_back(UserMessage::from("queued draft".to_string()));
     chat.refresh_pending_input_preview();
 
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "pending steer".to_string(),
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    assert_user_turn_text(&mut op_rx, "pending steer");
     assert!(drain_insert_history(&mut rx).is_empty());
 
     chat.on_interrupted_turn(TurnAbortReason::Interrupted);
@@ -4982,46 +4649,20 @@ async fn replaced_turn_clears_pending_steers_but_keeps_queued_drafts() {
         .to_string(),
     );
 
-    chat.bottom_pane
-        .set_composer_text("pending steer".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "pending steer");
     chat.queued_user_messages
         .push_back(UserMessage::from("queued draft".to_string()));
     chat.refresh_pending_input_preview();
 
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "pending steer".to_string(),
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    assert_user_turn_text(&mut op_rx, "pending steer");
     assert!(drain_insert_history(&mut rx).is_empty());
 
-    chat.handle_codex_event(Event {
-        id: "replaced".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Replaced,
-        }),
-    });
+    abort_turn(&mut chat, "replaced", TurnAbortReason::Replaced);
 
     assert!(chat.pending_steers.is_empty());
     assert!(chat.queued_user_messages.is_empty());
     assert_eq!(chat.bottom_pane.composer_text(), "");
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "queued draft".to_string(),
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected queued draft Op::UserTurn, got {other:?}"),
-    }
+    assert_user_turn_text(&mut op_rx, "queued draft");
 }
 
 #[cfg(test)]
@@ -5341,10 +4982,7 @@ async fn exec_unknown_end_with_active_exploring_cell_snapshot() {
     end_exec(&mut chat, orphan, "repro-marker\n", "", 0);
 
     let cells = drain_insert_history(&mut rx);
-    let history = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let history = cells_to_single_string(&cells);
     let active = active_blob(&chat);
     let snapshot = format!("History:\n{history}\nActive:\n{active}");
     assert_snapshot!("exec_unknown_end_with_active_exploring_cell", snapshot);
@@ -5407,10 +5045,7 @@ async fn exec_wait_after_final_agent_message_snapshot() {
     complete_turn(&mut chat, "turn-1", Some("Final response.".into()));
 
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let combined = cells_to_single_string(&cells);
     assert_snapshot!("exec_wait_after_final_agent_message", combined);
 }
 
@@ -5431,10 +5066,7 @@ async fn exec_wait_before_streamed_agent_message_snapshot() {
     complete_turn(&mut chat, "turn-1", None);
 
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let combined = cells_to_single_string(&cells);
     assert_snapshot!("exec_wait_before_streamed_agent_message", combined);
 }
 
@@ -5490,10 +5122,7 @@ async fn exec_waiting_multiple_empty_snapshots() {
     complete_turn(&mut chat, "turn-wait-1", None);
 
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let combined = cells_to_single_string(&cells);
     assert_snapshot!("exec_waiting_multiple_empty_after", combined);
 }
 
@@ -5527,10 +5156,7 @@ async fn exec_empty_then_non_empty_snapshot() {
     terminal_interaction(&mut chat, "call-wait-2b", "proc-2", "ls\n");
 
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let combined = cells_to_single_string(&cells);
     assert_snapshot!("exec_empty_then_non_empty_after", combined);
 }
 
@@ -5553,23 +5179,14 @@ async fn exec_non_empty_then_empty_snapshots() {
     assert_eq!(status.header(), "Waiting for background terminal");
     assert_eq!(status.details(), Some("just fix"));
     let pre_cells = drain_insert_history(&mut rx);
-    let active_combined = pre_cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let active_combined = cells_to_single_string(&pre_cells);
     assert_snapshot!("exec_non_empty_then_empty_active", active_combined);
 
     complete_turn(&mut chat, "turn-wait-3", None);
 
     let post_cells = drain_insert_history(&mut rx);
-    let mut combined = pre_cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
-    let post = post_cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let mut combined = cells_to_single_string(&pre_cells);
+    let post = cells_to_single_string(&post_cells);
     if !combined.is_empty() && !post.is_empty() {
         combined.push('\n');
     }
@@ -5643,9 +5260,7 @@ async fn collab_mode_shift_tab_cycles_only_when_idle() {
 async fn mode_switch_does_not_emit_model_change_notification() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5")).await;
 
-    let mut plan_mask =
-        collaboration_modes::mask_for_kind(chat.models_manager.as_ref(), ModeKind::Plan)
-            .expect("expected plan collaboration mode");
+    let mut plan_mask = plan_mask(&chat);
     plan_mask.model = Some("gpt-5.1-codex-mini".to_string());
     chat.set_collaboration_mask(plan_mask);
 
@@ -5686,39 +5301,14 @@ async fn plan_slash_command_switches_to_plan_mode() {
 async fn plan_slash_command_with_args_submits_prompt_in_plan_mode() {
     let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(None).await;
 
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: ProcessId::new(),
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: None,
-        network_proxy: None,
-    };
-    chat.handle_codex_event(Event {
-        id: "configured".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    let configured = session_configured(ProcessId::new(), None);
+    configure_session(&mut chat, "configured", configured);
 
     chat.bottom_pane
         .set_composer_text("/plan build the plan".to_string(), Vec::new(), Vec::new());
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
 
-    let items = match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => items,
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    };
+    let items = next_user_turn_items(&mut op_rx);
     assert_eq!(items.len(), 1);
     assert_eq!(
         items[0],
@@ -5800,31 +5390,7 @@ async fn collaboration_modes_defaults_to_code_on_startup() {
         .await
         .expect("config");
     let resolved_model = chaos_kern::test_support::get_model_offline(cfg.model.as_deref());
-    let session_telemetry = test_session_telemetry(&cfg, resolved_model.as_str());
-    let process_table = Arc::new(
-        chaos_kern::test_support::process_table_with_models_provider(
-            ChaosAuth::from_api_key("test"),
-            cfg.model_provider.clone(),
-        ),
-    );
-    let auth_manager =
-        chaos_kern::test_support::auth_manager_from_auth(ChaosAuth::from_api_key("test"));
-    let init = ChatWidgetInit {
-        config: cfg,
-        frame_requester: FrameRequester::test_dummy(),
-        app_event_tx: make_app_event_sender(),
-        initial_user_message: None,
-        enhanced_keys_supported: false,
-        auth_manager,
-        models_manager: process_table.get_models_manager(),
-        is_first_run: true,
-        model: Some(resolved_model.clone()),
-        session_telemetry,
-        halluacinate: None,
-        resumed_session: None,
-    };
-
-    let chat = ChatWidget::new(init, process_table);
+    let chat = construct_chatwidget(cfg, make_app_event_sender(), resolved_model.clone());
     assert_eq!(chat.active_collaboration_mode_kind(), ModeKind::Default);
     assert_eq!(chat.current_model(), resolved_model);
 }
@@ -5832,10 +5398,7 @@ async fn collaboration_modes_defaults_to_code_on_startup() {
 #[cfg(test)]
 async fn set_model_updates_active_collaboration_mask() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.1")).await;
-    let plan_mask =
-        collaboration_modes::mask_for_kind(chat.models_manager.as_ref(), ModeKind::Plan)
-            .expect("expected plan collaboration mask");
-    chat.set_collaboration_mask(plan_mask);
+    enter_plan_mode(&mut chat);
 
     chat.set_model("gpt-5.1-codex-mini");
 
@@ -5846,10 +5409,7 @@ async fn set_model_updates_active_collaboration_mask() {
 #[cfg(test)]
 async fn set_reasoning_effort_updates_active_collaboration_mask() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.1")).await;
-    let plan_mask =
-        collaboration_modes::mask_for_kind(chat.models_manager.as_ref(), ModeKind::Plan)
-            .expect("expected plan collaboration mask");
-    chat.set_collaboration_mask(plan_mask);
+    enter_plan_mode(&mut chat);
 
     chat.set_reasoning_effort(None);
 
@@ -5902,7 +5462,7 @@ async fn backtab_mode_switch_refreshes_wpn_statusline_effort() {
     .await
     .expect("expected statusline render after mode switch");
 
-    let rendered = line_to_single_string(&rendered_line);
+    let rendered = line_plain_text(&rendered_line);
     assert!(
         rendered.contains("WPN gpt-5.4 medium"),
         "expected WPN label to use Plan effort after mode switch, got: {rendered}"
@@ -5915,10 +5475,7 @@ async fn backtab_mode_switch_refreshes_wpn_statusline_effort() {
 async fn set_reasoning_effort_does_not_override_active_plan_override() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.1")).await;
     chat.set_plan_mode_reasoning_effort(Some(ReasoningEffortConfig::High));
-    let plan_mask =
-        collaboration_modes::mask_for_kind(chat.models_manager.as_ref(), ModeKind::Plan)
-            .expect("expected plan collaboration mask");
-    chat.set_collaboration_mask(plan_mask);
+    enter_plan_mode(&mut chat);
 
     chat.set_reasoning_effort(Some(ReasoningEffortConfig::Low));
 
@@ -6060,13 +5617,7 @@ async fn slash_copy_state_clears_on_process_rollback() {
 async fn slash_copy_is_unavailable_when_legacy_agent_message_is_not_repeated_on_turn_complete() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(None).await;
 
-    chat.handle_codex_event_replay(Event {
-        id: "turn-1".into(),
-        msg: EventMsg::AgentMessage(AgentMessageEvent {
-            message: "Legacy final message".into(),
-            phase: None,
-        }),
-    });
+    replay_agent_message(&mut chat, "turn-1", "Legacy final message");
     let _ = drain_insert_history(&mut rx);
     complete_turn(&mut chat, "turn-1", None);
     let _ = drain_insert_history(&mut rx);
@@ -6240,18 +5791,7 @@ async fn review_commit_picker_shows_subjects_without_timestamps() {
     let mut buf = ratatui::buffer::Buffer::empty(area);
     chat.render(area, &mut buf);
 
-    let mut blob = String::new();
-    for y in 0..area.height {
-        for x in 0..area.width {
-            let s = buf[(x, y)].symbol();
-            if s.is_empty() {
-                blob.push(' ');
-            } else {
-                blob.push_str(s);
-            }
-        }
-        blob.push('\n');
-    }
+    let blob = crate::test_render::buffer_to_string(&buf);
 
     assert!(
         blob.contains("Add new feature X"),
@@ -6366,13 +5906,7 @@ async fn interrupt_exec_marks_failed_snapshot() {
 
     // Simulate the task being aborted (as if ESC was pressed), which should
     // cause the active exec cell to be finalized as failed and flushed.
-    chat.handle_codex_event(Event {
-        id: "call-int".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "call-int", TurnAbortReason::Interrupted);
 
     let cells = drain_insert_history(&mut rx);
     assert!(
@@ -6395,13 +5929,7 @@ async fn interrupted_turn_error_message_snapshot() {
     start_turn(&mut chat, "task-1");
 
     // Abort the turn (like pressing Esc) and drain inserted history.
-    chat.handle_codex_event(Event {
-        id: "task-1".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "task-1", TurnAbortReason::Interrupted);
 
     let cells = drain_insert_history(&mut rx);
     assert!(
@@ -6424,13 +5952,7 @@ async fn interrupted_turn_pending_steers_message_snapshot() {
 
     start_turn(&mut chat, "task-1");
 
-    chat.handle_codex_event(Event {
-        id: "task-1".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "task-1", TurnAbortReason::Interrupted);
 
     let cells = drain_insert_history(&mut rx);
     let info = cells
@@ -6517,21 +6039,10 @@ fn render_bottom_first_row(chat: &ChatWidget, width: u16) -> String {
     let area = Rect::new(0, 0, width, height);
     let mut buf = Buffer::empty(area);
     chat.render(area, &mut buf);
-    for y in 0..area.height {
-        let mut row = String::new();
-        for x in 0..area.width {
-            let s = buf[(x, y)].symbol();
-            if s.is_empty() {
-                row.push(' ');
-            } else {
-                row.push_str(s);
-            }
-        }
-        if !row.trim().is_empty() {
-            return row;
-        }
-    }
-    String::new()
+    (0..area.height)
+        .map(|y| crate::test_support::buffer_row_string(&buf, y))
+        .find(|row| !row.trim().is_empty())
+        .unwrap_or_default()
 }
 
 fn render_bottom_popup(chat: &ChatWidget, width: u16) -> String {
@@ -6657,10 +6168,7 @@ async fn approvals_selection_popup_snapshot() {
 
 #[cfg(test)]
 async fn preset_matching_accepts_workspace_write_with_extra_roots() {
-    let preset = builtin_approval_presets()
-        .into_iter()
-        .find(|p| p.id == "auto")
-        .expect("auto preset exists");
+    let preset = approval_preset("auto");
     let current_sandbox = SandboxPolicy::WorkspaceWrite {
         writable_roots: vec![AbsolutePathBuf::try_from("C:\\extra").unwrap()],
         read_only_access: Default::default(),
@@ -6694,10 +6202,7 @@ fn approval_preset_actions_emit_ui_refresh_after_permission_updates() {
     let action = actions.pop().expect("preset should provide an action");
     action(&tx);
 
-    let mut events = Vec::new();
-    while let Ok(event) = rx.try_recv() {
-        events.push(event);
-    }
+    let events: Vec<AppEvent> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
 
     let sequence = events
         .iter()
@@ -6731,10 +6236,7 @@ fn approval_preset_actions_emit_ui_refresh_after_permission_updates() {
 async fn full_access_confirmation_popup_snapshot() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(None).await;
 
-    let preset = builtin_approval_presets()
-        .into_iter()
-        .find(|preset| preset.id == "full-access")
-        .expect("full access preset");
+    let preset = approval_preset("full-access");
     chat.open_full_access_confirmation(preset, false);
 
     let popup = render_bottom_popup(&chat, 80);
@@ -6772,10 +6274,7 @@ async fn single_reasoning_option_skips_selection() {
         "expected reasoning selection popup to be skipped"
     );
 
-    let mut events = Vec::new();
-    while let Ok(ev) = rx.try_recv() {
-        events.push(ev);
-    }
+    let events: Vec<AppEvent> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
 
     assert!(
         events
@@ -6872,15 +6371,7 @@ async fn approvals_popup_shows_disabled_presets() {
         .expect("construct constrained approval policy");
     chat.open_approvals_popup();
 
-    let width = 80;
-    let height = chat.desired_height(width);
-    let mut terminal =
-        ratatui::Terminal::new(VT100Backend::new(width, height)).expect("create terminal");
-    terminal
-        .draw(|f| chat.render(f.area(), f.buffer_mut()))
-        .expect("render approvals popup");
-
-    let screen = terminal.backend().vt100().screen().contents();
+    let screen = render_vt100_screen(&chat, 80);
     let collapsed = screen.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         collapsed.contains("(disabled)"),
@@ -6914,14 +6405,7 @@ async fn approvals_popup_navigation_skips_disabled() {
     chat.handle_key_event(KeyEvent::from(KeyCode::Char('3')));
 
     // Ensure the popup remains open and no selection actions were sent.
-    let width = 80;
-    let height = chat.desired_height(width);
-    let mut terminal =
-        ratatui::Terminal::new(VT100Backend::new(width, height)).expect("create terminal");
-    terminal
-        .draw(|f| chat.render(f.area(), f.buffer_mut()))
-        .expect("render approvals popup after disabled selection");
-    let screen = terminal.backend().vt100().screen().contents();
+    let screen = render_vt100_screen(&chat, 80);
     assert!(
         screen.contains("Update Model Permissions"),
         "popup should remain open after selecting a disabled entry"
@@ -6934,10 +6418,7 @@ async fn approvals_popup_navigation_skips_disabled() {
 
     // Press Enter; selection should land on an enabled preset and dispatch updates.
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
-    let mut app_events = Vec::new();
-    while let Ok(ev) = rx.try_recv() {
-        app_events.push(ev);
-    }
+    let app_events: Vec<AppEvent> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
     assert!(
         app_events.iter().any(|ev| matches!(
             ev,
@@ -6990,16 +6471,7 @@ async fn permissions_selection_updates_live_session_while_task_running() {
             }
         }
 
-        assert_eq!(
-            op_rx.try_recv().expect("live permission update submitted"),
-            Op::UpdatePermissions {
-                scope: PermissionUpdateScope::Session,
-                expected_revision: None,
-                approval_policy: Some(selected.approval),
-                sandbox_policy: Some(selected.sandbox.clone()),
-                grants: PermissionGrantUpdate::Unchanged,
-            }
-        );
+        assert_live_permission_update(&mut op_rx, selected);
         assert!(op_rx.try_recv().is_err(), "must not interrupt the turn");
         assert!(chat.bottom_pane.is_task_running());
         assert!(chat.agent_turn_running);
@@ -7049,16 +6521,11 @@ async fn permissions_selection_history_snapshot_after_mode_switch() {
 async fn permissions_selection_history_snapshot_full_access_to_default() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(None).await;
     chat.config.notices.hide_full_access_warning = Some(true);
-    chat.config
-        .permissions
-        .approval_policy
-        .set(ApprovalPolicy::Headless)
-        .expect("set approval policy");
-    chat.config
-        .permissions
-        .sandbox_policy
-        .set(SandboxPolicy::RootAccess)
-        .expect("set sandbox policy");
+    set_config_permissions(
+        &mut chat,
+        ApprovalPolicy::Headless,
+        SandboxPolicy::RootAccess,
+    );
 
     chat.open_permissions_popup();
     render_bottom_popup(&chat, 120);
@@ -7077,16 +6544,11 @@ async fn permissions_selection_history_snapshot_full_access_to_default() {
 #[cfg(test)]
 async fn permissions_selection_emits_history_cell_when_current_is_selected() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(None).await;
-    chat.config
-        .permissions
-        .approval_policy
-        .set(ApprovalPolicy::Interactive)
-        .expect("set approval policy");
-    chat.config
-        .permissions
-        .sandbox_policy
-        .set(SandboxPolicy::new_workspace_write_policy())
-        .expect("set sandbox policy");
+    set_config_permissions(
+        &mut chat,
+        ApprovalPolicy::Interactive,
+        SandboxPolicy::new_workspace_write_policy(),
+    );
 
     chat.open_permissions_popup();
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
@@ -7176,59 +6638,17 @@ async fn approval_modal_exec_snapshot() -> ConstraintResult<()> {
         .approval_policy
         .set(ApprovalPolicy::Interactive)?;
     // Inject an exec approval request to display the approval modal.
-    let ev = ExecApprovalRequestEvent {
-        call_id: "call-approve-cmd".into(),
-        approval_id: Some("call-approve-cmd".into()),
-        turn_id: "turn-approve-cmd".into(),
-        command: vec!["bash".into(), "-lc".into(), "echo hello world".into()],
-        cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-        reason: Some(
-            "this is a test reason such as one that would be produced by the model".into(),
-        ),
-        network_approval_context: None,
-        proposed_execpolicy_amendment: None,
-        available_decisions: ExecApprovalRequestEvent::default_available_decisions(
-            None,
-            Some(&ExecPolicyAmendment::new(vec![
-                "echo".into(),
-                "hello".into(),
-                "world".into(),
-            ])),
-            None,
-            None,
-        ),
-        proposed_network_policy_amendments: None,
-        additional_permissions: None,
-        parsed_cmd: vec![],
-    };
-    chat.handle_codex_event(Event {
-        id: "sub-approve".into(),
-        msg: EventMsg::ExecApprovalRequest(ev),
-    });
+    let ev = exec_approval_request(
+        "approve-cmd",
+        vec!["bash".into(), "-lc".into(), "echo hello world".into()],
+        Some(EXEC_APPROVAL_REASON),
+        execpolicy_decisions(vec!["echo".into(), "hello".into(), "world".into()]),
+    );
+    request_exec_approval(&mut chat, "sub-approve", ev);
     // Render to a fixed-size test terminal and snapshot.
-    // Call desired_height first and use that exact height for rendering.
-    let width = 100;
-    let height = chat.desired_height(width);
-    // Use ratatui::Terminal::new (not custom_terminal) so the viewport area
-    // is correctly initialized from the backend size on construction.
-    let mut terminal =
-        ratatui::Terminal::new(VT100Backend::new(width, height)).expect("create terminal");
-
-    terminal
-        .draw(|f| chat.render(f.area(), f.buffer_mut()))
-        .expect("draw approval modal");
-    assert!(
-        terminal
-            .backend()
-            .vt100()
-            .screen()
-            .contents()
-            .contains("echo hello world")
-    );
-    assert_snapshot!(
-        "approval_modal_exec",
-        terminal.backend().vt100().screen().contents()
-    );
+    let contents = render_vt100_screen(&chat, 100);
+    assert!(contents.contains("echo hello world"));
+    assert_snapshot!("approval_modal_exec", contents);
 
     Ok(())
 }
@@ -7243,44 +6663,17 @@ async fn approval_modal_exec_without_reason_snapshot() -> ConstraintResult<()> {
         .approval_policy
         .set(ApprovalPolicy::Interactive)?;
 
-    let ev = ExecApprovalRequestEvent {
-        call_id: "call-approve-cmd-noreason".into(),
-        approval_id: Some("call-approve-cmd-noreason".into()),
-        turn_id: "turn-approve-cmd-noreason".into(),
-        command: vec!["bash".into(), "-lc".into(), "echo hello world".into()],
-        cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-        reason: None,
-        network_approval_context: None,
-        proposed_execpolicy_amendment: None,
-        available_decisions: ExecApprovalRequestEvent::default_available_decisions(
-            None,
-            Some(&ExecPolicyAmendment::new(vec![
-                "echo".into(),
-                "hello".into(),
-                "world".into(),
-            ])),
-            None,
-            None,
-        ),
-        proposed_network_policy_amendments: None,
-        additional_permissions: None,
-        parsed_cmd: vec![],
-    };
-    chat.handle_codex_event(Event {
-        id: "sub-approve-noreason".into(),
-        msg: EventMsg::ExecApprovalRequest(ev),
-    });
+    let ev = exec_approval_request(
+        "approve-cmd-noreason",
+        vec!["bash".into(), "-lc".into(), "echo hello world".into()],
+        None,
+        execpolicy_decisions(vec!["echo".into(), "hello".into(), "world".into()]),
+    );
+    request_exec_approval(&mut chat, "sub-approve-noreason", ev);
 
-    let width = 100;
-    let height = chat.desired_height(width);
-    let mut terminal =
-        ratatui::Terminal::new(VT100Backend::new(width, height)).expect("create terminal");
-    terminal
-        .draw(|f| chat.render(f.area(), f.buffer_mut()))
-        .expect("draw approval modal (no reason)");
     assert_snapshot!(
         "approval_modal_exec_no_reason",
-        terminal.backend().vt100().screen().contents()
+        render_vt100_screen(&chat, 100)
     );
 
     Ok(())
@@ -7299,38 +6692,15 @@ async fn approval_modal_exec_multiline_prefix_hides_execpolicy_option_snapshot()
 
     let script = "cat <<'EOF'\nhello\nEOF".to_string();
     let command = vec!["bash".into(), "-lc".into(), script];
-    let ev = ExecApprovalRequestEvent {
-        call_id: "call-approve-cmd-multiline-trunc".into(),
-        approval_id: Some("call-approve-cmd-multiline-trunc".into()),
-        turn_id: "turn-approve-cmd-multiline-trunc".into(),
-        command: command.clone(),
-        cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-        reason: None,
-        network_approval_context: None,
-        proposed_execpolicy_amendment: None,
-        proposed_network_policy_amendments: None,
-        additional_permissions: None,
-        available_decisions: ExecApprovalRequestEvent::default_available_decisions(
-            None,
-            Some(&ExecPolicyAmendment::new(command)),
-            None,
-            None,
-        ),
-        parsed_cmd: vec![],
-    };
-    chat.handle_codex_event(Event {
-        id: "sub-approve-multiline-trunc".into(),
-        msg: EventMsg::ExecApprovalRequest(ev),
-    });
+    let ev = exec_approval_request(
+        "approve-cmd-multiline-trunc",
+        command.clone(),
+        None,
+        execpolicy_decisions(command),
+    );
+    request_exec_approval(&mut chat, "sub-approve-multiline-trunc", ev);
 
-    let width = 100;
-    let height = chat.desired_height(width);
-    let mut terminal =
-        ratatui::Terminal::new(VT100Backend::new(width, height)).expect("create terminal");
-    terminal
-        .draw(|f| chat.render(f.area(), f.buffer_mut()))
-        .expect("draw approval modal (multiline prefix)");
-    let contents = terminal.backend().vt100().screen().contents();
+    let contents = render_vt100_screen(&chat, 100);
     assert!(!contents.contains("don't ask again"));
     assert_snapshot!(
         "approval_modal_exec_multiline_prefix_no_execpolicy",
@@ -7350,13 +6720,7 @@ async fn approval_modal_patch_snapshot() -> ConstraintResult<()> {
         .set(ApprovalPolicy::Interactive)?;
 
     // Build a small changeset and a reason/grant_root to exercise the prompt text.
-    let mut changes = HashMap::new();
-    changes.insert(
-        PathBuf::from("README.md"),
-        FileChange::Add {
-            content: "hello\nworld\n".into(),
-        },
-    );
+    let changes = added_file_change("README.md", "hello\nworld\n");
     let ev = ApplyPatchApprovalRequestEvent {
         call_id: "call-approve-patch".into(),
         turn_id: "turn-approve-patch".into(),
@@ -7370,16 +6734,7 @@ async fn approval_modal_patch_snapshot() -> ConstraintResult<()> {
     });
 
     // Render at the widget's desired height and snapshot.
-    let height = chat.desired_height(80);
-    let mut terminal =
-        ratatui::Terminal::new(VT100Backend::new(80, height)).expect("create terminal");
-    terminal
-        .draw(|f| chat.render(f.area(), f.buffer_mut()))
-        .expect("draw patch approval modal");
-    assert_snapshot!(
-        "approval_modal_patch",
-        terminal.backend().vt100().screen().contents()
-    );
+    assert_snapshot!("approval_modal_patch", render_vt100_screen(&chat, 80));
 
     Ok(())
 }
@@ -7399,13 +6754,7 @@ async fn interrupt_restores_queued_messages_into_composer() {
     chat.refresh_pending_input_preview();
 
     // Deliver a TurnAborted event with Interrupted reason (as if Esc was pressed).
-    chat.handle_codex_event(Event {
-        id: "turn-1".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "turn-1", TurnAbortReason::Interrupted);
 
     // Composer should now contain the queued messages joined by newlines, in order.
     assert_eq!(
@@ -7438,13 +6787,7 @@ async fn interrupt_prepends_queued_messages_before_existing_composer_text() {
         .push_back(UserMessage::from("second queued".to_string()));
     chat.refresh_pending_input_preview();
 
-    chat.handle_codex_event(Event {
-        id: "turn-1".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "turn-1", TurnAbortReason::Interrupted);
 
     assert_eq!(
         chat.bottom_pane.composer_text(),
@@ -7467,13 +6810,7 @@ async fn interrupt_keeps_exec_processes() {
     begin_exec_startup(&mut chat, "call-2", "process-2", "sleep 6");
     assert_eq!(chat.exec_processes.len(), 2);
 
-    chat.handle_codex_event(Event {
-        id: "turn-1".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "turn-1", TurnAbortReason::Interrupted);
 
     assert_eq!(chat.exec_processes.len(), 2);
 
@@ -7488,23 +6825,13 @@ async fn review_ended_keeps_exec_processes() {
     begin_exec_startup(&mut chat, "call-2", "process-2", "sleep 6");
     assert_eq!(chat.exec_processes.len(), 2);
 
-    chat.handle_codex_event(Event {
-        id: "turn-1".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::ReviewEnded,
-        }),
-    });
+    abort_turn(&mut chat, "turn-1", TurnAbortReason::ReviewEnded);
 
     assert_eq!(chat.exec_processes.len(), 2);
 
     chat.add_ps_output();
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let combined = cells_joined_by_newline(&cells);
     assert!(
         combined.contains("Background terminals"),
         "expected /ps to remain available after review-ended abort; got {combined:?}"
@@ -7526,21 +6853,11 @@ async fn interrupt_preserves_exec_wait_streak_snapshot() {
     let begin = begin_exec_startup(&mut chat, "call-1", "process-1", "just fix");
     terminal_interaction(&mut chat, "call-1a", "process-1", "");
 
-    chat.handle_codex_event(Event {
-        id: "turn-1".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "turn-1", TurnAbortReason::Interrupted);
 
     end_exec(&mut chat, begin, "", "", 0);
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let combined = cells_joined_by_newline(&cells);
     let snapshot = format!("cells={}\n{combined}", cells.len());
     assert_snapshot!("interrupt_preserves_exec_wait_streak", snapshot);
 }
@@ -7559,11 +6876,7 @@ async fn turn_complete_keeps_exec_processes() {
 
     chat.add_ps_output();
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let combined = cells_joined_by_newline(&cells);
     assert!(
         combined.contains("Background terminals"),
         "expected /ps to remain available after turn complete; got {combined:?}"
@@ -7629,37 +6942,18 @@ async fn status_widget_and_approval_modal_snapshot() {
         turn_id: "turn-approve-exec".into(),
         command: vec!["echo".into(), "hello world".into()],
         cwd: PathBuf::from("/tmp"),
-        reason: Some(
-            "this is a test reason such as one that would be produced by the model".into(),
-        ),
+        reason: Some(EXEC_APPROVAL_REASON.into()),
         network_approval_context: None,
         proposed_execpolicy_amendment: None,
-        available_decisions: ExecApprovalRequestEvent::default_available_decisions(
-            None,
-            Some(&ExecPolicyAmendment::new(vec![
-                "echo".into(),
-                "hello world".into(),
-            ])),
-            None,
-            None,
-        ),
+        available_decisions: execpolicy_decisions(vec!["echo".into(), "hello world".into()]),
         proposed_network_policy_amendments: None,
         additional_permissions: None,
         parsed_cmd: vec![],
     };
-    chat.handle_codex_event(Event {
-        id: "sub-approve-exec".into(),
-        msg: EventMsg::ExecApprovalRequest(ev),
-    });
+    request_exec_approval(&mut chat, "sub-approve-exec", ev);
 
     // Render at the widget's desired height and snapshot.
-    let width: u16 = 100;
-    let height = chat.desired_height(width);
-    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
-        .expect("create terminal");
-    terminal
-        .draw(|f| chat.render(f.area(), f.buffer_mut()))
-        .expect("draw status + approval modal");
+    let terminal = render_test_terminal(&chat, 100);
     assert_snapshot!("status_widget_and_approval_modal", terminal.backend());
 }
 
@@ -7668,56 +6962,20 @@ async fn apply_patch_events_emit_history_cells() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(None).await;
 
     // 1) Approval request -> proposed patch summary cell
-    let mut changes = HashMap::new();
-    changes.insert(
-        PathBuf::from("foo.txt"),
-        FileChange::Add {
-            content: "hello\n".to_string(),
-        },
-    );
-    let ev = ApplyPatchApprovalRequestEvent {
-        call_id: "c1".into(),
-        turn_id: "turn-c1".into(),
-        changes,
-        reason: None,
-        grant_root: None,
-    };
-    chat.handle_codex_event(Event {
-        id: "s1".into(),
-        msg: EventMsg::ApplyPatchApprovalRequest(ev),
-    });
+    let changes = added_file_change("foo.txt", "hello\n");
+    request_patch_approval(&mut chat, "s1", "c1", "turn-c1", changes, None);
     let cells = drain_insert_history(&mut rx);
     assert!(
         cells.is_empty(),
         "expected approval request to surface via modal without emitting history cells"
     );
 
-    let area = Rect::new(0, 0, 80, chat.desired_height(80));
-    let mut buf = ratatui::buffer::Buffer::empty(area);
-    chat.render(area, &mut buf);
-    let saw_summary = crate::test_render::buffer_to_first_char_string(&buf)
-        .lines()
-        .any(|row| row.contains("foo.txt (+1 -0)"));
+    let saw_summary = rendered_rows_contain(&chat, chat.desired_height(80), "foo.txt (+1 -0)");
     assert!(saw_summary, "expected approval modal to show diff summary");
 
     // 2) Begin apply -> per-file apply block cell (no global header)
-    let mut changes2 = HashMap::new();
-    changes2.insert(
-        PathBuf::from("foo.txt"),
-        FileChange::Add {
-            content: "hello\n".to_string(),
-        },
-    );
-    let begin = PatchApplyBeginEvent {
-        call_id: "c1".into(),
-        turn_id: "turn-c1".into(),
-        auto_approved: true,
-        changes: changes2,
-    };
-    chat.handle_codex_event(Event {
-        id: "s1".into(),
-        msg: EventMsg::PatchApplyBegin(begin),
-    });
+    let changes2 = added_file_change("foo.txt", "hello\n");
+    begin_patch_apply(&mut chat, "s1", "c1", "turn-c1", true, changes2);
     let cells = drain_insert_history(&mut rx);
     assert!(!cells.is_empty(), "expected apply block cell to be sent");
     let blob = lines_to_single_string(cells.last().unwrap());
@@ -7727,26 +6985,8 @@ async fn apply_patch_events_emit_history_cells() {
     );
 
     // 3) End apply success -> success cell
-    let mut end_changes = HashMap::new();
-    end_changes.insert(
-        PathBuf::from("foo.txt"),
-        FileChange::Add {
-            content: "hello\n".to_string(),
-        },
-    );
-    let end = PatchApplyEndEvent {
-        call_id: "c1".into(),
-        turn_id: "turn-c1".into(),
-        stdout: "ok\n".into(),
-        stderr: String::new(),
-        success: true,
-        changes: end_changes,
-        status: CorePatchApplyStatus::Completed,
-    };
-    chat.handle_codex_event(Event {
-        id: "s1".into(),
-        msg: EventMsg::PatchApplyEnd(end),
-    });
+    let end_changes = added_file_change("foo.txt", "hello\n");
+    end_patch_apply(&mut chat, "s1", "c1", "turn-c1", "ok\n", end_changes);
     let cells = drain_insert_history(&mut rx);
     assert!(
         cells.is_empty(),
@@ -7758,32 +6998,12 @@ async fn apply_patch_events_emit_history_cells() {
 async fn apply_patch_manual_approval_adjusts_header() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(None).await;
 
-    let mut proposed_changes = HashMap::new();
-    proposed_changes.insert(
-        PathBuf::from("foo.txt"),
-        FileChange::Add {
-            content: "hello\n".to_string(),
-        },
-    );
+    let proposed_changes = added_file_change("foo.txt", "hello\n");
     request_patch_approval(&mut chat, "s1", "c1", "turn-c1", proposed_changes, None);
     drain_insert_history(&mut rx);
 
-    let mut apply_changes = HashMap::new();
-    apply_changes.insert(
-        PathBuf::from("foo.txt"),
-        FileChange::Add {
-            content: "hello\n".to_string(),
-        },
-    );
-    chat.handle_codex_event(Event {
-        id: "s1".into(),
-        msg: EventMsg::PatchApplyBegin(PatchApplyBeginEvent {
-            call_id: "c1".into(),
-            turn_id: "turn-c1".into(),
-            auto_approved: false,
-            changes: apply_changes,
-        }),
-    });
+    let apply_changes = added_file_change("foo.txt", "hello\n");
+    begin_patch_apply(&mut chat, "s1", "c1", "turn-c1", false, apply_changes);
 
     let cells = drain_insert_history(&mut rx);
     assert!(!cells.is_empty(), "expected apply block cell to be sent");
@@ -7798,13 +7018,7 @@ async fn apply_patch_manual_approval_adjusts_header() {
 async fn apply_patch_manual_flow_snapshot() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(None).await;
 
-    let mut proposed_changes = HashMap::new();
-    proposed_changes.insert(
-        PathBuf::from("foo.txt"),
-        FileChange::Add {
-            content: "hello\n".to_string(),
-        },
-    );
+    let proposed_changes = added_file_change("foo.txt", "hello\n");
     request_patch_approval(
         &mut chat,
         "s1",
@@ -7819,22 +7033,8 @@ async fn apply_patch_manual_flow_snapshot() {
         "expected approval modal to defer history emission"
     );
 
-    let mut apply_changes = HashMap::new();
-    apply_changes.insert(
-        PathBuf::from("foo.txt"),
-        FileChange::Add {
-            content: "hello\n".to_string(),
-        },
-    );
-    chat.handle_codex_event(Event {
-        id: "s1".into(),
-        msg: EventMsg::PatchApplyBegin(PatchApplyBeginEvent {
-            call_id: "c1".into(),
-            turn_id: "turn-c1".into(),
-            auto_approved: false,
-            changes: apply_changes,
-        }),
-    });
+    let apply_changes = added_file_change("foo.txt", "hello\n");
+    begin_patch_apply(&mut chat, "s1", "c1", "turn-c1", false, apply_changes);
     let approved_lines = drain_insert_history(&mut rx)
         .pop()
         .expect("approved patch cell");
@@ -7849,24 +7049,8 @@ async fn apply_patch_manual_flow_snapshot() {
 async fn apply_patch_approval_sends_op_with_call_id() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(None).await;
     // Simulate receiving an approval request with a distinct event id and call id.
-    let mut changes = HashMap::new();
-    changes.insert(
-        PathBuf::from("file.rs"),
-        FileChange::Add {
-            content: "fn main(){}\n".into(),
-        },
-    );
-    let ev = ApplyPatchApprovalRequestEvent {
-        call_id: "call-999".into(),
-        turn_id: "turn-999".into(),
-        changes,
-        reason: None,
-        grant_root: None,
-    };
-    chat.handle_codex_event(Event {
-        id: "sub-123".into(),
-        msg: EventMsg::ApplyPatchApprovalRequest(ev),
-    });
+    let changes = added_file_change("file.rs", "fn main(){}\n");
+    request_patch_approval(&mut chat, "sub-123", "call-999", "turn-999", changes, None);
 
     // Approve via key press 'y'
     chat.handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
@@ -7893,11 +7077,7 @@ async fn apply_patch_full_flow_integration_like() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(None).await;
 
     // 1) Backend requests approval
-    let mut changes = HashMap::new();
-    changes.insert(
-        PathBuf::from("pkg.rs"),
-        FileChange::Add { content: "".into() },
-    );
+    let changes = added_file_change("pkg.rs", "");
     request_patch_approval(&mut chat, "sub-xyz", "call-1", "turn-call-1", changes, None);
 
     // 2) User approves via 'y' and App receives a process-scoped op
@@ -7925,37 +7105,24 @@ async fn apply_patch_full_flow_integration_like() {
     }
 
     // 4) Simulate patch begin/end events from backend; ensure history cells are emitted
-    let mut changes2 = HashMap::new();
-    changes2.insert(
-        PathBuf::from("pkg.rs"),
-        FileChange::Add { content: "".into() },
+    let changes2 = added_file_change("pkg.rs", "");
+    begin_patch_apply(
+        &mut chat,
+        "sub-xyz",
+        "call-1",
+        "turn-call-1",
+        false,
+        changes2,
     );
-    chat.handle_codex_event(Event {
-        id: "sub-xyz".into(),
-        msg: EventMsg::PatchApplyBegin(PatchApplyBeginEvent {
-            call_id: "call-1".into(),
-            turn_id: "turn-call-1".into(),
-            auto_approved: false,
-            changes: changes2,
-        }),
-    });
-    let mut end_changes = HashMap::new();
-    end_changes.insert(
-        PathBuf::from("pkg.rs"),
-        FileChange::Add { content: "".into() },
+    let end_changes = added_file_change("pkg.rs", "");
+    end_patch_apply(
+        &mut chat,
+        "sub-xyz",
+        "call-1",
+        "turn-call-1",
+        "ok",
+        end_changes,
     );
-    chat.handle_codex_event(Event {
-        id: "sub-xyz".into(),
-        msg: EventMsg::PatchApplyEnd(PatchApplyEndEvent {
-            call_id: "call-1".into(),
-            turn_id: "turn-call-1".into(),
-            stdout: String::from("ok"),
-            stderr: String::new(),
-            success: true,
-            changes: end_changes,
-            status: CorePatchApplyStatus::Completed,
-        }),
-    });
 }
 
 #[cfg(test)]
@@ -7968,21 +7135,12 @@ async fn apply_patch_untrusted_shows_approval_modal() -> ConstraintResult<()> {
         .set(ApprovalPolicy::Interactive)?;
 
     // Simulate a patch approval request from backend
-    let mut changes = HashMap::new();
-    changes.insert(
-        PathBuf::from("a.rs"),
-        FileChange::Add { content: "".into() },
-    );
+    let changes = added_file_change("a.rs", "");
     request_patch_approval(&mut chat, "sub-1", "call-1", "turn-call-1", changes, None);
 
     // Render and ensure the approval modal title is present
-    let area = Rect::new(0, 0, 80, 12);
-    let mut buf = Buffer::empty(area);
-    chat.render(area, &mut buf);
-
-    let contains_title = crate::test_render::buffer_to_first_char_string(&buf)
-        .lines()
-        .any(|row| row.contains("Would you like to make the following edits?"));
+    let contains_title =
+        rendered_rows_contain(&chat, 12, "Would you like to make the following edits?");
     assert!(
         contains_title,
         "expected approval modal to be visible with title 'Would you like to make the following edits?'"
@@ -8002,14 +7160,8 @@ async fn apply_patch_request_shows_diff_summary() -> ConstraintResult<()> {
         .set(ApprovalPolicy::Interactive)?;
 
     // Simulate backend asking to apply a patch adding two lines to README.md
-    let mut changes = HashMap::new();
-    changes.insert(
-        PathBuf::from("README.md"),
-        FileChange::Add {
-            // Two lines (no trailing empty line counted)
-            content: "line one\nline two\n".into(),
-        },
-    );
+    // Two lines (no trailing empty line counted)
+    let changes = added_file_change("README.md", "line one\nline two\n");
     request_patch_approval(
         &mut chat,
         "sub-apply",
@@ -8250,14 +7402,7 @@ async fn process_snapshot_replayed_turn_started_marks_task_running() {
     chat.config.tui_terminal_title_icon = Some("✦".to_string());
     chat.process_name = Some("Replay Test".to_string());
 
-    chat.handle_codex_event_replay(Event {
-        id: "turn-1".into(),
-        msg: EventMsg::TurnStarted(TurnStartedEvent {
-            turn_id: "turn-1".to_string(),
-            model_context_window: None,
-            collaboration_mode_kind: ModeKind::Default,
-        }),
-    });
+    replay_turn_started(&mut chat, "turn-1");
 
     assert_eq!(
         drain_terminal_titles(&mut rx),
@@ -8296,14 +7441,7 @@ async fn replayed_stream_error_does_not_set_retry_status_or_status_indicator() {
 async fn process_snapshot_replayed_stream_recovery_restores_previous_status_header() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(None).await;
 
-    chat.handle_codex_event_replay(Event {
-        id: "task".into(),
-        msg: EventMsg::TurnStarted(TurnStartedEvent {
-            turn_id: "turn-1".to_string(),
-            model_context_window: None,
-            collaboration_mode_kind: ModeKind::Default,
-        }),
-    });
+    replay_turn_started(&mut chat, "task");
     drain_insert_history(&mut rx);
 
     chat.handle_codex_event_replay(Event {
@@ -8545,13 +7683,7 @@ async fn status_line_branch_refreshes_after_interrupt() {
     chat.status_line_branch_lookup_complete = true;
     chat.status_line_branch_pending = false;
 
-    chat.handle_codex_event(Event {
-        id: "turn-1".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "turn-1", TurnAbortReason::Interrupted);
 
     assert!(chat.status_line_branch_pending);
 }
@@ -8585,11 +7717,7 @@ async fn runtime_metrics_websocket_timing_logs_and_final_separator_sums_totals()
         ..RuntimeMetricsSummary::default()
     });
 
-    let first_log = drain_insert_history(&mut rx)
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .find(|line| line.contains("WebSocket timing:"))
-        .expect("expected websocket timing log");
+    let first_log = websocket_timing_log(&mut rx);
     assert!(first_log.contains("TTFT: 120ms (iapi)"));
     assert!(first_log.contains("TBT: 50ms (service)"));
 
@@ -8598,11 +7726,7 @@ async fn runtime_metrics_websocket_timing_logs_and_final_separator_sums_totals()
         ..RuntimeMetricsSummary::default()
     });
 
-    let second_log = drain_insert_history(&mut rx)
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .find(|line| line.contains("WebSocket timing:"))
-        .expect("expected websocket timing log");
+    let second_log = websocket_timing_log(&mut rx);
     assert!(second_log.contains("TTFT: 80ms (iapi)"));
 
     chat.on_task_complete(None, false);
@@ -8634,10 +7758,7 @@ async fn multiple_agent_messages_in_single_turn_emit_multiple_headers() {
     complete_turn(&mut chat, "s1", None);
 
     let cells = drain_insert_history(&mut rx);
-    let combined: String = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect();
+    let combined = cells_to_single_string(&cells);
     assert!(
         combined.contains("First message"),
         "missing first message: {combined}"
@@ -8709,20 +7830,12 @@ async fn final_reasoning_then_message_without_deltas_are_rendered() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(None).await;
 
     // No deltas; only final reasoning followed by final message.
-    chat.handle_codex_event(Event {
-        id: "s1".into(),
-        msg: EventMsg::AgentReasoning(AgentReasoningEvent {
-            text: "I will first analyze the request.".into(),
-        }),
-    });
+    agent_reasoning(&mut chat, "s1", "I will first analyze the request.");
     complete_assistant_message(&mut chat, "msg-result", "Here is the result.", None);
 
     // Drain history and snapshot the combined visible content.
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let combined = cells_to_single_string(&cells);
     assert_snapshot!(combined);
 }
 
@@ -8734,32 +7847,18 @@ async fn deltas_then_same_final_message_are_rendered_snapshot() {
     reasoning_delta(&mut chat, "s1", "I will ");
     reasoning_delta(&mut chat, "s1", "first analyze the ");
     reasoning_delta(&mut chat, "s1", "request.");
-    chat.handle_codex_event(Event {
-        id: "s1".into(),
-        msg: EventMsg::AgentReasoning(AgentReasoningEvent {
-            text: "request.".into(),
-        }),
-    });
+    agent_reasoning(&mut chat, "s1", "request.");
 
     // Then stream answer deltas, followed by the exact same final message.
     agent_message_delta(&mut chat, "s1", "Here is the ");
     agent_message_delta(&mut chat, "s1", "result.");
 
-    chat.handle_codex_event(Event {
-        id: "s1".into(),
-        msg: EventMsg::AgentMessage(AgentMessageEvent {
-            message: "Here is the result.".into(),
-            phase: None,
-        }),
-    });
+    agent_message(&mut chat, "s1", "Here is the result.");
 
     // Snapshot the combined visible content to ensure we render as expected
     // when deltas are followed by the identical final message.
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let combined = cells_to_single_string(&cells);
     assert_snapshot!(combined);
 }
 
@@ -8821,10 +7920,7 @@ async fn hook_events_render_snapshot() {
     });
 
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let combined = cells_to_single_string(&cells);
     assert_snapshot!("hook_events_render_snapshot", combined);
 }
 
@@ -8909,10 +8005,7 @@ async fn chatwidget_exec_and_status_layout_vt100_snapshot() {
             .expect("Failed to insert history lines in test");
     }
 
-    term.draw(|f| {
-        chat.render(f.area(), f.buffer_mut());
-    })
-    .unwrap();
+    draw_chat(&mut term, &chat);
 
     assert_snapshot!(term.backend().vt100().screen().contents());
 }
@@ -9017,10 +8110,7 @@ async fn chatwidget_tall() {
     let backend = VT100Backend::new(width, height);
     let mut term = crate::custom_terminal::Terminal::with_options(backend).expect("terminal");
     let _desired_height = chat.desired_height(width).min(height);
-    term.draw(|f| {
-        chat.render(f.area(), f.buffer_mut());
-    })
-    .unwrap();
+    draw_chat(&mut term, &chat);
     assert_snapshot!(term.backend().vt100().screen().contents());
 }
 
@@ -9037,12 +8127,7 @@ async fn enter_queues_user_messages_while_review_is_running() {
     );
     let _ = drain_insert_history(&mut rx);
 
-    chat.bottom_pane.set_composer_text(
-        "Queued while /review is running.".to_string(),
-        Vec::new(),
-        Vec::new(),
-    );
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "Queued while /review is running.");
 
     assert_eq!(chat.queued_user_messages.len(), 1);
     assert_eq!(
@@ -9076,9 +8161,6 @@ async fn review_queues_user_messages_snapshot() {
     let backend = VT100Backend::new(width, height);
     let mut term = crate::custom_terminal::Terminal::with_options(backend).expect("terminal");
     let _desired_height = chat.desired_height(width).min(height);
-    term.draw(|f| {
-        chat.render(f.area(), f.buffer_mut());
-    })
-    .unwrap();
+    draw_chat(&mut term, &chat);
     assert_snapshot!(term.backend().vt100().screen().contents());
 }

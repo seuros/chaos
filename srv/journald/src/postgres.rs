@@ -27,7 +27,8 @@ use crate::model::OwnerId;
 use crate::model::ProcessRecord;
 use crate::store::JournalStore;
 use crate::store::{
-    check_archive_scope, granted_lease, timestamp_from_epoch_seconds, validate_sequences,
+    appended, check_archive_scope, check_next_seq, granted_lease, next_seq_after, parse_process_id,
+    timestamp_from_epoch_seconds, validate_sequences,
 };
 
 macro_rules! process_select_sql {
@@ -336,13 +337,7 @@ impl JournalStore for PostgresJournalStore {
         )?;
 
         let actual_next_seq = next_seq_in_tx(&mut tx, &input.process_id).await?;
-        if actual_next_seq != input.expected_next_seq {
-            return Err(JournalError::SequenceConflict {
-                process_id: input.process_id,
-                expected_next_seq: input.expected_next_seq,
-                actual_next_seq,
-            });
-        }
+        check_next_seq(&input, actual_next_seq)?;
 
         let mut updated_at = now;
         for entry in &input.items {
@@ -356,14 +351,7 @@ impl JournalStore for PostgresJournalStore {
             .await?;
         tx.commit().await?;
 
-        Ok(AppendBatchResult {
-            next_seq: input
-                .items
-                .last()
-                .map(|entry| entry.seq + 1)
-                .unwrap_or(input.expected_next_seq),
-            updated_at,
-        })
+        Ok(appended(&input, updated_at))
     }
 
     async fn load_journal(&self, process_id: &ProcessId) -> Result<LoadedJournal, JournalError> {
@@ -382,7 +370,7 @@ impl JournalStore for PostgresJournalStore {
         let items = tokio::task::spawn_blocking(move || crate::resume::entries(&rows))
             .await
             .map_err(std::io::Error::other)??;
-        let next_seq = items.last().map(|entry| entry.seq + 1).unwrap_or(0);
+        let next_seq = next_seq_after(&items, 0);
         Ok(LoadedJournal {
             process_id: *process_id,
             parent: process.parent,
@@ -399,9 +387,7 @@ impl JournalStore for PostgresJournalStore {
             None => Ok(None),
             Some(row) => {
                 let value: String = row.get("value");
-                ProcessId::from_string(&value)
-                    .map(Some)
-                    .map_err(|source| JournalError::InvalidProcessId { value, source })
+                parse_process_id(value).map(Some)
             }
         }
     }

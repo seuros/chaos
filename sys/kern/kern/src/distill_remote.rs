@@ -13,11 +13,11 @@ use crate::context_manager::drop_encrypted_reasoning;
 use crate::context_manager::estimate_response_item_model_visible_bytes;
 use crate::distill::InitialContextInjection;
 use crate::distill::insert_initial_context_before_last_real_user_or_summary;
+use crate::distill::provider_client_session;
 use crate::error::ChaosErr;
 use crate::error::Result as ChaosResult;
 use crate::protocol::CompactedItem;
 use crate::protocol::EventMsg;
-use crate::protocol::TurnStartedEvent;
 use crate::util::stream_retry;
 use crate::util::stream_retry_delay;
 use chaos_context::allotment::TruncationPolicy;
@@ -56,11 +56,7 @@ pub(crate) async fn run_remote_distill_task(
     sess: Arc<Session>,
     turn_context: Arc<TurnContext>,
 ) -> ChaosResult<()> {
-    let start_event = EventMsg::TurnStarted(TurnStartedEvent {
-        turn_id: turn_context.sub_id.clone(),
-        model_context_window: turn_context.model_context_window(),
-        collaboration_mode_kind: turn_context.collaboration_mode.mode,
-    });
+    let start_event = turn_context.turn_started_event();
     sess.send_event(&turn_context, start_event).await;
 
     run_remote_distill_task_inner(&sess, &turn_context, InitialContextInjection::DoNotInject).await
@@ -195,14 +191,7 @@ async fn request_remote_compaction_v2(
     turn_context: &TurnContext,
     prompt: &Prompt,
 ) -> ChaosResult<ResponseItem> {
-    let mut client_session = sess
-        .services
-        .model_client
-        .for_provider(
-            &turn_context.config.model_provider_id,
-            &turn_context.provider,
-        )?
-        .new_session();
+    let mut client_session = provider_client_session(sess, turn_context)?;
     let max_retries = turn_context.provider.stream_max_retries();
     let mut retry = stream_retry(max_retries);
 

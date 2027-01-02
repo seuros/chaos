@@ -1,5 +1,7 @@
 use crate::certs::ManagedMitmCa;
 use crate::config::NetworkMode;
+use crate::http_proxy::client_addr;
+use crate::http_proxy::network_mode;
 use crate::network_policy::NetworkProtocol;
 use crate::policy::normalize_host;
 use crate::reasons::REASON_METHOD_NOT_ALLOWED;
@@ -32,7 +34,6 @@ use rama::http::layer::remove_header::RemoveResponseHeaderLayer;
 use rama::http::layer::upgrade::Upgraded;
 use rama::http::server::HttpServer;
 use rama::net::client::ConnectorTarget;
-use rama::net::stream::SocketInfo;
 use rama::net::uri::Uri;
 use rama::service::service_fn;
 use rama::telemetry::tracing::info;
@@ -88,11 +89,7 @@ impl MitmState {
         // and issue per-host leaf certs so we can terminate TLS and apply policy.
         let ca = ManagedMitmCa::load_or_create()?;
 
-        let upstream = if allow_upstream_proxy {
-            UpstreamClient::from_env_proxy()
-        } else {
-            UpstreamClient::direct()
-        };
+        let upstream = UpstreamClient::for_policy(allow_upstream_proxy);
 
         Ok(Self {
             ca,
@@ -134,11 +131,7 @@ pub(crate) async fn mitm_tunnel(upgraded: Upgraded) -> Result<()> {
     let target_host = normalize_host(&target.host.to_string());
     let target_port = target.port;
     let acceptor_data = mitm.tls_acceptor_data_for_host(&target_host)?;
-    let mode = upgraded
-        .extensions()
-        .get_ref::<NetworkMode>()
-        .copied()
-        .unwrap_or(NetworkMode::Full);
+    let mode = network_mode(&upgraded);
     let request_ctx = Arc::new(MitmRequestContext {
         policy: MitmPolicyContext {
             target_host,
@@ -249,10 +242,7 @@ async fn mitm_blocking_response(
 
     let method = req.method().as_str().to_string();
     let log_path = path_for_log(req.uri());
-    let client = req
-        .extensions()
-        .get_ref::<SocketInfo>()
-        .map(|info| info.peer_addr().to_string());
+    let client = client_addr(req);
 
     if let Some(request_host) = extract_request_host(req) {
         let normalized = normalize_host(&request_host);

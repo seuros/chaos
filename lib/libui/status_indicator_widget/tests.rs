@@ -23,6 +23,26 @@ pub(crate) fn status_indicator_widget_suite() {
     details_overflow_adds_ellipsis();
     details_args_can_disable_capitalization_and_limit_lines();
 }
+
+#[cfg(test)]
+fn status_widget(animations_enabled: bool) -> StatusIndicatorWidget {
+    StatusIndicatorWidget::new(
+        make_app_event_sender(),
+        crate::tui::FrameRequester::test_dummy(),
+        animations_enabled,
+    )
+}
+
+#[cfg(test)]
+fn assert_widget_snapshot(name: &str, w: &StatusIndicatorWidget, width: u16, height: u16) {
+    assert_snapshot!(
+        name,
+        render_test_backend_debug(width, height, |f| {
+            w.render(f.area(), f.buffer_mut());
+        })
+    );
+}
+
 #[cfg(test)]
 fn fmt_elapsed_compact_formats_seconds_minutes_hours() {
     assert_eq!(fmt_elapsed_compact(0), "0s");
@@ -39,34 +59,21 @@ fn fmt_elapsed_compact_formats_seconds_minutes_hours() {
 
 #[cfg(test)]
 fn renders_with_working_header() {
-    let tx = make_app_event_sender();
-    let w = StatusIndicatorWidget::new(tx, crate::tui::FrameRequester::test_dummy(), true);
+    let w = status_widget(true);
 
-    assert_snapshot!(
-        "renders_with_working_header",
-        render_test_backend_debug(80, 2, |f| {
-            w.render(f.area(), f.buffer_mut());
-        })
-    );
+    assert_widget_snapshot("renders_with_working_header", &w, 80, 2);
 }
 
 #[cfg(test)]
 fn renders_truncated() {
-    let tx = make_app_event_sender();
-    let w = StatusIndicatorWidget::new(tx, crate::tui::FrameRequester::test_dummy(), true);
+    let w = status_widget(true);
 
-    assert_snapshot!(
-        "renders_truncated",
-        render_test_backend_debug(20, 2, |f| {
-            w.render(f.area(), f.buffer_mut());
-        })
-    );
+    assert_widget_snapshot("renders_truncated", &w, 20, 2);
 }
 
 #[cfg(test)]
 fn renders_inline_progress_message() {
-    let tx = make_app_event_sender();
-    let mut w = StatusIndicatorWidget::new(tx, crate::tui::FrameRequester::test_dummy(), false);
+    let mut w = status_widget(false);
     w.update_inline_message(Some("~1.2K tokens".to_string()));
     w.is_paused = true;
     w.elapsed_running = Duration::ZERO;
@@ -80,8 +87,7 @@ fn renders_inline_progress_message() {
 
 #[cfg(test)]
 fn renders_wrapped_details_panama_two_lines() {
-    let tx = make_app_event_sender();
-    let mut w = StatusIndicatorWidget::new(tx, crate::tui::FrameRequester::test_dummy(), false);
+    let mut w = status_widget(false);
     w.update_details(
         Some("A man a plan a canal panama".to_string()),
         StatusDetailsCapitalization::CapitalizeFirst,
@@ -95,18 +101,12 @@ fn renders_wrapped_details_panama_two_lines() {
 
     // Prefix is 4 columns, so a width of 30 yields a content width of 26: one column
     // short of fitting the whole phrase (27 cols), forcing exactly one wrap without ellipsis.
-    assert_snapshot!(
-        "renders_wrapped_details_panama_two_lines",
-        render_test_backend_debug(30, 3, |f| {
-            w.render(f.area(), f.buffer_mut());
-        })
-    );
+    assert_widget_snapshot("renders_wrapped_details_panama_two_lines", &w, 30, 3);
 }
 
 #[cfg(test)]
 fn timer_pauses_when_requested() {
-    let tx = make_app_event_sender();
-    let mut widget = StatusIndicatorWidget::new(tx, crate::tui::FrameRequester::test_dummy(), true);
+    let mut widget = status_widget(true);
 
     let baseline = Instant::now();
     widget.last_resume_at = baseline;
@@ -125,8 +125,7 @@ fn timer_pauses_when_requested() {
 
 #[cfg(test)]
 fn details_overflow_adds_ellipsis() {
-    let tx = make_app_event_sender();
-    let mut w = StatusIndicatorWidget::new(tx, crate::tui::FrameRequester::test_dummy(), true);
+    let mut w = status_widget(true);
     w.update_details(
         Some("abcd abcd abcd abcd".to_string()),
         StatusDetailsCapitalization::CapitalizeFirst,
@@ -144,8 +143,7 @@ fn details_overflow_adds_ellipsis() {
 
 #[cfg(test)]
 fn details_args_can_disable_capitalization_and_limit_lines() {
-    let tx = make_app_event_sender();
-    let mut w = StatusIndicatorWidget::new(tx, crate::tui::FrameRequester::test_dummy(), true);
+    let mut w = status_widget(true);
     w.update_details(
         Some("cargo test -p chaos-kern and then cargo test -p chaos-console".to_string()),
         StatusDetailsCapitalization::Preserve,

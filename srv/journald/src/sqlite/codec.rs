@@ -1,10 +1,9 @@
-use chaos_ipc::ProcessId;
 use chaos_ipc::protocol::{RolloutItem, SessionSource};
 use sqlx::Row;
 
 use crate::error::JournalError;
 use crate::model::{ParentRef, ProcessRecord};
-use crate::store::timestamp_from_epoch_seconds;
+use crate::store::{parse_process_id, timestamp_from_epoch_seconds};
 
 pub(super) fn serialize_source(source: &SessionSource) -> Result<String, JournalError> {
     serde_json::to_string(source).map_err(|source_err| JournalError::Serialize {
@@ -30,27 +29,12 @@ fn deserialize_source(value: String) -> Result<SessionSource, JournalError> {
 pub(super) fn process_row_to_record(
     row: &sqlx::sqlite::SqliteRow,
 ) -> Result<ProcessRecord, JournalError> {
-    let process_id_text: String = row.get("id");
-    let process_id = ProcessId::from_string(&process_id_text).map_err(|source| {
-        JournalError::InvalidProcessId {
-            value: process_id_text,
-            source,
-        }
-    })?;
+    let process_id = parse_process_id(row.get("id"))?;
     let parent = match row.get::<Option<String>, _>("parent_process_id") {
-        Some(parent_process_id_text) => {
-            let parent_process_id =
-                ProcessId::from_string(&parent_process_id_text).map_err(|source| {
-                    JournalError::InvalidProcessId {
-                        value: parent_process_id_text,
-                        source,
-                    }
-                })?;
-            Some(ParentRef {
-                parent_process_id,
-                fork_at_seq: row.get("fork_at_seq"),
-            })
-        }
+        Some(parent_process_id_text) => Some(ParentRef {
+            parent_process_id: parse_process_id(parent_process_id_text)?,
+            fork_at_seq: row.get("fork_at_seq"),
+        }),
         None => None,
     };
     let source = deserialize_source(row.get("source_json"))?;

@@ -3,6 +3,7 @@ use crate::common::ResponseStream;
 use crate::error::ApiError;
 use crate::error::is_context_window_error;
 use crate::rate_limits::parse_all_rate_limits;
+use crate::rate_limits::parse_header_str;
 use crate::rate_limits::parse_rate_limit_event;
 use crate::telemetry::SseTelemetry;
 use chaos_abi::ResponseItem;
@@ -71,25 +72,17 @@ pub fn spawn_response_stream(
 ) -> ResponseStream {
     let rate_limit_snapshots =
         parse_all_rate_limits(&stream_response.headers, use_openai_codex_rate_limits);
-    let models_etag = stream_response
-        .headers
-        .get("X-Models-Etag")
-        .and_then(|v| v.to_str().ok())
-        .map(ToString::to_string);
-    let server_model = stream_response
-        .headers
-        .get(OPENAI_MODEL_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .map(ToString::to_string);
+    let models_etag =
+        parse_header_str(&stream_response.headers, "X-Models-Etag").map(ToString::to_string);
+    let server_model =
+        parse_header_str(&stream_response.headers, OPENAI_MODEL_HEADER).map(ToString::to_string);
     let reasoning_included = stream_response
         .headers
         .get(X_REASONING_INCLUDED_HEADER)
         .is_some();
     if let Some(turn_state) = turn_state.as_ref()
-        && let Some(header_value) = stream_response
-            .headers
-            .get(X_CODEX_TURN_STATE_HEADER)
-            .and_then(|v| v.to_str().ok())
+        && let Some(header_value) =
+            parse_header_str(&stream_response.headers, X_CODEX_TURN_STATE_HEADER)
     {
         let _ = turn_state.set(header_value.to_string());
     }

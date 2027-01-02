@@ -1,11 +1,11 @@
 //! Built-in registry, ordered within each side rather than by visibility priority.
 
 use chaos_kern::PersistenceStatus;
-use chaos_kern::machine_status::MachineStatus;
+use chaos_kern::machine_status::{MachineStatus, MachineWarning};
 use tokio::sync::watch;
 
 use super::machine::Source;
-use super::{BarWidget, Content, Side};
+use super::{BarWidget, Content, Side, Tone};
 
 pub(super) mod activity;
 pub(super) mod architecture;
@@ -52,6 +52,14 @@ fn observed(
         snapshot.as_deref().map(present).unwrap_or_default()
     })
     .with_warning_priority(250)
+}
+
+fn error_tone_if(status: &MachineStatus, is_match: fn(&MachineWarning) -> bool) -> Tone {
+    if status.warnings.iter().any(is_match) {
+        Tone::Error
+    } else {
+        Tone::Normal
+    }
 }
 
 /// Static environment widgets in their original left-side order.

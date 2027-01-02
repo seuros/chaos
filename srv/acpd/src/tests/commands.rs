@@ -1,5 +1,4 @@
 use super::*;
-use chaos_kern::test_support::test_model_info;
 use chaos_kern::user_documents::{self, DocumentKind};
 
 fn advertised(updates: &[Value]) -> Vec<String> {
@@ -36,12 +35,7 @@ fn text(updates: &[Value]) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn commands_are_advertised_and_local_commands_never_reach_the_model() {
     let mut fixture = Fixture::new().await;
-    fixture.config.model_catalog = Some(
-        serde_json::from_value(json!({
-            "models":[test_model_info("mock-model"),test_model_info("mock-second")]
-        }))
-        .unwrap(),
-    );
+    fixture.two_models();
     let requests = mount_sse_sequence(
         &fixture.server,
         vec![response("after-command", "real turn")],

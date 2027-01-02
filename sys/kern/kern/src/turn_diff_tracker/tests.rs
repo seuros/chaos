@@ -35,6 +35,44 @@ fn normalize_diff_for_test(input: &str, root: &Path) -> String {
     out
 }
 
+fn add_change(file: &Path, content: &str) -> HashMap<PathBuf, FileChange> {
+    HashMap::from([(
+        file.to_path_buf(),
+        FileChange::Add {
+            content: content.to_string(),
+        },
+    )])
+}
+
+fn update_change(file: &Path) -> HashMap<PathBuf, FileChange> {
+    HashMap::from([(
+        file.to_path_buf(),
+        FileChange::Update {
+            unified_diff: "".to_owned(),
+            move_path: None,
+        },
+    )])
+}
+
+fn delete_change(file: &Path, content: &str) -> HashMap<PathBuf, FileChange> {
+    HashMap::from([(
+        file.to_path_buf(),
+        FileChange::Delete {
+            content: content.to_string(),
+        },
+    )])
+}
+
+fn move_change(src: &Path, dest: &Path) -> HashMap<PathBuf, FileChange> {
+    HashMap::from([(
+        src.to_path_buf(),
+        FileChange::Update {
+            unified_diff: "".to_owned(),
+            move_path: Some(dest.to_path_buf()),
+        },
+    )])
+}
+
 fn assert_add_then_update(name: &str, appended: &str) {
     let mut acc = TurnDiffTracker::new();
 
@@ -42,12 +80,7 @@ fn assert_add_then_update(name: &str, appended: &str) {
     let file = dir.path().join(name);
 
     // First patch: add file (baseline should be /dev/null).
-    let add_changes = HashMap::from([(
-        file.clone(),
-        FileChange::Add {
-            content: "foo\n".to_string(),
-        },
-    )]);
+    let add_changes = add_change(&file, "foo\n");
     acc.on_patch_begin(&add_changes);
 
     // Simulate apply: create the file on disk.
@@ -71,13 +104,7 @@ index {ZERO_OID}..{right_oid}
     assert_eq!(first, expected_first);
 
     // Second patch: update the file on disk.
-    let update_changes = HashMap::from([(
-        file.clone(),
-        FileChange::Update {
-            unified_diff: "".to_owned(),
-            move_path: None,
-        },
-    )]);
+    let update_changes = update_change(&file);
     acc.on_patch_begin(&update_changes);
 
     // Simulate apply: append a new line.
@@ -115,12 +142,7 @@ fn accumulates_delete() {
     fs::write(&file, "x\n").unwrap();
 
     let mut acc = TurnDiffTracker::new();
-    let del_changes = HashMap::from([(
-        file.clone(),
-        FileChange::Delete {
-            content: "x\n".to_string(),
-        },
-    )]);
+    let del_changes = delete_change(&file, "x\n");
     acc.on_patch_begin(&del_changes);
 
     // Simulate apply: delete the file from disk.
@@ -152,13 +174,7 @@ fn accumulates_move_and_update() {
     fs::write(&src, "line\n").unwrap();
 
     let mut acc = TurnDiffTracker::new();
-    let mv_changes = HashMap::from([(
-        src.clone(),
-        FileChange::Update {
-            unified_diff: "".to_owned(),
-            move_path: Some(dest.clone()),
-        },
-    )]);
+    let mv_changes = move_change(&src, &dest);
     acc.on_patch_begin(&mv_changes);
 
     // Simulate apply: move and update content.
@@ -192,13 +208,7 @@ fn move_without_1change_yields_no_diff() {
     fs::write(&src, "same\n").unwrap();
 
     let mut acc = TurnDiffTracker::new();
-    let mv_changes = HashMap::from([(
-        src.clone(),
-        FileChange::Update {
-            unified_diff: "".to_owned(),
-            move_path: Some(dest.clone()),
-        },
-    )]);
+    let mv_changes = move_change(&src, &dest);
     acc.on_patch_begin(&mv_changes);
 
     // Simulate apply: move only, no content change.
@@ -254,13 +264,7 @@ fn update_persists_across_new_baseline_for_new_file() {
     let mut acc = TurnDiffTracker::new();
 
     // First: update existing a.txt (baseline snapshot is created for a).
-    let update_a = HashMap::from([(
-        a.clone(),
-        FileChange::Update {
-            unified_diff: "".to_owned(),
-            move_path: None,
-        },
-    )]);
+    let update_a = update_change(&a);
     acc.on_patch_begin(&update_a);
     // Simulate apply: modify a.txt on disk.
     fs::write(&a, "foo\nbar\n").unwrap();
@@ -283,12 +287,7 @@ index {left_oid}..{right_oid}
     assert_eq!(first, expected_first);
 
     // Next: introduce a brand-new path b.txt into baseline snapshots via a delete change.
-    let del_b = HashMap::from([(
-        b.clone(),
-        FileChange::Delete {
-            content: "z\n".to_string(),
-        },
-    )]);
+    let del_b = delete_change(&b, "z\n");
     acc.on_patch_begin(&del_b);
     // Simulate apply: delete b.txt.
     let baseline_mode = file_mode_for_path(&b).unwrap_or(FileMode::Regular);
@@ -334,13 +333,7 @@ fn binary_files_differ_update() {
     fs::write(&file, &left_bytes).unwrap();
 
     let mut acc = TurnDiffTracker::new();
-    let update_changes = HashMap::from([(
-        file.clone(),
-        FileChange::Update {
-            unified_diff: "".to_owned(),
-            move_path: None,
-        },
-    )]);
+    let update_changes = update_change(&file);
     acc.on_patch_begin(&update_changes);
 
     // Apply update on disk

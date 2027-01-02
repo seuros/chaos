@@ -11,15 +11,79 @@ use crate::path_utils;
 use crate::sandboxing::CommandSpec;
 use crate::sandboxing::SandboxPermissions;
 use crate::shell::Shell;
+use crate::tools::network_approval::NetworkApprovalMode;
+use crate::tools::network_approval::NetworkApprovalSpec;
+use crate::tools::sandboxing::ApprovalCtx;
+use crate::tools::sandboxing::ExecApprovalRequirement;
 use crate::tools::sandboxing::ToolError;
+use crate::tools::sandboxing::with_cached_approval;
 use chaos_ipc::ProcessId;
 use chaos_ipc::models::PermissionProfile;
+use chaos_ipc::protocol::ReviewDecision;
+use chaos_pf::NetworkProxy;
+use rama::futures::future::BoxFuture;
+use serde::Serialize;
 use std::collections::HashMap;
 use std::path::Path;
 
 pub mod apply_patch;
 pub mod exec;
 pub mod shell;
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn command_approval<'a, K>(
+    ctx: ApprovalCtx<'a>,
+    tool_name: &'static str,
+    keys: Vec<K>,
+    requirement: &ExecApprovalRequirement,
+    command: &[String],
+    cwd: &Path,
+    justification: &Option<String>,
+    additional_permissions: &'a Option<PermissionProfile>,
+) -> BoxFuture<'a, ReviewDecision>
+where
+    K: Serialize + Send + 'a,
+{
+    let (keys, amendment) = ctx.command_approval_options(keys, requirement);
+    let session = ctx.session;
+    let turn = ctx.turn;
+    let call_id = ctx.call_id.to_string();
+    let command = command.to_vec();
+    let cwd = cwd.to_path_buf();
+    let retry_reason = ctx.retry_reason.clone();
+    let reason = retry_reason.or_else(|| justification.clone());
+    Box::pin(async move {
+        with_cached_approval(&session.services, tool_name, keys, || async move {
+            let available_decisions = None;
+            session
+                .request_command_approval(
+                    turn,
+                    call_id,
+                    /*approval_id*/ None,
+                    command,
+                    cwd,
+                    reason,
+                    ctx.network_approval_context.clone(),
+                    amendment,
+                    additional_permissions.clone(),
+                    available_decisions,
+                )
+                .await
+        })
+        .await
+    })
+}
+
+pub(crate) fn network_approval_spec(
+    network: &Option<NetworkProxy>,
+    mode: NetworkApprovalMode,
+) -> Option<NetworkApprovalSpec> {
+    network.as_ref()?;
+    Some(NetworkApprovalSpec {
+        network: network.clone(),
+        mode,
+    })
+}
 
 /// Shared helper to construct a CommandSpec from a tokenized command line.
 /// Validates that at least a program is present.

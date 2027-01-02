@@ -221,10 +221,7 @@ impl Session {
             );
         }
 
-        let session_configuration = {
-            let state = self.state.lock().await;
-            state.session_configuration.clone()
-        };
+        let session_configuration = self.session_configuration().await;
         let turn_context = self
             .build_turn_context_from_configuration(
                 sub_id,
@@ -268,16 +265,18 @@ impl Session {
         output
     }
 
+    pub(crate) async fn session_configuration(&self) -> SessionConfiguration {
+        let state = self.state.lock().await;
+        state.session_configuration.clone()
+    }
+
     pub(crate) async fn new_default_turn(&self) -> Arc<TurnContext> {
         self.new_default_turn_with_sub_id(self.next_internal_sub_id())
             .await
     }
 
     pub(crate) async fn new_default_turn_with_sub_id(&self, sub_id: String) -> Arc<TurnContext> {
-        let session_configuration = {
-            let state = self.state.lock().await;
-            state.session_configuration.clone()
-        };
+        let session_configuration = self.session_configuration().await;
         self.new_turn_from_configuration(
             sub_id,
             session_configuration,

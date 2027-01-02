@@ -99,6 +99,21 @@ fn review_prompt_with_merge_base(
     }
 }
 
+async fn git_diff(cwd: &std::path::PathBuf, revisions: &[&str]) -> Option<String> {
+    let output = tokio::process::Command::new("git")
+        .args(["diff", "--no-ext-diff", "--no-textconv", "--end-of-options"])
+        .args(revisions)
+        .current_dir(cwd)
+        .output()
+        .await
+        .ok()?;
+    if output.status.success() {
+        String::from_utf8(output.stdout).ok()
+    } else {
+        None
+    }
+}
+
 /// Fetch the diff for a review target. Returns `None` for `Custom` targets or on error.
 pub async fn fetch_review_diff(
     target: &ReviewTarget,
@@ -116,45 +131,11 @@ pub async fn fetch_review_diff(
         ReviewTarget::BaseBranch { .. } => {
             // `git diff {mergeBaseSha}` includes committed, staged, and unstaged
             // changes relative to the merge base — identical scope to the prompt.
-            let base = merge_base_sha?.to_string();
-            let output = tokio::process::Command::new("git")
-                .args([
-                    "diff",
-                    "--no-ext-diff",
-                    "--no-textconv",
-                    "--end-of-options",
-                    &base,
-                ])
-                .current_dir(cwd)
-                .output()
-                .await
-                .ok()?;
-            if output.status.success() {
-                String::from_utf8(output.stdout).ok()
-            } else {
-                None
-            }
+            git_diff(cwd, &[merge_base_sha?]).await
         }
         ReviewTarget::Commit { sha, .. } => {
             let parent = format!("{sha}^");
-            let output = tokio::process::Command::new("git")
-                .args([
-                    "diff",
-                    "--no-ext-diff",
-                    "--no-textconv",
-                    "--end-of-options",
-                    &parent,
-                    sha,
-                ])
-                .current_dir(cwd)
-                .output()
-                .await
-                .ok()?;
-            if output.status.success() {
-                String::from_utf8(output.stdout).ok()
-            } else {
-                None
-            }
+            git_diff(cwd, &[&parent, sha]).await
         }
         ReviewTarget::Custom { .. } => None,
     }

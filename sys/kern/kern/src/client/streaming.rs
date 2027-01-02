@@ -73,14 +73,14 @@ use super::{
 
 // ── Response stream helpers ───────────────────────────────────────────────────
 
+fn saturating_i64(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
 fn clamp_usage_to_token_usage(
     aggregate_usage: chaos_clamp::Usage,
     context_usage: Option<&chaos_clamp::Usage>,
 ) -> TokenUsage {
-    fn saturating_i64(value: u64) -> i64 {
-        i64::try_from(value).unwrap_or(i64::MAX)
-    }
-
     let input_tokens = aggregate_usage
         .input_tokens
         .saturating_add(aggregate_usage.cache_creation_input_tokens)
@@ -115,10 +115,6 @@ fn antigravity_usage_to_token_usage(
     aggregate_usage: &chaos_clamp::AntigravityUsage,
     context_usage: Option<&chaos_clamp::AntigravityUsage>,
 ) -> TokenUsage {
-    fn saturating_i64(value: u64) -> i64 {
-        i64::try_from(value).unwrap_or(i64::MAX)
-    }
-
     // `agy` reports uncached prompt tokens in `input_tokens` and prompt-cache
     // hits separately in `cache_read_tokens`; `TokenUsage::input_tokens` holds
     // total prompt input (`non_cached_input()` subtracts `cache_read_input_tokens`).
@@ -363,6 +359,32 @@ pub(super) async fn handle_unauthorized(
     session_telemetry: &SessionTelemetry,
 ) -> Result<UnauthorizedRecoveryExecution> {
     let debug = extract_response_debug_context(&transport);
+    let report = |mode: &str,
+                  phase: &str,
+                  outcome: &str,
+                  recovery_reason: Option<&str>,
+                  auth_state_changed: Option<bool>| {
+        session_telemetry.record_auth_recovery(
+            mode,
+            phase,
+            outcome,
+            debug.request_id.as_deref(),
+            debug.cf_ray.as_deref(),
+            debug.auth_error.as_deref(),
+            debug.auth_error_code.as_deref(),
+            recovery_reason,
+            auth_state_changed,
+        );
+        emit_feedback_auth_recovery_tags(
+            mode,
+            phase,
+            outcome,
+            debug.request_id.as_deref(),
+            debug.cf_ray.as_deref(),
+            debug.auth_error.as_deref(),
+            debug.auth_error_code.as_deref(),
+        );
+    };
     if let Some(recovery) = auth_recovery
         && recovery.has_next()
     {
@@ -370,71 +392,32 @@ pub(super) async fn handle_unauthorized(
         let phase = recovery.step_name();
         return match recovery.next().await {
             Ok(step_result) => {
-                session_telemetry.record_auth_recovery(
+                report(
                     mode,
                     phase,
                     "recovery_succeeded",
-                    debug.request_id.as_deref(),
-                    debug.cf_ray.as_deref(),
-                    debug.auth_error.as_deref(),
-                    debug.auth_error_code.as_deref(),
                     /*recovery_reason*/ None,
                     step_result.auth_state_changed(),
-                );
-                emit_feedback_auth_recovery_tags(
-                    mode,
-                    phase,
-                    "recovery_succeeded",
-                    debug.request_id.as_deref(),
-                    debug.cf_ray.as_deref(),
-                    debug.auth_error.as_deref(),
-                    debug.auth_error_code.as_deref(),
                 );
                 Ok(UnauthorizedRecoveryExecution { mode, phase })
             }
             Err(RefreshTokenError::Permanent(failed)) => {
-                session_telemetry.record_auth_recovery(
+                report(
                     mode,
                     phase,
                     "recovery_failed_permanent",
-                    debug.request_id.as_deref(),
-                    debug.cf_ray.as_deref(),
-                    debug.auth_error.as_deref(),
-                    debug.auth_error_code.as_deref(),
                     /*recovery_reason*/ None,
                     /*auth_state_changed*/ None,
-                );
-                emit_feedback_auth_recovery_tags(
-                    mode,
-                    phase,
-                    "recovery_failed_permanent",
-                    debug.request_id.as_deref(),
-                    debug.cf_ray.as_deref(),
-                    debug.auth_error.as_deref(),
-                    debug.auth_error_code.as_deref(),
                 );
                 Err(ChaosErr::RefreshTokenFailed(failed))
             }
             Err(RefreshTokenError::Transient(other)) => {
-                session_telemetry.record_auth_recovery(
+                report(
                     mode,
                     phase,
                     "recovery_failed_transient",
-                    debug.request_id.as_deref(),
-                    debug.cf_ray.as_deref(),
-                    debug.auth_error.as_deref(),
-                    debug.auth_error_code.as_deref(),
                     /*recovery_reason*/ None,
                     /*auth_state_changed*/ None,
-                );
-                emit_feedback_auth_recovery_tags(
-                    mode,
-                    phase,
-                    "recovery_failed_transient",
-                    debug.request_id.as_deref(),
-                    debug.cf_ray.as_deref(),
-                    debug.auth_error.as_deref(),
-                    debug.auth_error_code.as_deref(),
                 );
                 Err(ChaosErr::Io(other))
             }
@@ -449,25 +432,12 @@ pub(super) async fn handle_unauthorized(
         ),
         None => ("none", "none", Some("auth_manager_missing")),
     };
-    session_telemetry.record_auth_recovery(
+    report(
         mode,
         phase,
         "recovery_not_run",
-        debug.request_id.as_deref(),
-        debug.cf_ray.as_deref(),
-        debug.auth_error.as_deref(),
-        debug.auth_error_code.as_deref(),
         recovery_reason,
         /*auth_state_changed*/ None,
-    );
-    emit_feedback_auth_recovery_tags(
-        mode,
-        phase,
-        "recovery_not_run",
-        debug.request_id.as_deref(),
-        debug.cf_ray.as_deref(),
-        debug.auth_error.as_deref(),
-        debug.auth_error_code.as_deref(),
     );
 
     Err(map_api_error(chaos_parrot::error::ApiError::Transport(
@@ -831,13 +801,7 @@ impl ModelClientSession {
         use chaos_clamp::AntigravityConfig;
         use chaos_clamp::AntigravityTransport;
 
-        let clamp_settings = self
-            .client
-            .state
-            .clamp_settings
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let clamp_settings = self.client.state.lock_clamp_settings().clone();
         let settings = clamp_settings.antigravity;
         let system_prompt = crate::clamp_bridge::antigravity_system_prompt(prompt);
         let input = RenderedInput::new(prompt);
@@ -928,11 +892,7 @@ impl ModelClientSession {
                 // The subprocess gets a private CA and a loopback proxy; the
                 // sandbox then permits only that proxy's port, so an `agy` that
                 // ignores the proxy environment reaches nothing.
-                let session = clamp_state
-                    .session
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .clone();
+                let session = clamp_state.session_binding();
                 // The bundle lands beside the conversation state, or in a
                 // directory of our own when there is none. Never the shared
                 // temporary root: the session CA is written owner-only, and
@@ -1098,13 +1058,10 @@ impl ModelClientSession {
 
             let _ = tx_event.send(Ok(ResponseEvent::Created)).await;
             let _ = tx_event
-                .send(Ok(ResponseEvent::OutputItemAdded(ResponseItem::Message {
-                    id: None,
-                    role: "assistant".to_string(),
-                    content: vec![],
-                    end_turn: None,
-                    phase: None,
-                })))
+                .send(Ok(ResponseEvent::OutputItemAdded(assistant_message(
+                    vec![],
+                    None,
+                ))))
                 .await;
 
             // Forward each step update as the subprocess prints it, so a long
@@ -1211,13 +1168,10 @@ impl ModelClientSession {
                         warn!("failed to persist Antigravity resume checkpoint: {error}");
                     }
                     let _ = tx_event
-                        .send(Ok(ResponseEvent::OutputItemDone(ResponseItem::Message {
-                            id: None,
-                            role: "assistant".to_string(),
-                            content: vec![ContentItem::OutputText { text: response }],
-                            end_turn: Some(true),
-                            phase: None,
-                        })))
+                        .send(Ok(ResponseEvent::OutputItemDone(assistant_message(
+                            vec![ContentItem::OutputText { text: response }],
+                            Some(true),
+                        ))))
                         .await;
                     let _ = tx_event
                         .send(Ok(ResponseEvent::Completed {
@@ -1269,13 +1223,7 @@ impl ModelClientSession {
         use chaos_clamp::Message as ClampMessage;
         let system_prompt = prompt.base_instructions.text.clone();
         let input = RenderedInput::new(prompt);
-        let clamp_settings = self
-            .client
-            .state
-            .clamp_settings
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let clamp_settings = self.client.state.lock_clamp_settings().clone();
         let clamp_cwd = match clamp_settings.claude_cwd.clone() {
             Some(cwd) => cwd,
             None => std::env::current_dir()?,
@@ -1321,11 +1269,7 @@ impl ModelClientSession {
                 }
                 *guard = None;
             }
-            let session = clamp_state
-                .session
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
+            let session = clamp_state.session_binding();
 
             if guard.is_none() {
                 let permission_session = session.clone();
@@ -1469,13 +1413,10 @@ impl ModelClientSession {
             let _ = tx_event.send(Ok(ResponseEvent::Created)).await;
 
             let _ = tx_event
-                .send(Ok(ResponseEvent::OutputItemAdded(ResponseItem::Message {
-                    id: None,
-                    role: "assistant".to_string(),
-                    content: vec![],
-                    end_turn: None,
-                    phase: None,
-                })))
+                .send(Ok(ResponseEvent::OutputItemAdded(assistant_message(
+                    vec![],
+                    None,
+                ))))
                 .await;
 
             let content = continuation
@@ -1579,13 +1520,10 @@ impl ModelClientSession {
                             warn!("failed to persist Claude resume checkpoint: {error}");
                         }
                         let _ = tx_event
-                            .send(Ok(ResponseEvent::OutputItemDone(ResponseItem::Message {
-                                id: None,
-                                role: "assistant".to_string(),
-                                content: vec![ContentItem::OutputText { text: full_text }],
-                                end_turn: Some(true),
-                                phase: None,
-                            })))
+                            .send(Ok(ResponseEvent::OutputItemDone(assistant_message(
+                                vec![ContentItem::OutputText { text: full_text }],
+                                Some(true),
+                            ))))
                             .await;
                         let response_id = session_id.unwrap_or_else(|| "clamped".to_string());
                         let _ = tx_event
@@ -1680,10 +1618,7 @@ impl ModelClientSession {
         )
         .with_sniffer(sniffer);
 
-        match adapter.stream(turn_request).await {
-            Ok(stream) => Ok(adapt_adapter_stream(stream, session_telemetry.clone())),
-            Err(err) => Err(map_api_error(abi_error_to_api_error(err))),
-        }
+        adapted_stream(adapter.stream(turn_request).await, session_telemetry)
     }
 
     fn is_wire_format_mismatch(err: &ChaosErr) -> bool {
@@ -1997,10 +1932,32 @@ impl ModelClientSession {
         )
         .with_sniffer(sniffer);
 
-        match adapter.stream(turn_request).await {
-            Ok(stream) => Ok(adapt_adapter_stream(stream, session_telemetry.clone())),
-            Err(err) => Err(map_api_error(abi_error_to_api_error(err))),
-        }
+        adapted_stream(adapter.stream(turn_request).await, session_telemetry)
+    }
+}
+
+fn assistant_message(content: Vec<ContentItem>, end_turn: Option<bool>) -> ResponseItem {
+    ResponseItem::Message {
+        id: None,
+        role: "assistant".to_string(),
+        content,
+        end_turn,
+        phase: None,
+    }
+}
+
+fn adapted_stream<S, E>(
+    stream: std::result::Result<S, AbiError>,
+    session_telemetry: &SessionTelemetry,
+) -> Result<ResponseStream>
+where
+    S: futures::Stream<Item = std::result::Result<E, AbiError>> + Unpin + Send + 'static,
+    E: Send + 'static,
+    ResponseEvent: From<E>,
+{
+    match stream {
+        Ok(stream) => Ok(adapt_adapter_stream(stream, session_telemetry.clone())),
+        Err(err) => Err(map_api_error(abi_error_to_api_error(err))),
     }
 }
 

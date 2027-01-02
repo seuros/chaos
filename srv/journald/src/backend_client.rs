@@ -83,20 +83,8 @@ impl JournalClient {
     ) -> Result<CreateProcessResponse, JournalClientError> {
         match self {
             Self::Rpc(client) => client.create_process(input).await,
-            Self::Postgres(store) => {
-                let process = store.create_process(input).await.map_err(store_error)?;
-                Ok(CreateProcessResponse {
-                    process_id: process.process_id,
-                    next_seq: 0,
-                })
-            }
-            Self::Sqlite(store) => {
-                let process = store.create_process(input).await.map_err(store_error)?;
-                Ok(CreateProcessResponse {
-                    process_id: process.process_id,
-                    next_seq: 0,
-                })
-            }
+            Self::Postgres(store) => create_process_on(store, input).await,
+            Self::Sqlite(store) => create_process_on(store, input).await,
         }
     }
 
@@ -290,6 +278,17 @@ impl JournalClient {
                 .map_err(store_error),
         }
     }
+}
+
+async fn create_process_on(
+    store: &impl JournalStore,
+    input: CreateProcessInput,
+) -> Result<CreateProcessResponse, JournalClientError> {
+    let process = store.create_process(input).await.map_err(store_error)?;
+    Ok(CreateProcessResponse {
+        process_id: process.process_id,
+        next_seq: 0,
+    })
 }
 
 fn store_error(error: crate::JournalError) -> JournalClientError {

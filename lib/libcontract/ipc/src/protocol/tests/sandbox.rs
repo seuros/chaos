@@ -1,10 +1,10 @@
 use super::super::*;
 use crate::permissions::SocketPolicy;
 use crate::permissions::VfsAccessMode;
-use crate::permissions::VfsEntry;
-use crate::permissions::VfsPath;
 use crate::permissions::VfsPolicy;
 use crate::permissions::VfsSpecialPath;
+use crate::permissions::path_entry;
+use crate::permissions::special;
 use chaos_realpath::AbsolutePathBuf;
 use pretty_assertions::assert_eq;
 use std::path::Path;
@@ -238,22 +238,12 @@ fn workspace_write_restricted_read_access_includes_effective_writable_roots() {
 
 #[test]
 fn restricted_file_system_policy_reports_full_access_from_root_entries() {
-    let read_only = VfsPolicy::restricted(vec![VfsEntry {
-        path: VfsPath::Special {
-            value: VfsSpecialPath::Root,
-        },
-        access: VfsAccessMode::Read,
-    }]);
+    let read_only = VfsPolicy::restricted(vec![special(VfsSpecialPath::Root, VfsAccessMode::Read)]);
     assert!(read_only.has_full_disk_read_access());
     assert!(!read_only.has_full_disk_write_access());
     assert!(!read_only.include_platform_defaults());
 
-    let writable = VfsPolicy::restricted(vec![VfsEntry {
-        path: VfsPath::Special {
-            value: VfsSpecialPath::Root,
-        },
-        access: VfsAccessMode::Write,
-    }]);
+    let writable = VfsPolicy::restricted(vec![special(VfsSpecialPath::Root, VfsAccessMode::Write)]);
     assert!(writable.has_full_disk_read_access());
     assert!(writable.has_full_disk_write_access());
 }
@@ -278,16 +268,8 @@ fn restricted_file_system_policy_treats_root_with_carveouts_as_scoped_access() {
     )
     .expect("canonical blocked");
     let policy = VfsPolicy::restricted(vec![
-        VfsEntry {
-            path: VfsPath::Special {
-                value: VfsSpecialPath::Root,
-            },
-            access: VfsAccessMode::Write,
-        },
-        VfsEntry {
-            path: VfsPath::Path { path: blocked },
-            access: VfsAccessMode::None,
-        },
+        special(VfsSpecialPath::Root, VfsAccessMode::Write),
+        path_entry(blocked, VfsAccessMode::None),
     ]);
 
     assert!(!policy.has_full_disk_read_access());
@@ -328,22 +310,12 @@ fn restricted_file_system_policy_derives_effective_paths() {
     let expected_chaos = AbsolutePathBuf::from_absolute_path(canonical_cwd.join(".chaos"))
         .expect("canonical .chaos");
     let policy = VfsPolicy::restricted(vec![
-        VfsEntry {
-            path: VfsPath::Special {
-                value: VfsSpecialPath::Minimal,
-            },
-            access: VfsAccessMode::Read,
-        },
-        VfsEntry {
-            path: VfsPath::Special {
-                value: VfsSpecialPath::CurrentWorkingDirectory,
-            },
-            access: VfsAccessMode::Write,
-        },
-        VfsEntry {
-            path: VfsPath::Path { path: secret },
-            access: VfsAccessMode::None,
-        },
+        special(VfsSpecialPath::Minimal, VfsAccessMode::Read),
+        special(
+            VfsSpecialPath::CurrentWorkingDirectory,
+            VfsAccessMode::Write,
+        ),
+        path_entry(secret, VfsAccessMode::None),
     ]);
 
     assert!(!policy.has_full_disk_read_access());
@@ -393,20 +365,12 @@ fn restricted_file_system_policy_treats_read_entries_as_read_only_subpaths() {
         AbsolutePathBuf::from_absolute_path(canonical_cwd.join("docs/public"))
             .expect("canonical docs/public");
     let policy = VfsPolicy::restricted(vec![
-        VfsEntry {
-            path: VfsPath::Special {
-                value: VfsSpecialPath::CurrentWorkingDirectory,
-            },
-            access: VfsAccessMode::Write,
-        },
-        VfsEntry {
-            path: VfsPath::Path { path: docs },
-            access: VfsAccessMode::Read,
-        },
-        VfsEntry {
-            path: VfsPath::Path { path: docs_public },
-            access: VfsAccessMode::Write,
-        },
+        special(
+            VfsSpecialPath::CurrentWorkingDirectory,
+            VfsAccessMode::Write,
+        ),
+        path_entry(docs, VfsAccessMode::Read),
+        path_entry(docs_public, VfsAccessMode::Write),
     ]);
 
     assert!(!policy.has_full_disk_write_access());
@@ -449,12 +413,7 @@ fn file_system_policy_rejects_legacy_bridge_for_non_workspace_writes() {
     let cwd = Path::new("/tmp/workspace");
     let external_write_path =
         AbsolutePathBuf::from_absolute_path("/tmp").expect("absolute tmp path");
-    let policy = VfsPolicy::restricted(vec![VfsEntry {
-        path: VfsPath::Path {
-            path: external_write_path,
-        },
-        access: VfsAccessMode::Write,
-    }]);
+    let policy = VfsPolicy::restricted(vec![path_entry(external_write_path, VfsAccessMode::Write)]);
 
     let err = policy
         .to_sandbox_policy(SocketPolicy::Restricted, cwd)

@@ -247,18 +247,7 @@ pub(crate) fn spawn(
         {
             return;
         }
-        let config = state
-            .sessions
-            .as_ref()
-            .and_then(|manager| manager.pinned_config())
-            .unwrap_or_else(|| state.config.clone())
-            .as_ref()
-            .clone();
-        let auth = state
-            .sessions
-            .as_ref()
-            .and_then(|manager| manager.pinned_auth())
-            .unwrap_or_else(|| state.auth_manager.clone());
+        let (config, auth) = state.pinned_config_and_auth();
         let started = match request.resume_process_id {
             Some(id) => {
                 state

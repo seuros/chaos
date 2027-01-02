@@ -74,10 +74,27 @@ async fn spawn_command_under_seatbelt(
     cmd.kill_on_drop(true).spawn()
 }
 
+fn workspace_write_rooted_at(root: &Path) -> SandboxPolicy {
+    SandboxPolicy::WorkspaceWrite {
+        writable_roots: vec![root.try_into().unwrap()],
+        read_only_access: Default::default(),
+        network_access: false,
+        exclude_tmpdir_env_var: true,
+        exclude_slash_tmp: true,
+    }
+}
+
+fn already_under_seatbelt() -> bool {
+    let sandboxed = std::env::var(CHAOS_SANDBOX_ENV_VAR) == Ok("seatbelt".to_string());
+    if sandboxed {
+        eprintln!("{CHAOS_SANDBOX_ENV_VAR} is set to 'seatbelt', skipping test.");
+    }
+    sandboxed
+}
+
 impl TestScenario {
     async fn run_test(&self, policy: &SandboxPolicy, expectations: TestExpectations) {
-        if std::env::var(CHAOS_SANDBOX_ENV_VAR) == Ok("seatbelt".to_string()) {
-            eprintln!("{CHAOS_SANDBOX_ENV_VAR} is set to 'seatbelt', skipping test.");
+        if already_under_seatbelt() {
             return;
         }
 
@@ -122,13 +139,7 @@ impl TestScenario {
 async fn if_parent_of_repo_is_writable_then_dot_git_folder_is_writable() {
     let tmp = TempDir::new().expect("should be able to create temp dir");
     let test_scenario = create_test_scenario(&tmp);
-    let policy = SandboxPolicy::WorkspaceWrite {
-        writable_roots: vec![test_scenario.repo_parent.as_path().try_into().unwrap()],
-        read_only_access: Default::default(),
-        network_access: false,
-        exclude_tmpdir_env_var: true,
-        exclude_slash_tmp: true,
-    };
+    let policy = workspace_write_rooted_at(&test_scenario.repo_parent);
 
     test_scenario
         .run_test(
@@ -149,13 +160,7 @@ async fn if_parent_of_repo_is_writable_then_dot_git_folder_is_writable() {
 async fn if_git_repo_is_writable_root_then_dot_git_folder_is_read_only() {
     let tmp = TempDir::new().expect("should be able to create temp dir");
     let test_scenario = create_test_scenario(&tmp);
-    let policy = SandboxPolicy::WorkspaceWrite {
-        writable_roots: vec![test_scenario.repo_root.as_path().try_into().unwrap()],
-        read_only_access: Default::default(),
-        network_access: false,
-        exclude_tmpdir_env_var: true,
-        exclude_slash_tmp: true,
-    };
+    let policy = workspace_write_rooted_at(&test_scenario.repo_root);
 
     test_scenario
         .run_test(
@@ -210,8 +215,7 @@ async fn read_only_forbids_all_writes() {
 
 #[tokio::test]
 async fn openpty_works_under_seatbelt() {
-    if std::env::var(CHAOS_SANDBOX_ENV_VAR) == Ok("seatbelt".to_string()) {
-        eprintln!("{CHAOS_SANDBOX_ENV_VAR} is set to 'seatbelt', skipping test.");
+    if already_under_seatbelt() {
         return;
     }
 
@@ -241,8 +245,7 @@ async fn openpty_works_under_seatbelt() {
 
 #[tokio::test]
 async fn java_home_finds_runtime_under_seatbelt() {
-    if std::env::var(CHAOS_SANDBOX_ENV_VAR) == Ok("seatbelt".to_string()) {
-        eprintln!("{CHAOS_SANDBOX_ENV_VAR} is set to 'seatbelt', skipping test.");
+    if already_under_seatbelt() {
         return;
     }
 

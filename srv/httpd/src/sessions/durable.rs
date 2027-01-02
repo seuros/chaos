@@ -428,19 +428,12 @@ impl Owner {
     }
 
     async fn check_turn_capacity(&self) -> Result<(), ApiError> {
-        match self
-            .store
-            .call(Request::GetSession {
-                session_id: self.id,
-            })
-            .await?
-        {
-            Response::Session(record) if record.turn_count >= super::MAX_TURNS as u64 => Err(
-                ApiError::capacity("turn limit reached; create a new session"),
-            ),
-            Response::Session(_) => Ok(()),
-            _ => Err(unavailable()),
+        if self.session_record().await?.turn_count >= super::MAX_TURNS as u64 {
+            return Err(ApiError::capacity(
+                "turn limit reached; create a new session",
+            ));
         }
+        Ok(())
     }
 }
 
@@ -782,12 +775,7 @@ impl Session {
             std::future::pending::<()>().await;
             return;
         };
-        let mut lost = owner.lost.subscribe();
-        while !*lost.borrow_and_update() {
-            if lost.changed().await.is_err() {
-                break;
-            }
-        }
+        super::raised(&mut owner.lost.subscribe()).await;
     }
 
     pub(super) async fn daemon_stopping(&self) {

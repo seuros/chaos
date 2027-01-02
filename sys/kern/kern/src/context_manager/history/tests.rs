@@ -34,11 +34,34 @@ fn create_history_with_items(items: Vec<ResponseItem>) -> ContextManager {
     h
 }
 
+fn function_call_output(call_id: &str, output: &str) -> ResponseItem {
+    ResponseItem::FunctionCallOutput {
+        call_id: call_id.to_string(),
+        output: FunctionCallOutputPayload::from_text(output.to_string()),
+        tool_name: None,
+    }
+}
+
 fn custom_tool_call_output(call_id: &str, output: &str) -> ResponseItem {
     ResponseItem::CustomToolCallOutput {
         call_id: call_id.to_string(),
         output: FunctionCallOutputPayload::from_text(output.to_string()),
         tool_name: None,
+    }
+}
+
+fn local_shell_call(call_id: &str, command: &[&str]) -> ResponseItem {
+    ResponseItem::LocalShellCall {
+        id: None,
+        call_id: Some(call_id.to_string()),
+        status: LocalShellStatus::Completed,
+        action: LocalShellAction::Exec(LocalShellExecAction {
+            command: command.iter().map(|arg| arg.to_string()).collect(),
+            timeout_ms: None,
+            working_directory: None,
+            env: None,
+            user: None,
+        }),
     }
 }
 
@@ -521,11 +544,7 @@ fn remove_first_item_removes_matching_output_for_function_call() {
             call_id: "call-1".to_string(),
             provider_metadata: None,
         },
-        ResponseItem::FunctionCallOutput {
-            call_id: "call-1".to_string(),
-            output: FunctionCallOutputPayload::from_text("ok".to_string()),
-            tool_name: None,
-        },
+        function_call_output("call-1", "ok"),
     ];
     let mut h = create_history_with_items(items);
     h.trim_oldest_tokens(1);
@@ -535,11 +554,7 @@ fn remove_first_item_removes_matching_output_for_function_call() {
 #[test]
 fn remove_first_item_removes_matching_call_for_output() {
     let items = vec![
-        ResponseItem::FunctionCallOutput {
-            call_id: "call-2".to_string(),
-            output: FunctionCallOutputPayload::from_text("ok".to_string()),
-            tool_name: None,
-        },
+        function_call_output("call-2", "ok"),
         ResponseItem::FunctionCall {
             id: None,
             name: "do_it".to_string(),
@@ -616,23 +631,8 @@ fn replace_last_turn_images_does_not_touch_user_images() {
 #[test]
 fn remove_first_item_handles_local_shell_pair() {
     let items = vec![
-        ResponseItem::LocalShellCall {
-            id: None,
-            call_id: Some("call-3".to_string()),
-            status: LocalShellStatus::Completed,
-            action: LocalShellAction::Exec(LocalShellExecAction {
-                command: vec!["echo".to_string(), "hi".to_string()],
-                timeout_ms: None,
-                working_directory: None,
-                env: None,
-                user: None,
-            }),
-        },
-        ResponseItem::FunctionCallOutput {
-            call_id: "call-3".to_string(),
-            output: FunctionCallOutputPayload::from_text("ok".to_string()),
-            tool_name: None,
-        },
+        local_shell_call("call-3", &["echo", "hi"]),
+        function_call_output("call-3", "ok"),
     ];
     let mut h = create_history_with_items(items);
     h.trim_oldest_tokens(1);
@@ -649,11 +649,7 @@ fn remove_first_item_handles_custom_tool_pair() {
             name: "my_tool".to_string(),
             input: "{}".to_string(),
         },
-        ResponseItem::CustomToolCallOutput {
-            call_id: "tool-1".to_string(),
-            output: FunctionCallOutputPayload::from_text("ok".to_string()),
-            tool_name: None,
-        },
+        custom_tool_call_output("tool-1", "ok"),
     ];
     let mut h = create_history_with_items(items);
     h.trim_oldest_tokens(1);
@@ -663,23 +659,8 @@ fn remove_first_item_handles_custom_tool_pair() {
 #[test]
 fn normalization_retains_local_shell_outputs() {
     let items = vec![
-        ResponseItem::LocalShellCall {
-            id: None,
-            call_id: Some("shell-1".to_string()),
-            status: LocalShellStatus::Completed,
-            action: LocalShellAction::Exec(LocalShellExecAction {
-                command: vec!["echo".to_string(), "hi".to_string()],
-                timeout_ms: None,
-                working_directory: None,
-                env: None,
-                user: None,
-            }),
-        },
-        ResponseItem::FunctionCallOutput {
-            call_id: "shell-1".to_string(),
-            output: FunctionCallOutputPayload::from_text("Total output lines: 1\n\nok".to_string()),
-            tool_name: None,
-        },
+        local_shell_call("shell-1", &["echo", "hi"]),
+        function_call_output("shell-1", "Total output lines: 1\n\nok"),
     ];
 
     let modalities = default_input_modalities();
@@ -903,11 +884,7 @@ fn normalize_adds_missing_output_for_custom_tool_call() {
                 name: "custom".to_string(),
                 input: "{}".to_string(),
             },
-            ResponseItem::CustomToolCallOutput {
-                call_id: "tool-x".to_string(),
-                output: FunctionCallOutputPayload::from_text("aborted".to_string()),
-                tool_name: None,
-            },
+            custom_tool_call_output("tool-x", "aborted"),
         ]
     );
 }
@@ -915,18 +892,7 @@ fn normalize_adds_missing_output_for_custom_tool_call() {
 #[cfg(not(debug_assertions))]
 #[test]
 fn normalize_adds_missing_output_for_local_shell_call_with_id() {
-    let items = vec![ResponseItem::LocalShellCall {
-        id: None,
-        call_id: Some("shell-1".to_string()),
-        status: LocalShellStatus::Completed,
-        action: LocalShellAction::Exec(LocalShellExecAction {
-            command: vec!["echo".to_string(), "hi".to_string()],
-            timeout_ms: None,
-            working_directory: None,
-            env: None,
-            user: None,
-        }),
-    }];
+    let items = vec![local_shell_call("shell-1", &["echo", "hi"])];
     let mut h = create_history_with_items(items);
 
     h.normalize_history(&default_input_modalities());
@@ -934,23 +900,8 @@ fn normalize_adds_missing_output_for_local_shell_call_with_id() {
     assert_eq!(
         h.raw_items(),
         vec![
-            ResponseItem::LocalShellCall {
-                id: None,
-                call_id: Some("shell-1".to_string()),
-                status: LocalShellStatus::Completed,
-                action: LocalShellAction::Exec(LocalShellExecAction {
-                    command: vec!["echo".to_string(), "hi".to_string()],
-                    timeout_ms: None,
-                    working_directory: None,
-                    env: None,
-                    user: None,
-                }),
-            },
-            ResponseItem::FunctionCallOutput {
-                call_id: "shell-1".to_string(),
-                output: FunctionCallOutputPayload::from_text("aborted".to_string()),
-                tool_name: None,
-            },
+            local_shell_call("shell-1", &["echo", "hi"]),
+            function_call_output("shell-1", "aborted"),
         ]
     );
 }
@@ -958,11 +909,7 @@ fn normalize_adds_missing_output_for_local_shell_call_with_id() {
 #[cfg(not(debug_assertions))]
 #[test]
 fn normalize_removes_orphan_function_call_output() {
-    let items = vec![ResponseItem::FunctionCallOutput {
-        call_id: "orphan-1".to_string(),
-        output: FunctionCallOutputPayload::from_text("ok".to_string()),
-        tool_name: None,
-    }];
+    let items = vec![function_call_output("orphan-1", "ok")];
     let mut h = create_history_with_items(items);
 
     h.normalize_history(&default_input_modalities());
@@ -973,11 +920,7 @@ fn normalize_removes_orphan_function_call_output() {
 #[cfg(not(debug_assertions))]
 #[test]
 fn normalize_removes_orphan_custom_tool_call_output() {
-    let items = vec![ResponseItem::CustomToolCallOutput {
-        call_id: "orphan-2".to_string(),
-        output: FunctionCallOutputPayload::from_text("ok".to_string()),
-        tool_name: None,
-    }];
+    let items = vec![custom_tool_call_output("orphan-2", "ok")];
     let mut h = create_history_with_items(items);
 
     h.normalize_history(&default_input_modalities());
@@ -997,11 +940,7 @@ fn mixed_inserts_and_removals_items() -> Vec<ResponseItem> {
             provider_metadata: None,
         },
         // Orphan output that should be removed
-        ResponseItem::FunctionCallOutput {
-            call_id: "c2".to_string(),
-            output: FunctionCallOutputPayload::from_text("ok".to_string()),
-            tool_name: None,
-        },
+        function_call_output("c2", "ok"),
         // Will get an inserted custom tool output
         ResponseItem::CustomToolCall {
             id: None,
@@ -1011,18 +950,7 @@ fn mixed_inserts_and_removals_items() -> Vec<ResponseItem> {
             input: "{}".to_string(),
         },
         // Local shell call also gets an inserted function call output
-        ResponseItem::LocalShellCall {
-            id: None,
-            call_id: Some("s1".to_string()),
-            status: LocalShellStatus::Completed,
-            action: LocalShellAction::Exec(LocalShellExecAction {
-                command: vec!["echo".to_string()],
-                timeout_ms: None,
-                working_directory: None,
-                env: None,
-                user: None,
-            }),
-        },
+        local_shell_call("s1", &["echo"]),
     ]
 }
 
@@ -1045,11 +973,7 @@ fn normalize_mixed_inserts_and_removals() {
                 call_id: "c1".to_string(),
                 provider_metadata: None,
             },
-            ResponseItem::FunctionCallOutput {
-                call_id: "c1".to_string(),
-                output: FunctionCallOutputPayload::from_text("aborted".to_string()),
-                tool_name: None,
-            },
+            function_call_output("c1", "aborted"),
             ResponseItem::CustomToolCall {
                 id: None,
                 status: None,
@@ -1057,28 +981,9 @@ fn normalize_mixed_inserts_and_removals() {
                 name: "tool".to_string(),
                 input: "{}".to_string(),
             },
-            ResponseItem::CustomToolCallOutput {
-                call_id: "t1".to_string(),
-                output: FunctionCallOutputPayload::from_text("aborted".to_string()),
-                tool_name: None,
-            },
-            ResponseItem::LocalShellCall {
-                id: None,
-                call_id: Some("s1".to_string()),
-                status: LocalShellStatus::Completed,
-                action: LocalShellAction::Exec(LocalShellExecAction {
-                    command: vec!["echo".to_string()],
-                    timeout_ms: None,
-                    working_directory: None,
-                    env: None,
-                    user: None,
-                }),
-            },
-            ResponseItem::FunctionCallOutput {
-                call_id: "s1".to_string(),
-                output: FunctionCallOutputPayload::from_text("aborted".to_string()),
-                tool_name: None,
-            },
+            custom_tool_call_output("t1", "aborted"),
+            local_shell_call("s1", &["echo"]),
+            function_call_output("s1", "aborted"),
         ]
     );
 }
@@ -1093,11 +998,7 @@ fn normalize_inserts_missing_outputs_by_kind_and_preserves_order() {
         call_id: "call-x".to_string(),
         provider_metadata: None,
     };
-    let aborted = ResponseItem::FunctionCallOutput {
-        call_id: "call-x".to_string(),
-        output: FunctionCallOutputPayload::from_text("aborted".to_string()),
-        tool_name: None,
-    };
+    let aborted = function_call_output("call-x", "aborted");
     // A custom output before its call satisfies that call, but neither function call.
     let custom = ResponseItem::CustomToolCall {
         id: None,
@@ -1171,18 +1072,7 @@ fn normalize_adds_missing_output_for_custom_tool_call_panics_in_debug() {
 #[test]
 #[should_panic]
 fn normalize_adds_missing_output_for_local_shell_call_with_id_panics_in_debug() {
-    let items = vec![ResponseItem::LocalShellCall {
-        id: None,
-        call_id: Some("shell-1".to_string()),
-        status: LocalShellStatus::Completed,
-        action: LocalShellAction::Exec(LocalShellExecAction {
-            command: vec!["echo".to_string(), "hi".to_string()],
-            timeout_ms: None,
-            working_directory: None,
-            env: None,
-            user: None,
-        }),
-    }];
+    let items = vec![local_shell_call("shell-1", &["echo", "hi"])];
     let mut h = create_history_with_items(items);
     h.normalize_history(&default_input_modalities());
 }
@@ -1191,11 +1081,7 @@ fn normalize_adds_missing_output_for_local_shell_call_with_id_panics_in_debug() 
 #[test]
 #[should_panic]
 fn normalize_removes_orphan_function_call_output_panics_in_debug() {
-    let items = vec![ResponseItem::FunctionCallOutput {
-        call_id: "orphan-1".to_string(),
-        output: FunctionCallOutputPayload::from_text("ok".to_string()),
-        tool_name: None,
-    }];
+    let items = vec![function_call_output("orphan-1", "ok")];
     let mut h = create_history_with_items(items);
     h.normalize_history(&default_input_modalities());
 }
@@ -1204,11 +1090,7 @@ fn normalize_removes_orphan_function_call_output_panics_in_debug() {
 #[test]
 #[should_panic]
 fn normalize_removes_orphan_custom_tool_call_output_panics_in_debug() {
-    let items = vec![ResponseItem::CustomToolCallOutput {
-        call_id: "orphan-2".to_string(),
-        output: FunctionCallOutputPayload::from_text("ok".to_string()),
-        tool_name: None,
-    }];
+    let items = vec![custom_tool_call_output("orphan-2", "ok")];
     let mut h = create_history_with_items(items);
     h.normalize_history(&default_input_modalities());
 }

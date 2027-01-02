@@ -1,5 +1,14 @@
 use super::*;
 
+fn job() -> Job {
+    Job::new(&NormalizedJob {
+        id: "job".to_string(),
+        message: "work".to_string(),
+        agent_type: None,
+        allow_replay: false,
+    })
+}
+
 #[test]
 fn terminal_results_cannot_be_reopened_or_overwritten() {
     for terminal in [
@@ -7,12 +16,7 @@ fn terminal_results_cannot_be_reopened_or_overwritten() {
         ResultState::Failed,
         ResultState::Cancelled,
     ] {
-        let mut job = Job::new(&NormalizedJob {
-            id: "job".to_string(),
-            message: "work".to_string(),
-            agent_type: None,
-            allow_replay: false,
-        });
+        let mut job = job();
         assert!(job.apply(SynopsisJobEvent::Start));
         assert!(job.apply(match terminal {
             ResultState::Completed => SynopsisJobEvent::Complete,
@@ -26,12 +30,7 @@ fn terminal_results_cannot_be_reopened_or_overwritten() {
         assert!(!job.apply(SynopsisJobEvent::Cancel));
         assert_eq!(job.snapshot().state, terminal);
     }
-    let mut job = Job::new(&NormalizedJob {
-        id: "job".to_string(),
-        message: "work".to_string(),
-        agent_type: None,
-        allow_replay: false,
-    });
+    let mut job = job();
     assert!(job.apply(SynopsisJobEvent::Fail));
     assert_eq!(job.snapshot().state, ResultState::Failed);
 }

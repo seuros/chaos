@@ -1,7 +1,9 @@
 //! Run with TEST_DATABASE_URL against a disposable PostgreSQL database.
 //! Each test uses its own schema and independent pool connections.
-use super::tests::{add, create, request};
+use super::tests::{add, add_task, create, request, transition_request};
 use super::*;
+use crate::runtime::test_support::drop_postgres_test_schema as cleanup;
+use crate::runtime::test_support::postgres_test_schema;
 
 async fn fixture() -> anyhow::Result<(
     RuntimeDbHandle,
@@ -11,21 +13,7 @@ async fn fixture() -> anyhow::Result<(
     PlanningActor,
     String,
 )> {
-    let url = std::env::var("TEST_DATABASE_URL")?;
-    let admin = PgPoolOptions::new()
-        .max_connections(2)
-        .connect(&url)
-        .await?;
-    let schema = format!("planning_test_{}", Uuid::new_v4().simple());
-    // schema is a fixed prefix plus a locally generated UUID, never user input.
-    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
-        .execute(&admin)
-        .await?;
-    let options = PgConnectOptions::from_str(&url)?.options([("search_path", schema.as_str())]);
-    let pool = PgPoolOptions::new()
-        .max_connections(8)
-        .connect_with(options)
-        .await?;
+    let (pool, admin, schema) = postgres_test_schema("planning_test", 2, 8).await?;
     sqlx::raw_sql(include_str!(
         "../../../db/migrate/postgres/0020_planning.sql"
     ))
@@ -51,15 +39,6 @@ async fn fixture() -> anyhow::Result<(
     Ok((db, pool, admin, schema, actor, workspace))
 }
 
-async fn cleanup(pool: PgPool, admin: PgPool, schema: &str) -> anyhow::Result<()> {
-    pool.close().await;
-    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
-        .execute(&admin)
-        .await?;
-    admin.close().await;
-    Ok(())
-}
-
 #[tokio::test]
 #[ignore = "requires TEST_DATABASE_URL"]
 async fn postgres_bodies_and_clarifications() -> anyhow::Result<()> {
@@ -75,6 +54,27 @@ async fn postgres_consolidation_races_publish_once() -> anyhow::Result<()> {
     let (db, pool, admin, schema, actor, workspace) = fixture().await?;
     super::consolidation::tests::publication_races(&db, &actor, &workspace).await?;
     cleanup(pool, admin, &schema).await
+}
+
+async fn invalid_paths(pool: &PgPool, plan: &str) -> sqlx::Result<Vec<sqlx::postgres::PgRow>> {
+    sqlx::query("SELECT * FROM planning_validate_paths($1)")
+        .bind(plan)
+        .fetch_all(pool)
+        .await
+}
+
+async fn insert_edge(
+    pool: &PgPool,
+    plan: &str,
+    parent: &str,
+    child: &str,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query("INSERT INTO planning_edges VALUES($1,$2,$3)")
+        .bind(plan)
+        .bind(parent)
+        .bind(child)
+        .execute(pool)
+        .await
 }
 
 async fn edge(
@@ -156,15 +156,7 @@ async fn postgres_diamonds_depth_repair_and_raw_sql_guards() -> anyhow::Result<(
             .try_get::<String, _>("count")?,
         "1"
     );
-    assert!(
-        sqlx::query("INSERT INTO planning_edges VALUES($1,$2,$3)")
-            .bind(&plan)
-            .bind(&ids[3])
-            .bind(&ids[0])
-            .execute(&pool)
-            .await
-            .is_err()
-    );
+    assert!(insert_edge(&pool, &plan, &ids[3], &ids[0]).await.is_err());
     assert!(
         sqlx::query("UPDATE planning_tasks SET parent_id=id WHERE id=$1")
             .bind(&ids[0])
@@ -172,51 +164,25 @@ async fn postgres_diamonds_depth_repair_and_raw_sql_guards() -> anyhow::Result<(
             .await
             .is_err()
     );
-    sqlx::query("UPDATE planning_tasks SET parent_id=$1 WHERE id=$2")
-        .bind(&ids[0])
-        .bind(&ids[1])
-        .execute(&pool)
-        .await?;
-    assert!(
+    let reparent = |parent: usize, task: usize| {
         sqlx::query("UPDATE planning_tasks SET parent_id=$1 WHERE id=$2")
-            .bind(&ids[1])
-            .bind(&ids[0])
+            .bind(&ids[parent])
+            .bind(&ids[task])
             .execute(&pool)
-            .await
-            .is_err()
-    );
+    };
+    reparent(0, 1).await?;
+    assert!(reparent(1, 0).await.is_err());
     let other = create(&db, &actor, &workspace).await?.id;
     add(&db, &actor, &other, 1).await?;
     let foreign = db.planning_read(&other, 0).await?.tasks.remove(0).task.id;
-    assert!(
-        sqlx::query("INSERT INTO planning_edges VALUES($1,$2,$3)")
-            .bind(&plan)
-            .bind(&ids[0])
-            .bind(&foreign)
-            .execute(&pool)
-            .await
-            .is_err()
-    );
-    assert!(
-        sqlx::query("SELECT * FROM planning_validate_paths($1)")
-            .bind(&plan)
-            .fetch_all(&pool)
-            .await?
-            .is_empty()
-    );
+    assert!(insert_edge(&pool, &plan, &ids[0], &foreign).await.is_err());
+    assert!(invalid_paths(&pool, &plan).await?.is_empty());
     sqlx::query("DELETE FROM planning_paths WHERE ancestor_id=$1 AND descendant_id=$2")
         .bind(&ids[0])
         .bind(&ids[3])
         .execute(&pool)
         .await?;
-    assert_eq!(
-        sqlx::query("SELECT * FROM planning_validate_paths($1)")
-            .bind(&plan)
-            .fetch_all(&pool)
-            .await?
-            .len(),
-        1
-    );
+    assert_eq!(invalid_paths(&pool, &plan).await?.len(), 1);
     assert_eq!(db.planning_validate_graph(&plan, 0).await?.items.len(), 1);
     let revision = db.planning_read(&plan, 0).await?.plan.revision;
     assert!(
@@ -226,13 +192,7 @@ async fn postgres_diamonds_depth_repair_and_raw_sql_guards() -> anyhow::Result<(
     );
     db.planning_rebuild_graph(&plan, revision).await?;
     assert!(db.planning_validate_graph(&plan, 0).await?.items.is_empty());
-    assert!(
-        sqlx::query("SELECT * FROM planning_validate_paths($1)")
-            .bind(&plan)
-            .fetch_all(&pool)
-            .await?
-            .is_empty()
-    );
+    assert!(invalid_paths(&pool, &plan).await?.is_empty());
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         .execute(&mut *tx)
@@ -262,24 +222,11 @@ async fn postgres_concurrent_edges_revisions_and_cross_machine_resume() -> anyho
     let insert = |parent: String, child: String| {
         let pool = pool.clone();
         let plan = plan.clone();
-        async move {
-            sqlx::query("INSERT INTO planning_edges VALUES($1,$2,$3)")
-                .bind(plan)
-                .bind(parent)
-                .bind(child)
-                .execute(&pool)
-                .await
-        }
+        async move { insert_edge(&pool, &plan, &parent, &child).await }
     };
     let (a, b) = tokio::join!(insert(one.clone(), two.clone()), insert(two, one));
     assert_ne!(a.is_ok(), b.is_ok());
-    assert!(
-        sqlx::query("SELECT * FROM planning_validate_paths($1)")
-            .bind(&plan)
-            .fetch_all(&pool)
-            .await?
-            .is_empty()
-    );
+    assert!(invalid_paths(&pool, &plan).await?.is_empty());
     let second = RuntimeDbHandle::from_postgres_pool(
         PathBuf::from("/another-machine"),
         "test".into(),
@@ -289,26 +236,8 @@ async fn postgres_concurrent_edges_revisions_and_cross_machine_resume() -> anyho
         session: "two".into(),
         installation: "two".into(),
     };
-    let first = request(
-        Some(&plan),
-        None,
-        PlanChange::Transition {
-            task: "T1".into(),
-            task_revision: 1,
-            event: TaskEvent::Start,
-            reason: "machine one".into(),
-        },
-    );
-    let next = request(
-        Some(&plan),
-        None,
-        PlanChange::Transition {
-            task: "T1".into(),
-            task_revision: 1,
-            event: TaskEvent::Cancel,
-            reason: "machine two".into(),
-        },
-    );
+    let first = transition_request(&plan, "T1", TaskEvent::Start, "machine one");
+    let next = transition_request(&plan, "T1", TaskEvent::Cancel, "machine two");
     let (a, b) = tokio::join!(
         db.planning_mutate(&actor, &first),
         second.planning_mutate(&actor2, &next)
@@ -324,16 +253,7 @@ async fn postgres_concurrent_edges_revisions_and_cross_machine_resume() -> anyho
         Some(plan.clone())
     );
     let revision = db.planning_read(&plan, 0).await?.plan.revision;
-    let mutation = request(
-        Some(&plan),
-        Some(revision),
-        PlanChange::AddTask {
-            title: "retry".into(),
-            body: String::new(),
-            parent: None,
-            position: 3,
-        },
-    );
+    let mutation = add_task(&plan, revision, "retry", None, 3);
     let (a, b) = tokio::join!(
         db.planning_mutate(&actor, &mutation),
         second.planning_mutate(&actor, &mutation)

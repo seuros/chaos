@@ -2,8 +2,7 @@ use super::intersect_automation_permission;
 use super::intersect_seatbelt_profile_extensions;
 use super::merge_seatbelt_profile_extensions;
 use super::union_automation_permission;
-use super::union_contacts_permission;
-use super::union_preferences_permission;
+use super::union_ranked_permission;
 use chaos_ipc::models::MacOsAutomationPermission;
 use chaos_ipc::models::MacOsContactsPermission;
 use chaos_ipc::models::MacOsPreferencesPermission;
@@ -60,7 +59,7 @@ fn union_preferences_permission_does_not_downgrade() {
     let base = MacOsPreferencesPermission::ReadWrite;
     let requested = MacOsPreferencesPermission::ReadOnly;
 
-    let merged = union_preferences_permission(&base, &requested);
+    let merged = union_ranked_permission(&base, &requested);
 
     assert_eq!(merged, MacOsPreferencesPermission::ReadWrite);
 }
@@ -114,7 +113,7 @@ fn union_contacts_permission_does_not_downgrade() {
     let base = MacOsContactsPermission::ReadWrite;
     let requested = MacOsContactsPermission::ReadOnly;
 
-    let merged = union_contacts_permission(&base, &requested);
+    let merged = union_ranked_permission(&base, &requested);
 
     assert_eq!(merged, MacOsContactsPermission::ReadWrite);
 }

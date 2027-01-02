@@ -1,11 +1,11 @@
 use chaos_ipc::protocol::EventMsg;
 use chaos_kern::ModelProviderInfo;
 use chaos_kern::WireApi;
-use chaos_kern::test_support::text_input;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::sse;
 use core_test_support::skip_if_no_network;
+use core_test_support::submit_text_turn;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
 use core_test_support::wait_for_completion;
@@ -98,10 +98,7 @@ async fn continue_after_stream_error() {
         .await
         .unwrap();
 
-    chaos
-        .submit(chaos.user_turn(text_input("first message"), None).await)
-        .await
-        .unwrap();
+    submit_text_turn(&chaos, "first message").await.unwrap();
 
     // Expect an Error followed by TurnComplete so the session is released.
     wait_for_event(&chaos, |ev| matches!(ev, EventMsg::Error(_))).await;
@@ -111,10 +108,7 @@ async fn continue_after_stream_error() {
     // 2) Second turn: now send another prompt that should succeed using the
     // mock server SSE stream. If the agent failed to clear the running task on
     // error above, this submission would be rejected/queued indefinitely.
-    chaos
-        .submit(chaos.user_turn(text_input("follow up"), None).await)
-        .await
-        .unwrap();
+    submit_text_turn(&chaos, "follow up").await.unwrap();
 
     wait_for_completion(&chaos).await;
 }

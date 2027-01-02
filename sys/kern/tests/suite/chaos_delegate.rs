@@ -19,11 +19,13 @@ use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
+use core_test_support::sse_with_event;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
 use core_test_support::wait_for_completion;
 use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
+use wiremock::MockServer;
 
 async fn submit_review(test: &TestChaos) {
     test.process
@@ -41,6 +43,28 @@ async fn submit_review(test: &TestChaos) {
         .expect("submit review");
 }
 
+async fn start_delegate_review(sse1: String, explanation: &str) -> (MockServer, TestChaos) {
+    let review_json = serde_json::json!({
+        "findings": [],
+        "overall_correctness": "ok",
+        "overall_explanation": explanation,
+        "overall_confidence_score": 0.5
+    })
+    .to_string();
+    let sse2 = sse_with_event("resp-2", ev_assistant_message("msg-1", &review_json));
+
+    let server = start_mock_server().await;
+    mount_sse_sequence(&server, vec![sse1, sse2]).await;
+
+    let mut builder = test_chaos().with_model(TEST_MODEL).with_config(|config| {
+        config.permissions.approval_policy = Constrained::allow_any(ApprovalPolicy::Interactive);
+        config.permissions.sandbox_policy =
+            Constrained::allow_any(SandboxPolicy::new_read_only_policy());
+    });
+    let test = builder.build(&server).await.expect("build test chaos");
+    (server, test)
+}
+
 /// Delegate should surface ExecApprovalRequest from sub-agent and proceed
 /// after parent submits an approval decision.
 #[ignore = "TODO once we have a delegate that can ask for approvals"]
@@ -56,37 +80,9 @@ async fn codex_delegate_forwards_exec_approval_and_proceeds_on_approval() {
         "sandbox_permissions": SandboxPermissions::RequireEscalated,
     })
     .to_string();
-    let sse1 = sse(vec![
-        ev_response_created("resp-1"),
-        ev_function_call(call_id, "shell_command", &args),
-        ev_completed("resp-1"),
-    ]);
+    let sse1 = sse_with_event("resp-1", ev_function_call(call_id, "shell_command", &args));
 
-    // Sub-agent turn 2: return structured review output and complete.
-    let review_json = serde_json::json!({
-        "findings": [],
-        "overall_correctness": "ok",
-        "overall_explanation": "delegate approved exec",
-        "overall_confidence_score": 0.5
-    })
-    .to_string();
-    let sse2 = sse(vec![
-        ev_response_created("resp-2"),
-        ev_assistant_message("msg-1", &review_json),
-        ev_completed("resp-2"),
-    ]);
-
-    let server = start_mock_server().await;
-    mount_sse_sequence(&server, vec![sse1, sse2]).await;
-
-    // Build a conversation configured to require approvals so the delegate
-    // routes ExecApprovalRequest via the parent.
-    let mut builder = test_chaos().with_model(TEST_MODEL).with_config(|config| {
-        config.permissions.approval_policy = Constrained::allow_any(ApprovalPolicy::Interactive);
-        config.permissions.sandbox_policy =
-            Constrained::allow_any(SandboxPolicy::new_read_only_policy());
-    });
-    let test = builder.build(&server).await.expect("build test chaos");
+    let (_server, test) = start_delegate_review(sse1, "delegate approved exec").await;
 
     // Kick off review (sub-agent starts internally).
     submit_review(&test).await;
@@ -132,34 +128,8 @@ async fn codex_delegate_forwards_patch_approval_and_proceeds_on_decision() {
 
     let call_id = "call-patch-1";
     let patch = "*** Begin Patch\n*** Add File: delegated.txt\n+hello\n*** End Patch\n";
-    let sse1 = sse(vec![
-        ev_response_created("resp-1"),
-        ev_apply_patch_function_call(call_id, patch),
-        ev_completed("resp-1"),
-    ]);
-    let review_json = serde_json::json!({
-        "findings": [],
-        "overall_correctness": "ok",
-        "overall_explanation": "delegate patch handled",
-        "overall_confidence_score": 0.5
-    })
-    .to_string();
-    let sse2 = sse(vec![
-        ev_response_created("resp-2"),
-        ev_assistant_message("msg-1", &review_json),
-        ev_completed("resp-2"),
-    ]);
-
-    let server = start_mock_server().await;
-    mount_sse_sequence(&server, vec![sse1, sse2]).await;
-
-    let mut builder = test_chaos().with_model(TEST_MODEL).with_config(|config| {
-        config.permissions.approval_policy = Constrained::allow_any(ApprovalPolicy::Interactive);
-        // Use a restricted sandbox so patch approval is required
-        config.permissions.sandbox_policy =
-            Constrained::allow_any(SandboxPolicy::new_read_only_policy());
-    });
-    let test = builder.build(&server).await.expect("build test chaos");
+    let sse1 = sse_with_event("resp-1", ev_apply_patch_function_call(call_id, patch));
+    let (_server, test) = start_delegate_review(sse1, "delegate patch handled").await;
 
     submit_review(&test).await;
 

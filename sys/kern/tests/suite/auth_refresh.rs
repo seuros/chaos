@@ -30,6 +30,24 @@ use core_test_support::auth_test_fixtures::build_tokens;
 use core_test_support::auth_test_fixtures::openai_auth;
 use core_test_support::auth_test_fixtures::openai_record;
 
+async fn mount_token_response(
+    server: &MockServer,
+    status: u16,
+    body: serde_json::Value,
+    expected_calls: u64,
+) {
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .respond_with(ResponseTemplate::new(status).set_body_json(body))
+        .expect(expected_calls)
+        .mount(server)
+        .await;
+}
+
+fn chatgpt_auth(tokens: TokenData, last_refresh: Timestamp) -> AuthDotJson {
+    openai_auth(AuthMode::Chatgpt, None, Some(tokens), Some(last_refresh))
+}
+
 const INITIAL_ACCESS_TOKEN: &str = "initial-access-token";
 const INITIAL_REFRESH_TOKEN: &str = "initial-refresh-token";
 
@@ -39,25 +57,21 @@ async fn refresh_token_succeeds_updates_storage() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    mount_token_response(
+        &server,
+        200,
+        json!({
             "access_token": "new-access-token",
             "refresh_token": "new-refresh-token"
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
+        }),
+        1,
+    )
+    .await;
 
     let ctx = RefreshTokenTestContext::new(&server)?;
     let initial_last_refresh = timestamp_hours_ago(24)?;
     let initial_tokens = build_tokens(INITIAL_ACCESS_TOKEN, INITIAL_REFRESH_TOKEN);
-    let initial_auth = openai_auth(
-        AuthMode::Chatgpt,
-        None,
-        Some(initial_tokens.clone()),
-        Some(initial_last_refresh),
-    );
+    let initial_auth = chatgpt_auth(initial_tokens.clone(), initial_last_refresh);
     ctx.write_auth(&initial_auth)?;
 
     ctx.auth_manager
@@ -109,26 +123,12 @@ async fn refresh_token_skips_refresh_when_auth_changed() -> Result<()> {
 
     let initial_last_refresh = timestamp_hours_ago(24)?;
     let initial_tokens = build_tokens(INITIAL_ACCESS_TOKEN, INITIAL_REFRESH_TOKEN);
-    let initial_auth = openai_auth(
-        AuthMode::Chatgpt,
-        None,
-        Some(initial_tokens),
-        Some(initial_last_refresh),
-    );
+    let initial_auth = chatgpt_auth(initial_tokens, initial_last_refresh);
     ctx.write_auth(&initial_auth)?;
 
     let disk_tokens = build_tokens("disk-access-token", "disk-refresh-token");
-    let disk_auth = openai_auth(
-        AuthMode::Chatgpt,
-        None,
-        Some(disk_tokens.clone()),
-        Some(initial_last_refresh),
-    );
-    save_auth(
-        ctx.chaos_home.path(),
-        &disk_auth,
-        AuthCredentialsStoreMode::File,
-    )?;
+    let disk_auth = chatgpt_auth(disk_tokens.clone(), initial_last_refresh);
+    ctx.save_without_reload(&disk_auth)?;
 
     ctx.auth_manager
         .refresh_token()
@@ -159,40 +159,27 @@ async fn stale_refresh_reloads_rotated_tokens_before_using_cached_refresh_token(
     skip_if_no_network!(Ok(()));
 
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+    mount_token_response(
+        &server,
+        401,
+        json!({
             "error": {
                 "code": "refresh_token_reused"
             }
-        })))
-        .expect(0)
-        .mount(&server)
-        .await;
+        }),
+        0,
+    )
+    .await;
 
     let ctx = RefreshTokenTestContext::new(&server)?;
     let stale_refresh = timestamp_hours_ago(216)?;
     let initial_tokens = build_tokens(INITIAL_ACCESS_TOKEN, INITIAL_REFRESH_TOKEN);
-    let initial_auth = openai_auth(
-        AuthMode::Chatgpt,
-        None,
-        Some(initial_tokens.clone()),
-        Some(stale_refresh),
-    );
+    let initial_auth = chatgpt_auth(initial_tokens.clone(), stale_refresh);
     ctx.write_auth(&initial_auth)?;
 
     let disk_tokens = build_tokens("disk-access-token", "disk-refresh-token");
-    let disk_auth = openai_auth(
-        AuthMode::Chatgpt,
-        None,
-        Some(disk_tokens.clone()),
-        Some(Timestamp::now()),
-    );
-    save_auth(
-        ctx.chaos_home.path(),
-        &disk_auth,
-        AuthCredentialsStoreMode::File,
-    )?;
+    let disk_auth = chatgpt_auth(disk_tokens.clone(), Timestamp::now());
+    ctx.save_without_reload(&disk_auth)?;
 
     let cached_auth = ctx
         .auth_manager
@@ -223,40 +210,27 @@ async fn refresh_token_errors_on_account_mismatch() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    mount_token_response(
+        &server,
+        200,
+        json!({
             "access_token": "recovered-access-token",
             "refresh_token": "recovered-refresh-token"
-        })))
-        .expect(0)
-        .mount(&server)
-        .await;
+        }),
+        0,
+    )
+    .await;
 
     let ctx = RefreshTokenTestContext::new(&server)?;
     let initial_last_refresh = timestamp_hours_ago(24)?;
     let initial_tokens = build_tokens(INITIAL_ACCESS_TOKEN, INITIAL_REFRESH_TOKEN);
-    let initial_auth = openai_auth(
-        AuthMode::Chatgpt,
-        None,
-        Some(initial_tokens.clone()),
-        Some(initial_last_refresh),
-    );
+    let initial_auth = chatgpt_auth(initial_tokens.clone(), initial_last_refresh);
     ctx.write_auth(&initial_auth)?;
 
     let mut disk_tokens = build_tokens("disk-access-token", "disk-refresh-token");
     disk_tokens.account_id = Some("other-account".to_string());
-    let disk_auth = openai_auth(
-        AuthMode::Chatgpt,
-        None,
-        Some(disk_tokens),
-        Some(initial_last_refresh),
-    );
-    save_auth(
-        ctx.chaos_home.path(),
-        &disk_auth,
-        AuthCredentialsStoreMode::File,
-    )?;
+    let disk_auth = chatgpt_auth(disk_tokens, initial_last_refresh);
+    ctx.save_without_reload(&disk_auth)?;
 
     let err = ctx
         .auth_manager
@@ -303,12 +277,7 @@ async fn returns_fresh_tokens_as_is() -> Result<()> {
     let ctx = RefreshTokenTestContext::new(&server)?;
     let initial_last_refresh = timestamp_hours_ago(24)?;
     let initial_tokens = build_tokens(INITIAL_ACCESS_TOKEN, INITIAL_REFRESH_TOKEN);
-    let initial_auth = openai_auth(
-        AuthMode::Chatgpt,
-        None,
-        Some(initial_tokens.clone()),
-        Some(initial_last_refresh),
-    );
+    let initial_auth = chatgpt_auth(initial_tokens.clone(), initial_last_refresh);
     ctx.write_auth(&initial_auth)?;
 
     let cached_auth = ctx
@@ -336,25 +305,21 @@ async fn refreshes_token_when_last_refresh_is_stale() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    mount_token_response(
+        &server,
+        200,
+        json!({
             "access_token": "new-access-token",
             "refresh_token": "new-refresh-token"
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
+        }),
+        1,
+    )
+    .await;
 
     let ctx = RefreshTokenTestContext::new(&server)?;
     let stale_refresh = timestamp_hours_ago(216)?;
     let initial_tokens = build_tokens(INITIAL_ACCESS_TOKEN, INITIAL_REFRESH_TOKEN);
-    let initial_auth = openai_auth(
-        AuthMode::Chatgpt,
-        None,
-        Some(initial_tokens.clone()),
-        Some(stale_refresh),
-    );
+    let initial_auth = chatgpt_auth(initial_tokens.clone(), stale_refresh);
     ctx.write_auth(&initial_auth)?;
 
     let cached_auth = ctx
@@ -397,26 +362,22 @@ async fn refresh_token_returns_permanent_error_for_expired_refresh_token() -> Re
     skip_if_no_network!(Ok(()));
 
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+    mount_token_response(
+        &server,
+        401,
+        json!({
             "error": {
                 "code": "refresh_token_expired"
             }
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
+        }),
+        1,
+    )
+    .await;
 
     let ctx = RefreshTokenTestContext::new(&server)?;
     let initial_last_refresh = timestamp_hours_ago(24)?;
     let initial_tokens = build_tokens(INITIAL_ACCESS_TOKEN, INITIAL_REFRESH_TOKEN);
-    let initial_auth = openai_auth(
-        AuthMode::Chatgpt,
-        None,
-        Some(initial_tokens.clone()),
-        Some(initial_last_refresh),
-    );
+    let initial_auth = chatgpt_auth(initial_tokens.clone(), initial_last_refresh);
     ctx.write_auth(&initial_auth)?;
 
     let err = ctx
@@ -449,26 +410,22 @@ async fn reused_refresh_token_clears_stored_auth() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+    mount_token_response(
+        &server,
+        401,
+        json!({
             "error": {
                 "code": "refresh_token_reused"
             }
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
+        }),
+        1,
+    )
+    .await;
 
     let ctx = RefreshTokenTestContext::new(&server)?;
     let initial_last_refresh = timestamp_hours_ago(24)?;
     let initial_tokens = build_tokens(INITIAL_ACCESS_TOKEN, INITIAL_REFRESH_TOKEN);
-    let initial_auth = openai_auth(
-        AuthMode::Chatgpt,
-        None,
-        Some(initial_tokens.clone()),
-        Some(initial_last_refresh),
-    );
+    let initial_auth = chatgpt_auth(initial_tokens.clone(), initial_last_refresh);
     ctx.write_auth(&initial_auth)?;
 
     let err = ctx
@@ -499,24 +456,20 @@ async fn refresh_token_returns_transient_error_on_server_failure() -> Result<()>
     skip_if_no_network!(Ok(()));
 
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .respond_with(ResponseTemplate::new(500).set_body_json(json!({
+    mount_token_response(
+        &server,
+        500,
+        json!({
             "error": "temporary-failure"
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
+        }),
+        1,
+    )
+    .await;
 
     let ctx = RefreshTokenTestContext::new(&server)?;
     let initial_last_refresh = timestamp_hours_ago(24)?;
     let initial_tokens = build_tokens(INITIAL_ACCESS_TOKEN, INITIAL_REFRESH_TOKEN);
-    let initial_auth = openai_auth(
-        AuthMode::Chatgpt,
-        None,
-        Some(initial_tokens.clone()),
-        Some(initial_last_refresh),
-    );
+    let initial_auth = chatgpt_auth(initial_tokens.clone(), initial_last_refresh);
     ctx.write_auth(&initial_auth)?;
 
     let err = ctx
@@ -572,26 +525,12 @@ async fn unauthorized_recovery_reloads_then_refreshes_tokens() -> Result<()> {
     let ctx = RefreshTokenTestContext::new(&server)?;
     let initial_last_refresh = timestamp_hours_ago(24)?;
     let initial_tokens = build_tokens(INITIAL_ACCESS_TOKEN, INITIAL_REFRESH_TOKEN);
-    let initial_auth = openai_auth(
-        AuthMode::Chatgpt,
-        None,
-        Some(initial_tokens.clone()),
-        Some(initial_last_refresh),
-    );
+    let initial_auth = chatgpt_auth(initial_tokens.clone(), initial_last_refresh);
     ctx.write_auth(&initial_auth)?;
 
     let disk_tokens = build_tokens("disk-access-token", "disk-refresh-token");
-    let disk_auth = openai_auth(
-        AuthMode::Chatgpt,
-        None,
-        Some(disk_tokens.clone()),
-        Some(initial_last_refresh),
-    );
-    save_auth(
-        ctx.chaos_home.path(),
-        &disk_auth,
-        AuthCredentialsStoreMode::File,
-    )?;
+    let disk_auth = chatgpt_auth(disk_tokens.clone(), initial_last_refresh);
+    ctx.save_without_reload(&disk_auth)?;
 
     let cached_before = ctx
         .auth_manager
@@ -675,40 +614,27 @@ async fn unauthorized_recovery_errors_on_account_mismatch() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    mount_token_response(
+        &server,
+        200,
+        json!({
             "access_token": "recovered-access-token",
             "refresh_token": "recovered-refresh-token"
-        })))
-        .expect(0)
-        .mount(&server)
-        .await;
+        }),
+        0,
+    )
+    .await;
 
     let ctx = RefreshTokenTestContext::new(&server)?;
     let initial_last_refresh = timestamp_hours_ago(24)?;
     let initial_tokens = build_tokens(INITIAL_ACCESS_TOKEN, INITIAL_REFRESH_TOKEN);
-    let initial_auth = openai_auth(
-        AuthMode::Chatgpt,
-        None,
-        Some(initial_tokens.clone()),
-        Some(initial_last_refresh),
-    );
+    let initial_auth = chatgpt_auth(initial_tokens.clone(), initial_last_refresh);
     ctx.write_auth(&initial_auth)?;
 
     let mut disk_tokens = build_tokens("disk-access-token", "disk-refresh-token");
     disk_tokens.account_id = Some("other-account".to_string());
-    let disk_auth = openai_auth(
-        AuthMode::Chatgpt,
-        None,
-        Some(disk_tokens),
-        Some(initial_last_refresh),
-    );
-    save_auth(
-        ctx.chaos_home.path(),
-        &disk_auth,
-        AuthCredentialsStoreMode::File,
-    )?;
+    let disk_auth = chatgpt_auth(disk_tokens, initial_last_refresh);
+    ctx.save_without_reload(&disk_auth)?;
 
     let cached_before = ctx
         .auth_manager
@@ -806,12 +732,17 @@ impl RefreshTokenTestContext {
             .context("auth.json should exist")
     }
 
-    fn write_auth(&self, auth_dot_json: &AuthDotJson) -> Result<()> {
+    fn save_without_reload(&self, auth_dot_json: &AuthDotJson) -> Result<()> {
         save_auth(
             self.chaos_home.path(),
             auth_dot_json,
             AuthCredentialsStoreMode::File,
         )?;
+        Ok(())
+    }
+
+    fn write_auth(&self, auth_dot_json: &AuthDotJson) -> Result<()> {
+        self.save_without_reload(auth_dot_json)?;
         self.auth_manager.reload();
         Ok(())
     }

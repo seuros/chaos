@@ -444,15 +444,7 @@ impl NetworkApprovalService {
                             PendingApprovalDecision::AllowOnce
                         }
                         Err(err) => {
-                            let message =
-                                format!("Failed to apply network policy amendment: {err}");
-                            warn!("{message}");
-                            session
-                                .send_event_raw(Event {
-                                    id: turn_context.sub_id.clone(),
-                                    msg: EventMsg::Warning(WarningEvent { message }),
-                                })
-                                .await;
+                            warn_amendment_failed(&session, &turn_context, err).await;
                             PendingApprovalDecision::Deny
                         }
                     }
@@ -474,15 +466,7 @@ impl NetworkApprovalService {
                                 .await;
                         }
                         Err(err) => {
-                            let message =
-                                format!("Failed to apply network policy amendment: {err}");
-                            warn!("{message}");
-                            session
-                                .send_event_raw(Event {
-                                    id: turn_context.sub_id.clone(),
-                                    msg: EventMsg::Warning(WarningEvent { message }),
-                                })
-                                .await;
+                            warn_amendment_failed(&session, &turn_context, err).await;
                         }
                     }
                     if let Some(owner_call) = owner_call.as_ref() {
@@ -532,6 +516,21 @@ impl NetworkApprovalService {
 
         resolved.to_network_decision()
     }
+}
+
+async fn warn_amendment_failed(
+    session: &Session,
+    turn_context: &crate::chaos::TurnContext,
+    err: impl std::fmt::Display,
+) {
+    let message = format!("Failed to apply network policy amendment: {err}");
+    warn!("{message}");
+    session
+        .send_event_raw(Event {
+            id: turn_context.sub_id.clone(),
+            msg: EventMsg::Warning(WarningEvent { message }),
+        })
+        .await;
 }
 
 pub(crate) fn build_blocked_request_observer(

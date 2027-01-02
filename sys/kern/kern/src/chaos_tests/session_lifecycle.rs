@@ -4,6 +4,15 @@ use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::PermissionGrantUpdate;
 use chaos_ipc::protocol::PermissionUpdateScope;
 
+fn network_permission_profile() -> RequestPermissionProfile {
+    RequestPermissionProfile {
+        network: Some(chaos_ipc::models::NetworkPermissions {
+            enabled: Some(true),
+        }),
+        ..RequestPermissionProfile::default()
+    }
+}
+
 #[tokio::test]
 async fn submission_disconnect_runs_session_shutdown() {
     let (session, turn, rx) = make_session_and_context_with_rx().await;
@@ -13,16 +22,7 @@ async fn submission_disconnect_runs_session_shutdown() {
         .start(chaos_synopsis::runs::RunKind::Workflow)
         .expect("reserve workflow");
     let workflow_cancel = workflow.cancellation();
-    session
-        .spawn_task(
-            turn,
-            Vec::new(),
-            NeverEndingTask {
-                kind: TaskKind::Regular,
-                listen_to_cancellation_token: true,
-            },
-        )
-        .await;
+    spawn_never_ending_task(&session, &turn, Vec::new(), true).await;
     let (tx_sub, rx_sub) = async_channel::unbounded();
     drop(tx_sub);
     tokio::time::timeout(
@@ -92,23 +92,10 @@ async fn workflow_run_registry_is_session_owned_and_drop_cancels_cloned_handles(
 #[tokio::test]
 async fn update_permissions_changes_running_turn_without_waiting_for_completion() {
     let (session, turn, rx) = make_session_and_context_with_rx().await;
-    session
-        .spawn_task(
-            Arc::clone(&turn),
-            Vec::new(),
-            NeverEndingTask {
-                kind: TaskKind::Regular,
-                listen_to_cancellation_token: true,
-            },
-        )
-        .await;
+    spawn_never_ending_task(&session, &turn, Vec::new(), true).await;
 
     let (tx_sub, rx_sub) = async_channel::unbounded();
-    let dispatch = tokio::spawn(submission_loop::submission_loop(
-        Arc::clone(&session),
-        session.get_config().await,
-        rx_sub,
-    ));
+    let dispatch = spawn_submission_loop(&session, rx_sub).await;
 
     for (approval_policy, sandbox_policy) in [
         (ApprovalPolicy::Headless, SandboxPolicy::RootAccess),
@@ -513,12 +500,7 @@ async fn notify_request_permissions_response_ignores_unmatched_call_id() {
         .notify_request_permissions_response(
             "missing",
             chaos_ipc::request_permissions::RequestPermissionsResponse {
-                permissions: RequestPermissionProfile {
-                    network: Some(chaos_ipc::models::NetworkPermissions {
-                        enabled: Some(true),
-                    }),
-                    ..RequestPermissionProfile::default()
-                },
+                permissions: network_permission_profile(),
                 scope: PermissionGrantScope::Turn,
             },
         )
@@ -548,12 +530,7 @@ async fn request_permissions_emits_event_when_granular_policy_allows_requests() 
     let turn_context = Arc::new(turn_context);
     let call_id = "call-1".to_string();
     let expected_response = chaos_ipc::request_permissions::RequestPermissionsResponse {
-        permissions: RequestPermissionProfile {
-            network: Some(chaos_ipc::models::NetworkPermissions {
-                enabled: Some(true),
-            }),
-            ..RequestPermissionProfile::default()
-        },
+        permissions: network_permission_profile(),
         scope: PermissionGrantScope::Turn,
     };
 
@@ -568,12 +545,7 @@ async fn request_permissions_emits_event_when_granular_policy_allows_requests() 
                     call_id,
                     chaos_ipc::request_permissions::RequestPermissionsArgs {
                         reason: Some("need network".to_string()),
-                        permissions: RequestPermissionProfile {
-                            network: Some(chaos_ipc::models::NetworkPermissions {
-                                enabled: Some(true),
-                            }),
-                            ..RequestPermissionProfile::default()
-                        },
+                        permissions: network_permission_profile(),
                     },
                 )
                 .await

@@ -31,6 +31,15 @@ impl ChildTerminator for PipeChildTerminator {
     }
 }
 
+fn spawn_reader<R>(stream: R, output_tx: mpsc::Sender<Vec<u8>>) -> tokio::task::JoinHandle<()>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        read_output_stream(BufReader::new(stream), output_tx).await;
+    })
+}
+
 async fn read_output_stream<R>(mut reader: R, output_tx: mpsc::Sender<Vec<u8>>)
 where
     R: AsyncRead + Unpin,
@@ -129,18 +138,8 @@ async fn spawn_process_with_stdin_mode(
         tokio::spawn(async {})
     };
 
-    let stdout_handle = stdout.map(|stdout| {
-        let stdout_tx = stdout_tx.clone();
-        tokio::spawn(async move {
-            read_output_stream(BufReader::new(stdout), stdout_tx).await;
-        })
-    });
-    let stderr_handle = stderr.map(|stderr| {
-        let stderr_tx = stderr_tx.clone();
-        tokio::spawn(async move {
-            read_output_stream(BufReader::new(stderr), stderr_tx).await;
-        })
-    });
+    let stdout_handle = stdout.map(|stdout| spawn_reader(stdout, stdout_tx.clone()));
+    let stderr_handle = stderr.map(|stderr| spawn_reader(stderr, stderr_tx.clone()));
     let mut reader_abort_handles = Vec::new();
     if let Some(handle) = stdout_handle.as_ref() {
         reader_abort_handles.push(handle.abort_handle());

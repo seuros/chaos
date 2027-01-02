@@ -59,11 +59,7 @@ pub(crate) fn from(
         if request_permissions_tool_enabled {
             sections.push(request_permissions_tool_prompt_section().to_string());
         }
-        if let Some(prefixes) = approved_command_prefixes_text(exec_policy) {
-            sections.push(format!(
-                "## Approved command prefixes\nThe following prefix rules have already been approved: {prefixes}"
-            ));
-        }
+        push_approved_command_prefixes(&mut sections, exec_policy);
         sections.join("\n\n")
     };
     let text = match approval_policy {
@@ -180,6 +176,15 @@ fn approved_command_prefixes_text(exec_policy: &Policy) -> Option<String> {
         .filter(|prefixes| !prefixes.is_empty())
 }
 
+fn push_approved_command_prefixes(sections: &mut Vec<String>, exec_policy: &Policy) {
+    if let Some(prefixes) = approved_command_prefixes_text(exec_policy) {
+        sections.push(format!(
+            "## Approved command prefixes\n\
+             The following prefix rules have already been approved: {prefixes}"
+        ));
+    }
+}
+
 fn granular_prompt_intro_text() -> &'static str {
     "# Approval Requests\n\nApproval policy is `granular`. Categories set to `false` are automatically rejected instead of prompting the user."
 }
@@ -250,11 +255,7 @@ fn granular_instructions(
         sections.push(request_permissions_tool_prompt_section().to_string());
     }
 
-    if let Some(prefixes) = approved_command_prefixes_text(exec_policy) {
-        sections.push(format!(
-            "## Approved command prefixes\nThe following prefix rules have already been approved: {prefixes}"
-        ));
-    }
+    push_approved_command_prefixes(&mut sections, exec_policy);
 
     sections.join("\n\n")
 }

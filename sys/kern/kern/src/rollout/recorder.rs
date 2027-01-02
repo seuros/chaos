@@ -628,12 +628,21 @@ impl RolloutRecorder {
     ///
     /// This is idempotent; after first materialization, repeated calls are no-ops.
     pub async fn persist(&self) -> std::io::Result<()> {
+        self.send_acked("persist", |ack| RolloutCmd::Persist { ack })
+            .await
+    }
+
+    async fn send_acked(
+        &self,
+        what: &str,
+        cmd: impl FnOnce(oneshot::Sender<()>) -> RolloutCmd,
+    ) -> std::io::Result<()> {
         let (tx, rx) = oneshot::channel();
         self.tx
-            .send(RolloutCmd::Persist { ack: tx })
-            .map_err(|e| IoError::other(format!("failed to queue rollout persist: {e}")))?;
+            .send(cmd(tx))
+            .map_err(|e| IoError::other(format!("failed to queue rollout {what}: {e}")))?;
         rx.await
-            .map_err(|e| IoError::other(format!("failed waiting for rollout persist: {e}")))
+            .map_err(|e| IoError::other(format!("failed waiting for rollout {what}: {e}")))
     }
 
     /// Queue first materialization without waiting for storage.
@@ -647,12 +656,8 @@ impl RolloutRecorder {
     /// Wait until queued writes have been processed, possibly deferred.
     /// Use `confirm` when storage durability is required.
     pub async fn flush(&self) -> std::io::Result<()> {
-        let (tx, rx) = oneshot::channel();
-        self.tx
-            .send(RolloutCmd::Flush { ack: tx })
-            .map_err(|e| IoError::other(format!("failed to queue rollout flush: {e}")))?;
-        rx.await
-            .map_err(|e| IoError::other(format!("failed waiting for rollout flush: {e}")))
+        self.send_acked("flush", |ack| RolloutCmd::Flush { ack })
+            .await
     }
 
     /// Acknowledges a storage commit, not merely admission to the writer queue.
@@ -1478,15 +1483,19 @@ impl ActiveJournalWriter {
                 self.reacquire_lease().await
             }
             Err(err) => {
-                if matches!(&err, JournalClientError::Remote(payload)
-                if matches!(
-                    payload.code,
-                    JournalErrorCode::InvalidLease | JournalErrorCode::LeaseConflict
-                )) {
-                    self.lease.fence();
-                }
+                self.fence_on_lost_lease(&err);
                 Err(format!("heartbeat_lease failed: {err}"))
             }
+        }
+    }
+
+    fn fence_on_lost_lease(&mut self, error: &JournalClientError) {
+        if matches!(error, JournalClientError::Remote(payload)
+        if matches!(
+            payload.code,
+            JournalErrorCode::InvalidLease | JournalErrorCode::LeaseConflict
+        )) {
+            self.lease.fence();
         }
     }
 
@@ -1502,13 +1511,7 @@ impl ActiveJournalWriter {
         {
             Ok(lease) => lease,
             Err(error) => {
-                if matches!(&error, JournalClientError::Remote(payload)
-                if matches!(
-                    payload.code,
-                    JournalErrorCode::LeaseConflict | JournalErrorCode::InvalidLease
-                )) {
-                    self.lease.fence();
-                }
+                self.fence_on_lost_lease(&error);
                 return Err(format!("journal lease recovery failed: {error}"));
             }
         };
@@ -2025,39 +2028,28 @@ async fn sync_process_state_after_write(
     new_process_memory_mode: Option<&str>,
 ) {
     let updated_at = Timestamp::now();
-    if new_process_memory_mode.is_some()
+    let affects_metadata = new_process_memory_mode.is_some()
         || items
             .iter()
-            .any(chaos_proc::rollout_item_affects_process_metadata)
-    {
-        runtime_db::apply_rollout_items(
+            .any(chaos_proc::rollout_item_affects_process_metadata);
+    if !affects_metadata {
+        let process_id = state_builder
+            .map(|builder| builder.id)
+            .or_else(|| metadata::builder_from_items(items).map(|builder| builder.id));
+        match runtime_db::touch_process_updated_at(
             runtime_db_ctx,
-            default_provider,
-            state_builder,
-            items,
+            process_id,
+            updated_at,
             "rollout_writer",
-            new_process_memory_mode,
-            Some(updated_at),
         )
-        .await;
-        return;
-    }
-
-    let process_id = state_builder
-        .map(|builder| builder.id)
-        .or_else(|| metadata::builder_from_items(items).map(|builder| builder.id));
-    match runtime_db::touch_process_updated_at(
-        runtime_db_ctx,
-        process_id,
-        updated_at,
-        "rollout_writer",
-    )
-    .await
-    {
-        runtime_db::TouchProcessResult::Updated | runtime_db::TouchProcessResult::Unavailable => {
-            return;
+        .await
+        {
+            runtime_db::TouchProcessResult::Updated
+            | runtime_db::TouchProcessResult::Unavailable => {
+                return;
+            }
+            runtime_db::TouchProcessResult::Missing => {}
         }
-        runtime_db::TouchProcessResult::Missing => {}
     }
     runtime_db::apply_rollout_items(
         runtime_db_ctx,

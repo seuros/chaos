@@ -15,23 +15,15 @@ struct ArsenalToolDriver;
 impl CatalogToolDriver for ArsenalToolDriver {
     fn call_tool(&self, request: CatalogToolRequest) -> CatalogToolDriverFuture<'_> {
         Box::pin(async move {
-            let result = match request.tool_name.as_str() {
-                "read_file" => tools::read_file::execute_structured(&request.arguments)
-                    .await
-                    .and_then(|value| ToolOutput::structured(value).map_err(|e| e.to_string())),
-                "grep_files" => tools::grep_files::execute_structured(&request.arguments)
-                    .await
-                    .and_then(|value| ToolOutput::structured(value).map_err(|e| e.to_string())),
-                "locate_files" => tools::locate_files::execute_structured(&request.arguments)
-                    .await
-                    .and_then(|value| ToolOutput::structured(value).map_err(|e| e.to_string())),
-                "list_dir" => tools::list_dir::execute_structured(&request.arguments)
-                    .await
-                    .and_then(|value| ToolOutput::structured(value).map_err(|e| e.to_string())),
+            let value = match request.tool_name.as_str() {
+                "read_file" => tools::read_file::execute_structured(&request.arguments).await,
+                "grep_files" => tools::grep_files::execute_structured(&request.arguments).await,
+                "locate_files" => tools::locate_files::execute_structured(&request.arguments).await,
+                "list_dir" => tools::list_dir::execute_structured(&request.arguments).await,
                 other => Err(format!("unknown arsenal tool: {other}")),
             }?;
             Ok(CatalogToolResult {
-                output: result,
+                output: ToolOutput::structured(value).map_err(|e| e.to_string())?,
                 success: Some(true),
                 effects: Vec::new(),
             })

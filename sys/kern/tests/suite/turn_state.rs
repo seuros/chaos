@@ -13,6 +13,7 @@ use core_test_support::responses::sse;
 use core_test_support::responses::sse_response;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
+use core_test_support::sse_with_event;
 use core_test_support::test_chaos::test_chaos;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
@@ -30,16 +31,8 @@ async fn responses_turn_state_persists_within_turn_and_resets_after() -> Result<
         ev_shell_command_call(call_id, "echo turn-state"),
         ev_completed("resp-1"),
     ]);
-    let second_response = sse(vec![
-        ev_response_created("resp-2"),
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-2"),
-    ]);
-    let third_response = sse(vec![
-        ev_response_created("resp-3"),
-        ev_assistant_message("msg-2", "done"),
-        ev_completed("resp-3"),
-    ]);
+    let second_response = sse_with_event("resp-2", ev_assistant_message("msg-1", "done"));
+    let third_response = sse_with_event("resp-3", ev_assistant_message("msg-2", "done"));
 
     // First response sets turn_state; follow-up request in the same turn should echo it.
     let responses = vec![

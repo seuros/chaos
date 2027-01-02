@@ -112,20 +112,13 @@ fn apply_single_override(root: &mut Value, path: &str, value: Value) {
         }
 
         // Traverse or create intermediate table.
-        match current {
-            Value::Table(tbl) => {
-                current = tbl
-                    .entry((*part).to_string())
-                    .or_insert_with(|| Value::Table(Table::new()));
-            }
-            _ => {
-                *current = Value::Table(Table::new());
-                if let Value::Table(tbl) = current {
-                    current = tbl
-                        .entry((*part).to_string())
-                        .or_insert_with(|| Value::Table(Table::new()));
-                }
-            }
+        if !matches!(current, Value::Table(_)) {
+            *current = Value::Table(Table::new());
+        }
+        if let Value::Table(tbl) = current {
+            current = tbl
+                .entry((*part).to_string())
+                .or_insert_with(|| Value::Table(Table::new()));
         }
     }
 }

@@ -67,14 +67,7 @@ impl ChatCompletionsAdapter {
     }
 
     fn model_for_request(&self, request_model: &str) -> Result<String, AbiError> {
-        if !request_model.is_empty() {
-            return Ok(request_model.to_string());
-        }
-        self.default_model
-            .clone()
-            .ok_or_else(|| AbiError::InvalidRequest {
-                message: "no model configured for Chat Completions provider".to_string(),
-            })
+        crate::common::model_or_default(request_model, &self.default_model, "Chat Completions")
     }
 
     fn build_headers(&self, stream: bool) -> Result<HeaderMap, AbiError> {

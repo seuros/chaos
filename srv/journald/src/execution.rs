@@ -262,10 +262,7 @@ impl ExecutionRequest {
             }
             Self::Heartbeat { ttl_ms, .. } => validate_ttl(*ttl_ms)?,
             Self::Accept { fingerprint, .. } | Self::AcceptMetered { fingerprint, .. }
-                if fingerprint.len() != 64
-                    || !fingerprint
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+                if !is_sha256_hex(fingerprint) =>
             {
                 return Err(invalid("fingerprint must be lowercase SHA-256 hex"));
             }
@@ -274,13 +271,7 @@ impl ExecutionRequest {
                     return Err(invalid("finish requires a terminal or unknown outcome"));
                 }
                 if let Some(outcome) = outcome
-                    && serde_json::to_vec(outcome)
-                        .map_err(|source| JournalError::Serialize {
-                            field: "execution outcome",
-                            source,
-                        })?
-                        .len()
-                        > MAX_EXECUTION_OUTCOME_BYTES
+                    && serialized_len(outcome, "execution outcome")? > MAX_EXECUTION_OUTCOME_BYTES
                 {
                     return Err(invalid("execution outcome exceeds size limit"));
                 }
@@ -298,12 +289,21 @@ impl ExecutionRequest {
     }
 }
 
-fn validate_digest(value: &str) -> Result<(), JournalError> {
-    if value.len() != 64
-        || !value
+fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
+}
+
+fn serialized_len(value: &Value, field: &'static str) -> Result<usize, JournalError> {
+    serde_json::to_vec(value)
+        .map(|bytes| bytes.len())
+        .map_err(|source| JournalError::Serialize { field, source })
+}
+
+fn validate_digest(value: &str) -> Result<(), JournalError> {
+    if !is_sha256_hex(value) {
         return Err(invalid("policy digest must be lowercase SHA-256 hex"));
     }
     Ok(())
@@ -324,12 +324,7 @@ impl ExecutionResolution {
             ));
         }
         if let Some(outcome) = &self.outcome
-            && serde_json::to_vec(outcome)
-                .map_err(|source| JournalError::Serialize {
-                    field: "execution resolution outcome",
-                    source,
-                })?
-                .len()
+            && serialized_len(outcome, "execution resolution outcome")?
                 > MAX_EXECUTION_OUTCOME_BYTES
         {
             return Err(invalid("execution resolution outcome exceeds size limit"));
@@ -400,6 +395,10 @@ pub(crate) fn invalid(message: &str) -> JournalError {
 
 pub(crate) fn conflict(message: &str) -> JournalError {
     JournalError::ExecutionConflict(message.to_owned())
+}
+
+pub(crate) fn encode(value: &impl Serialize, field: &'static str) -> Result<String, JournalError> {
+    serde_json::to_string(value).map_err(|source| JournalError::Serialize { field, source })
 }
 
 pub(crate) fn decode<T: serde::de::DeserializeOwned>(value: &str) -> Result<T, JournalError> {

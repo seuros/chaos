@@ -129,13 +129,7 @@ async fn invalid_action_risk_values_are_malformed_not_clamped() {
         });
         let (http, calls) = scripted_http(vec![200], reply.to_string());
         let reflex = Reflex::new(vec![Box::new(JevBackend::new("jev", client(http, 3)))]);
-        let result = reflex
-            .judge(Judgment::ActionRisk {
-                conversation: json!([]),
-                action: json!({}),
-                instructions: None,
-            })
-            .await;
+        let result = reflex.judge(empty_action_risk()).await;
         std::assert_matches!(result, Err(ReflexError::Malformed { .. }));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }

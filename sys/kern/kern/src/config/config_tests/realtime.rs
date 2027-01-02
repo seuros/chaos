@@ -35,11 +35,7 @@ experimental_realtime_ws_model = "realtime-test-model"
     );
 
     let chaos_home = TempDir::new()?;
-    let config = Config::load_from_base_config_with_overrides(
-        cfg,
-        ConfigOverrides::default(),
-        chaos_home.path().to_path_buf(),
-    )?;
+    let config = load_config_in(cfg, &chaos_home)?;
 
     assert_eq!(
         config.experimental_realtime_start_instructions.as_deref(),
@@ -84,11 +80,7 @@ type = "transcription"
     );
 
     let chaos_home = TempDir::new()?;
-    let config = Config::load_from_base_config_with_overrides(
-        cfg,
-        ConfigOverrides::default(),
-        chaos_home.path().to_path_buf(),
-    )?;
+    let config = load_config_in(cfg, &chaos_home)?;
 
     assert_eq!(
         config.realtime,
@@ -119,11 +111,7 @@ speaker = "Desk Speakers"
     assert_eq!(realtime_audio.speaker.as_deref(), Some("Desk Speakers"));
 
     let chaos_home = TempDir::new()?;
-    let config = Config::load_from_base_config_with_overrides(
-        cfg,
-        ConfigOverrides::default(),
-        chaos_home.path().to_path_buf(),
-    )?;
+    let config = load_config_in(cfg, &chaos_home)?;
 
     assert_eq!(config.realtime_audio.microphone.as_deref(), Some("USB Mic"));
     assert_eq!(

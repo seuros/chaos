@@ -49,19 +49,19 @@ impl StartupTimeline {
         self.flush();
     }
 
-    pub fn enable_logging(&self) {
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .logging = true;
+    }
+
+    pub fn enable_logging(&self) {
+        self.state().logging = true;
         self.flush();
     }
 
     fn record(&self, stage: &'static str, elapsed: SignedDuration) {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self.state();
         if state.checkpoints.iter().any(|point| point.stage == stage) {
             return;
         }
@@ -80,10 +80,7 @@ impl StartupTimeline {
 
     fn flush(&self) {
         let pending = {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = self.state();
             if !state.logging {
                 return;
             }

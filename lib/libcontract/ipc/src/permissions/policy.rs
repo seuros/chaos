@@ -6,6 +6,7 @@ use strum_macros::Display;
 use super::VfsAccessMode;
 use super::VfsPath;
 use super::VfsSpecialPath;
+use super::special;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct VfsEntry {
@@ -36,12 +37,7 @@ impl Default for VfsPolicy {
     fn default() -> Self {
         Self {
             kind: VfsPolicyKind::Restricted,
-            entries: vec![VfsEntry {
-                path: VfsPath::Special {
-                    value: VfsSpecialPath::Root,
-                },
-                access: VfsAccessMode::Read,
-            }],
+            entries: vec![special(VfsSpecialPath::Root, VfsAccessMode::Read)],
         }
     }
 }

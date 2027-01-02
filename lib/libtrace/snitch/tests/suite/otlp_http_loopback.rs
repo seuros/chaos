@@ -267,6 +267,30 @@ fn trace_settings(endpoint: String) -> OtelSettings {
     }
 }
 
+fn export_traces(
+    endpoint: String,
+    emit: impl FnOnce(),
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let otel = OtelProvider::from(&trace_settings(endpoint))?
+        .ok_or_else(|| std::io::Error::other("expected otel provider"))?;
+    let tracing_layer = otel
+        .tracing_layer()
+        .ok_or_else(|| std::io::Error::other("expected tracing layer"))?;
+    let subscriber = tracing_subscriber::registry().with(tracing_layer);
+
+    tracing::dispatcher::with_default(&tracing::Dispatch::new(subscriber), emit);
+    otel.shutdown();
+    Ok(())
+}
+
+fn assert_trace_exported(captured: &[CapturedRequest], span_name: &str) {
+    assert_json_request_contains(
+        captured,
+        "/v1/traces",
+        &[(span_name, "span name"), ("chaos-cli", "service name")],
+    );
+}
+
 #[test]
 fn otlp_http_exporter_sends_metrics_to_collector()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -298,14 +322,7 @@ fn otlp_http_exporter_sends_traces_to_collector()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let collector = LoopbackCollector::bind()?;
 
-    let otel = OtelProvider::from(&trace_settings(collector.endpoint("/v1/traces")))?
-        .ok_or_else(|| std::io::Error::other("expected otel provider"))?;
-    let tracing_layer = otel
-        .tracing_layer()
-        .ok_or_else(|| std::io::Error::other("expected tracing layer"))?;
-    let subscriber = tracing_subscriber::registry().with(tracing_layer);
-
-    tracing::dispatcher::with_default(&tracing::Dispatch::new(subscriber), || {
+    export_traces(collector.endpoint("/v1/traces"), || {
         let span = tracing::info_span!(
             "trace-loopback",
             otel.name = "trace-loopback",
@@ -315,18 +332,10 @@ fn otlp_http_exporter_sends_traces_to_collector()
         );
         let _guard = span.enter();
         tracing::info!("trace loopback event");
-    });
-    otel.shutdown();
+    })?;
 
     let captured = collector.finish()?;
-    assert_json_request_contains(
-        &captured,
-        "/v1/traces",
-        &[
-            ("trace-loopback", "span name"),
-            ("chaos-cli", "service name"),
-        ],
-    );
+    assert_trace_exported(&captured, "trace-loopback");
 
     Ok(())
 }
@@ -336,14 +345,7 @@ async fn otlp_http_exporter_sends_traces_to_collector_in_tokio_runtime()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let collector = LoopbackCollector::bind()?;
 
-    let otel = OtelProvider::from(&trace_settings(collector.endpoint("/v1/traces")))?
-        .ok_or_else(|| std::io::Error::other("expected otel provider"))?;
-    let tracing_layer = otel
-        .tracing_layer()
-        .ok_or_else(|| std::io::Error::other("expected tracing layer"))?;
-    let subscriber = tracing_subscriber::registry().with(tracing_layer);
-
-    tracing::dispatcher::with_default(&tracing::Dispatch::new(subscriber), || {
+    export_traces(collector.endpoint("/v1/traces"), || {
         let span = tracing::info_span!(
             "trace-loopback-tokio",
             otel.name = "trace-loopback-tokio",
@@ -353,18 +355,10 @@ async fn otlp_http_exporter_sends_traces_to_collector_in_tokio_runtime()
         );
         let _guard = span.enter();
         tracing::info!("trace loopback event from tokio runtime");
-    });
-    otel.shutdown();
+    })?;
 
     let captured = collector.finish()?;
-    assert_json_request_contains(
-        &captured,
-        "/v1/traces",
-        &[
-            ("trace-loopback-tokio", "span name"),
-            ("chaos-cli", "service name"),
-        ],
-    );
+    assert_trace_exported(&captured, "trace-loopback-tokio");
 
     Ok(())
 }
@@ -384,15 +378,7 @@ fn otlp_http_exporter_sends_traces_to_collector_in_current_thread_tokio_runtime(
                 .map_err(|err| err.to_string())?;
 
             runtime.block_on(async move {
-                let otel = OtelProvider::from(&trace_settings(format!("http://{addr}/v1/traces")))
-                    .map_err(|err| err.to_string())?
-                    .ok_or_else(|| "expected otel provider".to_string())?;
-                let tracing_layer = otel
-                    .tracing_layer()
-                    .ok_or_else(|| "expected tracing layer".to_string())?;
-                let subscriber = tracing_subscriber::registry().with(tracing_layer);
-
-                tracing::dispatcher::with_default(&tracing::Dispatch::new(subscriber), || {
+                export_traces(format!("http://{addr}/v1/traces"), || {
                     let span = tracing::info_span!(
                         "trace-loopback-current-thread",
                         otel.name = "trace-loopback-current-thread",
@@ -402,9 +388,8 @@ fn otlp_http_exporter_sends_traces_to_collector_in_current_thread_tokio_runtime(
                     );
                     let _guard = span.enter();
                     tracing::info!("trace loopback event from current-thread tokio runtime");
-                });
-                otel.shutdown();
-                Ok::<(), String>(())
+                })
+                .map_err(|err| err.to_string())
             })
         })();
         let _ = runtime_result_tx.send(result);
@@ -424,14 +409,7 @@ fn otlp_http_exporter_sends_traces_to_collector_in_current_thread_tokio_runtime(
     })?;
 
     let captured = collector.finish()?;
-    assert_json_request_contains(
-        &captured,
-        "/v1/traces",
-        &[
-            ("trace-loopback-current-thread", "span name"),
-            ("chaos-cli", "service name"),
-        ],
-    );
+    assert_trace_exported(&captured, "trace-loopback-current-thread");
 
     Ok(())
 }

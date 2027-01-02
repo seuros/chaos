@@ -7,19 +7,16 @@ use chaos_ipc::protocol::ExecOutputStream;
 use chaos_ipc::protocol::Op;
 use chaos_ipc::protocol::SandboxPolicy;
 use chaos_ipc::protocol::TurnAbortReason;
-use chaos_kern::test_support::text_input;
-use core_test_support::user_turn;
+use core_test_support::mount_function_call_then_done;
+use core_test_support::sse_final_message;
+use core_test_support::sse_function_call;
+use core_test_support::sse_with_event;
+use core_test_support::submit_root_turn;
 
 use core_test_support::assert_regex_match;
 use core_test_support::process::wait_for_pid_file;
 use core_test_support::process::wait_for_process_exit;
 use core_test_support::responses;
-use core_test_support::responses::ev_assistant_message;
-use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
-use core_test_support::responses::ev_response_created;
-use core_test_support::responses::mount_sse_once;
-use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_chaos::test_chaos;
@@ -163,26 +160,17 @@ async fn user_shell_command_does_not_replace_active_turn() -> anyhow::Result<()>
         ),
         "timeout_ms": 10_000,
     });
-    let first = sse(vec![
-        ev_response_created("resp-1"),
-        ev_function_call(call_id, "shell_command", &serde_json::to_string(&args)?),
-        ev_completed("resp-1"),
-    ]);
-    let second = sse(vec![
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-2"),
-    ]);
+    let first = sse_function_call("resp-1", call_id, "shell_command", &args)?;
+    let second = sse_final_message("msg-1", "done", "resp-2");
     let mock = responses::mount_sse_sequence(&server, vec![first, second]).await;
 
-    fixture
-        .process
-        .submit(user_turn(
-            text_input("run model shell command"),
-            fixture.cwd.path(),
-            &SandboxPolicy::RootAccess,
-            fixture.session_configured.model.clone(),
-        ))
-        .await?;
+    submit_root_turn(
+        &fixture.process,
+        "run model shell command",
+        fixture.cwd.path(),
+        fixture.session_configured.model.clone(),
+    )
+    .await?;
 
     // Stdout signals that the model command is running, not merely scheduled.
     wait_for_event(&fixture.process, |ev| {
@@ -301,11 +289,10 @@ async fn user_shell_command_history_is_persisted_and_shared_with_model() -> anyh
 
     let _ = wait_for_event(&test.process, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
 
-    let responses = vec![responses::sse(vec![
-        responses::ev_response_created("resp-1"),
+    let responses = vec![sse_with_event(
+        "resp-1",
         responses::ev_assistant_message("msg-1", "done"),
-        responses::ev_completed("resp-1"),
-    ])];
+    )];
     let mock = responses::mount_sse_sequence(&server, responses).await;
 
     test.submit_turn("follow-up after shell command").await?;
@@ -375,23 +362,7 @@ async fn user_shell_command_is_truncated_only_once() -> anyhow::Result<()> {
         "timeout_ms": 5_000,
     });
 
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "shell_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-    let mock2 = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
-    )
-    .await;
+    let mock2 = mount_function_call_then_done(&server, call_id, "shell_command", &args).await?;
 
     fixture
         .submit_turn_with_policy(

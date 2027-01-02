@@ -468,7 +468,7 @@ macro_rules! impl_invocations {
                             let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM execution_invocations WHERE session_id = $1 AND turn_id = $2")
                                 .bind(&session_id).bind(request.turn_id.to_string()).fetch_one(&mut *tx).await?;
                             if count >= MAX_EXECUTION_INVOCATIONS { return Err(conflict("invocation limit reached before provider dispatch")); }
-                            let json = serde_json::to_string(&request).map_err(|source| JournalError::Serialize { field: "invocation start", source })?;
+                            let json = encode(&request, "invocation start")?;
                             sqlx::query("INSERT INTO execution_invocations
                                 (invocation_id, session_id, turn_id, request_json, started_at_ms, state, source_turn_id)
                                 VALUES ($1,$2,$3,$4,$5,$6,$7)")
@@ -518,11 +518,18 @@ macro_rules! impl_invocations {
                             } else {
                                 InvocationLifecycleEvent::Lose
                             }).map_err(|_| conflict("invocation receipt is immutable"))?;
-                            let json = serde_json::to_string(&receipt).map_err(|source| JournalError::Serialize { field: "invocation receipt", source })?;
+                            let json = encode(&receipt, "invocation receipt")?;
                             if let Some(response_id) = &receipt.response_id {
                                 // Domain-separated tuple, never an ambiguous joined string.
-                                let key = serde_json::to_string(&("provider-receipt/v1", &current.scope, &previous.request.provider_id, response_id))
-                                    .map_err(|source| JournalError::Serialize { field: "provider receipt identity", source })?;
+                                let key = encode(
+                                    &(
+                                        "provider-receipt/v1",
+                                        &current.scope,
+                                        &previous.request.provider_id,
+                                        response_id,
+                                    ),
+                                    "provider receipt identity",
+                                )?;
                                 sqlx::query("INSERT INTO execution_provider_receipts (receipt_key, invocation_id)
                                     VALUES ($1,$2) ON CONFLICT(receipt_key) DO NOTHING")
                                     .bind(&key).bind(invocation_id.to_string()).execute(&mut *tx).await?;

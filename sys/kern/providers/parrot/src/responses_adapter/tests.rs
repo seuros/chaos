@@ -106,20 +106,7 @@ fn responses_options_preserve_conversation_and_session_when_not_overridden() {
         HeaderValue::from_static("present"),
     );
 
-    let request = TurnRequest {
-        ephemeral: Vec::new(),
-        continuation: None,
-        model: TEST_MODEL.to_string(),
-        instructions: String::new(),
-        input: vec![],
-        tools: vec![],
-        parallel_tool_calls: false,
-        reasoning: None,
-        output_schema: None,
-        verbosity: None,
-        turn_state: None,
-        extensions: serde_json::Map::new(),
-    };
+    let request = crate::endpoint::test_support::empty_turn_request(TEST_MODEL);
 
     let resolved = responses_options_from_turn_request(&request, options);
 
@@ -144,18 +131,9 @@ fn responses_options_apply_request_level_overrides() {
     );
     extensions.insert("compression".to_string(), serde_json::json!("zstd"));
     let request = TurnRequest {
-        ephemeral: Vec::new(),
-        continuation: None,
-        model: TEST_MODEL.to_string(),
-        instructions: String::new(),
-        input: vec![],
-        tools: vec![],
-        parallel_tool_calls: false,
-        reasoning: None,
-        output_schema: None,
-        verbosity: None,
         turn_state: Some(turn_state.clone()),
         extensions,
+        ..crate::endpoint::test_support::empty_turn_request(TEST_MODEL)
     };
 
     let resolved = responses_options_from_turn_request(&request, ResponsesOptions::default());
@@ -186,20 +164,7 @@ fn malformed_overrides_clear_defaults_and_invalid_header_entries_are_skipped() {
         HeaderName::from_static("x-default"),
         HeaderValue::from_static("present"),
     );
-    let mut request = TurnRequest {
-        ephemeral: Vec::new(),
-        continuation: None,
-        model: TEST_MODEL.to_string(),
-        instructions: String::new(),
-        input: vec![],
-        tools: vec![],
-        parallel_tool_calls: false,
-        reasoning: None,
-        output_schema: None,
-        verbosity: None,
-        turn_state: None,
-        extensions: serde_json::Map::new(),
-    };
+    let mut request = crate::endpoint::test_support::empty_turn_request(TEST_MODEL);
     request
         .extensions
         .insert("request_headers".to_string(), Value::Null);

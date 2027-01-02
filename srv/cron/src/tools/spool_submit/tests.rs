@@ -1,68 +1,25 @@
 use super::*;
-use chaos_abi::SpoolBackend;
-use chaos_abi::SpoolError;
-use chaos_abi::SpoolItem;
-use chaos_abi::SpoolPhase;
+use crate::test_support::RecordingBackend;
+use crate::test_support::sqlite_provider;
 use chaos_abi::SpoolRegistry;
-use chaos_abi::SpoolStatusReport;
-use chaos_vfs::MountConfig;
 use sqlx::Row;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::Mutex;
 
 /// Install the shared registry once per process. Subsequent test runs
 /// tolerate the second install being a no-op (OnceLock semantics).
 fn install_shared_registry_with_mock() {
     let mut registry = SpoolRegistry::new();
-    registry.register(Arc::new(MockBackend::new()));
+    registry.register(Arc::new(RecordingBackend::with_batch_id("mock-batch-99")));
     // Ignore the result — tests running in the same process share the
     // single global. First install wins; follow-ups see the same mock.
     let _ = chaos_abi::set_shared_spool_registry(Arc::new(registry));
 }
 
-struct MockBackend {
-    submitted: Mutex<Vec<Vec<String>>>,
-}
-impl MockBackend {
-    fn new() -> Self {
-        Self {
-            submitted: Mutex::new(Vec::new()),
-        }
-    }
-}
-impl SpoolBackend for MockBackend {
-    fn name(&self) -> &'static str {
-        "mock"
-    }
-    fn submit(
-        &self,
-        items: Vec<(String, TurnRequest)>,
-    ) -> Pin<Box<dyn Future<Output = Result<String, SpoolError>> + Send + '_>> {
-        let ids: Vec<String> = items.into_iter().map(|(id, _)| id).collect();
-        self.submitted.lock().expect("poison").push(ids);
-        Box::pin(async { Ok("mock-batch-99".into()) })
-    }
-    fn poll(
-        &self,
-        _: &str,
-    ) -> Pin<Box<dyn Future<Output = Result<SpoolStatusReport, SpoolError>> + Send + '_>> {
-        Box::pin(async {
-            Ok(SpoolStatusReport {
-                phase: SpoolPhase::InProgress,
-                raw_provider_status: "mock".into(),
-            })
-        })
-    }
-    fn fetch_results(
-        &self,
-        _: &str,
-    ) -> Pin<Box<dyn Future<Output = Result<Vec<SpoolItem>, SpoolError>> + Send + '_>> {
-        Box::pin(async { Ok(vec![]) })
-    }
-    fn cancel(&self, _: &str) -> Pin<Box<dyn Future<Output = Result<(), SpoolError>> + Send + '_>> {
-        Box::pin(async { Ok(()) })
+fn owner(project_path: &str, session_id: &str) -> OwnerContext {
+    OwnerContext {
+        project_path: Some(project_path.into()),
+        session_id: Some(session_id.into()),
+        ..Default::default()
     }
 }
 
@@ -70,10 +27,7 @@ impl SpoolBackend for MockBackend {
 async fn spool_submit_tool_batches_and_wires_poll_cron_row() {
     install_shared_registry_with_mock();
 
-    let tmp = tempfile::tempdir().expect("tmp");
-    let provider = ChaosVfs::from_config(MountConfig::sqlite_home(tmp.path()))
-        .await
-        .expect("provider");
+    let (_tmp, provider) = sqlite_provider().await;
     let pool = provider.sqlite_pool().expect("sqlite pool");
 
     let params = SpoolSubmitParams {
@@ -96,11 +50,7 @@ async fn spool_submit_tool_batches_and_wires_poll_cron_row() {
             },
         ],
     };
-    let owner = OwnerContext {
-        project_path: Some("/tmp/project".into()),
-        session_id: Some("session-1".into()),
-        ..Default::default()
-    };
+    let owner = owner("/tmp/project", "session-1");
 
     let summary = execute_structured_on(&provider, &params, &owner)
         .await
@@ -153,10 +103,7 @@ async fn spool_submit_tool_batches_and_wires_poll_cron_row() {
 async fn spool_submit_tool_rejects_unknown_backend() {
     install_shared_registry_with_mock();
 
-    let tmp = tempfile::tempdir().expect("tmp");
-    let provider = ChaosVfs::from_config(MountConfig::sqlite_home(tmp.path()))
-        .await
-        .expect("provider");
+    let (_tmp, provider) = sqlite_provider().await;
     let pool = provider.sqlite_pool().expect("sqlite pool");
 
     let params = SpoolSubmitParams {
@@ -171,11 +118,7 @@ async fn spool_submit_tool_rejects_unknown_backend() {
             user_message: "x".into(),
         }],
     };
-    let owner = OwnerContext {
-        project_path: Some("/tmp".into()),
-        session_id: Some("s".into()),
-        ..Default::default()
-    };
+    let owner = owner("/tmp", "s");
 
     let err = execute_structured_on(&provider, &params, &owner)
         .await
@@ -212,16 +155,9 @@ async fn spool_submit_tool_rejects_unknown_backend() {
 async fn spool_submit_tool_replaces_old_poll_cron_rows_for_same_manifest() {
     install_shared_registry_with_mock();
 
-    let tmp = tempfile::tempdir().expect("tmp");
-    let provider = ChaosVfs::from_config(MountConfig::sqlite_home(tmp.path()))
-        .await
-        .expect("provider");
+    let (_tmp, provider) = sqlite_provider().await;
     let pool = provider.sqlite_pool().expect("sqlite pool");
-    let owner = OwnerContext {
-        project_path: Some("/tmp/project".into()),
-        session_id: Some("session-1".into()),
-        ..Default::default()
-    };
+    let owner = owner("/tmp/project", "session-1");
 
     let first = SpoolSubmitParams {
         manifest_id: "manifest-replace".into(),

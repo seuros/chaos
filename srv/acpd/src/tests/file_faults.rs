@@ -1,30 +1,21 @@
 use super::files::{open, tool_response};
 use super::*;
 use core_test_support::responses::{ev_apply_patch_custom_tool_call, ev_function_call};
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::{Arc, atomic::AtomicUsize};
 
 async fn mount_cancellable(
     server: &MockServer,
     first: String,
     range: std::ops::RangeInclusive<u64>,
 ) {
-    use wiremock::{Mock, ResponseTemplate, matchers};
-    let count = Arc::new(AtomicUsize::new(0));
+    use wiremock::{Mock, matchers};
     Mock::given(matchers::method("POST"))
         .and(matchers::path("/v1/responses"))
-        .respond_with(move |_: &wiremock::Request| {
-            let body = if count.fetch_add(1, Ordering::SeqCst) == 0 {
-                first.clone()
-            } else {
-                response("fresh-buffer-turn", "fresh editor turn")
-            };
-            ResponseTemplate::new(200)
-                .insert_header("content-type", "text/event-stream")
-                .set_body_string(body)
-        })
+        .respond_with(first_then(
+            first,
+            response("fresh-buffer-turn", "fresh editor turn"),
+            Arc::new(AtomicUsize::new(0)),
+        ))
         .expect(range)
         .mount(server)
         .await;

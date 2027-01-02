@@ -1,12 +1,4 @@
-use std::future::Future;
-
-fn run_async(future: impl Future<Output = ()>) {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("build tui test runtime")
-        .block_on(future);
-}
+use crate::tests::run_async;
 
 pub(crate) fn tui_suite() {
     run_async(super::event_stream::tests::event_stream_suite());

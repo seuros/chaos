@@ -1,12 +1,6 @@
 use super::*;
+use crate::test_support::test_cwd;
 use pretty_assertions::assert_eq;
-use std::path::PathBuf;
-
-fn test_cwd() -> PathBuf {
-    // These tests only need a stable absolute cwd; using temp_dir() avoids baking Unix- or
-    // Windows-specific root semantics into the fixtures.
-    std::env::temp_dir()
-}
 
 pub(crate) async fn streaming_suite() {
     super::chunking::tests::streaming_chunking_suite();

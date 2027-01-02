@@ -49,40 +49,34 @@ impl CatalogToolDriver for CronToolDriver {
                 session_id: Some(request.session_id),
                 execution_policy: None,
             };
-            let result = match request.tool_name.as_str() {
+            let value = match request.tool_name.as_str() {
                 "cron_create" => {
-                    let params: tools::create::CronCreateParams =
-                        serde_json::from_value(request.arguments)
-                            .map_err(|e| format!("invalid arguments: {e}"))?;
-                    tools::create::execute_structured(&params, &owner)
-                        .await
-                        .and_then(|value| ToolOutput::structured(value).map_err(|e| e.to_string()))
+                    let params: tools::create::CronCreateParams = tool_params(request.arguments)?;
+                    tools::create::execute_structured(&params, &owner).await
                 }
                 "cron_toggle" => {
-                    let params: tools::toggle::CronToggleParams =
-                        serde_json::from_value(request.arguments)
-                            .map_err(|e| format!("invalid arguments: {e}"))?;
-                    tools::toggle::execute_structured(&params, Some(&owner))
-                        .await
-                        .and_then(|value| ToolOutput::structured(value).map_err(|e| e.to_string()))
+                    let params: tools::toggle::CronToggleParams = tool_params(request.arguments)?;
+                    tools::toggle::execute_structured(&params, Some(&owner)).await
                 }
                 "spool_submit" => {
                     let params: tools::spool_submit::SpoolSubmitParams =
-                        serde_json::from_value(request.arguments)
-                            .map_err(|e| format!("invalid arguments: {e}"))?;
-                    tools::spool_submit::execute_structured(&params, &owner)
-                        .await
-                        .and_then(|value| ToolOutput::structured(value).map_err(|e| e.to_string()))
+                        tool_params(request.arguments)?;
+                    tools::spool_submit::execute_structured(&params, &owner).await
                 }
                 other => Err(format!("unknown cron tool: {other}")),
             }?;
+            let output = ToolOutput::structured(value).map_err(|e| e.to_string())?;
             Ok(CatalogToolResult {
-                output: result,
+                output,
                 success: Some(true),
                 effects: Vec::new(),
             })
         })
     }
+}
+
+fn tool_params<T: serde::de::DeserializeOwned>(arguments: serde_json::Value) -> Result<T, String> {
+    serde_json::from_value(arguments).map_err(|e| format!("invalid arguments: {e}"))
 }
 
 fn cron_tool_driver() -> Arc<dyn CatalogToolDriver> {
@@ -129,5 +123,7 @@ fn catalog_tool_infos(spool_available: bool) -> Vec<ToolInfo> {
         .collect()
 }
 
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests;

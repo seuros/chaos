@@ -6,8 +6,6 @@ use ratatui::prelude::Widget;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::widgets::Clear;
-use ratatui::widgets::Paragraph;
-use ratatui::widgets::Wrap;
 
 use crate::onboarding::onboarding_screen::KeyboardHandler;
 use crate::onboarding::onboarding_screen::StepStateProvider;
@@ -53,9 +51,7 @@ impl Widget for &WelcomeWidget {
             Line::from(vec!["  ".into(), "You were warned.".dim()]),
         ];
 
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .render(area, buf);
+        crate::onboarding::render_wrapped(lines, area, buf);
     }
 }
 

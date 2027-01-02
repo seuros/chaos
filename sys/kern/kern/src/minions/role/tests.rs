@@ -27,12 +27,36 @@ async fn test_config_with_cli_overrides(
     (home, config)
 }
 
+async fn home_with_settings(settings: &str) -> TempDir {
+    let home = TempDir::new().expect("create temp dir");
+    crate::test_support::seed_user_settings_toml(home.path(), settings)
+        .await
+        .expect("seed settings");
+    home
+}
+
 async fn write_role_config(home: &TempDir, name: &str, contents: &str) -> PathBuf {
     let role_path = home.path().join(name);
     tokio::fs::write(&role_path, format!("name = \"custom\"\n{contents}"))
         .await
         .expect("write role config");
     role_path
+}
+
+async fn write_custom_role(config: &mut Config, home: &TempDir, name: &str, contents: &str) {
+    let role_path = write_role_config(home, name, contents).await;
+    insert_custom_role_file(config, role_path);
+}
+
+fn stored_custom_role(contents: &str, base_dir: &std::path::Path) -> AgentRoleConfig {
+    chaos_sysctl::agent_roles::database_role("custom", "toml", contents, Some(base_dir))
+        .expect("stored role parses")
+}
+
+async fn apply_custom_role(config: &mut Config) {
+    apply_role_to_config(config, Some("custom"))
+        .await
+        .expect("custom role should apply");
 }
 
 fn insert_custom_role_file(config: &mut Config, role_path: PathBuf) {
@@ -326,8 +350,7 @@ async fn apply_role_returns_unavailable_for_missing_user_role_file() {
 #[tokio::test]
 async fn apply_role_returns_unavailable_for_invalid_user_role_toml() {
     let (home, mut config) = test_config_with_cli_overrides(Vec::new()).await;
-    let role_path = write_role_config(&home, "invalid-role.toml", "model = [").await;
-    insert_custom_role_file(&mut config, role_path);
+    write_custom_role(&mut config, &home, "invalid-role.toml", "model = [").await;
 
     let err = apply_role_to_config(&mut config, Some("custom"))
         .await
@@ -350,9 +373,7 @@ async fn apply_role_rejects_legacy_role_names() {
 #[tokio::test]
 async fn apply_role_ignores_agent_metadata_fields_in_stored_role() {
     let (home, mut config) = test_config_with_cli_overrides(Vec::new()).await;
-    let role = chaos_sysctl::agent_roles::database_role(
-        "custom",
-        "toml",
+    let role = stored_custom_role(
         r#"
 name = "custom"
 description = "Role metadata"
@@ -360,9 +381,8 @@ nickname_candidates = ["Hypatia"]
 developer_instructions = "Stay focused"
 model = "role-model"
 "#,
-        Some(home.path()),
-    )
-    .expect("stored role parses");
+        home.path(),
+    );
     assert_eq!(role.description.as_deref(), Some("Role metadata"));
     assert!(matches!(
         role.source,
@@ -370,9 +390,7 @@ model = "role-model"
     ));
     config.agent_roles.insert("custom".to_string(), role);
 
-    apply_role_to_config(&mut config, Some("custom"))
-        .await
-        .expect("custom role should apply");
+    apply_custom_role(&mut config).await;
 
     assert_eq!(config.model.as_deref(), Some("role-model"));
 }
@@ -381,18 +399,13 @@ model = "role-model"
 async fn stored_role_relative_paths_resolve_against_base_dir() {
     let (home, mut config) = test_config_with_cli_overrides(Vec::new()).await;
     let base_dir = TempDir::new().expect("create base dir");
-    let role = chaos_sysctl::agent_roles::database_role(
-        "custom",
-        "toml",
+    let role = stored_custom_role(
         "name = \"custom\"\ndeveloper_instructions = \"Stay focused\"\nlog_dir = \"role-logs\"",
-        Some(base_dir.path()),
-    )
-    .expect("stored role parses");
+        base_dir.path(),
+    );
     config.agent_roles.insert("custom".to_string(), role);
 
-    apply_role_to_config(&mut config, Some("custom"))
-        .await
-        .expect("custom role should apply");
+    apply_custom_role(&mut config).await;
 
     assert_eq!(config.log_dir, base_dir.path().join("role-logs"));
     assert_ne!(config.log_dir, home.path().join("role-logs"));
@@ -406,19 +419,14 @@ async fn apply_role_preserves_unspecified_keys() {
     )])
     .await;
     config.alcatraz_exe = PathBuf::from("/tmp/alcatraz");
-    let role = chaos_sysctl::agent_roles::database_role(
-        "custom",
-        "toml",
+    let role = stored_custom_role(
         "name = \"custom\"\ndeveloper_instructions = \"Stay focused\"\n\
          model_reasoning_effort = \"high\"",
-        Some(home.path()),
-    )
-    .expect("stored role parses");
+        home.path(),
+    );
     config.agent_roles.insert("custom".to_string(), role);
 
-    apply_role_to_config(&mut config, Some("custom"))
-        .await
-        .expect("custom role should apply");
+    apply_custom_role(&mut config).await;
 
     assert_eq!(config.model.as_deref(), Some("base-model"));
     assert_eq!(config.model_reasoning_effort, Some(ReasoningEffort::High));
@@ -427,9 +435,7 @@ async fn apply_role_preserves_unspecified_keys() {
 
 #[tokio::test]
 async fn apply_role_preserves_active_profile_and_model_provider() {
-    let home = TempDir::new().expect("create temp dir");
-    crate::test_support::seed_user_settings_toml(
-        home.path(),
+    let home = home_with_settings(
         r#"
 [model_providers.test-provider]
 name = "Test Provider"
@@ -441,8 +447,7 @@ wire_api = "responses"
 model_provider = "test-provider"
 "#,
     )
-    .await
-    .expect("seed settings");
+    .await;
     let mut config = ConfigBuilder::default()
         .chaos_home(home.path().to_path_buf())
         .harness_overrides(ConfigOverrides {
@@ -454,17 +459,15 @@ model_provider = "test-provider"
         .build()
         .await
         .expect("load config");
-    let role_path = write_role_config(
+    write_custom_role(
+        &mut config,
         &home,
         "empty-role.toml",
         "developer_instructions = \"Stay focused\"",
     )
     .await;
-    insert_custom_role_file(&mut config, role_path);
 
-    apply_role_to_config(&mut config, Some("custom"))
-        .await
-        .expect("custom role should apply");
+    apply_custom_role(&mut config).await;
 
     assert_eq!(config.active_profile.as_deref(), Some("test-profile"));
     assert!(config.tui_output);
@@ -474,9 +477,7 @@ model_provider = "test-provider"
 
 #[tokio::test]
 async fn apply_role_top_level_profile_settings_override_preserved_profile() {
-    let home = TempDir::new().expect("create temp dir");
-    crate::test_support::seed_user_settings_toml(
-        home.path(),
+    let home = home_with_settings(
         r#"
 [profiles.base-profile]
 model = "profile-model"
@@ -485,10 +486,10 @@ model_reasoning_summary = "concise"
 model_verbosity = "low"
 "#,
     )
-    .await
-    .expect("seed settings");
+    .await;
     let mut config = base_profile_config(&home).await;
-    let role_path = write_role_config(
+    write_custom_role(
+        &mut config,
         &home,
         "top-level-profile-settings-role.toml",
         r#"developer_instructions = "Stay focused"
@@ -499,11 +500,8 @@ model_verbosity = "high"
 "#,
     )
     .await;
-    insert_custom_role_file(&mut config, role_path);
 
-    apply_role_to_config(&mut config, Some("custom"))
-        .await
-        .expect("custom role should apply");
+    apply_custom_role(&mut config).await;
 
     assert_eq!(config.active_profile.as_deref(), Some("base-profile"));
     assert_eq!(config.model.as_deref(), Some("role-model"));
@@ -517,9 +515,7 @@ model_verbosity = "high"
 
 #[tokio::test]
 async fn apply_role_uses_role_profile_instead_of_current_profile() {
-    let home = TempDir::new().expect("create temp dir");
-    crate::test_support::seed_user_settings_toml(
-        home.path(),
+    let home = home_with_settings(
         r#"
 [model_providers.base-provider]
 name = "Base Provider"
@@ -540,20 +536,17 @@ model_provider = "base-provider"
 model_provider = "role-provider"
 "#,
     )
-    .await
-    .expect("seed settings");
+    .await;
     let mut config = base_profile_config(&home).await;
-    let role_path = write_role_config(
+    write_custom_role(
+        &mut config,
         &home,
         "profile-role.toml",
         "developer_instructions = \"Stay focused\"\nprofile = \"role-profile\"",
     )
     .await;
-    insert_custom_role_file(&mut config, role_path);
 
-    apply_role_to_config(&mut config, Some("custom"))
-        .await
-        .expect("custom role should apply");
+    apply_custom_role(&mut config).await;
 
     assert_eq!(config.active_profile.as_deref(), Some("role-profile"));
     assert_eq!(config.model_provider_id, "role-provider");
@@ -562,9 +555,7 @@ model_provider = "role-provider"
 
 #[tokio::test]
 async fn apply_role_uses_role_model_provider_instead_of_current_profile_provider() {
-    let home = TempDir::new().expect("create temp dir");
-    crate::test_support::seed_user_settings_toml(
-        home.path(),
+    let home = home_with_settings(
         r#"
 [model_providers.base-provider]
 name = "Base Provider"
@@ -582,20 +573,17 @@ wire_api = "responses"
 model_provider = "base-provider"
 "#,
     )
-    .await
-    .expect("seed settings");
+    .await;
     let mut config = base_profile_config(&home).await;
-    let role_path = write_role_config(
+    write_custom_role(
+        &mut config,
         &home,
         "provider-role.toml",
         "developer_instructions = \"Stay focused\"\nmodel_provider = \"role-provider\"",
     )
     .await;
-    insert_custom_role_file(&mut config, role_path);
 
-    apply_role_to_config(&mut config, Some("custom"))
-        .await
-        .expect("custom role should apply");
+    apply_custom_role(&mut config).await;
 
     assert_eq!(config.active_profile, None);
     assert_eq!(config.model_provider_id, "role-provider");
@@ -604,9 +592,7 @@ model_provider = "base-provider"
 
 #[tokio::test]
 async fn apply_role_uses_active_profile_model_provider_update() {
-    let home = TempDir::new().expect("create temp dir");
-    crate::test_support::seed_user_settings_toml(
-        home.path(),
+    let home = home_with_settings(
         r#"
 [model_providers.base-provider]
 name = "Base Provider"
@@ -625,10 +611,10 @@ model_provider = "base-provider"
 model_reasoning_effort = "low"
 "#,
     )
-    .await
-    .expect("seed settings");
+    .await;
     let mut config = base_profile_config(&home).await;
-    let role_path = write_role_config(
+    write_custom_role(
+        &mut config,
         &home,
         "profile-edit-role.toml",
         r#"developer_instructions = "Stay focused"
@@ -639,11 +625,8 @@ model_reasoning_effort = "high"
 "#,
     )
     .await;
-    insert_custom_role_file(&mut config, role_path);
 
-    apply_role_to_config(&mut config, Some("custom"))
-        .await
-        .expect("custom role should apply");
+    apply_custom_role(&mut config).await;
 
     assert_eq!(config.active_profile.as_deref(), Some("base-profile"));
     assert_eq!(config.model_provider_id, "role-provider");
@@ -655,7 +638,8 @@ model_reasoning_effort = "high"
 async fn apply_role_rejects_obsolete_workspace_settings() {
     let (home, mut config) = test_config_with_cli_overrides(vec![]).await;
     let original = config.permissions.clone();
-    let role_path = write_role_config(
+    write_custom_role(
+        &mut config,
         &home,
         "sandbox-role.toml",
         r#"developer_instructions = "Stay focused"
@@ -665,7 +649,6 @@ writable_roots = ["./sandbox-root"]
 "#,
     )
     .await;
-    insert_custom_role_file(&mut config, role_path);
 
     assert!(
         apply_role_to_config(&mut config, Some("custom"))
@@ -683,17 +666,15 @@ async fn apply_role_takes_precedence_over_existing_session_flags_for_same_key() 
     )])
     .await;
     let before_layers = session_flags_layer_count(&config);
-    let role_path = write_role_config(
+    write_custom_role(
+        &mut config,
         &home,
         "model-role.toml",
         "developer_instructions = \"Stay focused\"\nmodel = \"role-model\"",
     )
     .await;
-    insert_custom_role_file(&mut config, role_path);
 
-    apply_role_to_config(&mut config, Some("custom"))
-        .await
-        .expect("custom role should apply");
+    apply_custom_role(&mut config).await;
 
     assert_eq!(config.model.as_deref(), Some("role-model"));
     assert_eq!(session_flags_layer_count(&config), before_layers + 1);
@@ -798,13 +779,10 @@ fn built_in_config_file_contents_returns_none_for_unknown_path() {
 }
 #[tokio::test]
 async fn role_instructions_preserve_project_child_defaults() {
-    let home = TempDir::new().expect("create temp dir");
-    crate::test_support::seed_user_settings_toml(
-        home.path(),
+    let home = home_with_settings(
         "minion_instructions = \"CHILD_DEFAULTS\"\ndeveloper_instructions = \"PARENT_ROLE\"\n",
     )
-    .await
-    .expect("seed settings");
+    .await;
     let config = ConfigBuilder::default()
         .chaos_home(home.path().to_path_buf())
         .fallback_cwd(Some(home.path().to_path_buf()))

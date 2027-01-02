@@ -440,20 +440,13 @@ fn apply_merge(
     let mut current = root;
 
     for segment in parents {
-        match current {
-            TomlValue::Table(table) => {
-                current = table
-                    .entry(segment.clone())
-                    .or_insert_with(|| TomlValue::Table(toml::map::Map::new()));
-            }
-            _ => {
-                *current = TomlValue::Table(toml::map::Map::new());
-                if let TomlValue::Table(table) = current {
-                    current = table
-                        .entry(segment.clone())
-                        .or_insert_with(|| TomlValue::Table(toml::map::Map::new()));
-                }
-            }
+        if !current.is_table() {
+            *current = TomlValue::Table(toml::map::Map::new());
+        }
+        if let TomlValue::Table(table) = current {
+            current = table
+                .entry(segment.clone())
+                .or_insert_with(|| TomlValue::Table(toml::map::Map::new()));
         }
     }
 

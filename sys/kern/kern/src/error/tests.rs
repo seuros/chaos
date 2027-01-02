@@ -6,6 +6,13 @@ use jiff::ToSpan;
 use pretty_assertions::assert_eq;
 use rama::http::StatusCode;
 
+fn sandbox_denied(output: ExecToolCallOutput) -> ChaosErr {
+    ChaosErr::Sandbox(SandboxErr::Denied {
+        output: Box::new(output),
+        network_policy_decision: None,
+    })
+}
+
 fn rate_limit_snapshot() -> RateLimitSnapshot {
     let primary_reset_at = "2024-01-01T01:00:00Z"
         .parse::<Timestamp>()
@@ -114,10 +121,7 @@ fn sandbox_denied_uses_aggregated_output_when_stderr_empty() {
         duration: Duration::from_millis(10),
         timed_out: false,
     };
-    let err = ChaosErr::Sandbox(SandboxErr::Denied {
-        output: Box::new(output),
-        network_policy_decision: None,
-    });
+    let err = sandbox_denied(output);
     assert_eq!(get_error_message_ui(&err), "aggregate detail");
 }
 
@@ -131,10 +135,7 @@ fn sandbox_denied_reports_both_streams_when_available() {
         duration: Duration::from_millis(10),
         timed_out: false,
     };
-    let err = ChaosErr::Sandbox(SandboxErr::Denied {
-        output: Box::new(output),
-        network_policy_decision: None,
-    });
+    let err = sandbox_denied(output);
     assert_eq!(get_error_message_ui(&err), "stderr detail\nstdout detail");
 }
 
@@ -148,10 +149,7 @@ fn sandbox_denied_reports_stdout_when_no_stderr() {
         duration: Duration::from_millis(8),
         timed_out: false,
     };
-    let err = ChaosErr::Sandbox(SandboxErr::Denied {
-        output: Box::new(output),
-        network_policy_decision: None,
-    });
+    let err = sandbox_denied(output);
     assert_eq!(get_error_message_ui(&err), "stdout only");
 }
 
@@ -186,10 +184,7 @@ fn sandbox_denied_reports_exit_code_when_no_output_available() {
         duration: Duration::from_millis(5),
         timed_out: false,
     };
-    let err = ChaosErr::Sandbox(SandboxErr::Denied {
-        output: Box::new(output),
-        network_policy_decision: None,
-    });
+    let err = sandbox_denied(output);
     assert_eq!(
         get_error_message_ui(&err),
         "command failed inside sandbox with exit code 13"

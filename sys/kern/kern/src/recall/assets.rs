@@ -311,14 +311,18 @@ fn verify_file(path: &Path, root: &Path, artifact: &Artifact) -> Result<(), Stri
             artifact.name
         ));
     }
-    let metadata =
-        std::fs::metadata(&target).map_err(|e| format!("stat {}: {e}", artifact.name))?;
-    if !metadata.is_file() || metadata.len() != artifact.size {
-        return Err(format!(
-            "Recall artifact {} has an invalid size/type",
-            artifact.name
-        ));
-    }
+    let check_size_and_type = |metadata: std::fs::Metadata| {
+        if !metadata.is_file() || metadata.len() != artifact.size {
+            return Err(format!(
+                "Recall artifact {} has an invalid size/type",
+                artifact.name
+            ));
+        }
+        Ok(())
+    };
+    check_size_and_type(
+        std::fs::metadata(&target).map_err(|e| format!("stat {}: {e}", artifact.name))?,
+    )?;
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -330,15 +334,10 @@ fn verify_file(path: &Path, root: &Path, artifact: &Artifact) -> Result<(), Stri
     let mut file = options
         .open(target)
         .map_err(|e| format!("open {}: {e}", artifact.name))?;
-    let metadata = file
-        .metadata()
-        .map_err(|e| format!("stat {}: {e}", artifact.name))?;
-    if !metadata.is_file() || metadata.len() != artifact.size {
-        return Err(format!(
-            "Recall artifact {} has an invalid size/type",
-            artifact.name
-        ));
-    }
+    check_size_and_type(
+        file.metadata()
+            .map_err(|e| format!("stat {}: {e}", artifact.name))?,
+    )?;
     let mut hash = Sha256::new();
     let mut buffer = [0; 64 * 1024];
     let mut remaining = artifact.size;

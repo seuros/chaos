@@ -6,7 +6,6 @@ use std::future::Future;
 use std::pin::Pin;
 
 use chaos_abi::ContentItem;
-use chaos_abi::Secret;
 use chaos_abi::SpoolBackend;
 use chaos_abi::SpoolError;
 use chaos_abi::SpoolItem;
@@ -22,7 +21,10 @@ use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
 
-use super::classify_status;
+use super::SpoolClient;
+use super::decode_as;
+use super::decode_json;
+use super::send_for_text;
 use crate::chat_completions::build_request_body;
 
 const DEFAULT_BASE_URL: &str = "https://api.x.ai/v1";
@@ -30,10 +32,7 @@ const DEFAULT_BATCH_NAME: &str = "chaos-spool";
 const RESULTS_PAGE_SIZE: u32 = 100;
 
 pub struct XaiSpoolBackend {
-    base_url: String,
-    api_key: Secret<String>,
-    default_model: String,
-    client: ChaosHttpClient,
+    inner: SpoolClient,
 }
 
 impl XaiSpoolBackend {
@@ -43,77 +42,53 @@ impl XaiSpoolBackend {
 
     pub fn with_base_url(api_key: String, default_model: String, base_url: String) -> Self {
         Self {
-            base_url,
-            api_key: Secret::new(api_key),
-            default_model,
-            client: ChaosHttpClient::default_client(),
+            inner: SpoolClient::new(api_key, default_model, base_url),
         }
     }
 
     pub fn with_http_client(mut self, client: ChaosHttpClient) -> Self {
-        self.client = client;
+        self.inner.http = client;
         self
     }
 
     fn url(&self, path: &str) -> String {
-        format!("{}{}", self.base_url.trim_end_matches('/'), path)
+        self.inner.url(path)
     }
 
     fn bearer(&self) -> Result<HeaderValue, SpoolError> {
-        HeaderValue::from_str(&format!("Bearer {}", self.api_key.expose()))
+        HeaderValue::from_str(&format!("Bearer {}", self.inner.api_key.expose()))
             .map_err(|e| SpoolError::Other(format!("invalid api key header: {e}")))
     }
 
     fn model_for(&self, req: &TurnRequest) -> String {
-        if req.model.is_empty() {
-            self.default_model.clone()
-        } else {
-            req.model.clone()
-        }
+        self.inner.model_for(req)
     }
 
     async fn get_json(&self, url: &str) -> Result<Value, SpoolError> {
         let auth = self.bearer()?;
-        let resp = self
-            .client
+        let request = self
+            .inner
+            .http
             .get(url)
             .header("authorization", auth)
-            .header("accept", crate::common::MIME_APPLICATION_JSON)
-            .send()
-            .await
-            .map_err(|e| SpoolError::Other(format!("GET {url}: {e}")))?;
-        let status = resp.status();
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| SpoolError::Other(format!("read body: {e}")))?;
-        classify_status(status, &body)?;
-        serde_json::from_str(&body)
-            .map_err(|e| SpoolError::Translation(format!("decode: {e}; body={body}")))
+            .header("accept", crate::common::MIME_APPLICATION_JSON);
+        decode_json(&send_for_text(request, "GET", url).await?)
     }
 
     async fn post_json(&self, url: &str, body: Value) -> Result<Value, SpoolError> {
         let auth = self.bearer()?;
-        let resp = self
-            .client
+        let request = self
+            .inner
+            .http
             .post(url)
             .header("authorization", auth)
             .header("accept", crate::common::MIME_APPLICATION_JSON)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| SpoolError::Other(format!("POST {url}: {e}")))?;
-        let status = resp.status();
-        let text = resp
-            .text()
-            .await
-            .map_err(|e| SpoolError::Other(format!("read body: {e}")))?;
-        classify_status(status, &text)?;
+            .json(&body);
+        let text = send_for_text(request, "POST", url).await?;
         if text.trim().is_empty() {
             return Ok(Value::Null);
         }
-        serde_json::from_str(&text)
-            .map_err(|e| SpoolError::Translation(format!("decode: {e}; body={text}")))
+        decode_json(&text)
     }
 }
 
@@ -173,11 +148,11 @@ impl SpoolBackend for XaiSpoolBackend {
     ) -> Pin<Box<dyn Future<Output = Result<String, SpoolError>> + Send + '_>> {
         Box::pin(async move {
             let create_url = self.url("/batches");
-            let created: CreateBatchResponse = serde_json::from_value(
+            let created: CreateBatchResponse = decode_as(
                 self.post_json(&create_url, json!({ "name": DEFAULT_BATCH_NAME }))
                     .await?,
-            )
-            .map_err(|e| SpoolError::Translation(format!("decode create batch: {e}")))?;
+                "create batch",
+            )?;
 
             let mut batch_requests = Vec::with_capacity(items.len());
             for (custom_id, req) in items {
@@ -207,8 +182,7 @@ impl SpoolBackend for XaiSpoolBackend {
     ) -> Pin<Box<dyn Future<Output = Result<SpoolStatusReport, SpoolError>> + Send + '_>> {
         let url = self.url(&format!("/batches/{batch_id}"));
         Box::pin(async move {
-            let resp: GetBatchResponse = serde_json::from_value(self.get_json(&url).await?)
-                .map_err(|e| SpoolError::Translation(format!("decode poll: {e}")))?;
+            let resp: GetBatchResponse = decode_as(self.get_json(&url).await?, "poll")?;
             let state = resp
                 .state
                 .ok_or_else(|| SpoolError::Translation("batch response missing state".into()))?;
@@ -251,8 +225,7 @@ impl SpoolBackend for XaiSpoolBackend {
                     ),
                     None => format!("{base}?limit={RESULTS_PAGE_SIZE}"),
                 };
-                let page: ResultsPage = serde_json::from_value(self.get_json(&url).await?)
-                    .map_err(|e| SpoolError::Translation(format!("decode results page: {e}")))?;
+                let page: ResultsPage = decode_as(self.get_json(&url).await?, "results page")?;
                 for entry in page.results {
                     out.push((entry.batch_request_id.clone(), decode_entry(&entry)?));
                 }

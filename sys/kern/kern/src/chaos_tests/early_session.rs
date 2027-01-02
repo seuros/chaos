@@ -213,12 +213,7 @@ async fn record_initial_history_reconstructs_resumed_transcript() {
     let (session, turn_context) = make_session_and_context().await;
     let (rollout_items, expected) = sample_rollout(&session, &turn_context).await;
 
-    session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            conversation_id: ProcessId::default(),
-            history: rollout_items,
-        }))
-        .await;
+    resume_history(&session, ProcessId::default(), rollout_items).await;
 
     let history = session.state.lock().await.clone_history();
     assert_eq!(expected, history.raw_items());
@@ -241,12 +236,7 @@ async fn resumed_history_injects_initial_context_on_first_context_update_only() 
     let (session, turn_context) = make_session_and_context().await;
     let (rollout_items, mut expected) = sample_rollout(&session, &turn_context).await;
 
-    session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            conversation_id: ProcessId::default(),
-            history: rollout_items,
-        }))
-        .await;
+    resume_history(&session, ProcessId::default(), rollout_items).await;
 
     let history_before_seed = session.state.lock().await.clone_history();
     assert_eq!(expected, history_before_seed.raw_items());
@@ -316,41 +306,19 @@ async fn resumed_history_restores_process_cumulative_usage_and_continues_accumul
         model_context_window: Some(2_000),
     };
 
-    rollout_items.push(RolloutItem::EventMsg(EventMsg::TokenCount(
-        TokenCountEvent {
-            info: Some(info1),
+    let token_count = |info| {
+        RolloutItem::EventMsg(EventMsg::TokenCount(TokenCountEvent {
+            info,
             rate_limits: None,
             provider_request_started: false,
-        },
-    )));
-    rollout_items.push(RolloutItem::EventMsg(EventMsg::TokenCount(
-        TokenCountEvent {
-            info: None,
-            rate_limits: None,
-            provider_request_started: false,
-        },
-    )));
-    rollout_items.push(RolloutItem::EventMsg(EventMsg::TokenCount(
-        TokenCountEvent {
-            info: Some(info2.clone()),
-            rate_limits: None,
-            provider_request_started: false,
-        },
-    )));
-    rollout_items.push(RolloutItem::EventMsg(EventMsg::TokenCount(
-        TokenCountEvent {
-            info: None,
-            rate_limits: None,
-            provider_request_started: false,
-        },
-    )));
-
-    session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            conversation_id: ProcessId::default(),
-            history: rollout_items,
         }))
-        .await;
+    };
+    rollout_items.push(token_count(Some(info1)));
+    rollout_items.push(token_count(None));
+    rollout_items.push(token_count(Some(info2.clone())));
+    rollout_items.push(token_count(None));
+
+    resume_history(&session, ProcessId::default(), rollout_items).await;
 
     let actual = session.state.lock().await.token_info();
     assert_eq!(actual, Some(info2.clone()));
@@ -470,14 +438,7 @@ async fn compaction_reflex_is_model_visible_once_per_pressure_window() {
     turn_context.model_info.effective_context_window_percent = 100;
     {
         let mut state = session.state.lock().await;
-        state.set_token_info(Some(TokenUsageInfo {
-            total_token_usage: TokenUsage::default(),
-            last_token_usage: TokenUsage {
-                total_tokens: 300_000,
-                ..Default::default()
-            },
-            model_context_window: Some(400_000),
-        }));
+        state.set_token_info(Some(last_usage(300_000, 400_000)));
     }
 
     let (_, first_injected, first_follow_up_allowed) =
@@ -518,14 +479,7 @@ async fn compaction_reflex_is_model_visible_once_per_pressure_window() {
     {
         let mut state = session.state.lock().await;
         state.pressure.advance();
-        state.set_token_info(Some(TokenUsageInfo {
-            total_token_usage: TokenUsage::default(),
-            last_token_usage: TokenUsage {
-                total_tokens: 400_000,
-                ..Default::default()
-            },
-            model_context_window: Some(400_000),
-        }));
+        state.set_token_info(Some(last_usage(400_000, 400_000)));
     }
     let (_, hard_limit_injected, hard_limit_follow_up_allowed) =
         session.maybe_inject_compaction_reflex(&turn_context).await;
@@ -923,64 +877,9 @@ async fn set_rate_limits_retains_previous_credits() {
     let chaos_home = tempfile::tempdir().expect("create temp dir");
     let config = build_test_config(chaos_home.path()).await;
     let config = Arc::new(config);
-    let model = ModelsManager::get_model_offline_for_tests(config.model.as_deref());
-    let model_info = ModelsManager::construct_model_info_offline_for_tests(model.as_str(), &config);
-    let reasoning_effort = config.model_reasoning_effort;
-    let collaboration_mode = CollaborationMode {
-        mode: ModeKind::Default,
-        settings: Settings {
-            model,
-            reasoning_effort,
-            developer_instructions: None,
-        },
-    };
-    let mode_registry = Arc::new(
-        crate::modes::ModeRegistry::load(
-            &config.chaos_home,
-            crate::collaboration_modes::CollaborationModesConfig::default(),
-        )
-        .await
-        .expect("load test mode registry"),
-    );
-    let mode_policy = crate::modes::ModePolicy::root(&mode_registry);
-    let collaboration_mode = mode_registry
-        .apply_mode(&mode_policy.active_mode, &collaboration_mode)
-        .expect("apply test mode");
-    let session_configuration = SessionConfiguration {
-        provider: config.model_provider.clone(),
-        collaboration_mode,
-        mode_registry,
-        mode_policy,
-        mode_base_reasoning_effort: config.model_reasoning_effort,
-        model_reasoning_summary: config.model_reasoning_summary,
-        developer_instructions: config.developer_instructions.clone(),
-        user_instructions: config.user_instructions.clone(),
-        service_tier: None,
-        personality: config.personality,
-        base_instructions: config
-            .base_instructions
-            .clone()
-            .unwrap_or_else(|| model_info.get_model_instructions(config.personality)),
-        compact_prompt: config.compact_prompt.clone(),
-        approval_policy: config.permissions.approval_policy.clone(),
-        approvals_reviewer: config.approvals_reviewer,
-        vfs_policy: config.permissions.vfs_policy.clone(),
-        socket_policy: config.permissions.socket_policy,
-
-        cwd: config.cwd.clone(),
-        chaos_home: config.chaos_home.clone(),
-        process_name: None,
-        original_config_do_not_use: Arc::clone(&config),
-        reloaded_models: None,
-        metrics_service_name: None,
-        app_server_client_name: None,
-        session_source: SessionSource::Exec,
-        dynamic_tools: Vec::new(),
-        persist_extended_history: false,
-        inherited_shell_environment: None,
-        protected_context: None,
-        protected_context_warnings: Vec::new(),
-    };
+    let (collaboration_mode, model_info) = make_test_collaboration_mode(&config);
+    let session_configuration =
+        make_test_session_config(&config, &model_info, collaboration_mode).await;
 
     let mut state = SessionState::new(session_configuration);
     let initial = RateLimitSnapshot {

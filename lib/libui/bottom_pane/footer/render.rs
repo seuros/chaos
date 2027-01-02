@@ -59,21 +59,29 @@ pub fn reset_mode_after_activity(current: FooterMode) -> FooterMode {
     }
 }
 
-pub fn footer_height(props: &FooterProps) -> u16 {
-    let show_shortcuts_hint = match props.mode {
+pub(super) fn shows_shortcuts_hint(props: &FooterProps) -> bool {
+    match props.mode {
         FooterMode::ComposerEmpty => true,
         FooterMode::ComposerHasDraft => false,
         FooterMode::QuitShortcutReminder | FooterMode::ShortcutOverlay | FooterMode::EscHint => {
             false
         }
-    };
-    let show_queue_hint = match props.mode {
+    }
+}
+
+pub fn shows_queue_hint(props: &FooterProps) -> bool {
+    match props.mode {
         FooterMode::ComposerHasDraft => props.is_task_running,
         FooterMode::QuitShortcutReminder
         | FooterMode::ComposerEmpty
         | FooterMode::ShortcutOverlay
         | FooterMode::EscHint => false,
-    };
+    }
+}
+
+pub fn footer_height(props: &FooterProps) -> u16 {
+    let show_shortcuts_hint = shows_shortcuts_hint(props);
+    let show_queue_hint = shows_queue_hint(props);
     footer_from_props_lines(
         props,
         /*collaboration_mode_indicator*/ None,
@@ -198,6 +206,16 @@ pub fn best_right_mode_indicator_line(
     )
 }
 
+fn summary_hint_kind(show_queue_hint: bool, show_shortcuts_hint: bool) -> SummaryHintKind {
+    if show_queue_hint {
+        SummaryHintKind::QueueMessage
+    } else if show_shortcuts_hint {
+        SummaryHintKind::Shortcuts
+    } else {
+        SummaryHintKind::None
+    }
+}
+
 /// Compute the single-line footer layout and whether the right-side context
 /// indicator can be shown alongside it.
 pub fn single_line_footer_layout(
@@ -208,13 +226,7 @@ pub fn single_line_footer_layout(
     show_shortcuts_hint: bool,
     show_queue_hint: bool,
 ) -> (SummaryLeft, bool) {
-    let hint_kind = if show_queue_hint {
-        SummaryHintKind::QueueMessage
-    } else if show_shortcuts_hint {
-        SummaryHintKind::Shortcuts
-    } else {
-        SummaryHintKind::None
-    };
+    let hint_kind = summary_hint_kind(show_queue_hint, show_shortcuts_hint);
     let default_state = LeftSideState {
         hint: hint_kind,
         show_cycle_hint,
@@ -496,13 +508,7 @@ fn footer_from_props_lines(
         FooterMode::EscHint => vec![esc_hint_line(props.esc_backtrack_hint)],
         FooterMode::ComposerHasDraft => {
             let state = LeftSideState {
-                hint: if show_queue_hint {
-                    SummaryHintKind::QueueMessage
-                } else if show_shortcuts_hint {
-                    SummaryHintKind::Shortcuts
-                } else {
-                    SummaryHintKind::None
-                },
+                hint: summary_hint_kind(show_queue_hint, show_shortcuts_hint),
                 show_cycle_hint,
                 mode_detail: ModeBadgeDetail::Full,
             };

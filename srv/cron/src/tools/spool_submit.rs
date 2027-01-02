@@ -17,9 +17,11 @@ use crate::tools::cron_vfs;
 use crate::tools::owner_context_from_cron_ctx;
 use chaos_abi::ContentItem;
 use chaos_abi::ResponseItem;
+use chaos_abi::SpoolRegistry;
 use chaos_abi::TurnRequest;
 use chaos_abi::shared_spool_registry;
 use chaos_vfs::ChaosVfs;
+use std::sync::Arc;
 
 /// Parameters for the spool_submit tool.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -100,39 +102,9 @@ async fn execute_structured_on(
         return Err("spool_submit requires at least one item".into());
     }
 
-    let registry = match shared_spool_registry() {
-        Some(registry) => registry,
-        None => {
-            let msg = "no spool backends installed — set ANTHROPIC_API_KEY or XAI_API_KEY \
-                       before starting chaos"
-                .to_string();
-            persist_failed_attempt(provider, params, &msg).await;
-            return Err(msg);
-        }
-    };
-    if registry.get(&params.backend).is_none() {
-        let available: Vec<&str> = registry.names().collect();
-        let msg = format!(
-            "backend '{}' not registered; available: {:?}",
-            params.backend, available
-        );
-        persist_failed_attempt(provider, params, &msg).await;
-        return Err(msg);
-    }
-
-    // Validate the schedule BEFORE we push anything at the backend — a bad
-    // schedule would leave us with a live batch and no way to poll it.
-    if let Err(e) = params.poll_schedule.validate() {
-        let msg = format!("invalid poll_schedule: {e}");
-        persist_failed_attempt(provider, params, &msg).await;
-        return Err(msg);
-    }
-    let poll_schedule_json = params.poll_schedule.to_json();
-
-    let project_path = match owner.project_path.clone() {
-        Some(project_path) => project_path,
-        None => {
-            let msg = "current context is missing a project path for the poll cron row".to_string();
+    let (registry, poll_schedule_json, project_path) = match preflight(params, owner) {
+        Ok(ready) => ready,
+        Err(msg) => {
             persist_failed_attempt(provider, params, &msg).await;
             return Err(msg);
         }
@@ -179,6 +151,37 @@ async fn execute_structured_on(
         "next_poll_at": job.next_run_at.map(|t| t.to_string()),
         "replaced_poll_rows": receipt.replaced_poll_rows,
     }))
+}
+
+fn preflight(
+    params: &SpoolSubmitParams,
+    owner: &OwnerContext,
+) -> Result<(Arc<SpoolRegistry>, String, String), String> {
+    let registry = shared_spool_registry().ok_or_else(|| {
+        "no spool backends installed — set ANTHROPIC_API_KEY or XAI_API_KEY \
+         before starting chaos"
+            .to_string()
+    })?;
+    if registry.get(&params.backend).is_none() {
+        let available: Vec<&str> = registry.names().collect();
+        return Err(format!(
+            "backend '{}' not registered; available: {:?}",
+            params.backend, available
+        ));
+    }
+
+    // Validate the schedule BEFORE we push anything at the backend — a bad
+    // schedule would leave us with a live batch and no way to poll it.
+    params
+        .poll_schedule
+        .validate()
+        .map_err(|e| format!("invalid poll_schedule: {e}"))?;
+    let poll_schedule_json = params.poll_schedule.to_json();
+
+    let project_path = owner.project_path.clone().ok_or_else(|| {
+        "current context is missing a project path for the poll cron row".to_string()
+    })?;
+    Ok((registry, poll_schedule_json, project_path))
 }
 
 async fn persist_failed_attempt(provider: &ChaosVfs, params: &SpoolSubmitParams, error: &str) {

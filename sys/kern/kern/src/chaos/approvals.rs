@@ -64,21 +64,22 @@ impl Drop for PendingUserInput {
     }
 }
 
+fn empty_turn_grant() -> RequestPermissionsResponse {
+    RequestPermissionsResponse {
+        permissions: RequestPermissionProfile::default(),
+        scope: PermissionGrantScope::Turn,
+    }
+}
+
 fn automatic_request_permissions_response(
     approval_policy: ApprovalPolicy,
 ) -> Option<RequestPermissionsResponse> {
     match approval_policy {
-        ApprovalPolicy::Headless => Some(RequestPermissionsResponse {
-            permissions: RequestPermissionProfile::default(),
-            scope: PermissionGrantScope::Turn,
-        }),
+        ApprovalPolicy::Headless => Some(empty_turn_grant()),
         ApprovalPolicy::Granular(granular_config)
             if !granular_config.allows_request_permissions() =>
         {
-            Some(RequestPermissionsResponse {
-                permissions: RequestPermissionProfile::default(),
-                scope: PermissionGrantScope::Turn,
-            })
+            Some(empty_turn_grant())
         }
         ApprovalPolicy::Interactive | ApprovalPolicy::Supervised | ApprovalPolicy::Granular(_) => {
             None
@@ -93,13 +94,7 @@ impl Session {
         &self,
         amendment: &ExecPolicyAmendment,
     ) -> Result<(), ExecPolicyUpdateError> {
-        let (chaos_home, cwd) = {
-            let state = self.state.lock().await;
-            (
-                state.session_configuration.chaos_home().clone(),
-                state.session_configuration.cwd.clone(),
-            )
-        };
+        let (chaos_home, cwd) = self.chaos_home_and_cwd().await;
 
         self.services
             .exec_policy
@@ -119,6 +114,19 @@ impl Session {
             return;
         };
         let text = format!("Approved command prefix saved:\n{prefixes}");
+        self.record_amendment_message(sub_id, text, "execpolicy amendment")
+            .await;
+    }
+
+    async fn chaos_home_and_cwd(&self) -> (PathBuf, PathBuf) {
+        let state = self.state.lock().await;
+        (
+            state.session_configuration.chaos_home().clone(),
+            state.session_configuration.cwd.clone(),
+        )
+    }
+
+    async fn record_amendment_message(&self, sub_id: &str, text: String, what: &str) {
         let message: ResponseItem = DeveloperInstructions::new(text.clone()).into();
 
         if let Some(turn_context) = self.turn_context_for_sub_id(sub_id).await {
@@ -135,7 +143,7 @@ impl Session {
             .await
             .is_err()
         {
-            warn!("no active turn found to record execpolicy amendment message for {sub_id}");
+            warn!("no active turn found to record {what} message for {sub_id}");
         }
     }
 
@@ -146,13 +154,7 @@ impl Session {
     ) -> anyhow::Result<()> {
         let host =
             Self::validated_network_policy_amendment_host(amendment, network_approval_context)?;
-        let (chaos_home, cwd) = {
-            let state = self.state.lock().await;
-            (
-                state.session_configuration.chaos_home().clone(),
-                state.session_configuration.cwd.clone(),
-            )
-        };
+        let (chaos_home, cwd) = self.chaos_home_and_cwd().await;
         let execpolicy_amendment =
             execpolicy_network_rule_amendment(amendment, network_approval_context, &host);
 
@@ -203,27 +205,8 @@ impl Session {
             "{action} network rule saved in execpolicy ({list_name}): {}",
             amendment.host
         );
-        let message: ResponseItem = DeveloperInstructions::new(text.clone()).into();
-
-        if let Some(turn_context) = self.turn_context_for_sub_id(sub_id).await {
-            self.record_conversation_items(&turn_context, std::slice::from_ref(&message))
-                .await;
-            return;
-        }
-
-        if self
-            .inject_response_items(vec![ResponseInputItem::Message {
-                role: "system".to_string(),
-                content: vec![ContentItem::InputText { text }],
-            }])
-            .await
-            .is_err()
-        {
-            warn!(
-                "no active turn found to record network policy amendment \
-                 message for {sub_id}"
-            );
-        }
+        self.record_amendment_message(sub_id, text, "network policy amendment")
+            .await;
     }
 
     /// Emit an exec approval request event and await the user's decision.
@@ -397,10 +380,7 @@ impl Session {
                 "Duplicate pending request_permissions for call_id: {call_id}; \
                  returning default profile to preserve the in-flight responder"
             );
-            return Some(RequestPermissionsResponse {
-                permissions: RequestPermissionProfile::default(),
-                scope: PermissionGrantScope::Turn,
-            });
+            return Some(empty_turn_grant());
         }
 
         let event = EventMsg::RequestPermissions(RequestPermissionsEvent {

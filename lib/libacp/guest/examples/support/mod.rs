@@ -43,6 +43,15 @@ pub struct Agent {
     diagnostic_reader: Option<JoinHandle<()>>,
 }
 
+#[allow(dead_code)]
+fn is_owned_proxy(proxy: &str, ca: &Path) -> bool {
+    proxy
+        .strip_prefix("http://127.0.0.1:")
+        .is_some_and(|port| port.parse::<u16>().is_ok_and(|port| port > 0))
+        && ca.is_absolute()
+        && ca.is_file()
+}
+
 impl Agent {
     pub fn spawn(server: &Path, home: &Path) -> io::Result<Self> {
         Self::spawn_inner(Command::new(server), home, None)
@@ -51,12 +60,7 @@ impl Agent {
     // Shared by opt-in kernel probes, not every executable importing this helper.
     #[allow(dead_code)]
     pub fn spawn_proxied(server: &Path, home: &Path, proxy: &str, ca: &Path) -> io::Result<Self> {
-        if !proxy
-            .strip_prefix("http://127.0.0.1:")
-            .is_some_and(|port| port.parse::<u16>().is_ok_and(|port| port > 0))
-            || !ca.is_absolute()
-            || !ca.is_file()
-        {
+        if !is_owned_proxy(proxy, ca) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "expected owned loopback proxy and absolute CA bundle",
@@ -75,13 +79,7 @@ impl Agent {
         wrapper: &Path,
         args: &[String],
     ) -> io::Result<Self> {
-        if !proxy
-            .strip_prefix("http://127.0.0.1:")
-            .is_some_and(|port| port.parse::<u16>().is_ok_and(|port| port > 0))
-            || !ca.is_absolute()
-            || !ca.is_file()
-            || !wrapper.is_absolute()
-        {
+        if !is_owned_proxy(proxy, ca) || !wrapper.is_absolute() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid constrained probe configuration",
@@ -161,18 +159,7 @@ impl Agent {
     }
 
     fn kill_group(&mut self) -> io::Result<()> {
-        if let Some(group) = self.group {
-            // SAFETY: the unreaped child leads its own group, established at
-            // spawn. No signal targets the caller's process group.
-            if unsafe { libc::killpg(group, libc::SIGKILL) } == -1 {
-                let error = io::Error::last_os_error();
-                if error.raw_os_error() != Some(libc::ESRCH) {
-                    return Err(error);
-                }
-            }
-            self.group = None;
-        }
-        Ok(())
+        kill_group(&mut self.group)
     }
 
     pub async fn stop(mut self) -> io::Result<()> {
@@ -195,6 +182,21 @@ impl Agent {
         }
         Ok(())
     }
+}
+
+pub fn kill_group(group: &mut Option<i32>) -> io::Result<()> {
+    if let Some(id) = *group {
+        // SAFETY: the unreaped child leads its own group, established at
+        // spawn. No signal targets the caller's process group.
+        if unsafe { libc::killpg(id, libc::SIGKILL) } == -1 {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() != Some(libc::ESRCH) {
+                return Err(error);
+            }
+        }
+        *group = None;
+    }
+    Ok(())
 }
 
 fn process_group_exists(group: i32) -> io::Result<bool> {
@@ -374,11 +376,7 @@ mod diagnostic_tests {
         let bits = classify_diagnostics(
             "SSL error: CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate",
         );
-        let names: Vec<_> = DIAGNOSTICS
-            .iter()
-            .enumerate()
-            .filter_map(|(index, (name, _))| (bits & (1 << index) != 0).then_some(*name))
-            .collect();
+        let names = category_names(bits);
         assert_eq!(
             names,
             [

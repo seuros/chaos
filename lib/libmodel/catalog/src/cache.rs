@@ -322,14 +322,10 @@ impl ModelsCacheManager {
                 .fetch_all(&pool)
                 .await
                 .ok()?;
-                for row in rows {
-                    let Some(cache) = decode_models_cache_row_sqlite(Some(row), None).ok()? else {
-                        continue;
-                    };
-                    if let Some(slug) = first_supported_model_id(&cache.models) {
-                        return Some(slug);
-                    }
-                }
+                first_model_id_in(
+                    rows.into_iter()
+                        .map(|row| decode_models_cache_row_sqlite(Some(row), None)),
+                )
             }
             Vfs::Postgres(pool) => {
                 let rows = sqlx::query(
@@ -343,19 +339,12 @@ impl ModelsCacheManager {
                 .fetch_all(&pool)
                 .await
                 .ok()?;
-                for row in rows {
-                    let Some(cache) = decode_models_cache_row_postgres(Some(row), None).ok()?
-                    else {
-                        continue;
-                    };
-                    if let Some(slug) = first_supported_model_id(&cache.models) {
-                        return Some(slug);
-                    }
-                }
+                first_model_id_in(
+                    rows.into_iter()
+                        .map(|row| decode_models_cache_row_postgres(Some(row), None)),
+                )
             }
         }
-
-        None
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -427,6 +416,20 @@ fn first_supported_model_id(models: &[ModelInfo]) -> Option<String> {
         .filter(|m| m.supported_in_api)
         .max_by_key(|m| m.priority)
         .map(|m| m.slug.clone())
+}
+
+fn first_model_id_in(
+    caches: impl Iterator<Item = io::Result<Option<ModelsCache>>>,
+) -> Option<String> {
+    for cache in caches {
+        let Some(cache) = cache.ok()? else {
+            continue;
+        };
+        if let Some(slug) = first_supported_model_id(&cache.models) {
+            return Some(slug);
+        }
+    }
+    None
 }
 
 fn decode_models_cache_row_sqlite(

@@ -1,6 +1,4 @@
-use super::{
-    App, Instant, LOG_PANEL_BACKFILL_LIMIT, LogQuery, Overlay, ProcessId, RuntimeDbHandle, tui,
-};
+use super::{App, Instant, LOG_PANEL_BACKFILL_LIMIT, LogQuery, ProcessId, RuntimeDbHandle, tui};
 
 impl App {
     pub(super) async fn toggle_log_panel(&mut self, tui: &mut tui::Tui) {
@@ -10,10 +8,7 @@ impl App {
         self.reload_log_panel_backfill().await;
 
         let lines = self.log_panel.render_lines();
-        self.open_overlay(
-            tui,
-            Overlay::new_static_with_lines(lines, "L O G S".to_string()),
-        );
+        self.open_static_overlay(tui, lines, "L O G S");
         tui.frame_requester().schedule_frame();
     }
 

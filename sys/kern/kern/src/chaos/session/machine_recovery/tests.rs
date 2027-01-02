@@ -59,6 +59,24 @@ fn advance(clock: &AtomicU64) {
     clock.fetch_add(POLL_INTERVAL.as_secs(), Ordering::Relaxed);
 }
 
+async fn sample_until_recovered(session: &Session, clock: &AtomicU64) {
+    sample(session, vitals_machines::probe::ThermalState::Normal).await;
+    for _ in 0..10 {
+        advance(clock);
+        sample(session, vitals_machines::probe::ThermalState::Normal).await;
+    }
+}
+
+async fn request_wait(session: &Session, turn: &TurnContext) -> String {
+    session
+        .state
+        .lock()
+        .await
+        .machine_recovery
+        .request_wait(&turn.sub_id)
+        .unwrap()
+}
+
 async fn unresolved(session: &Session) {
     sample(session, vitals_machines::probe::ThermalState::Critical).await;
 }
@@ -69,13 +87,7 @@ async fn indexing_resource_read_does_not_reset_recovery_context_or_wait() {
 
     let (session, turn) = crate::chaos::make_session_and_context().await;
     unresolved(&session).await;
-    let id = session
-        .state
-        .lock()
-        .await
-        .machine_recovery
-        .request_wait(&turn.sub_id)
-        .unwrap();
+    let id = request_wait(&session, &turn).await;
     let config = session.get_config().await;
     let cwd = session.state.lock().await.session_configuration.cwd.clone();
     let base = ObservationRequest::new(&config, &cwd);
@@ -122,13 +134,7 @@ async fn indexing_resource_read_does_not_reset_recovery_context_or_wait() {
 async fn machine_recovery_wait_parks_only_after_a_single_tool_batch() {
     let (session, turn) = crate::chaos::make_session_and_context().await;
     unresolved(&session).await;
-    let id = session
-        .state
-        .lock()
-        .await
-        .machine_recovery
-        .request_wait(&turn.sub_id)
-        .unwrap();
+    let id = request_wait(&session, &turn).await;
     {
         let mut state = session.state.lock().await;
         let recovery = &mut state.machine_recovery;
@@ -142,13 +148,7 @@ async fn machine_recovery_wait_parks_only_after_a_single_tool_batch() {
     assert!(session.machine_recovery_status().await.wait_id.is_none());
     assert_eq!(session.clone_history().await.raw_items().len(), 1);
     session.state.lock().await.machine_recovery.begin_sample();
-    session
-        .state
-        .lock()
-        .await
-        .machine_recovery
-        .request_wait(&turn.sub_id)
-        .unwrap();
+    request_wait(&session, &turn).await;
     session.finish_machine_wait_request(&turn, 1).await;
     assert!(session.machine_recovery_parked().await);
     assert!(
@@ -170,13 +170,7 @@ async fn machine_recovery_wait_parks_only_after_a_single_tool_batch() {
 async fn machine_recovery_cancellation_revokes_an_already_queued_success() {
     let (session, turn) = crate::chaos::make_session_and_context().await;
     unresolved(&session).await;
-    let id = session
-        .state
-        .lock()
-        .await
-        .machine_recovery
-        .request_wait(&turn.sub_id)
-        .unwrap();
+    let id = request_wait(&session, &turn).await;
     session.finish_machine_wait_request(&turn, 1).await;
     session
         .services
@@ -230,13 +224,7 @@ async fn machine_recovery_monitor_only_completes_opted_in_waits_once() {
         let clock = manual_clock(&session).await;
         unresolved(&session).await;
         if opted_in {
-            session
-                .state
-                .lock()
-                .await
-                .machine_recovery
-                .request_wait(&turn.sub_id)
-                .unwrap();
+            request_wait(&session, &turn).await;
             session.finish_machine_wait_request(&turn, 1).await;
             assert_eq!(
                 session
@@ -290,11 +278,7 @@ async fn machine_recovery_monitor_only_completes_opted_in_waits_once() {
                     .state,
                 TaskState::Running
             );
-            sample(&session, ThermalState::Normal).await;
-            for _ in 0..10 {
-                advance(&clock);
-                sample(&session, ThermalState::Normal).await;
-            }
+            sample_until_recovered(&session, &clock).await;
             assert_eq!(
                 session.services.internal_task_store.pending().await.len(),
                 1
@@ -341,7 +325,6 @@ async fn machine_recovery_probe_timeout_resets_the_window() {
 async fn machine_recovery_after_session_resume_can_publish_a_wake() {
     use chaos_ipc::background_tasks::{TaskJournalEvent, WakePolicy};
     use chaos_ipc::protocol::RolloutItem;
-    use vitals_machines::probe::ThermalState;
 
     let (session, turn) = crate::chaos::make_session_and_context().await;
     let session = Arc::new(session);
@@ -372,19 +355,9 @@ async fn machine_recovery_after_session_resume_can_publish_a_wake() {
 
     let clock = manual_clock(&session).await;
     unresolved(&session).await;
-    session
-        .state
-        .lock()
-        .await
-        .machine_recovery
-        .request_wait(&turn.sub_id)
-        .unwrap();
+    request_wait(&session, &turn).await;
     session.finish_machine_wait_request(&turn, 1).await;
-    sample(&session, ThermalState::Normal).await;
-    for _ in 0..10 {
-        advance(&clock);
-        sample(&session, ThermalState::Normal).await;
-    }
+    sample_until_recovered(&session, &clock).await;
     assert_eq!(
         session.machine_recovery_status().await.phase,
         Phase::Recovered
@@ -417,13 +390,7 @@ async fn machine_recovery_parked_session_does_not_admit_unrelated_completions() 
     let (session, turn) = crate::chaos::make_session_and_context().await;
     let session = Arc::new(session);
     unresolved(&session).await;
-    session
-        .state
-        .lock()
-        .await
-        .machine_recovery
-        .request_wait(&turn.sub_id)
-        .unwrap();
+    request_wait(&session, &turn).await;
     session.finish_machine_wait_request(&turn, 1).await;
     session
         .services

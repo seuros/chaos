@@ -50,17 +50,13 @@ pub async fn run(command: RulesCommand) -> anyhow::Result<()> {
         RulesAction::Import { file, name } => {
             let name = match name {
                 Some(name) => name,
-                None => file
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .map(str::to_owned)
+                None => crate::documents_cmd::file_stem(&file)
                     .with_context(|| format!("{}: cannot derive a rule name", file.display()))?,
             };
             if file.extension().and_then(|ext| ext.to_str()) != Some("decrees") {
                 bail!("{}: rule files must end in .decrees", file.display());
             }
-            let source = std::fs::read_to_string(&file)
-                .with_context(|| format!("failed to read {}", file.display()))?;
+            let source = crate::documents_cmd::read_source(&file)?;
             rules::put_user_rule(&home, &name, &source).await?;
             println!("Stored rule `{name}`; new sessions apply it.");
         }

@@ -30,6 +30,11 @@ impl HistoryCell for UserHistoryCell {
     fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
         let wrap_width = width.saturating_sub(LIVE_PREFIX_COLS + 1).max(1);
 
+        let wrap_options = || {
+            RtOptions::new(usize::from(wrap_width))
+                .wrap_algorithm(textwrap::WrapAlgorithm::FirstFit)
+        };
+
         let style = crate::style::user_message_style();
         let element_style = style.fg(crate::theme::accent_color());
 
@@ -43,8 +48,7 @@ impl HistoryCell for UserHistoryCell {
                     .map(|(idx, _url)| {
                         render::remote_image_display_line(element_style, idx.saturating_add(1))
                     }),
-                RtOptions::new(usize::from(wrap_width))
-                    .wrap_algorithm(textwrap::WrapAlgorithm::FirstFit),
+                wrap_options(),
             ))
         };
 
@@ -56,8 +60,7 @@ impl HistoryCell for UserHistoryCell {
                 message_without_trailing_newlines
                     .split('\n')
                     .map(|line| Line::from(line).style(style)),
-                RtOptions::new(usize::from(wrap_width))
-                    .wrap_algorithm(textwrap::WrapAlgorithm::FirstFit),
+                wrap_options(),
             );
             let wrapped = render::trim_trailing_blank_lines(wrapped);
             (!wrapped.is_empty()).then_some(wrapped)
@@ -68,11 +71,7 @@ impl HistoryCell for UserHistoryCell {
                 style,
                 element_style,
             );
-            let wrapped = adaptive_wrap_lines(
-                raw_lines,
-                RtOptions::new(usize::from(wrap_width))
-                    .wrap_algorithm(textwrap::WrapAlgorithm::FirstFit),
-            );
+            let wrapped = adaptive_wrap_lines(raw_lines, wrap_options());
             let wrapped = render::trim_trailing_blank_lines(wrapped);
             (!wrapped.is_empty()).then_some(wrapped)
         };

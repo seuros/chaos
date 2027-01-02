@@ -1,14 +1,12 @@
 use ratatui::text::Line;
 
+use crate::render::line_utils::line_plain_text;
+
 /// Returns `true` if any whitespace-delimited token in `line` looks like a URL.
 ///
 /// Concatenates all span contents and delegates to [`text_contains_url_like`].
 pub fn line_contains_url_like(line: &Line<'_>) -> bool {
-    let text: String = line
-        .spans
-        .iter()
-        .map(|span| span.content.as_ref())
-        .collect();
+    let text = line_plain_text(line);
     text_contains_url_like(&text)
 }
 
@@ -18,11 +16,7 @@ pub fn line_contains_url_like(line: &Line<'_>) -> bool {
 /// Decorative marker tokens (for example list prefixes like `-`, `1.`, `|`,
 /// `│`) are ignored for the non-URL side of this check.
 pub fn line_has_mixed_url_and_non_url_tokens(line: &Line<'_>) -> bool {
-    let text: String = line
-        .spans
-        .iter()
-        .map(|span| span.content.as_ref())
-        .collect();
+    let text = line_plain_text(line);
     text_has_mixed_url_and_non_url_tokens(&text)
 }
 

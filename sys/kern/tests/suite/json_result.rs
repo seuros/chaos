@@ -7,14 +7,12 @@ use chaos_ipc::protocol::Op;
 use chaos_kern::test_support::text_input;
 use core_test_support::responses;
 use core_test_support::skip_if_no_network;
+use core_test_support::sse_final_message;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
 use core_test_support::wait_for_event;
 use core_test_support::wait_for_event_match;
 use pretty_assertions::assert_eq;
-use responses::ev_assistant_message;
-use responses::ev_completed;
-use responses::sse;
 use responses::start_mock_server;
 
 const SCHEMA: &str = r#"
@@ -44,13 +42,11 @@ async fn codex_returns_json_result(model: String) -> anyhow::Result<()> {
 
     let server = start_mock_server().await;
 
-    let sse1 = sse(vec![
-        ev_assistant_message(
-            "m2",
-            r#"{"explanation": "explanation", "final_answer": "final_answer"}"#,
-        ),
-        ev_completed("r1"),
-    ]);
+    let sse1 = sse_final_message(
+        "m2",
+        r#"{"explanation": "explanation", "final_answer": "final_answer"}"#,
+        "r1",
+    );
 
     let expected_schema: serde_json::Value = serde_json::from_str(SCHEMA)?;
     let match_json_text_param = move |req: &wiremock::Request| {

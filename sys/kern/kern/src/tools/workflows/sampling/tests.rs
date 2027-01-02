@@ -1,5 +1,6 @@
 use super::*;
 use crate::client_common::{ResponseEvent, ResponseStream};
+use crate::tools::groups;
 use rama::futures::FutureExt;
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -147,15 +148,7 @@ async fn dropping_collector_releases_silent_provider_receiver() {
 
 async fn caller() -> Caller {
     let (session, turn, tracker) = super::super::tests::fixture().await;
-    session
-        .services
-        .tool_group_catalog
-        .set_groups_enabled(
-            &session.services.tool_group_state,
-            [crate::tools::groups::WORKFLOWS],
-            true,
-        )
-        .unwrap();
+    groups::set_session_groups(&session, [groups::WORKFLOWS], true).unwrap();
     Caller {
         invocation: std::sync::Arc::new(super::super::tests::invocation(
             session,
@@ -186,15 +179,7 @@ async fn queued_sample_rechecks_group_and_cancel_before_provider_dispatch() {
         if cancel {
             caller.cancellation.cancel();
         } else {
-            session
-                .services
-                .tool_group_catalog
-                .set_groups_enabled(
-                    &session.services.tool_group_state,
-                    [crate::tools::groups::WORKFLOWS],
-                    false,
-                )
-                .unwrap();
+            groups::set_session_groups(&session, [groups::WORKFLOWS], false).unwrap();
         }
         drop(held);
         let error = tokio::time::timeout(std::time::Duration::from_secs(5), sample)

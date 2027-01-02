@@ -112,7 +112,7 @@ impl ConfigBuilder {
             .map_err(std::io::Error::other)??;
             *settings = serde_json::from_value(json).map_err(std::io::Error::other)?;
         }
-        strip_toml_global_mcp_servers(&mut merged_toml);
+        crate::config_loader::strip_global_mcp_servers(&mut merged_toml);
 
         let config_toml: ConfigToml = merged_toml
             .try_into()
@@ -161,13 +161,6 @@ pub fn error_chain(err: &(dyn std::error::Error + 'static)) -> String {
         source = cause.source();
     }
     rendered
-}
-
-fn strip_toml_global_mcp_servers(value: &mut TomlValue) {
-    let Some(table) = value.as_table_mut() else {
-        return;
-    };
-    table.remove("mcp_servers");
 }
 
 /// Load configuration and exit the process on failure.
@@ -230,7 +223,7 @@ impl Config {
         })?;
         let mut cli_layer = crate::config_loader::build_cli_overrides_layer(&cli_overrides);
         crate::config_loader::reject_legacy_global_mcp_servers_in_cli_overrides(&cli_layer)?;
-        strip_toml_global_mcp_servers(&mut cli_layer);
+        crate::config_loader::strip_global_mcp_servers(&mut cli_layer);
         crate::config_loader::merge_toml_values(&mut merged, &cli_layer);
         let config_toml = _deserialize_config_toml_with_base(merged, &chaos_home)?;
         let bootstrap = crate::user_settings::BootstrapConfig::read(&chaos_home)

@@ -125,12 +125,7 @@ impl NetworkProxySpec {
         } else {
             (config, NetworkProxyConstraints::default())
         };
-        validate_policy_against_constraints(&config, &constraints).map_err(|err| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!("network proxy constraints are invalid: {err}"),
-            )
-        })?;
+        Self::validate(&config, &constraints)?;
         Ok(Self {
             config,
             constraints,
@@ -180,12 +175,7 @@ impl NetworkProxySpec {
     ) -> std::io::Result<Self> {
         let mut spec = self.clone();
         apply_exec_policy_network_rules(&mut spec.config, exec_policy);
-        validate_policy_against_constraints(&spec.config, &spec.constraints).map_err(|err| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!("network proxy constraints are invalid: {err}"),
-            )
-        })?;
+        Self::validate(&spec.config, &spec.constraints)?;
         Ok(spec)
     }
 
@@ -254,20 +244,20 @@ impl NetworkProxySpec {
             // Managed requirements seed the baseline allowlist. User additions
             // can extend that baseline unless managed-only mode pins the
             // effective allowlist to the managed set.
-            config.network.allowed_domains = if allowlist_expansion_enabled {
-                Self::merge_domain_lists(allowed_domains.clone(), &config.network.allowed_domains)
-            } else {
-                allowed_domains.clone()
-            };
+            config.network.allowed_domains = Self::seeded_domain_list(
+                &allowed_domains,
+                &config.network.allowed_domains,
+                allowlist_expansion_enabled,
+            );
             constraints.allowed_domains = Some(allowed_domains);
             constraints.allowlist_expansion_enabled = Some(allowlist_expansion_enabled);
         }
         if let Some(denied_domains) = requirements.denied_domains.clone() {
-            config.network.denied_domains = if denylist_expansion_enabled {
-                Self::merge_domain_lists(denied_domains.clone(), &config.network.denied_domains)
-            } else {
-                denied_domains.clone()
-            };
+            config.network.denied_domains = Self::seeded_domain_list(
+                &denied_domains,
+                &config.network.denied_domains,
+                denylist_expansion_enabled,
+            );
             constraints.denied_domains = Some(denied_domains);
             constraints.denylist_expansion_enabled = Some(denylist_expansion_enabled);
         }
@@ -296,6 +286,30 @@ impl NetworkProxySpec {
 
     fn denylist_expansion_enabled(vfs_policy: &VfsPolicy) -> bool {
         matches!(vfs_policy.kind, VfsPolicyKind::Restricted)
+    }
+
+    fn validate(
+        config: &NetworkProxyConfig,
+        constraints: &NetworkProxyConstraints,
+    ) -> std::io::Result<()> {
+        validate_policy_against_constraints(config, constraints).map_err(|err| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("network proxy constraints are invalid: {err}"),
+            )
+        })
+    }
+
+    fn seeded_domain_list(
+        managed: &[String],
+        user_entries: &[String],
+        expansion_enabled: bool,
+    ) -> Vec<String> {
+        if expansion_enabled {
+            Self::merge_domain_lists(managed.to_vec(), user_entries)
+        } else {
+            managed.to_vec()
+        }
     }
 
     fn merge_domain_lists(mut managed: Vec<String>, user_entries: &[String]) -> Vec<String> {

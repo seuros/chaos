@@ -16,6 +16,7 @@ use crate::status_indicator_widget::StatusDetailsCapitalization;
 use super::super::super::ChatWidget;
 use super::super::super::core::ExecProcessSummary;
 use super::super::super::core::ExecWaitStreak;
+use super::super::super::core::active_cell_as;
 use super::super::super::core::is_exec_source;
 use super::super::super::core::is_standard_tool_call;
 use super::super::super::interrupts::QueuedInterrupt;
@@ -44,11 +45,7 @@ impl ChatWidget {
             return;
         }
 
-        let Some(cell) = self
-            .active_cell
-            .as_mut()
-            .and_then(|c| c.as_any_mut().downcast_mut::<ExecCell>())
-        else {
+        let Some(cell) = active_cell_as::<ExecCell>(&mut self.active_cell) else {
             return;
         };
 

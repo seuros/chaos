@@ -17,6 +17,14 @@ pub fn line_to_static(line: &Line<'_>) -> Line<'static> {
     }
 }
 
+/// Concatenate the span contents of a line into a plain string.
+pub fn line_plain_text(line: &Line<'_>) -> String {
+    line.spans
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect()
+}
+
 /// Append owned copies of borrowed lines to `out`.
 pub fn push_owned_lines<'a>(src: &[Line<'a>], out: &mut Vec<Line<'static>>) {
     for l in src {

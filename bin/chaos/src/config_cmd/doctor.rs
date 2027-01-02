@@ -47,20 +47,18 @@ pub(super) async fn run(home: PathBuf, scope: SettingsScope) -> anyhow::Result<(
     for (label, error) in &report.issues {
         println!("  {label}: {error}");
     }
-    if report
-        .issues
-        .iter()
-        .any(|(label, _)| label.starts_with("reflex."))
-    {
+    let has_issue = |prefix: &str| {
+        report
+            .issues
+            .iter()
+            .any(|(label, _)| label.starts_with(prefix))
+    };
+    if has_issue("reflex.") {
         println!(
             "Open /reflex on this installation and edit the affected backend to save a new key."
         );
     }
-    if report
-        .issues
-        .iter()
-        .any(|(label, _)| label.starts_with("mcp."))
-    {
+    if has_issue("mcp.") {
         println!("Check the affected MCP registrations and configure their credentials locally.");
     }
     anyhow::ensure!(report.issues.is_empty(), "local credential check failed");

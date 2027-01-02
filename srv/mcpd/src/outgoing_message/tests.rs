@@ -13,16 +13,20 @@ struct Fixture {
     urls: Arc<UrlElicitations>,
 }
 
+fn empty_form(f: &Fixture, message: &str) -> ResponseReceiver {
+    f.outgoing.request_form(
+        message.into(),
+        json!({"type": "object", "properties": {}}),
+        None,
+    )
+}
+
 #[tokio::test]
 async fn session_close_cancels_own_pending_request_without_touching_other_sessions() -> Result<()> {
     let mut f = fixture("2025-11-25", json!({"elicitation": {}})).await?;
     let (closed, lifetime) = watch::channel(false);
     f.outgoing = f.outgoing.with_lifetime(lifetime);
-    let receiver = f.outgoing.request_form(
-        "pending".into(),
-        json!({"type": "object", "properties": {}}),
-        None,
-    );
+    let receiver = empty_form(&f, "pending");
     let _request = f.next().await?;
     assert_eq!(f.multiplexer.pending_count(), 1);
     closed.send_replace(true);
@@ -76,16 +80,7 @@ async fn stale_sender_does_not_deliver_to_a_replacement_with_the_same_textual_id
         )
         .await;
     assert_eq!(f.server.notification_queue_stats().accepted, before);
-    assert!(
-        f.outgoing
-            .request_form(
-                "old approval".into(),
-                json!({"type": "object", "properties": {}}),
-                None,
-            )
-            .await
-            .is_err()
-    );
+    assert!(empty_form(&f, "old approval").await.is_err());
     Ok(())
 }
 
@@ -175,22 +170,14 @@ async fn response(receiver: ResponseReceiver) -> Result<Value> {
 #[tokio::test]
 async fn full_client_request_queue_fails_without_leaking_or_displacing_requests() -> Result<()> {
     let mut f = fixture_with_request_capacity("2025-11-25", json!({"elicitation": {}}), 1).await?;
-    let first = f.outgoing.request_form(
-        "first".into(),
-        json!({"type": "object", "properties": {}}),
-        None,
-    );
+    let first = empty_form(&f, "first");
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         while f.requests.len() != 1 {
             tokio::task::yield_now().await;
         }
     })
     .await?;
-    let overflow = f.outgoing.request_form(
-        "overflow".into(),
-        json!({"type": "object", "properties": {}}),
-        None,
-    );
+    let overflow = empty_form(&f, "overflow");
     assert!(
         tokio::time::timeout(std::time::Duration::from_secs(2), overflow)
             .await??
@@ -209,11 +196,7 @@ async fn full_client_request_queue_fails_without_leaking_or_displacing_requests(
 async fn closed_client_request_queue_fails_without_a_pending_request() -> Result<()> {
     let mut f = fixture_with_request_capacity("2025-11-25", json!({"elicitation": {}}), 1).await?;
     f.requests.close();
-    let receiver = f.outgoing.request_form(
-        "closed".into(),
-        json!({"type": "object", "properties": {}}),
-        None,
-    );
+    let receiver = empty_form(&f, "closed");
     assert!(
         tokio::time::timeout(std::time::Duration::from_secs(2), receiver)
             .await??
@@ -300,9 +283,7 @@ async fn missing_capabilities_and_invalid_schema_never_write() -> Result<()> {
 #[tokio::test]
 async fn dropping_response_receiver_cancels_pending_request() -> Result<()> {
     let mut f = fixture("2025-11-25", json!({"elicitation":{}})).await?;
-    let receiver =
-        f.outgoing
-            .request_form("ask".into(), json!({"type":"object","properties":{}}), None);
+    let receiver = empty_form(&f, "ask");
     let _request = f.next().await?;
     assert_eq!(f.multiplexer.pending_count(), 1);
     drop(receiver);

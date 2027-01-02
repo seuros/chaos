@@ -2,6 +2,7 @@ use crate::auth::AuthProvider;
 use crate::endpoint::session::EndpointSession;
 use crate::error::ApiError;
 use crate::provider::Provider;
+use crate::rate_limits::parse_header_str;
 use crate::responses_adapter::ModelsListResponse;
 use chaos_abi::AbiModelInfo;
 use chaos_client::HttpTransport;
@@ -68,11 +69,7 @@ impl<T: HttpTransport, A: AuthProvider> ModelsClient<T, A> {
             )
             .await?;
 
-        let header_etag = resp
-            .headers
-            .get(ETAG)
-            .and_then(|value| value.to_str().ok())
-            .map(ToString::to_string);
+        let header_etag = parse_header_str(&resp.headers, ETAG).map(ToString::to_string);
 
         let models = decode_catalog(&resp.body)
             .map_err(|e| ApiError::Stream(format!("failed to decode models response: {e}")))?;

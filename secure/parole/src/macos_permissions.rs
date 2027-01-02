@@ -1,8 +1,6 @@
 use std::collections::BTreeSet;
 
 use chaos_ipc::models::MacOsAutomationPermission;
-use chaos_ipc::models::MacOsContactsPermission;
-use chaos_ipc::models::MacOsPreferencesPermission;
 use chaos_ipc::models::MacOsSeatbeltProfileExtensions;
 
 /// Merges macOS seatbelt profile extensions by taking the permissive union of
@@ -17,7 +15,7 @@ pub fn merge_seatbelt_profile_extensions(
 
     match base {
         Some(base) => Some(MacOsSeatbeltProfileExtensions {
-            macos_preferences: union_preferences_permission(
+            macos_preferences: union_ranked_permission(
                 &base.macos_preferences,
                 &permissions.macos_preferences,
             ),
@@ -29,7 +27,7 @@ pub fn merge_seatbelt_profile_extensions(
             macos_accessibility: base.macos_accessibility || permissions.macos_accessibility,
             macos_calendar: base.macos_calendar || permissions.macos_calendar,
             macos_reminders: base.macos_reminders || permissions.macos_reminders,
-            macos_contacts: union_contacts_permission(
+            macos_contacts: union_ranked_permission(
                 &base.macos_contacts,
                 &permissions.macos_contacts,
             ),
@@ -68,21 +66,7 @@ pub fn intersect_seatbelt_profile_extensions(
 ///
 /// The larger rank wins: `None < ReadOnly < ReadWrite`. When both sides have
 /// the same rank, this keeps `base`.
-fn union_preferences_permission(
-    base: &MacOsPreferencesPermission,
-    requested: &MacOsPreferencesPermission,
-) -> MacOsPreferencesPermission {
-    if base < requested {
-        requested.clone()
-    } else {
-        base.clone()
-    }
-}
-
-fn union_contacts_permission(
-    base: &MacOsContactsPermission,
-    requested: &MacOsContactsPermission,
-) -> MacOsContactsPermission {
+fn union_ranked_permission<T: PartialOrd + Clone>(base: &T, requested: &T) -> T {
     if base < requested {
         requested.clone()
     } else {

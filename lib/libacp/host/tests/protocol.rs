@@ -267,6 +267,16 @@ async fn session(connection: &AcpConnection) -> SessionId {
         .session_id
 }
 
+async fn eventually(ready: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !ready() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
 fn prompt(id: &SessionId, text: &str) -> PromptRequest {
     PromptRequest::new(id.clone(), vec![ContentBlock::Text(TextContent::new(text))])
 }

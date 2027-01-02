@@ -48,12 +48,7 @@ pub(super) async fn run() {
             }),
         });
         let history = drain_insert_history(&mut rx);
-        let text = history
-            .iter()
-            .flatten()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = cells_display_text(&history);
         assert!(text.contains("Logo caption"));
         assert!(text.contains("Image 1×1 · preview"));
         assert!(!text.contains("tool result (image output)"));

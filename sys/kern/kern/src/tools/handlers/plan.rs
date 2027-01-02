@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{extract_function_arguments, parse_arguments};
 use crate::chaos::{Session, TurnContext};
-use crate::client_common::tools::{ResponsesApiTool, ToolSpec};
+use crate::client_common::tools::ToolSpec;
 use crate::function_tool::FunctionCallError;
 use crate::tools::context::{FunctionToolOutput, ToolInvocation};
 use crate::tools::registry::{ToolHandler, ToolKind};
@@ -244,9 +244,9 @@ pub(crate) fn planning_tool(
              cancel_mcp_task and the returned background task ID.",
         ),
     );
-    ToolSpec::Function(ResponsesApiTool {
-        name: if authoring { "plan" } else { "plan_progress" }.into(),
-        description: if authoring {
+    ToolSpec::function(
+        if authoring { "plan" } else { "plan_progress" },
+        if authoring {
             "Author durable database plans. Use locate for the current checkout binding \
              (null if unbound), workspaces for paginated workspace discovery, then \
              list/projects with an explicit workspace. Attach explicitly before \
@@ -259,17 +259,11 @@ pub(crate) fn planning_tool(
              conflicts require re-reading, not blind retries. For intent or \
              structural changes, switch to Plan mode yourself, revise, then \
              return to execution."
-        }
-        .into(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["action".into()]),
-            additional_properties: Some(false.into()),
         },
-        output_schema: None,
-    })
+        properties,
+        Some(vec!["action".into()]),
+        None,
+    )
 }
 
 impl ToolHandler for PlanHandler {

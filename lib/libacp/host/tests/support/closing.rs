@@ -53,13 +53,7 @@ async fn close_gates_new_work_until_cancellation_has_joined() {
         let id = id.clone();
         tokio::spawn(async move { client.request(CloseSessionRequest::new(id)).await })
     };
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while observations.cancels.load(Ordering::SeqCst) == 0 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    eventually(|| observations.cancels.load(Ordering::SeqCst) != 0).await;
     assert!(!closing.is_finished());
     assert!(client.request(prompt(&id, "no")).await.is_err());
     assert!(client.request(CloseSessionRequest::new(id)).await.is_err());

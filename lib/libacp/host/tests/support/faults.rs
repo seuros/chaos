@@ -251,13 +251,7 @@ async fn dropping_serve_during_a_prompt_still_runs_bounded_native_cleanup() {
     task.abort();
     let _ = task.await;
     assert!(prompt.await.unwrap().is_err());
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while observations.shutdowns.load(Ordering::SeqCst) != 1 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    eventually(|| observations.shutdowns.load(Ordering::SeqCst) == 1).await;
     let _ = connection.disconnect().await;
 }
 
@@ -320,19 +314,11 @@ async fn unsupported_content_is_rejected_without_invalidating_the_session() {
 async fn old_cancel_hook_cannot_outlive_the_turn_and_interrupt_a_new_prompt() {
     let (mut peer, task, observations, id) = open(ConnectionLimits::default()).await;
     observations.slow_cancel.store(true, Ordering::SeqCst);
-    peer.send(json!({
-        "jsonrpc":"2.0","id":3,"method":"session/prompt",
-        "params":{"sessionId":id,"prompt":[{"type":"text","text":"wait"}]}
-    }))
-    .await;
+    peer.prompt(3, &id, "wait").await;
     peer.receive().await;
     peer.send(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":id}}))
         .await;
-    peer.send(json!({
-        "jsonrpc":"2.0","id":4,"method":"session/prompt",
-        "params":{"sessionId":id,"prompt":[{"type":"text","text":"overlap"}]}
-    }))
-    .await;
+    peer.prompt(4, &id, "overlap").await;
     let busy = peer.receive().await;
     assert_eq!(busy["id"], 4);
     assert!(busy.get("error").is_some());
@@ -340,11 +326,7 @@ async fn old_cancel_hook_cannot_outlive_the_turn_and_interrupt_a_new_prompt() {
     let cancelled = peer.receive().await;
     assert_eq!(cancelled["id"], 3);
     assert_eq!(cancelled["result"]["stopReason"], "cancelled");
-    peer.send(json!({
-        "jsonrpc":"2.0","id":5,"method":"session/prompt",
-        "params":{"sessionId":id,"prompt":[{"type":"text","text":"after"}]}
-    }))
-    .await;
+    peer.prompt(5, &id, "after").await;
     assert_eq!(
         peer.receive().await["params"]["update"]["content"]["text"],
         "2:after"

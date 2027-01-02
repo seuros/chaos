@@ -240,68 +240,29 @@ fn duration_from_millis(value: u64) -> Duration {
 }
 
 pub(crate) fn error_payload_for(error: JournalError) -> ErrorPayload {
-    match error {
-        JournalError::ExecutionNotFound => ErrorPayload {
-            code: ErrorCode::NotFound,
-            message: error.to_string(),
-            retryable: false,
-        },
-        JournalError::ExecutionConflict(_) => ErrorPayload {
-            code: ErrorCode::ExecutionConflict,
-            message: error.to_string(),
-            retryable: false,
-        },
-        JournalError::ProcessNotFound(_) => ErrorPayload {
-            code: ErrorCode::NotFound,
-            message: error.to_string(),
-            retryable: false,
-        },
-        JournalError::ProcessAlreadyExists(_) => ErrorPayload {
-            code: ErrorCode::AlreadyExists,
-            message: error.to_string(),
-            retryable: false,
-        },
-        JournalError::LeaseConflict { .. } => ErrorPayload {
-            code: ErrorCode::LeaseConflict,
-            message: error.to_string(),
-            retryable: true,
-        },
-        JournalError::LeaseExpired { .. } => ErrorPayload {
-            code: ErrorCode::LeaseExpired,
-            message: error.to_string(),
-            retryable: true,
-        },
-        JournalError::InvalidLease { .. } => ErrorPayload {
-            code: ErrorCode::InvalidLease,
-            message: error.to_string(),
-            retryable: false,
-        },
-        JournalError::SequenceConflict { .. } => ErrorPayload {
-            code: ErrorCode::SequenceConflict,
-            message: error.to_string(),
-            retryable: true,
-        },
-        JournalError::InvalidRequest(_) => ErrorPayload {
-            code: ErrorCode::InvalidRequest,
-            message: error.to_string(),
-            retryable: false,
-        },
-        JournalError::Db(ref err) => ErrorPayload {
-            code: ErrorCode::Internal,
-            message: error.to_string(),
-            retryable: is_retryable_db_error(err),
-        },
+    let (code, retryable) = match error {
+        JournalError::ExecutionNotFound => (ErrorCode::NotFound, false),
+        JournalError::ExecutionConflict(_) => (ErrorCode::ExecutionConflict, false),
+        JournalError::ProcessNotFound(_) => (ErrorCode::NotFound, false),
+        JournalError::ProcessAlreadyExists(_) => (ErrorCode::AlreadyExists, false),
+        JournalError::LeaseConflict { .. } => (ErrorCode::LeaseConflict, true),
+        JournalError::LeaseExpired { .. } => (ErrorCode::LeaseExpired, true),
+        JournalError::InvalidLease { .. } => (ErrorCode::InvalidLease, false),
+        JournalError::SequenceConflict { .. } => (ErrorCode::SequenceConflict, true),
+        JournalError::InvalidRequest(_) => (ErrorCode::InvalidRequest, false),
+        JournalError::Db(ref err) => (ErrorCode::Internal, is_retryable_db_error(err)),
         JournalError::Migrate(_)
         | JournalError::Io(_)
         | JournalError::Serialize { .. }
         | JournalError::Deserialize { .. }
         | JournalError::InvalidProcessId { .. }
         | JournalError::InvalidTimestamp { .. }
-        | JournalError::LeaseHistory { .. } => ErrorPayload {
-            code: ErrorCode::Internal,
-            message: error.to_string(),
-            retryable: false,
-        },
+        | JournalError::LeaseHistory { .. } => (ErrorCode::Internal, false),
+    };
+    ErrorPayload {
+        code,
+        message: error.to_string(),
+        retryable,
     }
 }
 

@@ -23,6 +23,15 @@ fn run_paused(future: impl std::future::Future<Output = ()>) {
         .block_on(future);
 }
 
+async fn expect_draw(draw_rx: &mut broadcast::Receiver<()>, timeout_message: &str) {
+    let draw = draw_rx
+        .recv()
+        .timeout(Duration::from_millis(50))
+        .await
+        .expect(timeout_message);
+    assert!(draw.is_ok(), "broadcast closed unexpectedly");
+}
+
 async fn test_schedule_frame_immediate_triggers_once() {
     let (draw_tx, mut draw_rx) = broadcast::channel(16);
     let requester = FrameRequester::new(draw_tx);
@@ -33,12 +42,7 @@ async fn test_schedule_frame_immediate_triggers_once() {
     time::advance(Duration::from_millis(1)).await;
 
     // First draw should arrive.
-    let first = draw_rx
-        .recv()
-        .timeout(Duration::from_millis(50))
-        .await
-        .expect("timed out waiting for first draw");
-    assert!(first.is_ok(), "broadcast closed unexpectedly");
+    expect_draw(&mut draw_rx, "timed out waiting for first draw").await;
 
     // No second draw should arrive.
     let second = draw_rx.recv().timeout(Duration::from_millis(20)).await;
@@ -58,12 +62,7 @@ async fn test_schedule_frame_in_triggers_at_delay() {
 
     // Advance past the deadline: one draw should fire.
     time::advance(Duration::from_millis(25)).await;
-    let first = draw_rx
-        .recv()
-        .timeout(Duration::from_millis(50))
-        .await
-        .expect("timed out waiting for scheduled draw");
-    assert!(first.is_ok(), "broadcast closed unexpectedly");
+    expect_draw(&mut draw_rx, "timed out waiting for scheduled draw").await;
 
     // No second draw should arrive.
     let second = draw_rx.recv().timeout(Duration::from_millis(20)).await;
@@ -83,12 +82,7 @@ async fn test_coalesces_multiple_requests_into_single_draw() {
     time::advance(Duration::from_millis(1)).await;
 
     // Expect only a single draw notification despite three requests.
-    let first = draw_rx
-        .recv()
-        .timeout(Duration::from_millis(50))
-        .await
-        .expect("timed out waiting for coalesced draw");
-    assert!(first.is_ok(), "broadcast closed unexpectedly");
+    expect_draw(&mut draw_rx, "timed out waiting for coalesced draw").await;
 
     // No additional draw should be sent for the same coalesced batch.
     let second = draw_rx.recv().timeout(Duration::from_millis(20)).await;
@@ -105,12 +99,11 @@ async fn test_coalesces_mixed_immediate_and_delayed_requests() {
 
     time::advance(Duration::from_millis(1)).await;
 
-    let first = draw_rx
-        .recv()
-        .timeout(Duration::from_millis(50))
-        .await
-        .expect("timed out waiting for coalesced immediate draw");
-    assert!(first.is_ok(), "broadcast closed unexpectedly");
+    expect_draw(
+        &mut draw_rx,
+        "timed out waiting for coalesced immediate draw",
+    )
+    .await;
 
     // The later delayed request should have been coalesced into the earlier one; no second draw.
     let second = draw_rx.recv().timeout(Duration::from_millis(120)).await;
@@ -123,12 +116,7 @@ async fn test_limits_draw_notifications_to_120fps() {
 
     requester.schedule_frame();
     time::advance(Duration::from_millis(1)).await;
-    let first = draw_rx
-        .recv()
-        .timeout(Duration::from_millis(50))
-        .await
-        .expect("timed out waiting for first draw");
-    assert!(first.is_ok(), "broadcast closed unexpectedly");
+    expect_draw(&mut draw_rx, "timed out waiting for first draw").await;
 
     requester.schedule_frame();
     time::advance(Duration::from_millis(1)).await;
@@ -139,12 +127,7 @@ async fn test_limits_draw_notifications_to_120fps() {
     );
 
     time::advance(MIN_FRAME_INTERVAL).await;
-    let second = draw_rx
-        .recv()
-        .timeout(Duration::from_millis(50))
-        .await
-        .expect("timed out waiting for second draw");
-    assert!(second.is_ok(), "broadcast closed unexpectedly");
+    expect_draw(&mut draw_rx, "timed out waiting for second draw").await;
 }
 
 async fn test_rate_limit_clamps_early_delayed_requests() {
@@ -153,12 +136,7 @@ async fn test_rate_limit_clamps_early_delayed_requests() {
 
     requester.schedule_frame();
     time::advance(Duration::from_millis(1)).await;
-    let first = draw_rx
-        .recv()
-        .timeout(Duration::from_millis(50))
-        .await
-        .expect("timed out waiting for first draw");
-    assert!(first.is_ok(), "broadcast closed unexpectedly");
+    expect_draw(&mut draw_rx, "timed out waiting for first draw").await;
 
     requester.schedule_frame_in(Duration::from_millis(1));
 
@@ -170,12 +148,7 @@ async fn test_rate_limit_clamps_early_delayed_requests() {
     );
 
     time::advance(MIN_FRAME_INTERVAL).await;
-    let second = draw_rx
-        .recv()
-        .timeout(Duration::from_millis(50))
-        .await
-        .expect("timed out waiting for clamped draw");
-    assert!(second.is_ok(), "broadcast closed unexpectedly");
+    expect_draw(&mut draw_rx, "timed out waiting for clamped draw").await;
 }
 
 async fn test_rate_limit_does_not_delay_future_draws() {
@@ -184,12 +157,7 @@ async fn test_rate_limit_does_not_delay_future_draws() {
 
     requester.schedule_frame();
     time::advance(Duration::from_millis(1)).await;
-    let first = draw_rx
-        .recv()
-        .timeout(Duration::from_millis(50))
-        .await
-        .expect("timed out waiting for first draw");
-    assert!(first.is_ok(), "broadcast closed unexpectedly");
+    expect_draw(&mut draw_rx, "timed out waiting for first draw").await;
 
     requester.schedule_frame_in(Duration::from_millis(50));
 
@@ -198,12 +166,7 @@ async fn test_rate_limit_does_not_delay_future_draws() {
     assert!(early.is_err(), "draw fired too early");
 
     time::advance(Duration::from_millis(1)).await;
-    let second = draw_rx
-        .recv()
-        .timeout(Duration::from_millis(50))
-        .await
-        .expect("timed out waiting for delayed draw");
-    assert!(second.is_ok(), "broadcast closed unexpectedly");
+    expect_draw(&mut draw_rx, "timed out waiting for delayed draw").await;
 }
 
 async fn test_multiple_delayed_requests_coalesce_to_earliest() {
@@ -222,12 +185,11 @@ async fn test_multiple_delayed_requests_coalesce_to_earliest() {
 
     // Advance past the earliest deadline: one draw should fire.
     time::advance(Duration::from_millis(20)).await;
-    let first = draw_rx
-        .recv()
-        .timeout(Duration::from_millis(50))
-        .await
-        .expect("timed out waiting for earliest coalesced draw");
-    assert!(first.is_ok(), "broadcast closed unexpectedly");
+    expect_draw(
+        &mut draw_rx,
+        "timed out waiting for earliest coalesced draw",
+    )
+    .await;
 
     // No additional draw should fire for the later delayed requests.
     let second = draw_rx.recv().timeout(Duration::from_millis(120)).await;

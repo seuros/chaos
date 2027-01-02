@@ -1,100 +1,41 @@
 use super::*;
+use core_test_support::sse_final_message;
 
 /// A login made outside the session, like `chaos mcp login` in another
 /// terminal, reaches it on the next turn; rejected credentials are tried once.
 #[test]
 #[serial(process_env)]
 fn a_login_from_elsewhere_is_picked_up_on_the_next_turn() -> anyhow::Result<()> {
-    std::thread::Builder::new()
-        .name("a_login_from_elsewhere_is_picked_up_on_the_next_turn".to_string())
-        .stack_size(8 * 1024 * 1024)
-        .spawn(|| -> anyhow::Result<()> {
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
-                .enable_all()
-                .build()?
-                .block_on(a_login_from_elsewhere_is_picked_up_on_the_next_turn_impl())
-        })?
-        .join()
-        .map_err(|_| anyhow::anyhow!("a_login_from_elsewhere_is_picked_up panicked"))?
+    run_on_large_stack(
+        "a_login_from_elsewhere_is_picked_up_on_the_next_turn",
+        2,
+        "a_login_from_elsewhere_is_picked_up panicked",
+        a_login_from_elsewhere_is_picked_up_on_the_next_turn_impl,
+    )
 }
 
 #[expect(clippy::expect_used, reason = "test body run on a large-stack thread")]
 async fn a_login_from_elsewhere_is_picked_up_on_the_next_turn_impl() -> anyhow::Result<()> {
-    use wiremock::matchers::header;
-    use wiremock::matchers::method;
-    use wiremock::matchers::path;
-
     let server = responses::start_mock_server().await;
     let server_name = "play";
     let tool_name = format!("mcp__{server_name}__echo");
 
     let mcp = wiremock::MockServer::start().await;
-    wiremock::Mock::given(method("POST"))
-        .and(path("/mcp"))
-        .and(header("authorization", "Bearer access-good"))
-        .respond_with(EchoMcpResponder)
-        .with_priority(1)
-        .mount(&mcp)
-        .await;
-    wiremock::Mock::given(method("POST"))
-        .and(path("/mcp"))
-        .respond_with(wiremock::ResponseTemplate::new(401))
-        .with_priority(10)
-        .mount(&mcp)
-        .await;
+    mount_bearer_echo(&mcp, "Bearer access-good").await;
     let server_url = format!("{}/mcp", mcp.uri());
-    let presented = async |token: &str| {
-        mcp.received_requests()
-            .await
-            .unwrap_or_default()
-            .iter()
-            .filter(|request| {
-                request
-                    .headers
-                    .get("authorization")
-                    .is_some_and(|value| value == format!("Bearer {token}").as_str())
-            })
-            .count()
-    };
+    let presented = async |token: &str| bearer_request_count(&mcp, token).await;
 
-    let home = Arc::new(tempdir()?);
-    let _chaos_home_guard = EnvVarGuard::set("CHAOS_HOME", home.path().as_os_str());
-    chaos_vault::testing::isolate();
+    let (home, _chaos_home_guard) = isolated_chaos_home()?;
     let url = server_url.clone();
-    let fixture = test_chaos()
+    let fixture = streamable_http_builder(server_name, url, Duration::from_secs(5))
         .with_home(home.clone())
-        .with_config(move |config| {
-            insert_mcp_server(
-                config,
-                server_name,
-                mcp_server_config(
-                    McpServerTransportConfig::StreamableHttp {
-                        url,
-                        bearer_token: None,
-                        bearer_token_env_var: None,
-                        http_headers: None,
-                        env_http_headers: None,
-                    },
-                    Duration::from_secs(5),
-                ),
-            );
-        })
         .build(&server)
         .await?;
 
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         fixture.process.submit(Op::ListMcpTools).await?;
-        let EventMsg::McpListToolsResponse(list) = wait_for_event_with_timeout(
-            &fixture.process,
-            |ev| matches!(ev, EventMsg::McpListToolsResponse(_)),
-            Duration::from_secs(10),
-        )
-        .await
-        else {
-            unreachable!("event guard guarantees McpListToolsResponse");
-        };
+        let list = wait_for_mcp_tool_list(&fixture.process).await;
         if matches!(
             list.server_statuses.get(server_name),
             Some(chaos_ipc::protocol::McpStartupStatus::Failed { .. })
@@ -106,14 +47,7 @@ async fn a_login_from_elsewhere_is_picked_up_on_the_next_turn_impl() -> anyhow::
     }
 
     let turn = async |text: &str| -> anyhow::Result<Vec<String>> {
-        let mock = mount_sse_once(
-            &server,
-            responses::sse(vec![
-                responses::ev_assistant_message("msg", "done"),
-                responses::ev_completed("resp"),
-            ]),
-        )
-        .await;
+        let mock = mount_sse_once(&server, sse_final_message("msg", "done", "resp")).await;
         fixture.submit_turn(text).await?;
         let body = mock.single_request().body_json();
         Ok(response_tool_names(&body)

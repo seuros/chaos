@@ -1,3 +1,4 @@
+use crate::harness::attr_map;
 use crate::harness::build_metrics_with_defaults;
 use crate::harness::counter_attributes;
 use crate::harness::counter_value;
@@ -7,7 +8,6 @@ use crate::harness::latest_metrics;
 use chaos_snitch::metrics::Result;
 use chaos_test_fixtures::TEST_MODEL;
 use pretty_assertions::assert_eq;
-use std::collections::BTreeMap;
 
 // Ensures counters/histograms render with default + per-call tags.
 #[test]
@@ -24,10 +24,10 @@ fn send_builds_payload_with_tags_and_histograms() -> Result<()> {
     assert_eq!(counter_value(&resource_metrics, "chaos.turns"), 1);
     let counter_attributes = counter_attributes(&resource_metrics, "chaos.turns");
 
-    let expected_counter_attributes = BTreeMap::from([
-        ("service".to_string(), "chaos-cli".to_string()),
-        ("env".to_string(), "dev".to_string()),
-        ("model".to_string(), TEST_MODEL.to_string()),
+    let expected_counter_attributes = attr_map(&[
+        ("service", "chaos-cli"),
+        ("env", "dev"),
+        ("model", TEST_MODEL),
     ]);
     assert_eq!(counter_attributes, expected_counter_attributes);
 
@@ -39,11 +39,8 @@ fn send_builds_payload_with_tags_and_histograms() -> Result<()> {
     assert_eq!(count, 1);
 
     let histogram_attrs = histogram_attributes(&resource_metrics, "chaos.tool_latency");
-    let expected_histogram_attributes = BTreeMap::from([
-        ("service".to_string(), "chaos-cli".to_string()),
-        ("env".to_string(), "prod".to_string()),
-        ("tool".to_string(), "shell".to_string()),
-    ]);
+    let expected_histogram_attributes =
+        attr_map(&[("service", "chaos-cli"), ("env", "prod"), ("tool", "shell")]);
     assert_eq!(histogram_attrs, expected_histogram_attributes);
 
     Ok(())
@@ -71,21 +68,21 @@ fn send_merges_default_tags_per_line() -> Result<()> {
         (
             "chaos.alpha",
             1,
-            BTreeMap::from([
-                ("component".to_string(), "alpha".to_string()),
-                ("env".to_string(), "dev".to_string()),
-                ("region".to_string(), "us".to_string()),
-                ("service".to_string(), "chaos-cli".to_string()),
+            attr_map(&[
+                ("component", "alpha"),
+                ("env", "dev"),
+                ("region", "us"),
+                ("service", "chaos-cli"),
             ]),
         ),
         (
             "chaos.beta",
             2,
-            BTreeMap::from([
-                ("component".to_string(), "beta".to_string()),
-                ("env".to_string(), "prod".to_string()),
-                ("region".to_string(), "us".to_string()),
-                ("service".to_string(), "worker".to_string()),
+            attr_map(&[
+                ("component", "beta"),
+                ("env", "prod"),
+                ("region", "us"),
+                ("service", "worker"),
             ]),
         ),
     ] {

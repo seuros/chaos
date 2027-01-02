@@ -107,26 +107,25 @@ async fn sqlite_billing_retirement_refuses_to_destroy_existing_financial_evidenc
         )
         .execute(&mut connection)
         .await?;
-        let (table, evidence) = if reconciliation {
-            sqlx::query(
+        let (table, insert, evidence) = if reconciliation {
+            (
+                "execution_reconciliations",
                 "INSERT INTO execution_reconciliations
                  (reconciliation_id,scope,session_id,turn_id,invocation_id,
                   receipt_key,record_json,created_at_ms)
                  VALUES ('external','local','session','turn','invocation','receipt',
                          '{\"charged\":\"retained\"}',1)",
+                "{\"charged\":\"retained\"}",
             )
-            .execute(&mut connection)
-            .await?;
-            ("execution_reconciliations", "{\"charged\":\"retained\"}")
         } else {
-            sqlx::query(
+            (
+                "execution_price_schedules",
                 "INSERT INTO execution_price_schedules (scope,version,schedule_json,created_at_ms)
                  VALUES ('local','v1','{\"prices\":\"retained\"}',1)",
+                "{\"prices\":\"retained\"}",
             )
-            .execute(&mut connection)
-            .await?;
-            ("execution_price_schedules", "{\"prices\":\"retained\"}")
         };
+        sqlx::query(insert).execute(&mut connection).await?;
         // Repeated startup failures must roll back DDL and preserve exact bytes.
         for _ in 0..2 {
             let error = STATE_MIGRATOR.run(&mut connection).await.unwrap_err();

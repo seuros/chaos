@@ -65,15 +65,19 @@ allowed_domains = ["openai.com"]
     );
 }
 
+fn minimal_read_filesystem() -> Option<FilesystemPermissionsToml> {
+    Some(FilesystemPermissionsToml {
+        entries: BTreeMap::from([(
+            ":minimal".to_string(),
+            FilesystemPermissionToml::Access(VfsAccessMode::Read),
+        )]),
+    })
+}
+
 #[test]
 fn permissions_profiles_network_populates_runtime_network_proxy_spec() -> std::io::Result<()> {
     let config = load_workspace_permission_profile(PermissionProfileToml {
-        filesystem: Some(FilesystemPermissionsToml {
-            entries: BTreeMap::from([(
-                ":minimal".to_string(),
-                FilesystemPermissionToml::Access(VfsAccessMode::Read),
-            )]),
-        }),
+        filesystem: minimal_read_filesystem(),
         network: Some(NetworkToml {
             enabled: Some(true),
             proxy_url: Some("http://127.0.0.1:43128".to_string()),
@@ -95,12 +99,7 @@ fn permissions_profiles_network_populates_runtime_network_proxy_spec() -> std::i
 #[test]
 fn permissions_profiles_network_disabled_by_default_does_not_start_proxy() -> std::io::Result<()> {
     let config = load_workspace_permission_profile(PermissionProfileToml {
-        filesystem: Some(FilesystemPermissionsToml {
-            entries: BTreeMap::from([(
-                ":minimal".to_string(),
-                FilesystemPermissionToml::Access(VfsAccessMode::Read),
-            )]),
-        }),
+        filesystem: minimal_read_filesystem(),
         network: Some(NetworkToml {
             allowed_domains: Some(vec!["openai.com".to_string()]),
             ..Default::default()
@@ -228,12 +227,7 @@ fn permissions_profiles_require_default_permissions() -> std::io::Result<()> {
                 entries: BTreeMap::from([(
                     "workspace".to_string(),
                     PermissionProfileToml {
-                        filesystem: Some(FilesystemPermissionsToml {
-                            entries: BTreeMap::from([(
-                                ":minimal".to_string(),
-                                FilesystemPermissionToml::Access(VfsAccessMode::Read),
-                            )]),
-                        }),
+                        filesystem: minimal_read_filesystem(),
                         network: None,
                     },
                 )]),
@@ -282,15 +276,20 @@ fn permissions_profiles_reject_writes_outside_workspace_root() -> std::io::Resul
 
 #[test]
 fn permissions_profiles_reject_nested_entries_for_non_project_roots() -> std::io::Result<()> {
-    let err = load_workspace_permission_profile(scoped_read_profile(":minimal", "docs"))
-        .expect_err("nested entries outside :project_roots should be rejected");
-
-    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
-    assert_eq!(
-        err.to_string(),
-        "filesystem path `:minimal` does not support nested entries"
+    assert_scoped_read_profile_rejected(
+        ":minimal",
+        "docs",
+        "nested entries outside :project_roots should be rejected",
+        "filesystem path `:minimal` does not support nested entries",
     );
     Ok(())
+}
+
+fn assert_scoped_read_profile_rejected(path: &str, subpath: &str, why: &str, message: &str) {
+    let err = load_workspace_permission_profile(scoped_read_profile(path, subpath)).expect_err(why);
+
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(err.to_string(), message);
 }
 
 fn scoped_read_profile(path: &str, subpath: &str) -> PermissionProfileToml {
@@ -450,14 +449,11 @@ fn permissions_profiles_allow_empty_filesystem_with_warning() -> std::io::Result
 
 #[test]
 fn permissions_profiles_reject_project_root_parent_traversal() -> std::io::Result<()> {
-    let err =
-        load_workspace_permission_profile(scoped_read_profile(":project_roots", "../sibling"))
-            .expect_err("parent traversal should be rejected for project root subpaths");
-
-    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
-    assert_eq!(
-        err.to_string(),
-        "filesystem subpath `../sibling` must be a descendant path without `.` or `..` components"
+    assert_scoped_read_profile_rejected(
+        ":project_roots",
+        "../sibling",
+        "parent traversal should be rejected for project root subpaths",
+        "filesystem subpath `../sibling` must be a descendant path without `.` or `..` components",
     );
     Ok(())
 }
@@ -465,12 +461,7 @@ fn permissions_profiles_reject_project_root_parent_traversal() -> std::io::Resul
 #[test]
 fn permissions_profiles_allow_network_enablement() -> std::io::Result<()> {
     let config = load_workspace_permission_profile(PermissionProfileToml {
-        filesystem: Some(FilesystemPermissionsToml {
-            entries: BTreeMap::from([(
-                ":minimal".to_string(),
-                FilesystemPermissionToml::Access(VfsAccessMode::Read),
-            )]),
-        }),
+        filesystem: minimal_read_filesystem(),
         network: Some(NetworkToml {
             enabled: Some(true),
             ..Default::default()

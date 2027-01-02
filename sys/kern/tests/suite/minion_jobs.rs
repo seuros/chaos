@@ -5,6 +5,7 @@ use core_test_support::responses::ev_response_created;
 use core_test_support::responses::sse;
 use core_test_support::responses::sse_response;
 use core_test_support::responses::start_mock_server;
+use core_test_support::sse_with_event;
 use core_test_support::test_chaos::test_chaos;
 use regex_lite::Regex;
 use serde_json::Value;
@@ -15,6 +16,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use wiremock::Mock;
+use wiremock::MockServer;
 use wiremock::Respond;
 use wiremock::ResponseTemplate;
 use wiremock::matchers::method;
@@ -54,96 +56,84 @@ impl StopAfterFirstResponder {
 
 impl Respond for StopAfterFirstResponder {
     fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
-        let body_bytes = decode_body_bytes(request);
-        let body: Value = serde_json::from_slice(&body_bytes).unwrap_or(Value::Null);
-
-        if has_function_call_output(&body) {
-            return sse_response(sse(vec![
-                ev_response_created("resp-tool"),
-                ev_completed("resp-tool"),
-            ]));
-        }
-
-        if let Some((job_id, item_id)) = extract_job_and_item(&body) {
-            let call_index = self.worker_calls.fetch_add(1, Ordering::SeqCst);
-            let call_id = format!("call-worker-{call_index}");
-            let stop = call_index == 0;
-            let args = json!({
-                "job_id": job_id,
-                "item_id": item_id,
-                "result": { "item_id": item_id },
-                "stop": stop,
-            });
-            let args_json = serde_json::to_string(&args).unwrap_or_else(|err| {
-                panic!("worker args serialize: {err}");
-            });
-            return sse_response(sse(vec![
-                ev_response_created("resp-worker"),
-                ev_function_call(&call_id, "report_minion_job_result", &args_json),
-                ev_completed("resp-worker"),
-            ]));
-        }
-
-        if !self.seen_main.swap(true, Ordering::SeqCst) {
-            return sse_response(sse(vec![
-                ev_response_created("resp-main"),
-                ev_function_call("call-spawn", "spawn_minions_on_csv", &self.spawn_args_json),
-                ev_completed("resp-main"),
-            ]));
-        }
-
-        sse_response(sse(vec![
-            ev_response_created("resp-default"),
-            ev_completed("resp-default"),
-        ]))
+        respond_to_minion_request(
+            request,
+            &self.spawn_args_json,
+            &self.seen_main,
+            &self.worker_calls,
+            true,
+        )
     }
 }
 
 impl Respond for MinionJobsResponder {
     fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
-        let body_bytes = decode_body_bytes(request);
-        let body: Value = serde_json::from_slice(&body_bytes).unwrap_or(Value::Null);
-
-        if has_function_call_output(&body) {
-            return sse_response(sse(vec![
-                ev_response_created("resp-tool"),
-                ev_completed("resp-tool"),
-            ]));
-        }
-
-        if let Some((job_id, item_id)) = extract_job_and_item(&body) {
-            let call_id = format!(
-                "call-worker-{}",
-                self.call_counter.fetch_add(1, Ordering::SeqCst)
-            );
-            let args = json!({
-                "job_id": job_id,
-                "item_id": item_id,
-                "result": { "item_id": item_id }
-            });
-            let args_json = serde_json::to_string(&args).unwrap_or_else(|err| {
-                panic!("worker args serialize: {err}");
-            });
-            return sse_response(sse(vec![
-                ev_response_created("resp-worker"),
-                ev_function_call(&call_id, "report_minion_job_result", &args_json),
-                ev_completed("resp-worker"),
-            ]));
-        }
-
-        if !self.seen_main.swap(true, Ordering::SeqCst) {
-            return sse_response(sse(vec![
-                ev_response_created("resp-main"),
-                ev_function_call("call-spawn", "spawn_minions_on_csv", &self.spawn_args_json),
-                ev_completed("resp-main"),
-            ]));
-        }
-
-        sse_response(sse(vec![
-            ev_response_created("resp-default"),
-            ev_completed("resp-default"),
-        ]))
+        respond_to_minion_request(
+            request,
+            &self.spawn_args_json,
+            &self.seen_main,
+            &self.call_counter,
+            false,
+        )
     }
+}
+
+fn respond_to_minion_request(
+    request: &wiremock::Request,
+    spawn_args_json: &str,
+    seen_main: &AtomicBool,
+    worker_calls: &AtomicUsize,
+    stop_after_first: bool,
+) -> ResponseTemplate {
+    let body_bytes = decode_body_bytes(request);
+    let body: Value = serde_json::from_slice(&body_bytes).unwrap_or(Value::Null);
+
+    if has_function_call_output(&body) {
+        return sse_response(sse(vec![
+            ev_response_created("resp-tool"),
+            ev_completed("resp-tool"),
+        ]));
+    }
+
+    if let Some((job_id, item_id)) = extract_job_and_item(&body) {
+        let call_index = worker_calls.fetch_add(1, Ordering::SeqCst);
+        let call_id = format!("call-worker-{call_index}");
+        let mut args = json!({
+            "job_id": job_id,
+            "item_id": item_id,
+            "result": { "item_id": item_id },
+        });
+        if stop_after_first {
+            args["stop"] = json!(call_index == 0);
+        }
+        let args_json = serde_json::to_string(&args).unwrap_or_else(|err| {
+            panic!("worker args serialize: {err}");
+        });
+        return sse_response(sse_with_event(
+            "resp-worker",
+            ev_function_call(&call_id, "report_minion_job_result", &args_json),
+        ));
+    }
+
+    if !seen_main.swap(true, Ordering::SeqCst) {
+        return sse_response(sse_with_event(
+            "resp-main",
+            ev_function_call("call-spawn", "spawn_minions_on_csv", spawn_args_json),
+        ));
+    }
+
+    sse_response(sse(vec![
+        ev_response_created("resp-default"),
+        ev_completed("resp-default"),
+    ]))
+}
+
+async fn mount_responder(server: &MockServer, responder: impl Respond + 'static) {
+    Mock::given(method("POST"))
+        .and(path_regex(".*/responses$"))
+        .respond_with(responder)
+        .mount(server)
+        .await;
 }
 
 fn decode_body_bytes(request: &wiremock::Request) -> Vec<u8> {
@@ -185,16 +175,15 @@ fn extract_job_and_item(body: &Value) -> Option<(String, String)> {
     if !combined.contains("You are processing one item for a generic minion job.") {
         return None;
     }
-    let job_id = Regex::new(r"Job ID:\s*([^\n]+)")
-        .ok()?
-        .captures(&combined)
-        .and_then(|caps| caps.get(1))
-        .map(|m| m.as_str().trim().to_string())?;
-    let item_id = Regex::new(r"Item ID:\s*([^\n]+)")
-        .ok()?
-        .captures(&combined)
-        .and_then(|caps| caps.get(1))
-        .map(|m| m.as_str().trim().to_string())?;
+    let capture = |pattern: &str| {
+        Regex::new(pattern)
+            .ok()?
+            .captures(&combined)
+            .and_then(|caps| caps.get(1))
+            .map(|m| m.as_str().trim().to_string())
+    };
+    let job_id = capture(r"Job ID:\s*([^\n]+)")?;
+    let item_id = capture(r"Item ID:\s*([^\n]+)")?;
     Some((job_id, item_id))
 }
 
@@ -217,6 +206,21 @@ fn parse_simple_csv_line(line: &str) -> Vec<String> {
     line.split(',').map(str::to_string).collect()
 }
 
+fn first_job_id(output_path: &std::path::Path, expected_rows: usize) -> Result<String> {
+    let output = fs::read_to_string(output_path)?;
+    let rows: Vec<&str> = output.lines().skip(1).collect();
+    assert_eq!(rows.len(), expected_rows);
+    Ok(rows
+        .first()
+        .and_then(|line| {
+            parse_simple_csv_line(line)
+                .iter()
+                .find(|value| value.len() == 36)
+                .cloned()
+        })
+        .expect("job_id from csv"))
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn report_minion_job_result_rejects_wrong_thread() -> Result<()> {
     let server = start_mock_server().await;
@@ -231,30 +235,13 @@ async fn report_minion_job_result_rejects_wrong_thread() -> Result<()> {
         "instruction": "Return {path}",
         "output_csv_path": output_path.display().to_string(),
     });
-    let args_json = serde_json::to_string(&args)?;
-
-    let responder = MinionJobsResponder::new(args_json);
-    Mock::given(method("POST"))
-        .and(path_regex(".*/responses$"))
-        .respond_with(responder)
-        .mount(&server)
-        .await;
+    let responder = MinionJobsResponder::new(serde_json::to_string(&args)?);
+    mount_responder(&server, responder).await;
 
     test.submit_turn("run job").await?;
 
     let db = test.process.runtime_db().expect("runtime db");
-    let output = fs::read_to_string(&output_path)?;
-    let rows: Vec<&str> = output.lines().skip(1).collect();
-    assert_eq!(rows.len(), 1);
-    let job_id = rows
-        .first()
-        .and_then(|line| {
-            parse_simple_csv_line(line)
-                .iter()
-                .find(|value| value.len() == 36)
-                .cloned()
-        })
-        .expect("job_id from csv");
+    let job_id = first_job_id(&output_path, 1)?;
     let job = db.minion_jobs().get(job_id.as_str()).await?.expect("job");
     let items = db
         .minion_jobs()
@@ -289,14 +276,8 @@ async fn spawn_minions_on_csv_runs_and_exports() -> Result<()> {
         "instruction": "Return {path}",
         "output_csv_path": output_path.display().to_string(),
     });
-    let args_json = serde_json::to_string(&args)?;
-
-    let responder = MinionJobsResponder::new(args_json);
-    Mock::given(method("POST"))
-        .and(path_regex(".*/responses$"))
-        .respond_with(responder)
-        .mount(&server)
-        .await;
+    let responder = MinionJobsResponder::new(serde_json::to_string(&args)?);
+    mount_responder(&server, responder).await;
 
     test.submit_turn("run batch job").await?;
 
@@ -323,14 +304,8 @@ async fn spawn_minions_on_csv_dedupes_item_ids() -> Result<()> {
         "id_column": "id",
         "output_csv_path": output_path.display().to_string(),
     });
-    let args_json = serde_json::to_string(&args)?;
-
-    let responder = MinionJobsResponder::new(args_json);
-    Mock::given(method("POST"))
-        .and(path_regex(".*/responses$"))
-        .respond_with(responder)
-        .mount(&server)
-        .await;
+    let responder = MinionJobsResponder::new(serde_json::to_string(&args)?);
+    mount_responder(&server, responder).await;
 
     test.submit_turn("run batch job with duplicate ids").await?;
 
@@ -375,26 +350,11 @@ async fn spawn_minions_on_csv_stop_halts_future_items() -> Result<()> {
 
     let worker_calls = Arc::new(AtomicUsize::new(0));
     let responder = StopAfterFirstResponder::new(args_json, worker_calls.clone());
-    Mock::given(method("POST"))
-        .and(path_regex(".*/responses$"))
-        .respond_with(responder)
-        .mount(&server)
-        .await;
+    mount_responder(&server, responder).await;
 
     test.submit_turn("run job").await?;
 
-    let output = fs::read_to_string(&output_path)?;
-    let rows: Vec<&str> = output.lines().skip(1).collect();
-    assert_eq!(rows.len(), 3);
-    let job_id = rows
-        .first()
-        .and_then(|line| {
-            parse_simple_csv_line(line)
-                .iter()
-                .find(|value| value.len() == 36)
-                .cloned()
-        })
-        .expect("job_id from csv");
+    let job_id = first_job_id(&output_path, 3)?;
     let db = test.process.runtime_db().expect("runtime db");
     let job = db.minion_jobs().get(job_id.as_str()).await?.expect("job");
     assert_eq!(job.status, chaos_proc::MinionJobStatus::Cancelled);

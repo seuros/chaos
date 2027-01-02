@@ -25,6 +25,47 @@ async fn message_history_log_id_follows_the_open_sqlite_file() -> anyhow::Result
     Ok(())
 }
 
+async fn temp_chaos_home() -> PathBuf {
+    let chaos_home = test_support::unique_temp_dir();
+    tokio::fs::create_dir_all(&chaos_home)
+        .await
+        .expect("create temp chaos home");
+    chaos_home
+}
+
+async fn open_test_db() -> (PathBuf, SqlitePool) {
+    let chaos_home = temp_chaos_home().await;
+    let pool = open_runtime_db(chaos_home.as_path())
+        .await
+        .expect("open runtime db");
+    (chaos_home, pool)
+}
+
+async fn sqlite_handle() -> RuntimeDbHandle {
+    RuntimeDbHandle::Sqlite(
+        StateRuntime::init(temp_chaos_home().await, "test-provider".to_string())
+            .await
+            .expect("open runtime"),
+    )
+}
+
+fn mcp_server(transport: chaos_sysctl::types::McpServerTransportConfig) -> McpServerConfig {
+    McpServerConfig {
+        transport,
+        enabled: true,
+        required: false,
+        disabled_reason: None,
+        startup_timeout_sec: None,
+        tool_timeout_sec: None,
+        enabled_tools: None,
+        disabled_tools: None,
+        scopes: None,
+        oauth_resource: None,
+        r#type: None,
+        oauth: None,
+    }
+}
+
 async fn assert_schema_object(pool: &SqlitePool, kind: &str, name: &str) {
     let row = sqlx::query("SELECT name FROM sqlite_master WHERE type = ? AND name = ?")
         .bind(kind)
@@ -39,14 +80,7 @@ async fn assert_schema_object(pool: &SqlitePool, kind: &str, name: &str) {
 
 #[tokio::test]
 async fn open_runtime_db_creates_unified_runtime_schema() {
-    let chaos_home = test_support::unique_temp_dir();
-    tokio::fs::create_dir_all(&chaos_home)
-        .await
-        .expect("create temp chaos home");
-
-    let pool = open_runtime_db(chaos_home.as_path())
-        .await
-        .expect("open runtime db");
+    let (chaos_home, pool) = open_test_db().await;
 
     for table_name in [
         "processes",
@@ -112,10 +146,7 @@ async fn open_runtime_db_creates_unified_runtime_schema() {
 
 #[tokio::test]
 async fn open_runtime_db_url_creates_schema() {
-    let chaos_home = test_support::unique_temp_dir();
-    tokio::fs::create_dir_all(&chaos_home)
-        .await
-        .expect("create temp chaos home");
+    let chaos_home = temp_chaos_home().await;
 
     let db_path = runtime_db_path(chaos_home.as_path());
     let db_url = format!("sqlite://{}", db_path.display());
@@ -209,16 +240,7 @@ async fn clamp_exchange_persists_postgres() {
 
 #[tokio::test]
 async fn clamp_exchange_persists() {
-    let chaos_home = test_support::unique_temp_dir();
-    tokio::fs::create_dir_all(&chaos_home)
-        .await
-        .expect("create temp chaos home");
-
-    let runtime = RuntimeDbHandle::Sqlite(
-        StateRuntime::init(chaos_home, "test-provider".to_string())
-            .await
-            .expect("open runtime"),
-    );
+    let runtime = sqlite_handle().await;
 
     let rec = ClampExchangeRecord {
         session_id: Some("sess-1".to_string()),
@@ -262,16 +284,7 @@ async fn clamp_exchange_persists() {
 
 #[tokio::test]
 async fn project_trust_round_trips() {
-    let chaos_home = test_support::unique_temp_dir();
-    tokio::fs::create_dir_all(&chaos_home)
-        .await
-        .expect("create temp chaos home");
-
-    let runtime = RuntimeDbHandle::Sqlite(
-        StateRuntime::init(chaos_home, "test-provider".to_string())
-            .await
-            .expect("open runtime"),
-    );
+    let runtime = sqlite_handle().await;
     let project_path = PathBuf::from("/tmp/trusted-project");
 
     assert_eq!(
@@ -309,39 +322,17 @@ async fn project_trust_round_trips() {
 
 #[tokio::test]
 async fn global_mcp_servers_round_trip() {
-    let chaos_home = test_support::unique_temp_dir();
-    tokio::fs::create_dir_all(&chaos_home)
-        .await
-        .expect("create temp chaos home");
-
-    let runtime = RuntimeDbHandle::Sqlite(
-        StateRuntime::init(chaos_home, "test-provider".to_string())
-            .await
-            .expect("open runtime"),
-    );
+    let runtime = sqlite_handle().await;
     let mut servers = std::collections::BTreeMap::new();
     servers.insert(
         "docs".to_string(),
-        McpServerConfig {
-            transport: chaos_sysctl::types::McpServerTransportConfig::Stdio {
-                command: "echo".to_string(),
-                args: vec!["hello".to_string()],
-                env: None,
-                env_vars: Vec::new(),
-                cwd: None,
-            },
-            enabled: true,
-            required: false,
-            disabled_reason: None,
-            startup_timeout_sec: None,
-            tool_timeout_sec: None,
-            enabled_tools: None,
-            disabled_tools: None,
-            scopes: None,
-            oauth_resource: None,
-            r#type: None,
-            oauth: None,
-        },
+        mcp_server(chaos_sysctl::types::McpServerTransportConfig::Stdio {
+            command: "echo".to_string(),
+            args: vec!["hello".to_string()],
+            env: None,
+            env_vars: Vec::new(),
+            cwd: None,
+        }),
     );
 
     assert!(
@@ -380,55 +371,28 @@ async fn global_mcp_servers_round_trip() {
 
 #[tokio::test]
 async fn global_mcp_server_upsert_and_delete_are_per_server() {
-    let chaos_home = test_support::unique_temp_dir();
-    tokio::fs::create_dir_all(&chaos_home)
-        .await
-        .expect("create temp chaos home");
+    let chaos_home = temp_chaos_home().await;
 
     let runtime = StateRuntime::init(chaos_home.clone(), "openai".to_string())
         .await
         .expect("init runtime");
 
-    let docs = McpServerConfig {
-        transport: chaos_sysctl::types::McpServerTransportConfig::Stdio {
-            command: "docs-server".to_string(),
-            args: vec!["--port".to_string(), "4000".to_string()],
-            env: None,
-            env_vars: Vec::new(),
-            cwd: None,
-        },
-        enabled: true,
-        required: false,
-        disabled_reason: None,
-        startup_timeout_sec: None,
-        tool_timeout_sec: None,
-        enabled_tools: None,
-        disabled_tools: None,
-        scopes: None,
-        oauth_resource: None,
-        r#type: None,
-        oauth: None,
-    };
-    let issues = McpServerConfig {
-        transport: chaos_sysctl::types::McpServerTransportConfig::StreamableHttp {
+    let docs = mcp_server(chaos_sysctl::types::McpServerTransportConfig::Stdio {
+        command: "docs-server".to_string(),
+        args: vec!["--port".to_string(), "4000".to_string()],
+        env: None,
+        env_vars: Vec::new(),
+        cwd: None,
+    });
+    let issues = mcp_server(
+        chaos_sysctl::types::McpServerTransportConfig::StreamableHttp {
             url: "https://example.com/issues".to_string(),
             bearer_token: Some("secret-token".to_string()),
             bearer_token_env_var: None,
             http_headers: None,
             env_http_headers: None,
         },
-        enabled: true,
-        required: false,
-        disabled_reason: None,
-        startup_timeout_sec: None,
-        tool_timeout_sec: None,
-        enabled_tools: None,
-        disabled_tools: None,
-        scopes: None,
-        oauth_resource: None,
-        r#type: None,
-        oauth: None,
-    };
+    );
 
     runtime
         .upsert_global_mcp_server("docs", &docs)
@@ -541,47 +505,12 @@ async fn operator_mcp_changes_are_audited_with_their_actor() -> anyhow::Result<(
 }
 
 async fn insert_process_row(pool: &SqlitePool) {
-    sqlx::query(
-        "INSERT INTO processes (
-                id, parent_process_id, fork_at_seq, source, source_json, model_provider, cwd,
-                created_at, updated_at, archived_at, title, sandbox_policy, approval_mode,
-                tokens_used, first_user_message, cli_version, agent_nickname, agent_role,
-                git_sha, git_branch, git_origin_url, memory_mode, model, reasoning_effort,
-                agent_path, process_name
-            ) VALUES (
-                ?, NULL, NULL, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?,
-                NULL, NULL, NULL, NULL, NULL, ?, NULL, NULL, NULL, NULL
-            )",
-    )
-    .bind("process-1")
-    .bind("cli")
-    .bind("\"cli\"")
-    .bind("openai")
-    .bind("/tmp")
-    .bind(1_i64)
-    .bind(1_i64)
-    .bind("")
-    .bind("")
-    .bind("")
-    .bind(0_i64)
-    .bind("")
-    .bind("")
-    .bind("enabled")
-    .execute(pool)
-    .await
-    .expect("insert process");
+    insert_test_process(pool, "process-1", None, None).await;
 }
 
 #[tokio::test]
 async fn journal_entries_are_append_only() {
-    let chaos_home = test_support::unique_temp_dir();
-    tokio::fs::create_dir_all(&chaos_home)
-        .await
-        .expect("create temp chaos home");
-
-    let pool = open_runtime_db(chaos_home.as_path())
-        .await
-        .expect("open runtime db");
+    let (_chaos_home, pool) = open_test_db().await;
 
     insert_process_row(&pool).await;
 
@@ -625,14 +554,7 @@ async fn journal_entries_are_append_only() {
 
 #[tokio::test]
 async fn processes_touch_trigger_updates_updated_at() {
-    let chaos_home = test_support::unique_temp_dir();
-    tokio::fs::create_dir_all(&chaos_home)
-        .await
-        .expect("create temp chaos home");
-
-    let pool = open_runtime_db(chaos_home.as_path())
-        .await
-        .expect("open runtime db");
+    let (_chaos_home, pool) = open_test_db().await;
 
     insert_process_row(&pool).await;
 
@@ -692,14 +614,7 @@ async fn insert_test_process(
 
 #[tokio::test]
 async fn process_closure_rows_are_materialized_from_parent_links() {
-    let chaos_home = test_support::unique_temp_dir();
-    tokio::fs::create_dir_all(&chaos_home)
-        .await
-        .expect("create temp chaos home");
-
-    let pool = open_runtime_db(chaos_home.as_path())
-        .await
-        .expect("open runtime db");
+    let (_chaos_home, pool) = open_test_db().await;
 
     insert_test_process(&pool, "root", None, None).await;
     insert_test_process(&pool, "child", Some("root"), Some(7)).await;
@@ -729,14 +644,7 @@ async fn process_closure_rows_are_materialized_from_parent_links() {
 
 #[tokio::test]
 async fn process_lineage_columns_are_immutable_after_insert() {
-    let chaos_home = test_support::unique_temp_dir();
-    tokio::fs::create_dir_all(&chaos_home)
-        .await
-        .expect("create temp chaos home");
-
-    let pool = open_runtime_db(chaos_home.as_path())
-        .await
-        .expect("open runtime db");
+    let (_chaos_home, pool) = open_test_db().await;
 
     insert_test_process(&pool, "root", None, None).await;
     insert_test_process(&pool, "child", Some("root"), Some(7)).await;

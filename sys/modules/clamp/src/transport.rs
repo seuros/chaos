@@ -504,14 +504,7 @@ impl ClampTransport {
                 return Err(self.closed_error().await);
             };
 
-            let Some(resp_id) = control_response_request_id(&msg) else {
-                if let Some(queued) = self.handle_message(msg).await? {
-                    self.queued_messages.push_back(queued);
-                }
-                continue;
-            };
-
-            if resp_id != id {
+            if control_response_request_id(&msg) != Some(id.as_str()) {
                 if let Some(queued) = self.handle_message(msg).await? {
                     self.queued_messages.push_back(queued);
                 }
@@ -521,22 +514,8 @@ impl ClampTransport {
             let Message::ControlResponse { response } = msg else {
                 continue;
             };
-            let subtype = response
-                .get("subtype")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            if subtype == "error" {
-                let err = response
-                    .get("error")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("unknown error")
-                    .to_string();
-                return Err(self.classify_control_error(err));
-            }
-            let result = response
-                .get("response")
-                .cloned()
-                .unwrap_or(Value::Object(Default::default()));
+            let result = control_response_result(&response)
+                .map_err(|err| self.classify_control_error(err))?;
             if let Some(models) = result.get("models").cloned() {
                 crate::set_cached_models(models);
             }
@@ -795,26 +774,7 @@ impl ClampTransport {
             .to_string();
 
         if let Some(pending) = self.pending.remove(&request_id) {
-            let subtype = response
-                .get("subtype")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-
-            let result = if subtype == "error" {
-                let err = response
-                    .get("error")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("unknown error")
-                    .to_string();
-                Err(err)
-            } else {
-                Ok(response
-                    .get("response")
-                    .cloned()
-                    .unwrap_or(Value::Object(Default::default())))
-            };
-
-            let _ = pending.tx.send(result);
+            let _ = pending.tx.send(control_response_result(&response));
         }
     }
 
@@ -1039,6 +999,26 @@ fn control_response_request_id(msg: &Message) -> Option<&str> {
         return None;
     };
     response.get("request_id").and_then(|v| v.as_str())
+}
+
+fn control_response_result(response: &Value) -> Result<Value, String> {
+    let subtype = response
+        .get("subtype")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if subtype == "error" {
+        let err = response
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown error")
+            .to_string();
+        Err(err)
+    } else {
+        Ok(response
+            .get("response")
+            .cloned()
+            .unwrap_or(Value::Object(Default::default())))
+    }
 }
 
 fn default_tool_permission_response(

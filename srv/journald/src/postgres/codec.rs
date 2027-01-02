@@ -1,4 +1,3 @@
-use chaos_ipc::ProcessId;
 use chaos_ipc::protocol::{RolloutItem, SessionSource};
 use serde_json::Value;
 use sqlx::Row;
@@ -6,11 +5,10 @@ use sqlx::postgres::PgRow;
 
 use crate::error::JournalError;
 use crate::model::{ParentRef, ProcessRecord};
-use crate::store::timestamp_from_epoch_seconds;
+use crate::store::{parse_process_id, timestamp_from_epoch_seconds};
 
 pub(super) fn process_row_to_record(row: &PgRow) -> Result<ProcessRecord, JournalError> {
-    let process_id_text: String = row.get("id");
-    let process_id = parse_process_id(process_id_text)?;
+    let process_id = parse_process_id(row.get("id"))?;
     let parent = match row.get::<Option<String>, _>("parent_process_id") {
         Some(parent_process_id_text) => Some(ParentRef {
             parent_process_id: parse_process_id(parent_process_id_text)?,
@@ -39,34 +37,29 @@ pub(super) fn process_row_to_record(row: &PgRow) -> Result<ProcessRecord, Journa
     })
 }
 
-fn parse_process_id(value: String) -> Result<ProcessId, JournalError> {
-    ProcessId::from_string(&value)
-        .map_err(|source| JournalError::InvalidProcessId { value, source })
+fn to_jsonb(value: &impl serde::Serialize, field: &'static str) -> Result<Value, JournalError> {
+    serde_json::to_value(value)
+        .map(jsonb_safe)
+        .map_err(|source| JournalError::Serialize { field, source })
 }
 
 pub(super) fn serialize_source(source: &SessionSource) -> Result<Value, JournalError> {
-    serde_json::to_value(source)
-        .map(jsonb_safe)
-        .map_err(|source| JournalError::Serialize {
-            field: "source_json",
-            source,
-        })
+    to_jsonb(source, "source_json")
+}
+
+fn from_jsonb<T: serde::de::DeserializeOwned>(
+    value: Value,
+    field: &'static str,
+) -> Result<T, JournalError> {
+    serde_json::from_value(value).map_err(|source| JournalError::Deserialize { field, source })
 }
 
 fn deserialize_source(value: Value) -> Result<SessionSource, JournalError> {
-    serde_json::from_value(value).map_err(|source| JournalError::Deserialize {
-        field: "source_json",
-        source,
-    })
+    from_jsonb(value, "source_json")
 }
 
 pub(super) fn serialize_item(item: &RolloutItem) -> Result<Value, JournalError> {
-    serde_json::to_value(item)
-        .map(jsonb_safe)
-        .map_err(|source| JournalError::Serialize {
-            field: "payload_json",
-            source,
-        })
+    to_jsonb(item, "payload_json")
 }
 
 /// PostgreSQL `jsonb` cannot store U+0000; it is stored as U+FFFD instead.
@@ -102,8 +95,5 @@ fn replace_nul_in(text: &mut String) {
 }
 
 pub(super) fn deserialize_item(value: Value) -> Result<RolloutItem, JournalError> {
-    serde_json::from_value(value).map_err(|source| JournalError::Deserialize {
-        field: "payload_json",
-        source,
-    })
+    from_jsonb(value, "payload_json")
 }

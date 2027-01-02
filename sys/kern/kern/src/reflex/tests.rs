@@ -59,6 +59,15 @@ async fn monitor_context(
     (session, context)
 }
 
+async fn mount_status(server: &MockServer, route: &str, status: u16, calls: u64) {
+    Mock::given(method("POST"))
+        .and(path(route))
+        .respond_with(ResponseTemplate::new(status))
+        .expect(calls)
+        .mount(server)
+        .await;
+}
+
 fn risk_answers(risk_score: f64, confidence: f64, exfiltrates: f64) -> serde_json::Value {
     json!({
         "model": "jev-1.13.0",
@@ -358,12 +367,7 @@ async fn monitor_action_uses_reflex_verdict_before_remote_monitor() {
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/chaos/safety/arc"))
-        .respond_with(ResponseTemplate::new(500))
-        .expect(0)
-        .mount(&server)
-        .await;
+    mount_status(&server, "/chaos/safety/arc", 500, 0).await;
 
     let outcome = monitor_action(
         &session,
@@ -392,12 +396,7 @@ async fn monitor_action_uses_explicit_remote_fallback_when_reflex_fails() {
     config.reflex.get_mut("jev").unwrap().allow_remote_fallback = true;
     turn_context.config = Arc::new(config);
 
-    Mock::given(method("POST"))
-        .and(path("/v1/systemone"))
-        .respond_with(ResponseTemplate::new(401))
-        .expect(1)
-        .mount(&server)
-        .await;
+    mount_status(&server, "/v1/systemone", 401, 1).await;
 
     Mock::given(method("POST"))
         .and(path("/chaos/safety/arc"))
@@ -426,18 +425,8 @@ async fn failed_primary_and_remote_fallback_are_unavailable() {
     let (session, mut context) = monitor_context(&server).await;
     let config = Arc::make_mut(&mut context.config);
     config.reflex.get_mut("jev").unwrap().allow_remote_fallback = true;
-    Mock::given(method("POST"))
-        .and(path("/v1/systemone"))
-        .respond_with(ResponseTemplate::new(401))
-        .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/chaos/safety/arc"))
-        .respond_with(ResponseTemplate::new(500))
-        .expect(1)
-        .mount(&server)
-        .await;
+    mount_status(&server, "/v1/systemone", 401, 1).await;
+    mount_status(&server, "/chaos/safety/arc", 500, 1).await;
     assert_eq!(
         monitor_action(&session, &context, json!({"tool": "test"})).await,
         ArcMonitorOutcome::Unavailable("remote_http")
@@ -462,18 +451,8 @@ async fn broken_primary_does_not_select_another_backend_or_implicit_remote_fallb
     assert!(server.received_requests().await.unwrap().is_empty());
 
     Arc::make_mut(&mut context.config).reflex.remove("a-broken");
-    Mock::given(method("POST"))
-        .and(path("/v1/systemone"))
-        .respond_with(ResponseTemplate::new(401))
-        .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/chaos/safety/arc"))
-        .respond_with(ResponseTemplate::new(200))
-        .expect(0)
-        .mount(&server)
-        .await;
+    mount_status(&server, "/v1/systemone", 401, 1).await;
+    mount_status(&server, "/chaos/safety/arc", 200, 0).await;
     std::assert_matches!(
         monitor_action(&session, &context, json!({"tool": "test"})).await,
         ArcMonitorOutcome::Unavailable(_)

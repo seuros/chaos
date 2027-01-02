@@ -254,6 +254,21 @@ fn modes_list_handler<'a>(
     read_static_resource_handler(server, ctx, builtin_mcp_resources::CHAOS_MODES_URI)
 }
 
+fn read_id_resource_handler<'a>(
+    server: &'a ChaosMcpServer,
+    ctx: ExecutionContext<'a>,
+    missing: &'static str,
+    prefix: &'static str,
+) -> ResourceReadFuture<'a> {
+    Box::pin(async move {
+        let id = ctx
+            .uri_params
+            .get("id")
+            .ok_or_else(|| ResourceError::InvalidUri(missing.into()))?;
+        read_text_resource(server, ctx.session, format!("{prefix}{id}")).await
+    })
+}
+
 fn mcp_list_handler<'a>(
     server: &'a ChaosMcpServer,
     ctx: ExecutionContext<'a>,
@@ -272,13 +287,7 @@ fn hook_detail_handler<'a>(
     server: &'a ChaosMcpServer,
     ctx: ExecutionContext<'a>,
 ) -> ResourceReadFuture<'a> {
-    Box::pin(async move {
-        let id = ctx
-            .uri_params
-            .get("id")
-            .ok_or_else(|| ResourceError::InvalidUri("missing hook id".into()))?;
-        read_text_resource(server, ctx.session, format!("chaos://hooks/{id}")).await
-    })
+    read_id_resource_handler(server, ctx, "missing hook id", "chaos://hooks/")
 }
 
 fn manual_list_handler<'a>(
@@ -306,13 +315,7 @@ fn recovery_checkpoint_handler<'a>(
     server: &'a ChaosMcpServer,
     ctx: ExecutionContext<'a>,
 ) -> ResourceReadFuture<'a> {
-    Box::pin(async move {
-        let id = ctx
-            .uri_params
-            .get("id")
-            .ok_or_else(|| ResourceError::InvalidUri("missing checkpoint id".into()))?;
-        read_text_resource(server, ctx.session, format!("chaos://recovery/{id}")).await
-    })
+    read_id_resource_handler(server, ctx, "missing checkpoint id", "chaos://recovery/")
 }
 
 fn session_detail_handler<'a>(

@@ -9,13 +9,12 @@ use chaos_ipc::models::ResponseItem;
 use chaos_ipc::protocol::RolloutItem;
 use chaos_ipc::protocol::SessionSource;
 use chaos_ipc::protocol::SubAgentSource;
-use chaos_ipc::protocol::TokenUsage;
-use chaos_ipc::protocol::TokenUsageInfo;
 
 use super::hook_agent_context;
 use super::write_stop_hook_transcript_snapshot;
 use crate::chaos::TurnContext;
 use crate::chaos::session::Session;
+use crate::chaos::tests::last_usage;
 use crate::test_support::assistant_msg;
 use crate::test_support::user_msg;
 
@@ -123,17 +122,6 @@ async fn session_with_window(context_window: i64, limit: i64) -> (Session, TurnC
     Arc::make_mut(&mut turn_context.config).model_auto_compact_token_limit_scope =
         chaos_context::allotment::Scope::Total;
     (session, turn_context)
-}
-
-fn last_usage(total_tokens: i64, model_context_window: i64) -> TokenUsageInfo {
-    TokenUsageInfo {
-        total_token_usage: TokenUsage::default(),
-        last_token_usage: TokenUsage {
-            total_tokens,
-            ..Default::default()
-        },
-        model_context_window: Some(model_context_window),
-    }
 }
 
 async fn set_last_usage(session: &Session, total_tokens: i64, model_context_window: i64) {
@@ -465,8 +453,6 @@ async fn requested_compaction_runs_despite_an_unread_reflex() {
 #[tokio::test]
 async fn resumed_session_holds_off_pre_sampling_compact_until_unread_reflex_is_read() {
     use chaos_ipc::protocol::EventMsg;
-    use chaos_ipc::protocol::InitialHistory;
-    use chaos_ipc::protocol::ResumedHistory;
     use chaos_ipc::protocol::TokenCountEvent;
 
     let (session, turn_context) = session_with_window(128_000, 115_200).await;
@@ -488,12 +474,7 @@ async fn resumed_session_holds_off_pre_sampling_compact_until_unread_reflex_is_r
         })),
     ];
 
-    session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            conversation_id: process_id,
-            history: rollout_items,
-        }))
-        .await;
+    crate::chaos::tests::resume_history(&session, process_id, rollout_items).await;
 
     let session = Arc::new(session);
     let turn_context = Arc::new(turn_context);

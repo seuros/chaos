@@ -96,15 +96,7 @@ async fn setup(server: &MockServer, sink: Arc<Sink>) -> Caller {
         .set_invocation_sink(sink)
         .unwrap();
     let session = Arc::new(session);
-    session
-        .services
-        .tool_group_catalog
-        .set_groups_enabled(
-            &session.services.tool_group_state,
-            [crate::tools::groups::WORKFLOWS],
-            true,
-        )
-        .unwrap();
+    groups::set_session_groups(&session, [groups::WORKFLOWS], true).unwrap();
     Caller {
         invocation: Arc::new(crate::tools::workflows::tests::invocation(
             session,

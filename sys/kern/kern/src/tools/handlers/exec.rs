@@ -119,14 +119,7 @@ impl ToolHandler for ExecHandler {
             ..
         } = invocation;
 
-        let arguments = match payload {
-            ToolPayload::Function { arguments } => arguments,
-            _ => {
-                return Err(FunctionCallError::RespondToModel(
-                    "exec handler received unsupported payload".to_string(),
-                ));
-            }
-        };
+        let arguments = crate::tools::handlers::extract_function_arguments(payload, "exec")?;
 
         let manager: &ExecProcessManager = &session.services.exec_manager;
         let context = ExecContext::new(session.clone(), turn.clone(), call_id.clone());

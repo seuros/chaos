@@ -34,6 +34,39 @@ fn delta(turn: &str, text: &str) -> EventMsg {
     })
 }
 
+fn web_search_end(call_id: &str) -> EventMsg {
+    EventMsg::WebSearchEnd(WebSearchEndEvent {
+        call_id: call_id.into(),
+        query: String::new(),
+        action: chaos_ipc::models::WebSearchAction::Other,
+    })
+}
+
+fn request_user_input(call_id: &str, turn: &str) -> EventMsg {
+    EventMsg::RequestUserInput(chaos_ipc::request_user_input::RequestUserInputEvent {
+        call_id: call_id.into(),
+        turn_id: turn.into(),
+        questions: vec![],
+    })
+}
+
+fn turn_complete(turn: &str) -> EventMsg {
+    EventMsg::TurnComplete(TurnCompleteEvent {
+        turn_id: turn.into(),
+        last_agent_message: None,
+    })
+}
+
+fn answer(call_id: &str) -> Op {
+    Op::UserInputAnswer {
+        id: "turn".into(),
+        call_id: call_id.into(),
+        response: chaos_ipc::request_user_input::RequestUserInputResponse {
+            answers: HashMap::new(),
+        },
+    }
+}
+
 #[test]
 fn estimates_and_empty_deltas_do_not_renew_observed_activity() {
     let mut tracker = Tracker::default();
@@ -104,16 +137,7 @@ fn parallel_tools_and_waits_keep_their_reason_until_all_finish() {
     assert_eq!(tracker.get(id).phase, Phase::Tools);
     let later = now + Duration::from_secs(45);
     assert_eq!(tracker.get(id).label(later), "Tools · no activity 45s");
-    observe(
-        &mut tracker,
-        id,
-        EventMsg::WebSearchEnd(WebSearchEndEvent {
-            call_id: "one".into(),
-            query: String::new(),
-            action: chaos_ipc::models::WebSearchAction::Other,
-        }),
-        later,
-    );
+    observe(&mut tracker, id, web_search_end("one"), later);
     assert_eq!(tracker.get(id).phase, Phase::Tools);
     observe(
         &mut tracker,
@@ -131,25 +155,11 @@ fn parallel_tools_and_waits_keep_their_reason_until_all_finish() {
     observe(
         &mut tracker,
         id,
-        EventMsg::RequestUserInput(chaos_ipc::request_user_input::RequestUserInputEvent {
-            call_id: "priority".into(),
-            turn_id: "turn".into(),
-            questions: vec![],
-        }),
+        request_user_input("priority", "turn"),
         later,
     );
     assert_eq!(tracker.get(id).phase, Phase::NeedsInput);
-    tracker.note_op(
-        id,
-        &Op::UserInputAnswer {
-            id: "turn".into(),
-            call_id: "priority".into(),
-            response: chaos_ipc::request_user_input::RequestUserInputResponse {
-                answers: HashMap::new(),
-            },
-        },
-        later,
-    );
+    tracker.note_op(id, &answer("priority"), later);
     assert_eq!(tracker.get(id).phase, Phase::WaitingAgents);
     observe(
         &mut tracker,
@@ -163,16 +173,7 @@ fn parallel_tools_and_waits_keep_their_reason_until_all_finish() {
         later,
     );
     assert_eq!(tracker.get(id).phase, Phase::Tools);
-    observe(
-        &mut tracker,
-        id,
-        EventMsg::WebSearchEnd(WebSearchEndEvent {
-            call_id: "two".into(),
-            query: String::new(),
-            action: chaos_ipc::models::WebSearchAction::Other,
-        }),
-        later,
-    );
+    observe(&mut tracker, id, web_search_end("two"), later);
     assert_eq!(tracker.get(id).phase, Phase::Working);
 }
 
@@ -183,24 +184,8 @@ fn concurrent_input_prompts_are_not_cleared_by_a_single_answer() {
     let now = Instant::now();
     start(&mut tracker, id, now);
     for call_id in ["one", "two"] {
-        observe(
-            &mut tracker,
-            id,
-            EventMsg::RequestUserInput(chaos_ipc::request_user_input::RequestUserInputEvent {
-                call_id: call_id.into(),
-                turn_id: "turn".into(),
-                questions: vec![],
-            }),
-            now,
-        );
+        observe(&mut tracker, id, request_user_input(call_id, "turn"), now);
     }
-    let answer = |call: &str| Op::UserInputAnswer {
-        id: "turn".into(),
-        call_id: call.into(),
-        response: chaos_ipc::request_user_input::RequestUserInputResponse {
-            answers: HashMap::new(),
-        },
-    };
     let later = now + Duration::from_secs(500);
     tracker.note_op(id, &answer("two"), later);
     tracker.note_op(id, &answer("two"), later);
@@ -231,22 +216,10 @@ fn stale_turns_terminal_events_and_reconnection() {
     observe(
         &mut tracker,
         id,
-        EventMsg::RequestUserInput(chaos_ipc::request_user_input::RequestUserInputEvent {
-            call_id: "stale-prompt".into(),
-            turn_id: "previous-turn".into(),
-            questions: vec![],
-        }),
+        request_user_input("stale-prompt", "previous-turn"),
         later,
     );
-    observe(
-        &mut tracker,
-        id,
-        EventMsg::TurnComplete(TurnCompleteEvent {
-            turn_id: "previous-turn".into(),
-            last_agent_message: None,
-        }),
-        later,
-    );
+    observe(&mut tracker, id, turn_complete("previous-turn"), later);
     assert_eq!(tracker.get(id).last_activity, Some(now));
     assert_eq!(tracker.get(id).phase, Phase::Working);
     observe(
@@ -275,15 +248,7 @@ fn stale_turns_terminal_events_and_reconnection() {
     observe(&mut tracker, id, delta("turn", "late"), later);
     assert_eq!(tracker.get(id).phase, Phase::Interrupted);
     start(&mut tracker, id, later);
-    observe(
-        &mut tracker,
-        id,
-        EventMsg::TurnComplete(TurnCompleteEvent {
-            turn_id: "turn".into(),
-            last_agent_message: None,
-        }),
-        later,
-    );
+    observe(&mut tracker, id, turn_complete("turn"), later);
     assert_eq!(tracker.get(id).phase, Phase::Idle);
     tracker.disconnected(id);
     assert_eq!(tracker.get(id).phase, Phase::Disconnected);

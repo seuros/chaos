@@ -138,6 +138,14 @@ fn result(id: &str) -> SearchResult {
     }
 }
 
+fn store_behaving(semantic: Behavior, lexical: Behavior) -> FakeStore {
+    FakeStore {
+        semantic,
+        lexical,
+        ..Default::default()
+    }
+}
+
 fn service(store: FakeStore, embedder: FakeEmbedder) -> RecallService<FakeStore, FakeEmbedder> {
     RecallService::new(store, embedder, Duration::from_secs(1))
 }
@@ -225,11 +233,7 @@ async fn embedding_failure_degrades_to_lexical() {
 #[tokio::test]
 async fn both_failures_are_an_error_but_empty_successes_are_not() {
     let service = service(
-        FakeStore {
-            semantic: Behavior::Error,
-            lexical: Behavior::Error,
-            ..Default::default()
-        },
+        store_behaving(Behavior::Error, Behavior::Error),
         FakeEmbedder::default(),
     );
     assert!(matches!(
@@ -362,11 +366,7 @@ async fn limit_is_enforced_after_fusion() {
 #[tokio::test]
 async fn cancellation_drains_active_branches() {
     let service = service(
-        FakeStore {
-            semantic: Behavior::Hang,
-            lexical: Behavior::Hang,
-            ..Default::default()
-        },
+        store_behaving(Behavior::Hang, Behavior::Hang),
         FakeEmbedder::default(),
     );
     let cancellation = CancellationToken::new();
@@ -437,11 +437,7 @@ async fn postgres_model_errors_are_reported_before_database_work() {
 #[tokio::test]
 async fn deadline_aborts_outstanding_actions() {
     let service = RecallService::new(
-        FakeStore {
-            semantic: Behavior::Hang,
-            lexical: Behavior::Hang,
-            ..Default::default()
-        },
+        store_behaving(Behavior::Hang, Behavior::Hang),
         FakeEmbedder::default(),
         Duration::from_millis(20),
     );
@@ -460,11 +456,7 @@ async fn executor_panics_are_not_degraded_results() {
     // Panic/backtrace formatting must not race the service's wall-clock
     // deadline on a busy runner. This test owns panic propagation, not timing.
     let service = service(
-        FakeStore {
-            semantic: Behavior::Panic,
-            lexical: Behavior::Hang,
-            ..Default::default()
-        },
+        store_behaving(Behavior::Panic, Behavior::Hang),
         FakeEmbedder::default(),
     );
     let result = service

@@ -8,7 +8,7 @@ use lease_machines::Refusal;
 use super::{
     ExecutionLease, ExecutionRequest, ExecutionResolutionRecord, ExecutionResponse,
     ExecutionSession, ExecutionTurn, MAX_EXECUTION_TURNS, conflict, decode, decode_session_state,
-    decode_state, invalid, ledger_state, parse_uuid,
+    decode_state, encode, invalid, ledger_state, parse_uuid,
 };
 use crate::JournalError;
 use crate::lease_policy::{LeaseRow, ResourceLease, column, epoch_millis, signed};
@@ -635,8 +635,9 @@ macro_rules! impl_storage {
                             } else {
                                 SessionLifecycleEvent::Settle
                             }).map_err(|_| conflict("execution turn is not active"))?;
-                            let outcome_json = outcome.as_ref().map(serde_json::to_string).transpose()
-                                .map_err(|source| JournalError::Serialize { field: "execution outcome", source })?;
+                            let outcome_json = outcome.as_ref()
+                                .map(|outcome| encode(outcome, "execution outcome"))
+                                .transpose()?;
                             guarded!(sqlx::query(
                                 "UPDATE execution_turns SET state = $1, outcome_json = $2
                                  WHERE session_id = $3 AND turn_id = $4 AND state = $5",
@@ -787,10 +788,8 @@ macro_rules! impl_storage {
                                 resolved.state.conclude(TurnLifecycleState::Interrupted)
                                     .map_err(|_| quarantined())?;
                                 let outcome = requested.outcome.as_ref()
-                                    .map(serde_json::to_string).transpose()
-                                    .map_err(|source| JournalError::Serialize {
-                                        field: "execution resolution outcome", source
-                                    })?;
+                                    .map(|outcome| encode(outcome, "execution resolution outcome"))
+                                    .transpose()?;
                                 let changed = sqlx::query(
                                     "UPDATE execution_turns SET state = $1, outcome_json = $2
                                      WHERE session_id = $3 AND turn_id = $4 AND state = $5",
@@ -819,10 +818,7 @@ macro_rules! impl_storage {
                             .bind(ledger_state(state)?)
                             .bind(&id)
                             .bind(ledger_state(current.state)?), tx);
-                            let request_json = serde_json::to_string(&requested)
-                                .map_err(|source| JournalError::Serialize {
-                                    field: "execution resolution", source
-                                })?;
+                            let request_json = encode(&requested, "execution resolution")?;
                             sqlx::query(
                                 "INSERT INTO execution_resolutions
                                  (session_id, resolution_id, request_json, resolved_at_ms)

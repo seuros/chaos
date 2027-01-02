@@ -156,6 +156,14 @@ fn sqlite_file_path(storage_url: &str) -> Option<PathBuf> {
     Some(PathBuf::from(path))
 }
 
+fn non_empty(values: &[String]) -> Vec<String> {
+    values
+        .iter()
+        .filter(|value| !value.is_empty())
+        .cloned()
+        .collect()
+}
+
 fn build_filter(args: &Args) -> anyhow::Result<LogFilter> {
     let from_ts = args
         .from
@@ -171,24 +179,9 @@ fn build_filter(args: &Args) -> anyhow::Result<LogFilter> {
         .context("failed to parse --to")?;
 
     let level_upper = args.level.as_ref().map(|level| level.to_ascii_uppercase());
-    let module_like = args
-        .module
-        .iter()
-        .filter(|module| !module.is_empty())
-        .cloned()
-        .collect::<Vec<_>>();
-    let file_like = args
-        .file
-        .iter()
-        .filter(|file| !file.is_empty())
-        .cloned()
-        .collect::<Vec<_>>();
-    let process_ids = args
-        .process_id
-        .iter()
-        .filter(|process_id| !process_id.is_empty())
-        .cloned()
-        .collect::<Vec<_>>();
+    let module_like = non_empty(&args.module);
+    let file_like = non_empty(&args.file);
+    let process_ids = non_empty(&args.process_id);
 
     Ok(LogFilter {
         level_upper,

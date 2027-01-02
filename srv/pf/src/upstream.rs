@@ -95,6 +95,14 @@ impl UpstreamClient {
         Self::new(ProxyConfig::from_env())
     }
 
+    pub(crate) fn for_policy(allow_upstream_proxy: bool) -> Self {
+        if allow_upstream_proxy {
+            Self::from_env_proxy()
+        } else {
+            Self::direct()
+        }
+    }
+
     #[cfg(target_os = "macos")]
     pub(crate) fn unix_socket(path: &str) -> Self {
         let client = build_unix_client(path);

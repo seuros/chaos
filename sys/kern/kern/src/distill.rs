@@ -14,7 +14,6 @@ use crate::error::Result as ChaosResult;
 use crate::prompt_images::response_input_item_from_user_input;
 use crate::protocol::CompactedItem;
 use crate::protocol::EventMsg;
-use crate::protocol::TurnStartedEvent;
 use crate::protocol::WarningEvent;
 use crate::util::stream_retry;
 use crate::util::stream_retry_delay;
@@ -62,11 +61,7 @@ pub(crate) async fn run_distill_task(
     turn_context: Arc<TurnContext>,
     input: Vec<UserInput>,
 ) -> ChaosResult<()> {
-    let start_event = EventMsg::TurnStarted(TurnStartedEvent {
-        turn_id: turn_context.sub_id.clone(),
-        model_context_window: turn_context.model_context_window(),
-        collaboration_mode_kind: turn_context.collaboration_mode.mode,
-    });
+    let start_event = turn_context.turn_started_event();
     sess.send_event(&turn_context, start_event).await;
     run_distill_task_inner(
         sess.clone(),
@@ -75,6 +70,20 @@ pub(crate) async fn run_distill_task(
         InitialContextInjection::DoNotInject,
     )
     .await
+}
+
+pub(crate) fn provider_client_session(
+    sess: &Session,
+    turn_context: &TurnContext,
+) -> ChaosResult<ModelClientSession> {
+    Ok(sess
+        .services
+        .model_client
+        .for_provider(
+            &turn_context.config.model_provider_id,
+            &turn_context.provider,
+        )?
+        .new_session())
 }
 
 async fn run_distill_task_inner(
@@ -105,14 +114,7 @@ async fn run_distill_task_inner(
     let mut margin_percent = 1;
     let max_retries = turn_context.provider.stream_max_retries();
     let mut retry = stream_retry(max_retries);
-    let mut client_session = sess
-        .services
-        .model_client
-        .for_provider(
-            &turn_context.config.model_provider_id,
-            &turn_context.provider,
-        )?
-        .new_session();
+    let mut client_session = provider_client_session(&sess, &turn_context)?;
     // Reuse one client session so turn-scoped state (sticky routing, websocket incremental
     // request tracking)
     // survives retries within this compact turn.

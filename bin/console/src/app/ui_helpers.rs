@@ -1,6 +1,6 @@
 use super::{
-    App, BacktrackState, Line, Overlay, PaneKind, Personality, ReasoningEffortConfig, Result,
-    UiCommand, tui,
+    App, BacktrackState, ConfigEdit, ConfigEditsBuilder, Line, Overlay, PaneKind, Personality,
+    ReasoningEffortConfig, Result, UiCommand, tui,
 };
 
 impl App {
@@ -71,6 +71,18 @@ impl App {
         let _ = tui.enter_alt_screen();
         self.overlay = Some(overlay);
         tui.set_mouse_capture_enabled(wants_mouse);
+    }
+
+    pub(super) fn open_static_overlay(
+        &mut self,
+        tui: &mut tui::Tui,
+        lines: Vec<Line<'static>>,
+        title: &str,
+    ) {
+        self.open_overlay(
+            tui,
+            Overlay::new_static_with_lines(lines, title.to_string()),
+        );
     }
 
     /// Close the current overlay and clean up terminal state.
@@ -175,6 +187,32 @@ impl App {
             message.push_str(profile);
             message.push_str(" profile");
         }
+    }
+
+    pub(super) fn profile_scoped_segments(profile: Option<&str>, key: &str) -> Vec<String> {
+        if let Some(profile) = profile {
+            vec!["profiles".to_string(), profile.to_string(), key.to_string()]
+        } else {
+            vec![key.to_string()]
+        }
+    }
+
+    pub(super) fn save_failure_message(
+        setting: &str,
+        profile: Option<&str>,
+        err: &impl std::fmt::Display,
+    ) -> String {
+        match profile {
+            Some(profile) => format!("Failed to save {setting} for profile `{profile}`: {err}"),
+            None => format!("Failed to save default {setting}: {err}"),
+        }
+    }
+
+    pub(super) async fn persist_config_edit(&self, edit: ConfigEdit) -> anyhow::Result<()> {
+        ConfigEditsBuilder::new(&self.config.chaos_home)
+            .with_edits([edit])
+            .apply()
+            .await
     }
 
     pub(super) fn personality_label(personality: Personality) -> &'static str {

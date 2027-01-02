@@ -1,9 +1,10 @@
 use super::*;
 use crate::jev::{JevBackend, JevClient};
+use crate::tests::post;
 use chaos_client::ChaosHttpClient;
 use pretty_assertions::assert_eq;
-use wiremock::matchers::{body_json, header, method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::matchers::{body_json, header};
+use wiremock::{MockServer, ResponseTemplate};
 
 fn client(server: &MockServer) -> JevClient {
     JevClient::openai_decisions(
@@ -17,8 +18,7 @@ fn client(server: &MockServer) -> JevClient {
 async fn goal_choices_are_mapped_by_value_not_position() {
     let server = MockServer::start().await;
     let evidence = json!({"checks": ["passed"]});
-    Mock::given(method("POST"))
-        .and(path("/v1/decisions"))
+    post("/v1/decisions")
         .and(header("authorization", "Bearer test-key"))
         .and(body_json(json!({
             "model": "gpt-6-luna",
@@ -67,8 +67,7 @@ async fn goal_choices_are_mapped_by_value_not_position() {
 #[tokio::test]
 async fn action_checks_use_score_levels_and_predicates() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/v1/decisions"))
+    post("/v1/decisions")
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "model":"gpt-6-luna",
             "answers":[

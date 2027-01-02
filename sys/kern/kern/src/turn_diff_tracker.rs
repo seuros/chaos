@@ -311,22 +311,21 @@ impl TurnDiffTracker {
             (Some(_), Some(_), _, _) | (_, Some(_), true, _) | (Some(_), _, _, true)
         );
 
+        aggregated.push_str(&format!("index {left_oid}..{right_oid}\n"));
+        let old_header = if left_present {
+            format!("a/{left_display}")
+        } else {
+            DEV_NULL.to_string()
+        };
+        let new_header = if right_bytes.is_some() {
+            format!("b/{right_display}")
+        } else {
+            DEV_NULL.to_string()
+        };
+
         if can_text_diff {
             let l = left_text.unwrap_or("");
             let r = right_text.unwrap_or("");
-
-            aggregated.push_str(&format!("index {left_oid}..{right_oid}\n"));
-
-            let old_header = if left_present {
-                format!("a/{left_display}")
-            } else {
-                DEV_NULL.to_string()
-            };
-            let new_header = if right_bytes.is_some() {
-                format!("b/{right_display}")
-            } else {
-                DEV_NULL.to_string()
-            };
 
             let diff = similar::TextDiff::from_lines(l, r);
             let unified = diff
@@ -337,17 +336,6 @@ impl TurnDiffTracker {
 
             aggregated.push_str(&unified);
         } else {
-            aggregated.push_str(&format!("index {left_oid}..{right_oid}\n"));
-            let old_header = if left_present {
-                format!("a/{left_display}")
-            } else {
-                DEV_NULL.to_string()
-            };
-            let new_header = if right_bytes.is_some() {
-                format!("b/{right_display}")
-            } else {
-                DEV_NULL.to_string()
-            };
             aggregated.push_str(&format!("--- {old_header}\n"));
             aggregated.push_str(&format!("+++ {new_header}\n"));
             aggregated.push_str("Binary files differ\n");

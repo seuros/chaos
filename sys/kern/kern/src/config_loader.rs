@@ -255,11 +255,14 @@ pub(crate) fn project_root_markers_from_config(
     let Some(markers_value) = table.get("project_root_markers") else {
         return Ok(None);
     };
-    let TomlValue::Array(entries) = markers_value else {
-        return Err(io::Error::new(
+    let invalid = || {
+        io::Error::new(
             io::ErrorKind::InvalidData,
             "project_root_markers must be an array of strings",
-        ));
+        )
+    };
+    let TomlValue::Array(entries) = markers_value else {
+        return Err(invalid());
     };
     if entries.is_empty() {
         return Ok(Some(Vec::new()));
@@ -267,10 +270,7 @@ pub(crate) fn project_root_markers_from_config(
     let mut markers = Vec::new();
     for entry in entries {
         let Some(marker) = entry.as_str() else {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "project_root_markers must be an array of strings",
-            ));
+            return Err(invalid());
         };
         markers.push(marker.to_string());
     }
@@ -354,6 +354,13 @@ pub(crate) fn project_mcp_json_path_for_stack(
 ) -> PathBuf {
     let project_root_markers = project_root_markers_from_stack(config_layer_stack);
     find_project_root_sync(cwd, &project_root_markers).join(PROJECT_MCP_JSON_FILE)
+}
+
+pub(crate) fn project_root_for_stack(config_layer_stack: &ConfigLayerStack, cwd: &Path) -> PathBuf {
+    project_mcp_json_path_for_stack(config_layer_stack, cwd)
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| cwd.to_path_buf())
 }
 
 #[derive(Debug, Deserialize, Serialize, Default)]
@@ -563,7 +570,7 @@ fn normalize_absolute_path_for_trust(path: &Path) -> io::Result<AbsolutePathBuf>
     AbsolutePathBuf::from_absolute_path(crate::runtime_db::normalize_cwd_for_runtime_db(path))
 }
 
-fn strip_global_mcp_servers(value: &mut TomlValue) {
+pub(crate) fn strip_global_mcp_servers(value: &mut TomlValue) {
     let Some(table) = value.as_table_mut() else {
         return;
     };

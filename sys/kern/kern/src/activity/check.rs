@@ -88,10 +88,11 @@ pub(super) fn counts(output: &str) -> Option<CheckCounts> {
         sum.failed += failed;
         sum.skipped += skipped;
     };
-    for c in CARGO.iter().flat_map(|re| re.captures_iter(output)) {
-        add(number(c.get(1)), number(c.get(2)), number(c.get(3)));
-    }
-    for c in NEXTEST.iter().flat_map(|re| re.captures_iter(output)) {
+    for c in CARGO
+        .iter()
+        .chain(NEXTEST.iter())
+        .flat_map(|re| re.captures_iter(output))
+    {
         add(number(c.get(1)), number(c.get(2)), number(c.get(3)));
     }
     for c in MINITEST.iter().flat_map(|re| re.captures_iter(output)) {

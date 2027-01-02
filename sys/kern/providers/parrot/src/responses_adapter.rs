@@ -221,11 +221,8 @@ async fn fetch_models(
     egress: Option<chaos_client::Egress>,
     headers: HeaderMap,
 ) -> Result<Vec<chaos_abi::AbiModelInfo>, chaos_abi::ListModelsError> {
-    use rama::Service;
-    use rama::http::Body;
     use rama::http::Request;
     use rama::http::StatusCode;
-    use rama::http::body::util::BodyExt;
 
     let url = format!("{}/models", base_url.trim_end_matches('/'));
     let mut builder = Request::builder().method("GET").uri(url.as_str());
@@ -236,55 +233,24 @@ async fn fetch_models(
     for (name, value) in &headers {
         builder = builder.header(name, value);
     }
-    let request = builder
-        .body(Body::empty())
-        .map_err(|e| chaos_abi::ListModelsError::Failed {
-            message: e.to_string(),
-        })?;
-
-    let client = chaos_client::default_rama_http_client_with_egress(egress);
-    let response = client
-        .serve(request)
-        .await
-        .map_err(|e| chaos_abi::ListModelsError::Failed {
-            message: format!("transport: {e}"),
-        })?;
+    let response = crate::common::send_models_request(egress, builder).await?;
 
     let status = response.status();
     if status == StatusCode::NOT_FOUND {
         return Err(chaos_abi::ListModelsError::Unsupported);
     }
     if !status.is_success() {
-        let body = response
-            .into_body()
-            .collect()
-            .await
-            .map(|b| String::from_utf8_lossy(&b.to_bytes()).to_string())
-            .unwrap_or_default();
-        return Err(chaos_abi::ListModelsError::Failed {
-            message: format!("HTTP {status}: {body}"),
-        });
+        return Err(crate::common::models_http_error(status, response).await);
     }
 
-    let body = response
-        .into_body()
-        .collect()
-        .await
-        .map_err(|e| chaos_abi::ListModelsError::Failed {
-            message: e.to_string(),
-        })?
-        .to_bytes();
+    let body = crate::common::models_response_body(response).await?;
     models_from_slice(&body)
 }
 
 fn models_from_slice(
     body: &[u8],
 ) -> Result<Vec<chaos_abi::AbiModelInfo>, chaos_abi::ListModelsError> {
-    serde_json::from_slice::<ModelsListResponse>(body)
-        .map(|response| response.data)
-        .map_err(|e| chaos_abi::ListModelsError::Failed {
-            message: format!("parse: {e}"),
-        })
+    crate::common::decode_models_body::<ModelsListResponse>(body).map(|response| response.data)
 }
 
 #[derive(Deserialize)]

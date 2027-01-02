@@ -161,9 +161,7 @@ impl McpServerElicitationOverlay {
             return;
         };
         let draft = answer.draft.clone();
-        self.composer
-            .set_text_content(draft.text, draft.text_elements, draft.local_image_paths);
-        self.composer.set_pending_pastes(draft.pending_pastes);
+        draft.restore_into(&mut self.composer);
         self.composer.move_cursor_to_end();
     }
 
@@ -462,13 +460,7 @@ impl McpServerElicitationOverlay {
                     meta,
                 },
             });
-            if let Some(next) = self.queue.pop_front() {
-                self.request = next;
-                self.reset_for_request();
-                self.restore_current_draft();
-            } else {
-                self.done = true;
-            }
+            self.advance_queue();
             return;
         }
         let content = self
@@ -488,6 +480,10 @@ impl McpServerElicitationOverlay {
                 meta: None,
             },
         });
+        self.advance_queue();
+    }
+
+    fn advance_queue(&mut self) {
         if let Some(next) = self.queue.pop_front() {
             self.request = next;
             self.reset_for_request();
@@ -506,23 +502,13 @@ impl McpServerElicitationOverlay {
     }
 
     fn apply_submission_to_draft(&mut self, text: String, text_elements: Vec<TextElement>) {
-        let local_image_paths = self
-            .composer
-            .local_images()
-            .into_iter()
-            .map(|img| img.path)
-            .collect::<Vec<_>>();
+        let draft = ComposerDraft::submitted(&self.composer, text, text_elements);
         if let Some(answer) = self.current_answer_mut() {
-            answer.draft = ComposerDraft {
-                text: text.clone(),
-                text_elements: text_elements.clone(),
-                local_image_paths: local_image_paths.clone(),
-                pending_pastes: Vec::new(),
-            };
-            answer.answer_committed = !text.trim().is_empty();
+            answer.answer_committed = !draft.text.trim().is_empty();
+            answer.draft = draft.clone();
         }
         self.composer
-            .set_text_content(text, text_elements, local_image_paths);
+            .set_text_content(draft.text, draft.text_elements, draft.local_image_paths);
         self.composer.move_cursor_to_end();
         self.composer.set_footer_hint_override(Some(Vec::new()));
     }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::OtelHttpProtocol;
 use pretty_assertions::assert_eq;
 use std::path::PathBuf;
 

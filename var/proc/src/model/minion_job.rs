@@ -191,11 +191,7 @@ impl TryFrom<MinionJobRow> for MinionJob {
             .map(serde_json::from_str)
             .transpose()?;
         let input_headers = serde_json::from_str(value.input_headers_json.as_str())?;
-        let max_runtime_seconds = value
-            .max_runtime_seconds
-            .map(u64::try_from)
-            .transpose()
-            .map_err(|_| anyhow::anyhow!("invalid max_runtime_seconds value"))?;
+        let max_runtime_seconds = max_runtime_seconds_u64(value.max_runtime_seconds)?;
         Ok(Self {
             id: value.id,
             name: value.name,
@@ -271,6 +267,13 @@ impl TryFrom<MinionJobItemRow> for MinionJobItem {
                 .transpose()?,
         })
     }
+}
+
+pub(crate) fn max_runtime_seconds_u64(seconds: Option<i64>) -> anyhow::Result<Option<u64>> {
+    seconds
+        .map(u64::try_from)
+        .transpose()
+        .map_err(|_| anyhow::anyhow!("invalid max_runtime_seconds value"))
 }
 
 #[cfg(test)]

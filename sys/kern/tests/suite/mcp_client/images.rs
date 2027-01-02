@@ -1,12 +1,48 @@
 use super::*;
 use chaos_kern::test_support::text_input;
+use core_test_support::test_chaos::TestChaosBuilder;
 use core_test_support::user_turn;
-use core_test_support::wait_for_completion;
 
 static OPENAI_PNG: LazyLock<String> = LazyLock::new(|| {
     let png = include_bytes!("../../fixtures/openai.png");
     format!("data:image/png;base64,{}", BASE64_STANDARD.encode(png))
 });
+
+async fn mount_image_tool_call(
+    server: &wiremock::MockServer,
+    call_id: &str,
+    tool_name: &str,
+) -> ResponseMock {
+    mount_tool_call_turn(
+        server,
+        call_id,
+        tool_name,
+        "{}",
+        "mcp_test image tool completed successfully.",
+    )
+    .await
+}
+
+fn image_server_builder(server_name: &'static str) -> anyhow::Result<TestChaosBuilder> {
+    // Build the stdio mcp_test server and pass the image as data URL so it can construct
+    // ImageContent.
+    let mcp_test_test_server_bin = stdio_server_bin()?;
+
+    Ok(test_chaos().with_config(move |config| {
+        insert_mcp_server(
+            config,
+            server_name,
+            stdio_mcp_server_config(
+                mcp_test_test_server_bin,
+                Some(HashMap::from([(
+                    "MCP_TEST_IMAGE_DATA_URL".to_string(),
+                    OPENAI_PNG.to_string(),
+                )])),
+                Vec::new(),
+            ),
+        );
+    }))
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 #[serial(process_env)]
@@ -19,65 +55,14 @@ async fn stdio_image_responses_round_trip() -> anyhow::Result<()> {
     let server_name = "mcp_test";
     let tool_name = format!("mcp__{server_name}__image");
 
-    // First stream: model decides to call the image tool.
-    mount_sse_once(
-        &server,
-        responses::sse(vec![
-            responses::ev_response_created("resp-1"),
-            responses::ev_function_call(call_id, &tool_name, "{}"),
-            responses::ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-    // Second stream: after tool execution, assistant emits a message and completes.
-    let final_mock = mount_sse_once(
-        &server,
-        responses::sse(vec![
-            responses::ev_assistant_message("msg-1", "mcp_test image tool completed successfully."),
-            responses::ev_completed("resp-2"),
-        ]),
-    )
-    .await;
+    let final_mock = mount_image_tool_call(&server, call_id, &tool_name).await;
 
-    // Build the stdio mcp_test server and pass the image as data URL so it can construct ImageContent.
-    let mcp_test_test_server_bin = stdio_server_bin()?;
-
-    let fixture = test_chaos()
-        .with_config(move |config| {
-            insert_mcp_server(
-                config,
-                server_name,
-                mcp_server_config(
-                    McpServerTransportConfig::Stdio {
-                        command: mcp_test_test_server_bin,
-                        args: Vec::new(),
-                        env: Some(HashMap::from([(
-                            "MCP_TEST_IMAGE_DATA_URL".to_string(),
-                            OPENAI_PNG.to_string(),
-                        )])),
-                        env_vars: Vec::new(),
-                        cwd: None,
-                    },
-                    Duration::from_secs(10),
-                ),
-            );
-        })
-        .build(&server)
-        .await?;
-    let session_model = fixture.session_configured.model.clone();
+    let fixture = image_server_builder(server_name)?.build(&server).await?;
 
     let tools_ready_deadline = Instant::now() + Duration::from_secs(30);
     loop {
         fixture.process.submit(Op::ListMcpTools).await?;
-        let list_event = wait_for_event_with_timeout(
-            &fixture.process,
-            |ev| matches!(ev, EventMsg::McpListToolsResponse(_)),
-            Duration::from_secs(10),
-        )
-        .await;
-        let EventMsg::McpListToolsResponse(tool_list) = list_event else {
-            unreachable!("event guard guarantees McpListToolsResponse");
-        };
+        let tool_list = wait_for_mcp_tool_list(&fixture.process).await;
         if tool_list.tools.contains_key(&tool_name) {
             break;
         }
@@ -89,24 +74,10 @@ async fn stdio_image_responses_round_trip() -> anyhow::Result<()> {
         sleep(Duration::from_millis(200)).await;
     }
 
-    fixture
-        .process
-        .submit(user_turn(
-            text_input("call the mcp_test image tool"),
-            fixture.cwd.path(),
-            &SandboxPolicy::new_read_only_policy(),
-            session_model,
-        ))
-        .await?;
+    start_read_only_turn(&fixture, "call the mcp_test image tool").await?;
 
     // Wait for tool begin/end and final completion.
-    let begin_event = wait_for_event(&fixture.process, |ev| {
-        matches!(ev, EventMsg::McpToolCallBegin(_))
-    })
-    .await;
-    let EventMsg::McpToolCallBegin(begin) = begin_event else {
-        unreachable!("begin");
-    };
+    let begin = wait_for_mcp_tool_call_begin(&fixture.process).await;
     assert_eq!(
         begin,
         McpToolCallBeginEvent {
@@ -119,13 +90,7 @@ async fn stdio_image_responses_round_trip() -> anyhow::Result<()> {
         },
     );
 
-    let end_event = wait_for_event(&fixture.process, |ev| {
-        matches!(ev, EventMsg::McpToolCallEnd(_))
-    })
-    .await;
-    let EventMsg::McpToolCallEnd(end) = end_event else {
-        unreachable!("end");
-    };
+    let end = wait_for_mcp_tool_call_end(&fixture.process).await;
     assert_eq!(end.call_id, call_id);
     assert_eq!(
         end.invocation,
@@ -219,49 +184,10 @@ async fn stdio_image_responses_are_sanitized_for_text_only_model() -> anyhow::Re
     )
     .await;
 
-    // First stream: model decides to call the image tool.
-    mount_sse_once(
-        &server,
-        responses::sse(vec![
-            responses::ev_response_created("resp-1"),
-            responses::ev_function_call(call_id, &tool_name, "{}"),
-            responses::ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-    // Second stream: after tool execution, assistant emits a message and completes.
-    let final_mock = mount_sse_once(
-        &server,
-        responses::sse(vec![
-            responses::ev_assistant_message("msg-1", "mcp_test image tool completed successfully."),
-            responses::ev_completed("resp-2"),
-        ]),
-    )
-    .await;
+    let final_mock = mount_image_tool_call(&server, call_id, &tool_name).await;
 
-    let mcp_test_test_server_bin = stdio_server_bin()?;
-
-    let fixture = test_chaos()
+    let fixture = image_server_builder(server_name)?
         .with_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(move |config| {
-            insert_mcp_server(
-                config,
-                server_name,
-                mcp_server_config(
-                    McpServerTransportConfig::Stdio {
-                        command: mcp_test_test_server_bin,
-                        args: Vec::new(),
-                        env: Some(HashMap::from([(
-                            "MCP_TEST_IMAGE_DATA_URL".to_string(),
-                            OPENAI_PNG.to_string(),
-                        )])),
-                        env_vars: Vec::new(),
-                        cwd: None,
-                    },
-                    Duration::from_secs(10),
-                ),
-            );
-        })
         .build(&server)
         .await?;
 
@@ -282,14 +208,8 @@ async fn stdio_image_responses_are_sanitized_for_text_only_model() -> anyhow::Re
         ))
         .await?;
 
-    wait_for_event(&fixture.process, |ev| {
-        matches!(ev, EventMsg::McpToolCallBegin(_))
-    })
-    .await;
-    wait_for_event(&fixture.process, |ev| {
-        matches!(ev, EventMsg::McpToolCallEnd(_))
-    })
-    .await;
+    wait_for_mcp_tool_call_begin(&fixture.process).await;
+    wait_for_mcp_tool_call_end(&fixture.process).await;
     wait_for_completion(&fixture.process).await;
 
     let output_item = final_mock.single_request().function_call_output(call_id);

@@ -15,14 +15,18 @@ fn tool_spec(name: &str) -> BridgeToolSpec {
     }
 }
 
+fn unused_bridge_state(registry: ToolRegistry) -> Arc<BridgeState> {
+    Arc::new(BridgeState::new(
+        PathBuf::from("/unused"),
+        "token".to_string(),
+        registry,
+    ))
+}
+
 #[test]
 fn clamp_bridge_replaces_visible_tools_after_group_changes() {
     let registry = ToolRegistry::new();
-    let state = Arc::new(BridgeState::new(
-        PathBuf::from("/unused"),
-        "token".to_string(),
-        registry.clone(),
-    ));
+    let state = unused_bridge_state(registry.clone());
 
     state
         .replace_visible_tools(vec![tool_spec("enable_tools")])
@@ -164,11 +168,7 @@ fn runtime_notices_are_declared_without_weakening_the_native_result_schema() {
         "required": ["output"],
         "additionalProperties": false
     }));
-    let state = Arc::new(BridgeState::new(
-        PathBuf::from("/unused"),
-        "token".into(),
-        ToolRegistry::new(),
-    ));
+    let state = unused_bridge_state(ToolRegistry::new());
     let tool = BridgeTool::new(state, spec);
     let schema = tool.output_schema().expect("bridge schema");
     assert_eq!(schema["additionalProperties"], false);
@@ -283,11 +283,7 @@ fn missing_typed_output_is_not_hidden_by_a_fabricated_wrapper() {
         "required": ["wall_time_seconds", "output"],
         "additionalProperties": false
     }));
-    let state = Arc::new(BridgeState::new(
-        PathBuf::from("/unused"),
-        "token".into(),
-        ToolRegistry::new(),
-    ));
+    let state = unused_bridge_state(ToolRegistry::new());
     assert!(
         BridgeTool::new(state, spec)
             .validate_output(&output)

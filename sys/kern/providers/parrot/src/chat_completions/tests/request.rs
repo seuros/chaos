@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::endpoint::test_support::text_message;
 use chaos_abi::ContentItem;
 use chaos_abi::ResponseItem;
 use chaos_abi::TurnRequest;
@@ -6,20 +7,7 @@ use chaos_test_fixtures::TEST_MODEL;
 use serde_json::Value;
 #[test]
 fn output_cap_is_opt_in_for_streaming_and_structured_chat() {
-    let mut request = TurnRequest {
-        ephemeral: Vec::new(),
-        continuation: None,
-        model: "model".into(),
-        instructions: String::new(),
-        input: vec![],
-        tools: vec![],
-        parallel_tool_calls: false,
-        reasoning: None,
-        output_schema: None,
-        verbosity: None,
-        turn_state: None,
-        extensions: serde_json::Map::new(),
-    };
+    let mut request = turn_request("model", "", vec![]);
     assert_eq!(
         build_request_body(&request, "model", true).unwrap(),
         serde_json::json!({
@@ -81,20 +69,8 @@ fn build_request_body_preserves_output_schema() {
         "required": ["verdict"],
         "additionalProperties": false
     });
-    let mut request = TurnRequest {
-        ephemeral: Vec::new(),
-        continuation: None,
-        model: "test-model".to_string(),
-        instructions: String::new(),
-        input: vec![],
-        tools: vec![],
-        parallel_tool_calls: false,
-        reasoning: None,
-        output_schema: Some(schema.clone()),
-        verbosity: None,
-        turn_state: None,
-        extensions: serde_json::Map::new(),
-    };
+    let mut request = turn_request("test-model", "", vec![]);
+    request.output_schema = Some(schema.clone());
 
     let body = build_request_body(&request, "test-model", false).expect("body should build");
     assert_eq!(body["stream"], false);
@@ -119,37 +95,18 @@ fn build_request_body_preserves_output_schema() {
 
 #[test]
 fn build_request_body_merges_every_system_message_into_the_leading_block() {
-    let message = |role: &str, text: &str| ResponseItem::Message {
-        id: None,
-        role: role.into(),
-        content: vec![ContentItem::InputText { text: text.into() }],
-        end_turn: None,
-        phase: None,
-    };
-    let request = TurnRequest {
-        ephemeral: Vec::new(),
-        continuation: None,
-        model: TEST_MODEL.to_string(),
-        instructions: "base".to_string(),
-        input: vec![
-            message("developer", "permissions"),
-            message("user", "hello"),
-            message("system", "tools reminder"),
+    let request = turn_request(
+        TEST_MODEL,
+        "base",
+        vec![
+            text_message("developer", "permissions"),
+            text_message("user", "hello"),
+            text_message("system", "tools reminder"),
         ],
-        tools: vec![],
-        parallel_tool_calls: false,
-        reasoning: None,
-        output_schema: None,
-        verbosity: None,
-        turn_state: None,
-        extensions: serde_json::Map::new(),
-    };
+    );
     let body = build_request_body(&request, TEST_MODEL, true).expect("body should build");
     let messages = body["messages"].as_array().expect("messages");
-    let roles: Vec<&str> = messages
-        .iter()
-        .map(|m| m["role"].as_str().unwrap_or(""))
-        .collect();
+    let roles = roles(messages);
     assert_eq!(roles, vec!["system", "user"]);
     assert_eq!(
         messages[0]["content"],
@@ -160,36 +117,17 @@ fn build_request_body_merges_every_system_message_into_the_leading_block() {
 
 #[test]
 fn build_request_body_hoists_a_lone_later_system_message_without_instructions() {
-    let message = |role: &str, text: &str| ResponseItem::Message {
-        id: None,
-        role: role.into(),
-        content: vec![ContentItem::InputText { text: text.into() }],
-        end_turn: None,
-        phase: None,
-    };
-    let request = TurnRequest {
-        ephemeral: Vec::new(),
-        continuation: None,
-        model: TEST_MODEL.to_string(),
-        instructions: String::new(),
-        input: vec![
-            message("user", "hello"),
-            message("system", "tools reminder"),
+    let request = turn_request(
+        TEST_MODEL,
+        "",
+        vec![
+            text_message("user", "hello"),
+            text_message("system", "tools reminder"),
         ],
-        tools: vec![],
-        parallel_tool_calls: false,
-        reasoning: None,
-        output_schema: None,
-        verbosity: None,
-        turn_state: None,
-        extensions: serde_json::Map::new(),
-    };
+    );
     let body = build_request_body(&request, TEST_MODEL, true).expect("body should build");
     let messages = body["messages"].as_array().expect("messages");
-    let roles: Vec<&str> = messages
-        .iter()
-        .map(|m| m["role"].as_str().unwrap_or(""))
-        .collect();
+    let roles = roles(messages);
     assert_eq!(roles, vec!["system", "user"]);
     assert_eq!(messages[0]["content"], "tools reminder");
     assert_eq!(messages[1]["content"], "hello");
@@ -197,20 +135,7 @@ fn build_request_body_hoists_a_lone_later_system_message_without_instructions() 
 
 #[test]
 fn build_request_body_includes_system_message() {
-    let request = TurnRequest {
-        ephemeral: Vec::new(),
-        continuation: None,
-        model: TEST_MODEL.to_string(),
-        instructions: "You are helpful".to_string(),
-        input: vec![],
-        tools: vec![],
-        parallel_tool_calls: false,
-        reasoning: None,
-        output_schema: None,
-        verbosity: None,
-        turn_state: None,
-        extensions: serde_json::Map::new(),
-    };
+    let request = turn_request(TEST_MODEL, "You are helpful", vec![]);
 
     let body = build_request_body(&request, TEST_MODEL, true).expect("body should build");
     let messages = body.get("messages").and_then(Value::as_array).unwrap();
@@ -220,20 +145,7 @@ fn build_request_body_includes_system_message() {
 
 #[test]
 fn build_request_body_no_system_when_no_instructions() {
-    let request = TurnRequest {
-        ephemeral: Vec::new(),
-        continuation: None,
-        model: TEST_MODEL.to_string(),
-        instructions: String::new(),
-        input: vec![],
-        tools: vec![],
-        parallel_tool_calls: false,
-        reasoning: None,
-        output_schema: None,
-        verbosity: None,
-        turn_state: None,
-        extensions: serde_json::Map::new(),
-    };
+    let request = turn_request(TEST_MODEL, "", vec![]);
 
     let body = build_request_body(&request, TEST_MODEL, true).expect("body should build");
     let messages = body.get("messages").and_then(Value::as_array);
@@ -284,31 +196,23 @@ fn build_headers_includes_bearer_token() {
     );
 }
 
-fn stop_hook_request(input: Vec<ResponseItem>) -> TurnRequest {
+fn turn_request(model: &str, instructions: &str, input: Vec<ResponseItem>) -> TurnRequest {
     TurnRequest {
-        ephemeral: Vec::new(),
-        continuation: None,
-        model: TEST_MODEL.to_string(),
-        instructions: "base".to_string(),
+        instructions: instructions.to_string(),
         input,
-        tools: vec![],
-        parallel_tool_calls: false,
-        reasoning: None,
-        output_schema: None,
-        verbosity: None,
-        turn_state: None,
-        extensions: serde_json::Map::new(),
+        ..crate::endpoint::test_support::empty_turn_request(model)
     }
 }
 
-fn text_message(role: &str, text: &str) -> ResponseItem {
-    ResponseItem::Message {
-        id: None,
-        role: role.into(),
-        content: vec![ContentItem::InputText { text: text.into() }],
-        end_turn: None,
-        phase: None,
-    }
+fn stop_hook_request(input: Vec<ResponseItem>) -> TurnRequest {
+    turn_request(TEST_MODEL, "base", input)
+}
+
+fn roles(messages: &[Value]) -> Vec<&str> {
+    messages
+        .iter()
+        .map(|m| m["role"].as_str().unwrap_or(""))
+        .collect()
 }
 
 #[test]
@@ -331,10 +235,7 @@ fn stop_hook_continuation_stays_in_place_as_user_so_the_wire_never_ends_on_assis
     ]);
     let body = build_request_body(&request, TEST_MODEL, true).expect("body should build");
     let messages = body["messages"].as_array().expect("messages");
-    let roles: Vec<&str> = messages
-        .iter()
-        .map(|m| m["role"].as_str().unwrap_or(""))
-        .collect();
+    let roles = roles(messages);
     assert_eq!(roles, vec!["system", "user", "assistant", "user"]);
     assert_eq!(messages[0]["content"], "base\n\npermissions");
     assert_eq!(messages[3]["content"], continuation_text.as_str());
@@ -355,10 +256,7 @@ fn only_an_exact_stop_hook_block_is_kept_as_user() {
     ]);
     let body = build_request_body(&request, TEST_MODEL, true).expect("body should build");
     let messages = body["messages"].as_array().expect("messages");
-    let roles: Vec<&str> = messages
-        .iter()
-        .map(|m| m["role"].as_str().unwrap_or(""))
-        .collect();
+    let roles = roles(messages);
     assert_eq!(roles, vec!["system", "user", "assistant"]);
     assert_eq!(
         messages[0]["content"],
@@ -381,10 +279,7 @@ fn stop_hook_continuation_quoting_its_close_tag_still_stays_in_place_as_user() {
     ]);
     let body = build_request_body(&request, TEST_MODEL, true).expect("body should build");
     let messages = body["messages"].as_array().expect("messages");
-    let roles: Vec<&str> = messages
-        .iter()
-        .map(|m| m["role"].as_str().unwrap_or(""))
-        .collect();
+    let roles = roles(messages);
     assert_eq!(roles, vec!["system", "user", "assistant", "user"]);
     assert_eq!(messages[0]["content"], "base");
 }

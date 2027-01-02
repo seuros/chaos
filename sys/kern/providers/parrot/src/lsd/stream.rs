@@ -102,13 +102,7 @@ impl ChunkFolder {
         match block {
             ContentBlockChunk::Text { text, .. } if !text.is_empty() => {
                 if self.text.is_none() {
-                    events.push(TurnEvent::OutputItemAdded(ResponseItem::Message {
-                        id: None,
-                        role: "assistant".to_string(),
-                        content: vec![],
-                        phase: None,
-                        end_turn: None,
-                    }));
+                    events.push(crate::common::assistant_message_added());
                 }
                 self.text.get_or_insert_default().push_str(&text);
                 events.push(TurnEvent::OutputTextDelta(text));
@@ -202,11 +196,7 @@ impl ChunkFolder {
             events.push(TurnEvent::OutputItemDone(ResponseItem::FunctionCall {
                 id: None,
                 name: call.name,
-                arguments: if call.arguments.is_empty() {
-                    "{}".to_string()
-                } else {
-                    call.arguments
-                },
+                arguments: crate::common::tool_arguments(call.arguments),
                 call_id: call.id,
                 namespace: None,
                 provider_metadata: None,

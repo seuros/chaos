@@ -1,7 +1,7 @@
 //! Mutable state belongs to an SDK session, never to a transport connection.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use chaos_ipc::ProcessId;
@@ -258,16 +258,19 @@ struct Entries {
 pub(crate) struct SessionStates(Mutex<Entries>);
 
 impl SessionStates {
+    fn entries(&self) -> MutexGuard<'_, Entries> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub(crate) fn get(
         &self,
         session: &Session,
         config: &Config,
         auth: &Arc<AuthManager>,
     ) -> Result<Arc<McpSessionState>, ToolError> {
-        let mut entries = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut entries = self.entries();
         if entries.closed || !session.is_initialized() {
             return Err(ToolError::Execution(
                 "MCP session is closed or uninitialized".into(),
@@ -293,10 +296,7 @@ impl SessionStates {
     }
 
     pub(crate) fn close(&self) {
-        let mut entries = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut entries = self.entries();
         entries.closed = true;
         for state in entries.sessions.values() {
             state.close();
@@ -309,10 +309,7 @@ impl SessionStates {
     /// Only the authoritative SDK session list can expire ownership. Losing an
     /// SSE subscriber is deliberately irrelevant.
     pub(crate) fn expire(&self, server: &Server) -> Vec<Arc<McpSessionState>> {
-        let mut entries = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut entries = self.entries();
         // Snapshot while holding the admission lock. A newly initialized
         // session cannot allocate state between snapshot and pruning.
         let active: HashMap<_, _> = server
@@ -340,10 +337,7 @@ impl SessionStates {
 
     pub(crate) fn drain(&self) -> Vec<Arc<McpSessionState>> {
         self.close();
-        let mut entries = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut entries = self.entries();
         let mut states = std::mem::take(&mut entries.retired);
         states.extend(entries.sessions.drain().map(|(_, state)| state));
         states

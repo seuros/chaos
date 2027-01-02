@@ -53,6 +53,43 @@ fn test_picker_state(loader: super::state::PageLoader) -> PickerState {
     )
 }
 
+fn idle_picker_state() -> PickerState {
+    test_picker_state(Arc::new(|_: PageLoadRequest| {}))
+}
+
+fn recording_picker_state() -> (Arc<Mutex<Vec<PageLoadRequest>>>, PickerState) {
+    let recorded_requests: Arc<Mutex<Vec<PageLoadRequest>>> = Arc::new(Mutex::new(Vec::new()));
+    let request_sink = recorded_requests.clone();
+    let state = test_picker_state(Arc::new(move |req: PageLoadRequest| {
+        request_sink.lock().unwrap().push(req);
+    }));
+    (recorded_requests, state)
+}
+
+fn recorded_request(recorded: &Mutex<Vec<PageLoadRequest>>, count: usize) -> PageLoadRequest {
+    let guard = recorded.lock().unwrap();
+    assert_eq!(guard.len(), count);
+    guard[count - 1].clone()
+}
+
+fn numbered_items(month: u8, count: usize) -> Vec<ProcessItem> {
+    (0..count)
+        .map(|idx| {
+            make_item(
+                &format!("2025-{month:02}-{:02}T00:00:00Z", idx + 1),
+                &format!("item-{idx}"),
+            )
+        })
+        .collect()
+}
+
+async fn press(state: &mut PickerState, code: KeyCode) -> Option<SessionSelection> {
+    state
+        .handle_key(KeyEvent::new(code, KeyModifiers::NONE))
+        .await
+        .unwrap()
+}
+
 fn make_item_with_id(process_id: ProcessId, ts: &str, preview: &str) -> ProcessItem {
     ProcessItem {
         process_id: Some(process_id),
@@ -91,6 +128,19 @@ fn page(
         num_scanned_records,
         reached_scan_limit,
     }
+}
+
+fn page_with_cursor(
+    items: Vec<ProcessItem>,
+    next_cursor: &str,
+    num_scanned_records: usize,
+) -> ProcessesPage {
+    page(
+        items,
+        Some(cursor_from_str(next_cursor)),
+        num_scanned_records,
+        false,
+    )
 }
 
 pub(crate) async fn resume_picker_suite() {
@@ -229,14 +279,22 @@ fn row_display_preview_prefers_process_name() {
 }
 
 #[cfg(feature = "vt100-tests")]
+fn vt100_terminal(
+    width: u16,
+    height: u16,
+) -> crate::custom_terminal::Terminal<crate::test_backend::VT100Backend> {
+    let backend = crate::test_backend::VT100Backend::new(width, height);
+    let mut terminal = crate::custom_terminal::Terminal::with_options(backend).expect("terminal");
+    terminal.set_viewport_area(Rect::new(0, 0, width, height));
+    terminal
+}
+
+#[cfg(feature = "vt100-tests")]
 fn resume_table_snapshot() {
-    use crate::custom_terminal::Terminal;
-    use crate::test_backend::VT100Backend;
     use ratatui::layout::Constraint;
     use ratatui::layout::Layout;
 
-    let loader = Arc::new(|_: PageLoadRequest| {});
-    let mut state = test_picker_state(loader);
+    let mut state = idle_picker_state();
 
     let now = Timestamp::now();
     let rows = vec![
@@ -283,11 +341,7 @@ fn resume_table_snapshot() {
 
     let metrics = calculate_column_metrics(&state.filtered_rows, state.show_all);
 
-    let width: u16 = 80;
-    let height: u16 = 6;
-    let backend = VT100Backend::new(width, height);
-    let mut terminal = Terminal::with_options(backend).expect("terminal");
-    terminal.set_viewport_area(Rect::new(0, 0, width, height));
+    let mut terminal = vt100_terminal(80, 6);
 
     {
         let mut frame = terminal.get_frame();
@@ -304,20 +358,12 @@ fn resume_table_snapshot() {
 
 #[cfg(feature = "vt100-tests")]
 fn resume_search_error_snapshot() {
-    use crate::custom_terminal::Terminal;
-    use crate::test_backend::VT100Backend;
-
-    let loader = Arc::new(|_: PageLoadRequest| {});
-    let mut state = test_picker_state(loader);
+    let mut state = idle_picker_state();
     state.inline_error = Some(String::from(
         "Failed to read session metadata from missing fixture",
     ));
 
-    let width: u16 = 80;
-    let height: u16 = 1;
-    let backend = VT100Backend::new(width, height);
-    let mut terminal = Terminal::with_options(backend).expect("terminal");
-    terminal.set_viewport_area(Rect::new(0, 0, width, height));
+    let mut terminal = vt100_terminal(80, 1);
 
     {
         let mut frame = terminal.get_frame();
@@ -331,33 +377,26 @@ fn resume_search_error_snapshot() {
 }
 
 fn pageless_scrolling_deduplicates_and_keeps_order() {
-    let loader = Arc::new(|_: PageLoadRequest| {});
-    let mut state = test_picker_state(loader);
+    let mut state = idle_picker_state();
 
     state.reset_pagination();
     let duplicate_process_id = ProcessId::new();
-    state.ingest_page(page(
+    state.ingest_page(page_with_cursor(
         vec![
             make_item_with_id(duplicate_process_id, "2025-01-03T00:00:00Z", "third"),
             make_item("2025-01-02T00:00:00Z", "second"),
         ],
-        Some(cursor_from_str(
-            "2025-01-02T00-00-00|00000000-0000-0000-0000-000000000000",
-        )),
+        "2025-01-02T00-00-00|00000000-0000-0000-0000-000000000000",
         2,
-        false,
     ));
 
-    state.ingest_page(page(
+    state.ingest_page(page_with_cursor(
         vec![
             make_item_with_id(duplicate_process_id, "2025-01-03T00:00:00Z", "duplicate"),
             make_item("2025-01-01T00:00:00Z", "first"),
         ],
-        Some(cursor_from_str(
-            "2025-01-01T00-00-00|00000000-0000-0000-0000-000000000001",
-        )),
+        "2025-01-01T00-00-00|00000000-0000-0000-0000-000000000001",
         2,
-        false,
     ));
 
     state.ingest_page(page(
@@ -383,24 +422,15 @@ fn pageless_scrolling_deduplicates_and_keeps_order() {
 }
 
 fn ensure_minimum_rows_prefetches_when_underfilled() {
-    let recorded_requests: Arc<Mutex<Vec<PageLoadRequest>>> = Arc::new(Mutex::new(Vec::new()));
-    let request_sink = recorded_requests.clone();
-    let loader = Arc::new(move |req: PageLoadRequest| {
-        request_sink.lock().unwrap().push(req);
-    });
-
-    let mut state = test_picker_state(loader);
+    let (recorded_requests, mut state) = recording_picker_state();
     state.reset_pagination();
-    state.ingest_page(page(
+    state.ingest_page(page_with_cursor(
         vec![
             make_item("2025-01-01T00:00:00Z", "one"),
             make_item("2025-01-02T00:00:00Z", "two"),
         ],
-        Some(cursor_from_str(
-            "2025-01-03T00-00-00|00000000-0000-0000-0000-000000000000",
-        )),
+        "2025-01-03T00-00-00|00000000-0000-0000-0000-000000000000",
         2,
-        false,
     ));
 
     assert!(recorded_requests.lock().unwrap().is_empty());
@@ -454,33 +484,19 @@ fn column_visibility_hides_extra_date_column_when_narrow() {
 }
 
 async fn toggle_sort_key_reloads_with_new_sort() {
-    let recorded_requests: Arc<Mutex<Vec<PageLoadRequest>>> = Arc::new(Mutex::new(Vec::new()));
-    let request_sink = recorded_requests.clone();
-    let loader = Arc::new(move |req: PageLoadRequest| {
-        request_sink.lock().unwrap().push(req);
-    });
-
-    let mut state = test_picker_state(loader);
+    let (recorded_requests, mut state) = recording_picker_state();
 
     state.start_initial_load();
-    let original = {
-        let guard = recorded_requests.lock().unwrap();
-        assert_eq!(guard.len(), 1);
-        assert_eq!(guard[0].sort_key, ProcessSortKey::UpdatedAt);
-        guard[0].clone()
-    };
+    let original = recorded_request(&recorded_requests, 1);
+    assert_eq!(original.sort_key, ProcessSortKey::UpdatedAt);
 
     state
         .handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT))
         .await
         .unwrap();
 
-    let replacement = {
-        let guard = recorded_requests.lock().unwrap();
-        assert_eq!(guard.len(), 2);
-        assert_eq!(guard[1].sort_key, ProcessSortKey::CreatedAt);
-        guard[1].clone()
-    };
+    let replacement = recorded_request(&recorded_requests, 2);
+    assert_eq!(replacement.sort_key, ProcessSortKey::CreatedAt);
     assert!(original.cancellation.is_cancelled());
     assert!(!replacement.cancellation.is_cancelled());
     load_page(
@@ -501,43 +517,27 @@ async fn toggle_sort_key_reloads_with_new_sort() {
 }
 
 async fn page_navigation_uses_view_rows() {
-    let loader = Arc::new(|_: PageLoadRequest| {});
-    let mut state = test_picker_state(loader);
+    let mut state = idle_picker_state();
 
-    let mut items = Vec::new();
-    for idx in 0..20 {
-        let ts = format!("2025-01-{:02}T00:00:00Z", idx + 1);
-        let preview = format!("item-{idx}");
-        items.push(make_item(&ts, &preview));
-    }
+    let items = numbered_items(1, 20);
 
     state.reset_pagination();
     state.ingest_page(page(items, None, 20, false));
     state.update_view_rows(5);
 
     assert_eq!(state.selected, 0);
-    state
-        .handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut state, KeyCode::PageDown).await;
     assert_eq!(state.selected, 5);
 
-    state
-        .handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut state, KeyCode::PageDown).await;
     assert_eq!(state.selected, 10);
 
-    state
-        .handle_key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut state, KeyCode::PageUp).await;
     assert_eq!(state.selected, 5);
 }
 
 async fn enter_on_row_selects_process_id() {
-    let loader = Arc::new(|_: PageLoadRequest| {});
-    let mut state = test_picker_state(loader);
+    let mut state = idle_picker_state();
 
     let process_id = ProcessId::new();
     let row = Row {
@@ -592,20 +592,13 @@ async fn provider_switch_defaults_and_tab_override() {
             },
         ]);
         for expected in [false, true, false] {
-            let selection = state
-                .handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-                .await
-                .unwrap()
-                .unwrap();
+            let selection = press(&mut state, KeyCode::Enter).await.unwrap();
             let target = match selection {
                 SessionSelection::Resume(target) | SessionSelection::Fork(target) => target,
                 _ => panic!("expected session target"),
             };
             assert_eq!(target.keep_current, expected);
-            state
-                .handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
-                .await
-                .unwrap();
+            press(&mut state, KeyCode::Tab).await;
             assert_eq!(state.sort_key, ProcessSortKey::UpdatedAt);
         }
         assert!(
@@ -613,21 +606,14 @@ async fn provider_switch_defaults_and_tab_override() {
                 .to_string()
                 .contains("Keeping openai")
         );
-        state
-            .handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE))
-            .await
-            .unwrap();
+        press(&mut state, KeyCode::Down).await;
         assert!(
             super::rendering::selected_details(&state)[1]
                 .to_string()
                 .contains("Opening this switches back to xai")
         );
         state.filtered_rows[1].model_provider = Some("openai".into());
-        let selection = state
-            .handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-            .await
-            .unwrap()
-            .unwrap();
+        let selection = press(&mut state, KeyCode::Enter).await.unwrap();
         std::assert_matches!(
             selection,
             SessionSelection::Resume(SessionTarget {
@@ -638,15 +624,8 @@ async fn provider_switch_defaults_and_tab_override() {
                 ..
             })
         );
-        state
-            .handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
-            .await
-            .unwrap();
-        let selection = state
-            .handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-            .await
-            .unwrap()
-            .unwrap();
+        press(&mut state, KeyCode::Tab).await;
+        let selection = press(&mut state, KeyCode::Enter).await.unwrap();
         std::assert_matches!(
             selection,
             SessionSelection::Resume(SessionTarget {
@@ -676,15 +655,9 @@ async fn provider_switch_defaults_and_tab_override() {
 }
 
 async fn up_at_bottom_does_not_scroll_when_visible() {
-    let loader = Arc::new(|_: PageLoadRequest| {});
-    let mut state = test_picker_state(loader);
+    let mut state = idle_picker_state();
 
-    let mut items = Vec::new();
-    for idx in 0..10 {
-        let ts = format!("2025-02-{:02}T00:00:00Z", idx + 1);
-        let preview = format!("item-{idx}");
-        items.push(make_item(&ts, &preview));
-    }
+    let items = numbered_items(2, 10);
 
     state.reset_pagination();
     state.ingest_page(page(items, None, 10, false));
@@ -696,60 +669,37 @@ async fn up_at_bottom_does_not_scroll_when_visible() {
     let initial_top = state.scroll_top;
     assert_eq!(initial_top, state.filtered_rows.len().saturating_sub(5));
 
-    state
-        .handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut state, KeyCode::Up).await;
 
     assert_eq!(state.scroll_top, initial_top);
     assert_eq!(state.selected, state.filtered_rows.len().saturating_sub(2));
 }
 
 async fn set_query_loads_until_match_and_respects_scan_cap() {
-    let recorded_requests: Arc<Mutex<Vec<PageLoadRequest>>> = Arc::new(Mutex::new(Vec::new()));
-    let request_sink = recorded_requests.clone();
-    let loader = Arc::new(move |req: PageLoadRequest| {
-        request_sink.lock().unwrap().push(req);
-    });
-
-    let mut state = test_picker_state(loader);
+    let (recorded_requests, mut state) = recording_picker_state();
     state.reset_pagination();
-    state.ingest_page(page(
+    state.ingest_page(page_with_cursor(
         vec![make_item("2025-01-01T00:00:00Z", "alpha")],
-        Some(cursor_from_str(
-            "2025-01-02T00-00-00|00000000-0000-0000-0000-000000000000",
-        )),
+        "2025-01-02T00-00-00|00000000-0000-0000-0000-000000000000",
         1,
-        false,
     ));
     recorded_requests.lock().unwrap().clear();
 
     state.set_query("target".to_string());
-    let first_request = {
-        let guard = recorded_requests.lock().unwrap();
-        assert_eq!(guard.len(), 1);
-        guard[0].clone()
-    };
+    let first_request = recorded_request(&recorded_requests, 1);
 
     load_page(
         &mut state,
         &first_request,
-        page(
+        page_with_cursor(
             vec![make_item("2025-01-02T00:00:00Z", "beta")],
-            Some(cursor_from_str(
-                "2025-01-03T00-00-00|00000000-0000-0000-0000-000000000001",
-            )),
+            "2025-01-03T00-00-00|00000000-0000-0000-0000-000000000001",
             5,
-            false,
         ),
     )
     .await;
 
-    let second_request = {
-        let guard = recorded_requests.lock().unwrap();
-        assert_eq!(guard.len(), 2);
-        guard[1].clone()
-    };
+    let second_request = recorded_request(&recorded_requests, 2);
     assert!(first_request.cancellation.is_cancelled());
     assert!(!second_request.cancellation.is_cancelled());
     assert!(state.search_state.is_active());
@@ -758,13 +708,10 @@ async fn set_query_loads_until_match_and_respects_scan_cap() {
     load_page(
         &mut state,
         &second_request,
-        page(
+        page_with_cursor(
             vec![make_item("2025-01-03T00:00:00Z", "target log")],
-            Some(cursor_from_str(
-                "2025-01-04T00-00-00|00000000-0000-0000-0000-000000000002",
-            )),
+            "2025-01-04T00-00-00|00000000-0000-0000-0000-000000000002",
             7,
-            false,
         ),
     )
     .await;
@@ -774,11 +721,7 @@ async fn set_query_loads_until_match_and_respects_scan_cap() {
 
     recorded_requests.lock().unwrap().clear();
     state.set_query("missing".to_string());
-    let active_request = {
-        let guard = recorded_requests.lock().unwrap();
-        assert_eq!(guard.len(), 1);
-        guard[0].clone()
-    };
+    let active_request = recorded_request(&recorded_requests, 1);
 
     load_page(
         &mut state,

@@ -16,6 +16,10 @@ fn allowlist_excludes_provider_session_cookies() {
     ));
 }
 
+fn cookie_header(headers: &HeaderMap) -> Option<&str> {
+    headers.get(COOKIE).and_then(|value| value.to_str().ok())
+}
+
 #[test]
 fn cookies_are_https_host_and_path_scoped() {
     let store = Arc::new(Mutex::new(CookieStore::new()));
@@ -33,10 +37,7 @@ fn cookies_are_https_host_and_path_scoped() {
 
     let mut matching = HeaderMap::new();
     inject_request_cookies(&mut matching, &url, &store);
-    assert_eq!(
-        matching.get(COOKIE).and_then(|value| value.to_str().ok()),
-        Some("__cflb=west")
-    );
+    assert_eq!(cookie_header(&matching), Some("__cflb=west"));
 
     let mut wrong_path = HeaderMap::new();
     inject_request_cookies(
@@ -72,7 +73,7 @@ fn explicit_request_cookie_wins_over_stored_cookie() {
     inject_request_cookies(&mut headers, &url, &store);
 
     assert_eq!(
-        headers.get(COOKIE).and_then(|value| value.to_str().ok()),
+        cookie_header(&headers),
         Some("__cf_bm=caller; custom=value")
     );
 
@@ -80,7 +81,7 @@ fn explicit_request_cookie_wins_over_stored_cookie() {
     headers.append(COOKIE, HeaderValue::from_static("second=2"));
     inject_request_cookies(&mut headers, &url, &store);
     assert_eq!(
-        headers.get(COOKIE).and_then(|value| value.to_str().ok()),
+        cookie_header(&headers),
         Some("first=1; second=2; __cf_bm=stored")
     );
 }
@@ -98,13 +99,7 @@ async fn layer_shares_edge_cookie_across_fresh_services() {
             let requests = Arc::clone(&requests);
             let call = Arc::clone(&call);
             async move {
-                lock_requests(&requests).push(
-                    request
-                        .headers()
-                        .get(COOKIE)
-                        .and_then(|value| value.to_str().ok())
-                        .map(str::to_owned),
-                );
+                lock_requests(&requests).push(cookie_header(request.headers()).map(str::to_owned));
                 let index = call.fetch_add(1, Ordering::SeqCst);
                 let mut response = Response::builder();
                 if index == 0 {
@@ -151,13 +146,7 @@ async fn egress_keeps_infrastructure_cookies_scoped_to_vendor_origins() {
                     .to_string()
                     .starts_with("https://gateway/egress/chaos/")
             );
-            lock_requests(&captured).push(
-                request
-                    .headers()
-                    .get(COOKIE)
-                    .and_then(|value| value.to_str().ok())
-                    .map(str::to_owned),
-            );
+            lock_requests(&captured).push(cookie_header(request.headers()).map(str::to_owned));
             Ok::<_, OpaqueError>(
                 Response::builder()
                     .header(SET_COOKIE, "__cf_bm=edge; Path=/; Secure")

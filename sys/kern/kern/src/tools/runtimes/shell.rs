@@ -12,7 +12,9 @@ use crate::sandboxing::execute_env;
 use crate::tools::network_approval::NetworkApprovalMode;
 use crate::tools::network_approval::NetworkApprovalSpec;
 use crate::tools::runtimes::build_command_spec;
+use crate::tools::runtimes::command_approval;
 use crate::tools::runtimes::maybe_apply_shell_environment;
+use crate::tools::runtimes::network_approval_spec;
 use crate::tools::sandboxing::Approvable;
 use crate::tools::sandboxing::ApprovalCtx;
 use crate::tools::sandboxing::ExecApprovalRequirement;
@@ -24,7 +26,6 @@ use crate::tools::sandboxing::ToolCtx;
 use crate::tools::sandboxing::ToolError;
 use crate::tools::sandboxing::ToolRuntime;
 use crate::tools::sandboxing::sandbox_override_for_first_attempt;
-use crate::tools::sandboxing::with_cached_approval;
 use chaos_ipc::models::PermissionProfile;
 use chaos_ipc::protocol::ReviewDecision;
 use chaos_pf::NetworkProxy;
@@ -97,35 +98,16 @@ impl Approvable<ShellRequest> for ShellRuntime {
         req: &'a ShellRequest,
         ctx: ApprovalCtx<'a>,
     ) -> BoxFuture<'a, ReviewDecision> {
-        let (keys, amendment) =
-            ctx.command_approval_options(self.approval_keys(req), &req.exec_approval_requirement);
-        let command = req.command.clone();
-        let cwd = req.cwd.clone();
-        let retry_reason = ctx.retry_reason.clone();
-        let reason = retry_reason.or_else(|| req.justification.clone());
-        let session = ctx.session;
-        let turn = ctx.turn;
-        let call_id = ctx.call_id.to_string();
-        Box::pin(async move {
-            with_cached_approval(&session.services, "shell", keys, move || async move {
-                let available_decisions = None;
-                session
-                    .request_command_approval(
-                        turn,
-                        call_id,
-                        /*approval_id*/ None,
-                        command,
-                        cwd,
-                        reason,
-                        ctx.network_approval_context.clone(),
-                        amendment,
-                        req.additional_permissions.clone(),
-                        available_decisions,
-                    )
-                    .await
-            })
-            .await
-        })
+        command_approval(
+            ctx,
+            "shell",
+            self.approval_keys(req),
+            &req.exec_approval_requirement,
+            &req.command,
+            &req.cwd,
+            &req.justification,
+            &req.additional_permissions,
+        )
     }
 
     fn exec_approval_requirement(&self, req: &ShellRequest) -> Option<ExecApprovalRequirement> {
@@ -154,11 +136,7 @@ impl ToolRuntime<ShellRequest, ExecToolCallOutput> for ShellRuntime {
         req: &ShellRequest,
         _ctx: &ToolCtx,
     ) -> Option<NetworkApprovalSpec> {
-        req.network.as_ref()?;
-        Some(NetworkApprovalSpec {
-            network: req.network.clone(),
-            mode: NetworkApprovalMode::Immediate,
-        })
+        network_approval_spec(&req.network, NetworkApprovalMode::Immediate)
     }
 
     async fn run(

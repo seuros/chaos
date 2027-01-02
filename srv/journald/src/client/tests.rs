@@ -1,15 +1,14 @@
 use std::sync::Arc;
 
 use chaos_ipc::ProcessId;
-use chaos_ipc::protocol::SessionSource;
 use rama::graceful::WeakScope;
 use rama::http::server::HttpServer;
 use tempfile::tempdir;
 
 use super::JournalRpcClient;
-use crate::CreateProcessInput;
 use crate::JournalRpcServer;
 use crate::SqliteJournalStore;
+use crate::test_support::cli_process;
 
 #[tokio::test]
 async fn client_round_trip_over_unix_socket() {
@@ -50,16 +49,12 @@ async fn client_round_trip_over_unix_socket() {
 
     let process_id = ProcessId::new();
     let created = client
-        .create_process(CreateProcessInput {
+        .create_process(cli_process(
             process_id,
-            parent: None,
-            source: SessionSource::Cli,
-            cwd: temp_dir.path().to_path_buf(),
-            created_at: jiff::Timestamp::now(),
-            title: Some("client round trip".to_string()),
-            model_provider: Some("openai".to_string()),
-            cli_version: Some("47.0.0".to_string()),
-        })
+            temp_dir.path().to_path_buf(),
+            jiff::Timestamp::now(),
+            "client round trip",
+        ))
         .await
         .unwrap_or_else(|err| panic!("create_process: {err}"));
     assert_eq!(created.process_id, process_id);

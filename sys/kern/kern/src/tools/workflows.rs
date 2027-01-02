@@ -12,7 +12,7 @@ use crate::run_observer as observer;
 use crate::tools::context::{FunctionToolOutput, ToolInvocation};
 use crate::tools::handlers::{extract_function_arguments, parse_arguments};
 use crate::tools::registry::{ToolHandler, ToolKind, ToolRegistryBuilder};
-use chaos_parrot::sanitize::{JsonSchema, ResponsesApiTool};
+use chaos_parrot::sanitize::JsonSchema;
 #[cfg(test)]
 use chaos_synopsis::runs::RunKind;
 use chaos_synopsis::runs::{RunId, RunOutcome};
@@ -92,22 +92,28 @@ pub(crate) fn register(builder: &mut ToolRegistryBuilder) {
         ),
     ] {
         builder.push_spec_with_parallel_support(
-            ToolSpec::Function(ResponsesApiTool {
-                name: name.into(),
-                description: description.into(),
-                strict: false,
-                defer_loading: None,
-                parameters: JsonSchema::Object {
-                    properties,
-                    required: Some(required),
-                    additional_properties: Some(false.into()),
-                },
-                output_schema: None,
-            }),
+            ToolSpec::function(name, description, properties, Some(required), None),
             true,
         );
         builder.register_handler(name, Arc::new(WorkflowHandler));
     }
+}
+
+async fn workflow_turn(
+    caller: &dispatch::Caller,
+) -> Result<Arc<crate::chaos::TurnContext>, String> {
+    let session = &caller.invocation.session;
+    let turn = session
+        .try_effective_turn_context(&caller.invocation.turn)
+        .await
+        .map_err(|error| error.to_string())?;
+    let router = crate::chaos::built_tools(session, &turn, &[], &caller.cancellation)
+        .await
+        .map_err(|error| error.to_string())?;
+    if !router.shows("run_workflow") {
+        return Err("workflows are no longer enabled for this caller".into());
+    }
+    Ok(turn)
 }
 
 struct WorkflowHandler;

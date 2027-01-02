@@ -1,5 +1,5 @@
 use chaos_abi::{AbiError, ModelAdapter, SpoolBackend, TurnRequest};
-use chaos_client::{ChaosHttpClient, Egress, RamaTransport};
+use chaos_client::{ChaosHttpClient, RamaTransport};
 use chaos_parrot::Provider;
 use chaos_parrot::anthropic::{AnthropicAdapter, AnthropicAuth};
 use chaos_parrot::chat_completions::ChatCompletionsAdapter;
@@ -32,7 +32,7 @@ fn turn() -> TurnRequest {
 fn provider(base_url: &str, gateway: &MockServer) -> Provider {
     let mut provider =
         Provider::from_base_url_with_default_streaming_config("Test", base_url.into(), false);
-    provider.egress = Some(Egress::parse(&format!("{}/egress/chaos", gateway.uri())).unwrap());
+    provider.egress = Some(super::gateway_egress(&gateway));
     provider.retry.max_attempts = 1;
     provider
 }
@@ -62,8 +62,7 @@ async fn lsd_wire_selection_reaches_the_native_inference_adapter() {
     use rama::futures::StreamExt;
 
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/inference"))
+    super::post_inference()
         .and(wiremock::matchers::body_partial_json(
             json!({"function_name": "my-function"}),
         ))
@@ -136,9 +135,8 @@ async fn egress_preserves_streams_and_gateway_errors_without_contacting_vendor()
 
     let vendor = MockServer::start().await;
     let gateway = MockServer::start().await;
-    let transport = RamaTransport::default_client_with_egress(Some(
-        Egress::parse(&format!("{}/egress/chaos", gateway.uri())).unwrap(),
-    ));
+    let transport =
+        RamaTransport::default_client_with_egress(Some(super::gateway_egress(&gateway)));
     let sse = "data: {\"text\":\"hello\"}\n\ndata: [DONE]\n\n";
     Mock::given(path("/egress/chaos/v1/responses"))
         .and(header("x-lsd-upstream", vendor.uri().as_str()))
@@ -353,9 +351,7 @@ async fn model_discovery_uses_the_same_egress() {
 #[tokio::test]
 async fn batch_requests_use_the_same_egress() {
     let gateway = MockServer::start().await;
-    let client = ChaosHttpClient::default_client_with_egress(Some(
-        Egress::parse(&format!("{}/egress/chaos", gateway.uri())).unwrap(),
-    ));
+    let client = ChaosHttpClient::default_client_with_egress(Some(super::gateway_egress(&gateway)));
     for (backend, upstream, endpoint) in [
         (
             Box::new(

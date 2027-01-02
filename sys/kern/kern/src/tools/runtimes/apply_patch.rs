@@ -10,7 +10,6 @@
 //! without sandboxing. Each platform will get its own alcatraz sandbox
 //! implementation selected by the `alcatraz` facade.
 use crate::exec::ExecToolCallOutput;
-use crate::exec::StreamOutput;
 use crate::tools::sandboxing::Approvable;
 use crate::tools::sandboxing::ApprovalCtx;
 use crate::tools::sandboxing::ExecApprovalRequirement;
@@ -58,25 +57,12 @@ impl ApplyPatchRuntime {
     fn run_unsandboxed(req: &ApplyPatchRequest) -> Result<ExecToolCallOutput, ToolError> {
         let start = Instant::now();
         match chaos_diff::apply_action(&req.action) {
-            Ok(summary) => Ok(ExecToolCallOutput {
-                exit_code: 0,
-                stdout: StreamOutput::new(summary.clone()),
-                stderr: StreamOutput::new(String::new()),
-                aggregated_output: StreamOutput::new(summary),
-                duration: start.elapsed(),
-                timed_out: false,
-            }),
-            Err(e) => {
-                let stderr = e.to_string();
-                Ok(ExecToolCallOutput {
-                    exit_code: 1,
-                    stdout: StreamOutput::new(String::new()),
-                    stderr: StreamOutput::new(stderr.clone()),
-                    aggregated_output: StreamOutput::new(stderr),
-                    duration: start.elapsed(),
-                    timed_out: false,
-                })
-            }
+            Ok(summary) => Ok(ExecToolCallOutput::from_stdout(0, summary, start.elapsed())),
+            Err(e) => Ok(ExecToolCallOutput::from_stderr(
+                1,
+                e.to_string(),
+                start.elapsed(),
+            )),
         }
     }
 }
@@ -389,6 +375,15 @@ fn nix_pipe() -> std::io::Result<(i32, i32)> {
     Ok((fds[0], fds[1]))
 }
 
+#[cfg(target_os = "linux")]
+fn exit_code(status: i32) -> i32 {
+    if libc::WIFEXITED(status) {
+        libc::WEXITSTATUS(status)
+    } else {
+        1
+    }
+}
+
 /// Wait for a child process, optionally with a deadline. Returns
 /// `(exit_code, timed_out)`. If the deadline expires, the child is
 /// killed with SIGKILL.
@@ -398,12 +393,7 @@ fn wait_for_child(pid: i32, deadline: Option<Instant>) -> (i32, bool) {
         // No timeout — blocking wait.
         let mut status: i32 = 0;
         unsafe { libc::waitpid(pid, &mut status, 0) };
-        let code = if libc::WIFEXITED(status) {
-            libc::WEXITSTATUS(status)
-        } else {
-            1
-        };
-        return (code, false);
+        return (exit_code(status), false);
     };
 
     // Poll with WNOHANG until the child exits or the deadline passes.
@@ -411,12 +401,7 @@ fn wait_for_child(pid: i32, deadline: Option<Instant>) -> (i32, bool) {
         let mut status: i32 = 0;
         let ret = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
         if ret > 0 {
-            let code = if libc::WIFEXITED(status) {
-                libc::WEXITSTATUS(status)
-            } else {
-                1
-            };
-            return (code, false);
+            return (exit_code(status), false);
         }
         if Instant::now() >= deadline {
             // Timeout — kill the child.

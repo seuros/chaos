@@ -2,6 +2,19 @@ use super::*;
 use chaos_ipc::protocol::SandboxPolicy;
 use pretty_assertions::assert_eq;
 
+fn managed_spec(
+    config: NetworkProxyConfig,
+    requirements: NetworkConstraints,
+    expectation: &str,
+) -> NetworkProxySpec {
+    NetworkProxySpec::from_config_and_constraints(
+        config,
+        Some(requirements),
+        &VfsPolicy::from(&SandboxPolicy::new_workspace_write_policy()),
+    )
+    .expect(expectation)
+}
+
 #[test]
 fn build_state_with_audit_metadata_threads_metadata_to_state() {
     let spec = NetworkProxySpec {
@@ -88,12 +101,7 @@ fn managed_allowed_domains_only_disables_default_mode_allowlist_expansion() {
         ..Default::default()
     };
 
-    let spec = NetworkProxySpec::from_config_and_constraints(
-        config,
-        Some(requirements),
-        &VfsPolicy::from(&SandboxPolicy::new_workspace_write_policy()),
-    )
-    .expect("managed baseline should still load");
+    let spec = managed_spec(config, requirements, "managed baseline should still load");
 
     assert_eq!(
         spec.config.network.allowed_domains,
@@ -112,12 +120,11 @@ fn managed_allowed_domains_only_ignores_user_allowlist_and_hard_denies_misses() 
         ..Default::default()
     };
 
-    let spec = NetworkProxySpec::from_config_and_constraints(
+    let spec = managed_spec(
         config,
-        Some(requirements),
-        &VfsPolicy::from(&SandboxPolicy::new_workspace_write_policy()),
-    )
-    .expect("managed-only allowlist should still load");
+        requirements,
+        "managed-only allowlist should still load",
+    );
 
     assert_eq!(
         spec.config.network.allowed_domains,
@@ -140,12 +147,11 @@ fn managed_allowed_domains_only_without_managed_allowlist_blocks_all_user_domain
         ..Default::default()
     };
 
-    let spec = NetworkProxySpec::from_config_and_constraints(
+    let spec = managed_spec(
         config,
-        Some(requirements),
-        &VfsPolicy::from(&SandboxPolicy::new_workspace_write_policy()),
-    )
-    .expect("managed-only mode should treat missing managed allowlist as empty");
+        requirements,
+        "managed-only mode should treat missing managed allowlist as empty",
+    );
 
     assert!(spec.config.network.allowed_domains.is_empty());
     assert_eq!(spec.constraints.allowed_domains, Some(Vec::new()));
@@ -184,12 +190,11 @@ fn requirements_denied_domains_are_a_baseline_for_default_mode() {
         ..Default::default()
     };
 
-    let spec = NetworkProxySpec::from_config_and_constraints(
+    let spec = managed_spec(
         config,
-        Some(requirements),
-        &VfsPolicy::from(&SandboxPolicy::new_workspace_write_policy()),
-    )
-    .expect("default mode should merge managed and user deny entries");
+        requirements,
+        "default mode should merge managed and user deny entries",
+    );
 
     assert_eq!(
         spec.config.network.denied_domains,

@@ -3,13 +3,15 @@
 use anyhow::Result;
 use chaos_check::large_stack_test;
 use chaos_kern::Process;
-use chaos_kern::test_support::text_input;
 use chaos_test_fixtures::TEST_MODEL;
 use core_test_support::responses::ev_apply_patch_call;
 use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_shell_command_call;
+use core_test_support::sse_final_message;
+use core_test_support::sse_function_call;
+use core_test_support::sse_with_event;
+use core_test_support::submit_root_turn;
 use core_test_support::test_chaos::ApplyPatchModelOutput;
-use core_test_support::user_turn;
 use pretty_assertions::assert_eq;
 use std::fs;
 use std::sync::atomic::AtomicI32;
@@ -19,9 +21,7 @@ use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::SandboxPolicy;
 use core_test_support::assert_regex_match;
 use core_test_support::responses::ev_apply_patch_function_call;
-use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::ev_shell_command_call_with_args;
 use core_test_support::responses::mount_sse_sequence;
@@ -57,6 +57,20 @@ async fn last_turn_diff(chaos: &Process) -> Option<String> {
     last_diff
 }
 
+async fn saw_turn_diff_before_completion(chaos: &Process) -> bool {
+    let mut saw_turn_diff = false;
+    wait_for_event(chaos, |event| match event {
+        EventMsg::TurnDiff(_) => {
+            saw_turn_diff = true;
+            false
+        }
+        EventMsg::TurnComplete(_) => true,
+        _ => false,
+    })
+    .await;
+    saw_turn_diff
+}
+
 async fn apply_patch_harness_with(
     configure: impl FnOnce(TestChaosBuilder) -> TestChaosBuilder,
 ) -> Result<TestChaosHarness> {
@@ -85,15 +99,8 @@ fn apply_patch_responses(
     output_type: ApplyPatchModelOutput,
 ) -> Vec<String> {
     vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_apply_patch_call(call_id, patch, output_type),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", assistant_msg),
-            ev_completed("resp-2"),
-        ]),
+        sse_with_event("resp-1", ev_apply_patch_call(call_id, patch, output_type)),
+        sse_final_message("msg-1", assistant_msg, "resp-2"),
     ]
 }
 
@@ -264,25 +271,9 @@ async fn apply_patch_cli_move_without_content_change_has_no_turn_diff(
     mount_apply_patch(&harness, call_id, patch, "ok", model_output).await;
 
     let model = test.session_configured.model.clone();
-    chaos
-        .submit(user_turn(
-            text_input("rename without content change"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            model,
-        ))
-        .await?;
+    submit_root_turn(&chaos, "rename without content change", cwd.path(), model).await?;
 
-    let mut saw_turn_diff = false;
-    wait_for_event(&chaos, |event| match event {
-        EventMsg::TurnDiff(_) => {
-            saw_turn_diff = true;
-            false
-        }
-        EventMsg::TurnComplete(_) => true,
-        _ => false,
-    })
-    .await;
+    let saw_turn_diff = saw_turn_diff_before_completion(&chaos).await;
 
     assert!(!saw_turn_diff, "pure rename should not emit a turn diff");
     assert!(!original.exists());
@@ -407,13 +398,7 @@ async fn apply_patch_cli_reports_missing_targets_for_update_and_delete(
     events.push(ev_completed("resp-1"));
     mount_sse_sequence(
         harness.server(),
-        vec![
-            sse(events),
-            sse(vec![
-                ev_assistant_message("msg-1", "done"),
-                ev_completed("resp-2"),
-            ]),
-        ],
+        vec![sse(events), sse_final_message("msg-1", "done", "resp-2")],
     )
     .await;
     harness
@@ -617,15 +602,8 @@ async fn apply_patch_shell_command_heredoc_with_cd_updates_relative_workdir() ->
     let script = "cd sub && apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: in_sub.txt\n@@\n-before\n+after\n*** End Patch\nEOF\n";
     let call_id = "shell-heredoc-cd";
     let bodies = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_shell_command_call(call_id, script),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "ok"),
-            ev_completed("resp-2"),
-        ]),
+        sse_with_event("resp-1", ev_shell_command_call(call_id, script)),
+        sse_final_message("msg-1", "ok", "resp-2"),
     ];
     mount_sse_sequence(harness.server(), bodies).await;
 
@@ -694,11 +672,10 @@ async fn apply_patch_cli_can_use_shell_command_output_as_patch_input() -> Result
                         "command": command,
                         "login": false,
                     });
-                    let body = sse(vec![
-                        ev_response_created("resp-1"),
+                    let body = sse_with_event(
+                        "resp-1",
                         ev_shell_command_call_with_args(&self.read_call_id, &args),
-                        ev_completed("resp-1"),
-                    ]);
+                    );
                     ResponseTemplate::new(200)
                         .insert_header("content-type", "text/event-stream")
                         .set_body_string(body)
@@ -721,20 +698,16 @@ async fn apply_patch_cli_can_use_shell_command_output_as_patch_input() -> Result
 
                     eprintln!("patch: \n{patch}");
 
-                    let body = sse(vec![
-                        ev_response_created("resp-2"),
+                    let body = sse_with_event(
+                        "resp-2",
                         ev_apply_patch_custom_tool_call(&self.apply_call_id, &patch),
-                        ev_completed("resp-2"),
-                    ]);
+                    );
                     ResponseTemplate::new(200)
                         .insert_header("content-type", "text/event-stream")
                         .set_body_string(body)
                 }
                 2 => {
-                    let body = sse(vec![
-                        ev_assistant_message("msg-1", "ok"),
-                        ev_completed("resp-3"),
-                    ]);
+                    let body = sse_final_message("msg-1", "ok", "resp-3");
                     ResponseTemplate::new(200)
                         .insert_header("content-type", "text/event-stream")
                         .set_body_string(body)
@@ -785,27 +758,13 @@ async fn apply_patch_shell_command_heredoc_with_cd_emits_turn_diff() -> Result<(
     let call_id = "shell-heredoc-cd";
     let args = json!({ "command": script, "timeout_ms": 5_000 });
     let bodies = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "shell_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "ok"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, "shell_command", &args)?,
+        sse_final_message("msg-1", "ok", "resp-2"),
     ];
     mount_sse_sequence(harness.server(), bodies).await;
 
     let model = test.session_configured.model.clone();
-    chaos
-        .submit(user_turn(
-            text_input("apply via shell heredoc with cd"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            model,
-        ))
-        .await?;
+    submit_root_turn(&chaos, "apply via shell heredoc with cd", cwd.path(), model).await?;
 
     let mut saw_turn_diff = None;
     let mut saw_patch_begin = false;
@@ -856,38 +815,15 @@ async fn apply_patch_shell_command_failure_propagates_error_and_skips_diff() -> 
     let call_id = "shell-apply-failure";
     let args = json!({ "command": script, "timeout_ms": 5_000 });
     let bodies = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "shell_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "fail"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, "shell_command", &args)?,
+        sse_final_message("msg-1", "fail", "resp-2"),
     ];
     mount_sse_sequence(harness.server(), bodies).await;
 
     let model = test.session_configured.model.clone();
-    chaos
-        .submit(user_turn(
-            text_input("apply patch via shell"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            model,
-        ))
-        .await?;
+    submit_root_turn(&chaos, "apply patch via shell", cwd.path(), model).await?;
 
-    let mut saw_turn_diff = false;
-    wait_for_event(&chaos, |event| match event {
-        EventMsg::TurnDiff(_) => {
-            saw_turn_diff = true;
-            false
-        }
-        EventMsg::TurnComplete(_) => true,
-        _ => false,
-    })
-    .await;
+    let saw_turn_diff = saw_turn_diff_before_completion(&chaos).await;
 
     assert!(
         !saw_turn_diff,
@@ -979,14 +915,7 @@ async fn apply_patch_emits_turn_diff_event_with_unified_diff(
     mount_apply_patch(&harness, call_id, patch.as_str(), "ok", model_output).await;
 
     let model = test.session_configured.model.clone();
-    chaos
-        .submit(user_turn(
-            text_input("emit diff"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            model,
-        ))
-        .await?;
+    submit_root_turn(&chaos, "emit diff", cwd.path(), model).await?;
 
     let saw_turn_diff = last_turn_diff(&chaos).await;
 
@@ -1020,14 +949,7 @@ async fn apply_patch_turn_diff_for_rename_with_content_change(
     mount_apply_patch(&harness, call_id, patch, "ok", model_output).await;
 
     let model = test.session_configured.model.clone();
-    chaos
-        .submit(user_turn(
-            text_input("rename with change"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            model,
-        ))
-        .await?;
+    submit_root_turn(&chaos, "rename with change", cwd.path(), model).await?;
 
     let last_diff = last_turn_diff(&chaos).await;
 
@@ -1056,31 +978,13 @@ async fn apply_patch_aggregates_diff_across_multiple_tool_calls() -> Result<()> 
     let patch1 = "*** Begin Patch\n*** Add File: agg/a.txt\n+v1\n*** End Patch";
     let patch2 = "*** Begin Patch\n*** Update File: agg/a.txt\n@@\n-v1\n+v2\n*** Add File: agg/b.txt\n+B\n*** End Patch";
 
-    let s1 = sse(vec![
-        ev_response_created("resp-1"),
-        ev_apply_patch_function_call(call1, patch1),
-        ev_completed("resp-1"),
-    ]);
-    let s2 = sse(vec![
-        ev_response_created("resp-2"),
-        ev_apply_patch_function_call(call2, patch2),
-        ev_completed("resp-2"),
-    ]);
-    let s3 = sse(vec![
-        ev_assistant_message("msg-1", "ok"),
-        ev_completed("resp-3"),
-    ]);
+    let s1 = sse_with_event("resp-1", ev_apply_patch_function_call(call1, patch1));
+    let s2 = sse_with_event("resp-2", ev_apply_patch_function_call(call2, patch2));
+    let s3 = sse_final_message("msg-1", "ok", "resp-3");
     mount_sse_sequence(harness.server(), vec![s1, s2, s3]).await;
 
     let model = test.session_configured.model.clone();
-    chaos
-        .submit(user_turn(
-            text_input("aggregate diffs"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            model,
-        ))
-        .await?;
+    submit_root_turn(&chaos, "aggregate diffs", cwd.path(), model).await?;
 
     let last_diff = last_turn_diff(&chaos).await;
 
@@ -1108,32 +1012,20 @@ async fn apply_patch_aggregates_diff_preserves_success_after_failure() -> Result
         "*** Begin Patch\n*** Update File: partial/success.txt\n@@\n-missing\n+new\n*** End Patch";
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
+        sse_with_event(
+            "resp-1",
             ev_apply_patch_function_call(call_success, patch_success),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
+        ),
+        sse_with_event(
+            "resp-2",
             ev_apply_patch_function_call(call_failure, patch_failure),
-            ev_completed("resp-2"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "failed"),
-            ev_completed("resp-3"),
-        ]),
+        ),
+        sse_final_message("msg-1", "failed", "resp-3"),
     ];
     mount_sse_sequence(harness.server(), responses).await;
 
     let model = test.session_configured.model.clone();
-    chaos
-        .submit(user_turn(
-            text_input("apply patch twice with failure"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            model,
-        ))
-        .await?;
+    submit_root_turn(&chaos, "apply patch twice with failure", cwd.path(), model).await?;
 
     let last_diff = last_turn_diff(&chaos).await;
 

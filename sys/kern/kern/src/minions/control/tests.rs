@@ -7,6 +7,7 @@ use crate::config::Config;
 use crate::config::ConfigBuilder;
 use crate::config_loader::LoaderOverrides;
 use crate::minions::agent_status_from_event;
+use crate::minions::tools::process_spawn_source;
 use crate::test_support::text_input;
 use chaos_ipc::config_types::ModeKind;
 use chaos_ipc::models::ContentItem;
@@ -96,6 +97,30 @@ impl AgentControlHarness {
         }
     }
 
+    fn assert_captured(&self, expected: (ProcessId, Op)) {
+        let captured = self
+            .manager
+            .captured_ops()
+            .into_iter()
+            .find(|entry| *entry == expected);
+        assert_eq!(captured, Some(expected));
+    }
+
+    async fn child_thread(&self, child_process_id: ProcessId) -> Arc<Process> {
+        self.manager
+            .get_process(child_process_id)
+            .await
+            .expect("child thread should be registered")
+    }
+
+    async fn shutdown_child(&self, child_process_id: ProcessId) {
+        let _ = self
+            .control
+            .shutdown_agent(child_process_id)
+            .await
+            .expect("child shutdown should submit");
+    }
+
     async fn start_process(&self) -> (ProcessId, Arc<Process>) {
         let new_thread = self
             .manager
@@ -114,12 +139,7 @@ impl AgentControlHarness {
             .spawn_agent(
                 self.config.clone(),
                 text_input("hello child"),
-                Some(SessionSource::SubAgent(SubAgentSource::ProcessSpawn {
-                    parent_process_id,
-                    depth: 1,
-                    agent_nickname: None,
-                    agent_role: Some(role.to_string()),
-                })),
+                Some(process_spawn_source(parent_process_id, 1, Some(role))),
             )
             .await
     }
@@ -133,12 +153,7 @@ impl AgentControlHarness {
             .spawn_agent_with_options(
                 self.config.clone(),
                 text_input("child task"),
-                Some(SessionSource::SubAgent(SubAgentSource::ProcessSpawn {
-                    parent_process_id,
-                    depth: 1,
-                    agent_nickname: None,
-                    agent_role: None,
-                })),
+                Some(process_spawn_source(parent_process_id, 1, None)),
                 SpawnAgentOptions {
                     fork_parent_spawn_call_id: Some(parent_spawn_call_id),
                     ..SpawnAgentOptions::default()
@@ -392,12 +407,7 @@ async fn send_input_submits_user_message() {
             .user_turn(text_input("hello from tests"), None)
             .await,
     );
-    let captured = harness
-        .manager
-        .captured_ops()
-        .into_iter()
-        .find(|entry| *entry == expected);
-    assert_eq!(captured, Some(expected));
+    harness.assert_captured(expected);
 }
 
 #[tokio::test]
@@ -417,12 +427,7 @@ async fn spawn_agent_creates_process_and_sends_prompt() {
         process_id,
         _thread.user_turn(text_input("spawned"), None).await,
     );
-    let captured = harness
-        .manager
-        .captured_ops()
-        .into_iter()
-        .find(|entry| *entry == expected);
-    assert_eq!(captured, Some(expected));
+    harness.assert_captured(expected);
 }
 
 #[tokio::test]
@@ -433,12 +438,7 @@ async fn unmetered_historical_parent_absence_does_not_block_fresh_child_creation
         .spawn_agent(
             harness.config.clone(),
             text_input("historical lineage"),
-            Some(SessionSource::SubAgent(SubAgentSource::ProcessSpawn {
-                parent_process_id: ProcessId::new(),
-                depth: 1,
-                agent_nickname: None,
-                agent_role: None,
-            })),
+            Some(process_spawn_source(ProcessId::new(), 1, None)),
         )
         .await
         .expect("unmetered historical parent need not remain in memory");
@@ -620,11 +620,7 @@ async fn spawn_agent_can_fork_parent_thread_history() {
         .expect("forked spawn should succeed")
         .process_id;
 
-    let child_thread = harness
-        .manager
-        .get_process(child_process_id)
-        .await
-        .expect("child thread should be registered");
+    let child_thread = harness.child_thread(child_process_id).await;
     assert_ne!(child_process_id, parent_process_id);
     let history = child_thread.chaos.session.clone_history().await;
     assert!(history_contains_text(
@@ -636,18 +632,9 @@ async fn spawn_agent_can_fork_parent_thread_history() {
         child_process_id,
         child_thread.user_turn(text_input("child task"), None).await,
     );
-    let captured = harness
-        .manager
-        .captured_ops()
-        .into_iter()
-        .find(|entry| *entry == expected);
-    assert_eq!(captured, Some(expected));
+    harness.assert_captured(expected);
 
-    let _ = harness
-        .control
-        .shutdown_agent(child_process_id)
-        .await
-        .expect("child shutdown should submit");
+    harness.shutdown_child(child_process_id).await;
     parent_thread
         .shutdown_and_wait()
         .await
@@ -690,11 +677,7 @@ async fn spawn_agent_fork_injects_output_for_parent_spawn_call() {
         .expect("forked spawn should succeed")
         .process_id;
 
-    let child_thread = harness
-        .manager
-        .get_process(child_process_id)
-        .await
-        .expect("child thread should be registered");
+    let child_thread = harness.child_thread(child_process_id).await;
     let history = child_thread.chaos.session.clone_history().await;
     let injected_output = history.raw_items().iter().find_map(|item| match item {
         ResponseItem::FunctionCallOutput {
@@ -710,11 +693,7 @@ async fn spawn_agent_fork_injects_output_for_parent_spawn_call() {
     );
     assert_eq!(injected_output.success, Some(true));
 
-    let _ = harness
-        .control
-        .shutdown_agent(child_process_id)
-        .await
-        .expect("child shutdown should submit");
+    harness.shutdown_child(child_process_id).await;
     let _ = parent_thread
         .submit(Op::Shutdown {})
         .await
@@ -734,11 +713,7 @@ async fn spawn_agent_fork_flushes_parent_rollout_before_loading_history() {
         .expect("forked spawn should flush parent rollout before loading history")
         .process_id;
 
-    let child_thread = harness
-        .manager
-        .get_process(child_process_id)
-        .await
-        .expect("child thread should be registered");
+    let child_thread = harness.child_thread(child_process_id).await;
 
     // The fork flushes the parent rollout and loads history asynchronously after
     // spawn_agent_with_options returns.  Poll until both the FunctionCall and its
@@ -777,11 +752,7 @@ async fn spawn_agent_fork_flushes_parent_rollout_before_loading_history() {
 
     assert!(parent_call_index < injected_output_index);
 
-    let _ = harness
-        .control
-        .shutdown_agent(child_process_id)
-        .await
-        .expect("child shutdown should submit");
+    harness.shutdown_child(child_process_id).await;
     let _ = parent_thread
         .submit(Op::Shutdown {})
         .await
@@ -821,12 +792,7 @@ async fn completion_watcher_notifies_parent_when_child_is_missing() {
         .control
         .maybe_start_completion_watcher(
             child_process_id,
-            Some(SessionSource::SubAgent(SubAgentSource::ProcessSpawn {
-                parent_process_id,
-                depth: 1,
-                agent_nickname: None,
-                agent_role: Some("scout".to_string()),
-            })),
+            Some(process_spawn_source(parent_process_id, 1, Some("scout"))),
             None,
             None,
         )
@@ -858,11 +824,7 @@ async fn spawn_process_subagent_gets_random_nickname_in_session_source() {
         .await
         .expect("child spawn should succeed");
 
-    let child_thread = harness
-        .manager
-        .get_process(child_process_id)
-        .await
-        .expect("child thread should be registered");
+    let child_thread = harness.child_thread(child_process_id).await;
     let snapshot = child_thread.config_snapshot().await;
 
     let SessionSource::SubAgent(SubAgentSource::ProcessSpawn {
@@ -900,11 +862,7 @@ async fn spawn_process_subagent_uses_role_specific_nickname_candidates() {
         .await
         .expect("child spawn should succeed");
 
-    let child_thread = harness
-        .manager
-        .get_process(child_process_id)
-        .await
-        .expect("child thread should be registered");
+    let child_thread = harness.child_thread(child_process_id).await;
     let snapshot = child_thread.config_snapshot().await;
 
     let SessionSource::SubAgent(SubAgentSource::ProcessSpawn { agent_nickname, .. }) =
@@ -931,12 +889,7 @@ async fn resume_process_subagent_restores_stored_nickname_and_role() {
     let mut reservation = guards.reserve_spawn_slot(Some(1)).unwrap();
     let source = restore_resume_session_source(
         &config,
-        SessionSource::SubAgent(SubAgentSource::ProcessSpawn {
-            parent_process_id,
-            depth: 1,
-            agent_nickname: None,
-            agent_role: None,
-        }),
+        process_spawn_source(parent_process_id, 1, None),
         &mut reservation,
         std::future::ready((Some(nickname.clone()), Some("scout".into()))),
     )

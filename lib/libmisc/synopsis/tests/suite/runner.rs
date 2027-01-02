@@ -141,6 +141,10 @@ fn runner(root: Node<MockAction>, executor: &MockExecutor) -> Runner<MockAction>
     }
 }
 
+async fn run(root: Node<MockAction>, executor: &MockExecutor) -> Result<Outcome, RunError> {
+    runner(root, executor).run(CancellationToken::new()).await
+}
+
 #[tokio::test(start_paused = true)]
 async fn sequence_runs_actions_once_in_order() {
     let executor = MockExecutor::default();
@@ -149,9 +153,7 @@ async fn sequence_runs_actions_once_in_order() {
         action("review", MockAction::succeeds_after(10)),
     ]);
 
-    let outcome = runner(synopsis, &executor)
-        .run(CancellationToken::new())
-        .await;
+    let outcome = run(synopsis, &executor).await;
 
     std::assert_matches!(outcome, Ok(Outcome::Success));
     assert_eq!(
@@ -173,9 +175,7 @@ async fn fallback_runs_after_failure() {
         action("backup", MockAction::succeeds_after(5)),
     ]);
 
-    let outcome = runner(synopsis, &executor)
-        .run(CancellationToken::new())
-        .await;
+    let outcome = run(synopsis, &executor).await;
 
     std::assert_matches!(outcome, Ok(Outcome::Success));
     assert_eq!(
@@ -198,9 +198,7 @@ async fn parallel_all_runs_concurrently() {
     ]);
     let started_at = tokio::time::Instant::now();
 
-    let outcome = runner(synopsis, &executor)
-        .run(CancellationToken::new())
-        .await;
+    let outcome = run(synopsis, &executor).await;
 
     std::assert_matches!(outcome, Ok(Outcome::Success));
     assert_eq!(started_at.elapsed(), Duration::from_millis(50));
@@ -229,9 +227,7 @@ async fn parallel_failure_cancels_remaining_actions() {
         action("slow", MockAction::succeeds_after(1_000)),
     ]);
 
-    let outcome = runner(synopsis, &executor)
-        .run(CancellationToken::new())
-        .await;
+    let outcome = run(synopsis, &executor).await;
 
     std::assert_matches!(outcome, Ok(Outcome::Failure));
     let events = executor.events();
@@ -246,9 +242,7 @@ async fn race_cancels_slow_loser() {
         action("loser", MockAction::succeeds_after(100)),
     ]);
 
-    let outcome = runner(synopsis, &executor)
-        .run(CancellationToken::new())
-        .await;
+    let outcome = run(synopsis, &executor).await;
 
     std::assert_matches!(outcome, Ok(Outcome::Success));
     let events = executor.events();
@@ -261,9 +255,7 @@ async fn running_action_is_not_launched_twice() {
     let executor = MockExecutor::default();
     let synopsis = action("single", MockAction::succeeds_after(100));
 
-    let outcome = runner(synopsis, &executor)
-        .run(CancellationToken::new())
-        .await;
+    let outcome = run(synopsis, &executor).await;
 
     std::assert_matches!(outcome, Ok(Outcome::Success));
     assert_eq!(executor.started_count("single"), 1);
@@ -280,9 +272,7 @@ async fn abandoned_nested_race_branch_is_cancelled_before_next_action_finishes()
         action("after-race", MockAction::succeeds_after(100)),
     ]);
 
-    let outcome = runner(synopsis, &executor)
-        .run(CancellationToken::new())
-        .await;
+    let outcome = run(synopsis, &executor).await;
 
     std::assert_matches!(outcome, Ok(Outcome::Success));
     let events = executor.events();
@@ -342,9 +332,7 @@ async fn race_failure_is_terminal_without_waiting_for_success() {
     ]);
     let start = tokio::time::Instant::now();
 
-    let outcome = runner(synopsis, &executor)
-        .run(CancellationToken::new())
-        .await;
+    let outcome = run(synopsis, &executor).await;
 
     std::assert_matches!(outcome, Ok(Outcome::Failure));
     assert_eq!(start.elapsed(), Duration::from_millis(10));
@@ -380,9 +368,7 @@ async fn simultaneous_race_completions_use_declared_order_without_relaunching() 
                 },
             ),
         ]);
-        let outcome = runner(synopsis, &executor)
-            .run(CancellationToken::new())
-            .await;
+        let outcome = run(synopsis, &executor).await;
         let expected = match first {
             ActionOutcome::Success => Outcome::Success,
             ActionOutcome::Failure => Outcome::Failure,

@@ -3,6 +3,9 @@ mod request_handler;
 mod responses;
 mod tunnel;
 
+pub(crate) use helpers::client_addr;
+pub(crate) use helpers::network_mode;
+
 use crate::network_policy::NetworkPolicyDecider;
 use crate::state::NetworkProxyState;
 use anyhow::Context as _;

@@ -12,14 +12,7 @@ fn native_command_removes_daemon_credentials_after_environment_overrides() {
         ..Default::default()
     };
     let (command, _files) = build_command(&PathBuf::from("claude"), &config).unwrap();
-    for name in names {
-        assert!(
-            command
-                .as_std()
-                .get_envs()
-                .any(|(key, value)| key == name && value.is_none())
-        );
-    }
+    crate::child_env::tests::assert_env_removed(&command, &names);
 }
 
 #[test]

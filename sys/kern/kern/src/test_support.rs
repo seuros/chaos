@@ -274,17 +274,11 @@ pub async fn wait_for_model_available(manager: &Arc<ModelsManager>, slug: &str) 
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut forced_online_refresh = false;
     loop {
-        if let Some(model) = {
-            let models = manager.list_models(RefreshStrategy::OnlineIfUncached).await;
-            models.iter().find(|model| model.model == slug).cloned()
-        } {
+        if let Some(model) = find_model(manager, slug, RefreshStrategy::OnlineIfUncached).await {
             return model;
         }
         if !forced_online_refresh {
-            if let Some(model) = {
-                let models = manager.list_models(RefreshStrategy::Online).await;
-                models.iter().find(|model| model.model == slug).cloned()
-            } {
+            if let Some(model) = find_model(manager, slug, RefreshStrategy::Online).await {
                 return model;
             }
             forced_online_refresh = true;
@@ -294,6 +288,15 @@ pub async fn wait_for_model_available(manager: &Arc<ModelsManager>, slug: &str) 
         }
         sleep(Duration::from_millis(25)).await;
     }
+}
+
+async fn find_model(
+    manager: &ModelsManager,
+    slug: &str,
+    strategy: RefreshStrategy,
+) -> Option<ModelPreset> {
+    let models = manager.list_models(strategy).await;
+    models.iter().find(|model| model.model == slug).cloned()
 }
 
 /// RAII guard that sets an environment variable and restores it on drop.
@@ -401,6 +404,25 @@ pub fn bootstrap_sqlite(home: &Path) -> anyhow::Result<()> {
     }
     let url = format!("sqlite://{}", home.join("chaos.sqlite").display());
     crate::user_settings::set_bootstrap(home, "storage_url", &url)
+}
+
+/// Two SQLite test homes: the first mounted as the process root, the second as another home.
+pub async fn mounted_root_and_other_home() -> (tempfile::TempDir, tempfile::TempDir) {
+    let root_home = tempfile::tempdir().unwrap();
+    let other_home = tempfile::tempdir().unwrap();
+    for home in [&root_home, &other_home] {
+        bootstrap_sqlite(home.path()).unwrap();
+    }
+    let url = |home: &tempfile::TempDir| {
+        format!("sqlite://{}", home.path().join("chaos.sqlite").display())
+    };
+    crate::runtime_db::mount_root_for(&url(&root_home), root_home.path())
+        .await
+        .unwrap();
+    crate::runtime_db::mount_vfs_for(&url(&other_home), other_home.path())
+        .await
+        .unwrap();
+    (root_home, other_home)
 }
 
 /// Replace the test home's user settings document with `settings`.

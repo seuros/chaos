@@ -126,10 +126,7 @@ impl Session {
                     .await;
                 }
 
-                if let Some(info) = Self::last_token_info_from_rollout(&rollout_items) {
-                    let mut state = self.state.lock().await;
-                    state.set_token_info(Some(info));
-                }
+                self.restore_token_info(&rollout_items).await;
 
                 if !is_subagent {
                     self.flush_rollout().await;
@@ -161,10 +158,7 @@ impl Session {
                 // by the source agent for the source process.
                 self.state.lock().await.pressure.reset_control();
 
-                if let Some(info) = Self::last_token_info_from_rollout(&rollout_items) {
-                    let mut state = self.state.lock().await;
-                    state.set_token_info(Some(info));
-                }
+                self.restore_token_info(&rollout_items).await;
 
                 if !rollout_items.is_empty() {
                     self.persist_rollout_items(&rollout_items).await;
@@ -276,6 +270,13 @@ impl Session {
         self.set_previous_turn_settings(previous_turn_settings.clone())
             .await;
         previous_turn_settings
+    }
+
+    async fn restore_token_info(&self, rollout_items: &[RolloutItem]) {
+        if let Some(info) = Self::last_token_info_from_rollout(rollout_items) {
+            let mut state = self.state.lock().await;
+            state.set_token_info(Some(info));
+        }
     }
 
     pub(super) fn last_token_info_from_rollout(

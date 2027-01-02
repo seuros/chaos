@@ -1,19 +1,19 @@
 use std::collections::BTreeMap;
 
 use chaos_parrot::sanitize::JsonSchema;
-use chaos_parrot::sanitize::ResponsesApiTool;
 use serde::Deserialize;
 
 use crate::client_common::tools::ToolSpec;
 use crate::function_tool::FunctionCallError;
 use crate::reviewer_orchestration::REVIEW_VERDICT_TOOL;
 use crate::reviewer_orchestration::ReviewerSelection;
-use crate::reviewer_orchestration::SessionReviewerBoundary;
 use crate::reviewer_orchestration::build_reviewer_prompt;
 use crate::reviewer_orchestration::resolve_reviewer_binding;
 use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolInvocation;
+use crate::tools::handlers::anyhow_model_error;
 use crate::tools::handlers::extract_function_arguments;
+use crate::tools::handlers::model_error;
 use crate::tools::handlers::parse_arguments;
 use crate::tools::registry::ToolHandler;
 use crate::tools::registry::ToolKind;
@@ -81,11 +81,8 @@ impl ToolHandler for StartAttestedReviewHandler {
         .map_err(anyhow_model_error)?;
         let prompt = build_reviewer_prompt(&args.instructions).map_err(anyhow_model_error)?;
         let owner_process_id = invocation.session.conversation_id.to_string();
-        let orchestrator = SessionReviewerBoundary::orchestrator(
-            invocation.session.clone(),
-            invocation.turn.clone(),
-        )
-        .map_err(anyhow_model_error)?;
+        let orchestrator =
+            crate::tools::handlers::reviewer_orchestrator(&invocation.session, &invocation.turn)?;
         let run = orchestrator
             .start_run(
                 &owner_process_id,
@@ -166,43 +163,29 @@ pub(crate) fn tool() -> ToolSpec {
             )),
         ),
     ]);
-    ToolSpec::Function(ResponsesApiTool {
-        name: TOOL_NAME.to_string(),
-        description: "Start one host-attested independent review through a \
-            selected MCP server's currently visible `submit_review_verdict` \
-            capability. ChaOS binds an exact configured provider/account and \
-            canonical model family, runs the reviewer with strict structured \
-            output, persists the state machine before side effects, and \
-            submits the verdict with protected provenance. Pass the same \
-            review_scope for every independent reviewer in one review round. \
-            Use only after the user authorized independent or multi-model \
-            review. Returns a run id immediately; use resume_attested_review \
-            until terminal. PRECONDITION: the reviewer has no MCP tools; \
-            verdict submission uses THIS session's selection/claim state on \
-            `server`, so select and claim the review work on that server \
-            yourself first or submission is rejected."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec![
-                "instructions".to_string(),
-                "model_provider".to_string(),
-                "model".to_string(),
-                "server".to_string(),
-                "idempotency_key".to_string(),
-            ]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
-}
-
-fn anyhow_model_error(error: anyhow::Error) -> FunctionCallError {
-    FunctionCallError::RespondToModel(format!("{error:#}"))
-}
-
-fn model_error(message: &str) -> FunctionCallError {
-    FunctionCallError::RespondToModel(message.to_string())
+    ToolSpec::function(
+        TOOL_NAME,
+        "Start one host-attested independent review through a \
+         selected MCP server's currently visible `submit_review_verdict` \
+         capability. ChaOS binds an exact configured provider/account and \
+         canonical model family, runs the reviewer with strict structured \
+         output, persists the state machine before side effects, and \
+         submits the verdict with protected provenance. Pass the same \
+         review_scope for every independent reviewer in one review round. \
+         Use only after the user authorized independent or multi-model \
+         review. Returns a run id immediately; use resume_attested_review \
+         until terminal. PRECONDITION: the reviewer has no MCP tools; \
+         verdict submission uses THIS session's selection/claim state on \
+         `server`, so select and claim the review work on that server \
+         yourself first or submission is rejected.",
+        properties,
+        Some(vec![
+            "instructions".to_string(),
+            "model_provider".to_string(),
+            "model".to_string(),
+            "server".to_string(),
+            "idempotency_key".to_string(),
+        ]),
+        None,
+    )
 }

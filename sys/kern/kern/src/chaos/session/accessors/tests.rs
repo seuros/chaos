@@ -1,42 +1,14 @@
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
 
-use crate::chaos::TurnContext;
 use crate::chaos::make_session_and_context;
 use crate::protocol::ApprovalPolicy;
 use crate::state::ActiveTurn;
 use crate::state::RunningTask;
 use crate::state::TaskKind;
-use crate::tasks::SessionTask;
-use crate::tasks::SessionTaskContext;
-use chaos_ipc::user_input::UserInput;
-
-struct NoopTask;
-
-impl SessionTask for NoopTask {
-    fn kind(&self) -> TaskKind {
-        TaskKind::Regular
-    }
-
-    fn span_name(&self) -> &'static str {
-        "test.noop"
-    }
-
-    fn run(
-        self: Arc<Self>,
-        _session: Arc<SessionTaskContext>,
-        _ctx: Arc<TurnContext>,
-        _input: Vec<UserInput>,
-        _cancellation_token: CancellationToken,
-    ) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> {
-        Box::pin(async { None })
-    }
-}
 
 #[tokio::test]
 async fn effective_config_for_spawn_uses_current_session_configuration_without_active_turn() {
@@ -86,7 +58,7 @@ async fn effective_config_for_spawn_prefers_active_turn_config() {
     active_turn.add_task(RunningTask {
         done: Arc::new(Notify::new()),
         kind: TaskKind::Regular,
-        task: Arc::new(NoopTask),
+        task: Arc::new(crate::chaos::NoopTask),
         cancellation_token: CancellationToken::new(),
         handle: AbortOnDropHandle::new(tokio::spawn(async {})),
         turn_context: Arc::new(turn),

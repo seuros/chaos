@@ -67,19 +67,19 @@ impl WiretapSink for Counters {
     }
 }
 
+fn probe_flag(name: &str) -> Result<bool, Box<dyn std::error::Error>> {
+    match std::env::var(name) {
+        Err(std::env::VarError::NotPresent) => Ok(false),
+        Ok(value) if value == "1" => Ok(true),
+        _ => Err(format!("{name} must be absent or exactly 1").into()),
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (server, home) = support::parameters()?;
-    let canonical_probe = match std::env::var("CHAOS_AGY_ACP_CANONICAL_PROBE") {
-        Err(std::env::VarError::NotPresent) => false,
-        Ok(value) if value == "1" => true,
-        _ => return Err("CHAOS_AGY_ACP_CANONICAL_PROBE must be absent or exactly 1".into()),
-    };
-    let sandbox_probe = match std::env::var("CHAOS_AGY_ACP_SANDBOX_PROBE") {
-        Err(std::env::VarError::NotPresent) => false,
-        Ok(value) if value == "1" => true,
-        _ => return Err("CHAOS_AGY_ACP_SANDBOX_PROBE must be absent or exactly 1".into()),
-    };
+    let canonical_probe = probe_flag("CHAOS_AGY_ACP_CANONICAL_PROBE")?;
+    let sandbox_probe = probe_flag("CHAOS_AGY_ACP_SANDBOX_PROBE")?;
     let _hook = if canonical_probe
         || sandbox_probe
         || std::env::var_os("CHAOS_AGY_ACP_HOOK_PATH").is_some()

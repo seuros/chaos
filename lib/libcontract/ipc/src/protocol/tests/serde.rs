@@ -755,6 +755,17 @@ fn rollout_item_rejects_legacy_turn_context() {
     assert!(serde_json::from_value::<RolloutItem>(legacy).is_err());
 }
 
+fn assert_requires_canonical_policies<T>(canonical: &serde_json::Value)
+where
+    T: serde::de::DeserializeOwned,
+{
+    for field in ["vfs_policy", "socket_policy"] {
+        let mut incomplete = canonical.clone();
+        incomplete.as_object_mut().unwrap().remove(field);
+        assert!(serde_json::from_value::<T>(incomplete).is_err());
+    }
+}
+
 #[test]
 fn turn_context_item_requires_canonical_sandbox_policies() -> Result<()> {
     let legacy = json!({
@@ -795,11 +806,7 @@ fn turn_context_item_requires_canonical_sandbox_policies() -> Result<()> {
     let round_trip: TurnContextItem = serde_json::from_value(serde_json::to_value(item)?)?;
     assert_eq!(round_trip.socket_policy, SocketPolicy::Enabled);
 
-    for field in ["vfs_policy", "socket_policy"] {
-        let mut incomplete = canonical.clone();
-        incomplete.as_object_mut().unwrap().remove(field);
-        assert!(serde_json::from_value::<TurnContextItem>(incomplete).is_err());
-    }
+    assert_requires_canonical_policies::<TurnContextItem>(&canonical);
 
     Ok(())
 }
@@ -821,11 +828,7 @@ fn session_configured_requires_canonical_sandbox_policies() -> Result<()> {
     let round_trip: SessionConfiguredEvent = serde_json::from_value(serde_json::to_value(event)?)?;
     assert_eq!(round_trip.socket_policy, SocketPolicy::Enabled);
 
-    for field in ["vfs_policy", "socket_policy"] {
-        let mut incomplete = canonical.clone();
-        incomplete.as_object_mut().unwrap().remove(field);
-        assert!(serde_json::from_value::<SessionConfiguredEvent>(incomplete).is_err());
-    }
+    assert_requires_canonical_policies::<SessionConfiguredEvent>(&canonical);
     for old_fields in [
         json!({"sandbox_policy": {"type": "read-only"}}),
         json!({

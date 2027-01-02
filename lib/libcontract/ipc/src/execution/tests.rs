@@ -1,31 +1,25 @@
 use super::*;
 use pretty_assertions::assert_eq;
 
+fn assert_round_trips<T>(state: &T, name: &str)
+where
+    T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+{
+    let json = serde_json::to_string(state).unwrap();
+    assert_eq!(json, format!("\"{name}\""));
+    assert_eq!(serde_json::from_str::<T>(&json).unwrap(), *state);
+}
+
 #[test]
 fn every_state_round_trips_through_its_persisted_name() {
     for state in SessionLifecycleState::ALL {
-        let json = serde_json::to_string(state).unwrap();
-        assert_eq!(json, format!("\"{}\"", state.as_str()));
-        assert_eq!(
-            serde_json::from_str::<SessionLifecycleState>(&json).unwrap(),
-            *state
-        );
+        assert_round_trips(state, state.as_str());
     }
     for state in TurnLifecycleState::ALL {
-        let json = serde_json::to_string(state).unwrap();
-        assert_eq!(json, format!("\"{}\"", state.as_str()));
-        assert_eq!(
-            serde_json::from_str::<TurnLifecycleState>(&json).unwrap(),
-            *state
-        );
+        assert_round_trips(state, state.as_str());
     }
     for state in InvocationLifecycleState::ALL {
-        let json = serde_json::to_string(state).unwrap();
-        assert_eq!(json, format!("\"{}\"", state.as_str()));
-        assert_eq!(
-            serde_json::from_str::<InvocationLifecycleState>(&json).unwrap(),
-            *state
-        );
+        assert_round_trips(state, state.as_str());
     }
 }
 

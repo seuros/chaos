@@ -32,6 +32,14 @@ fn account_command(home: &TempDir, provider: &str) -> Command {
     command
 }
 
+fn assert_anthropic_key_rejected(home: &TempDir, key: &str) -> assert_cmd::assert::Assert {
+    account_command(home, "anthropic")
+        .write_stdin(key)
+        .assert()
+        .failure()
+        .stderr(contains("Invalid API key for Anthropic"))
+}
+
 #[test]
 fn cli_lists_and_switches_between_accounts_across_invocations() {
     let home = TempDir::new().unwrap();
@@ -80,11 +88,7 @@ fn cli_lists_and_switches_between_accounts_across_invocations() {
 fn cli_account_key_validation_rejects_without_creating_or_overwriting_credentials() {
     let home = TempDir::new().unwrap();
     let wrong_key = "sk-proj-wrong-provider-secret";
-    let rejected = account_command(&home, "anthropic")
-        .write_stdin(wrong_key)
-        .assert()
-        .failure()
-        .stderr(contains("Invalid API key for Anthropic"));
+    let rejected = assert_anthropic_key_rejected(&home, wrong_key);
     assert!(!String::from_utf8_lossy(&rejected.get_output().stderr).contains(wrong_key));
     assert!(!home.path().join("auth.json").exists());
 
@@ -106,10 +110,6 @@ fn cli_account_key_validation_rejects_without_creating_or_overwriting_credential
         Some(valid_key)
     );
 
-    account_command(&home, "anthropic")
-        .write_stdin(wrong_key)
-        .assert()
-        .failure()
-        .stderr(contains("Invalid API key for Anthropic"));
+    assert_anthropic_key_rejected(&home, wrong_key);
     assert_eq!(std::fs::read(&path).unwrap(), before);
 }

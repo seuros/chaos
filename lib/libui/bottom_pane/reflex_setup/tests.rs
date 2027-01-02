@@ -33,6 +33,16 @@ async fn form() -> (
     (home, form, rx)
 }
 
+fn rendered_symbols(form: &ReflexSetupForm, area: Rect) -> String {
+    let mut buffer = Buffer::empty(area);
+    form.render(area, &mut buffer);
+    buffer
+        .content
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect()
+}
+
 #[tokio::test]
 async fn key_entry_is_masked_and_cancel_never_emits_it() {
     let (_home, mut form, mut rx) = form().await;
@@ -40,13 +50,7 @@ async fn key_entry_is_masked_and_cancel_never_emits_it() {
     form.handle_paste("private-test-key".into());
     for (width, height) in [(100, 19), (40, 10), (10, 3), (1, 1)] {
         let area = Rect::new(0, 0, width, height);
-        let mut buffer = Buffer::empty(area);
-        form.render(area, &mut buffer);
-        let rendered: String = buffer
-            .content
-            .iter()
-            .map(ratatui::buffer::Cell::symbol)
-            .collect();
+        let rendered = rendered_symbols(&form, area);
         assert!(!rendered.contains("private-test-key"));
         if height >= 10 {
             assert!(rendered.contains("••••••••"));
@@ -78,13 +82,7 @@ async fn decisions_form_skips_endpoint_and_chat_account_and_masks_the_key() {
     assert_eq!(form.focused_field(), KEY);
     form.handle_paste("test-decisions-key".into());
     let area = Rect::new(0, 0, 95, form.desired_height(95));
-    let mut buffer = Buffer::empty(area);
-    form.render(area, &mut buffer);
-    let rendered: String = buffer
-        .content
-        .iter()
-        .map(ratatui::buffer::Cell::symbol)
-        .collect();
+    let rendered = rendered_symbols(&form, area);
     assert!(rendered.contains("••••••••"));
     assert!(!rendered.contains("test-decisions-key"));
     assert!(!rendered.contains("Saved provider account"));

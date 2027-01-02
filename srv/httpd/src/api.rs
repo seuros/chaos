@@ -78,10 +78,7 @@ async fn handle(state: Arc<ServerState>, request: Request) -> Response {
         return inference_gate(state, request).await;
     }
     if path == TRIGGER_PATH || path == "/api/sessions" || path.starts_with("/api/sessions/") {
-        let auth_header = request
-            .headers()
-            .get("authorization")
-            .and_then(|v| v.to_str().ok());
+        let auth_header = ingress::header(&request, "authorization");
         if let Err(msg) = auth::validate_bearer(auth_header, &state.bearer_token) {
             let mut response =
                 json_response(StatusCode::UNAUTHORIZED, &ApiErrorResponse::error(msg));
@@ -90,15 +87,8 @@ async fn handle(state: Arc<ServerState>, request: Request) -> Response {
                 .insert("www-authenticate", HeaderValue::from_static("Bearer"));
             return response;
         }
-        if state
-            .sessions
-            .as_ref()
-            .is_some_and(|manager| manager.recovery_only())
-        {
-            let operator = request
-                .headers()
-                .get("x-chaos-recovery-authorization")
-                .and_then(|v| v.to_str().ok());
+        if state.recovery_only() {
+            let operator = ingress::header(&request, "x-chaos-recovery-authorization");
             if state
                 .recovery_token
                 .as_deref()
@@ -164,10 +154,7 @@ async fn inference_gate(state: Arc<ServerState>, request: Request) -> Response {
             .insert("allow", HeaderValue::from_static("POST"));
         return response;
     }
-    let auth_header = request
-        .headers()
-        .get("authorization")
-        .and_then(|v| v.to_str().ok());
+    let auth_header = ingress::header(&request, "authorization");
     if let Err(message) = auth::validate_bearer(auth_header, &state.bearer_token) {
         let mut response = crate::inference::error_response(ErrorCode::Unauthorized, message);
         response
@@ -175,11 +162,7 @@ async fn inference_gate(state: Arc<ServerState>, request: Request) -> Response {
             .insert("www-authenticate", HeaderValue::from_static("Bearer"));
         return response;
     }
-    if state
-        .sessions
-        .as_ref()
-        .is_some_and(|manager| manager.recovery_only())
-    {
+    if state.recovery_only() {
         return crate::inference::error_response(
             ErrorCode::Overloaded,
             "recovery-only mode serves no inference",
@@ -285,18 +268,7 @@ async fn handle_trigger(state: Arc<ServerState>, request: Request) -> Response {
         process_id = tracing::field::Empty,
     );
 
-    let config = state
-        .sessions
-        .as_ref()
-        .and_then(|manager| manager.pinned_config())
-        .unwrap_or_else(|| state.config.clone())
-        .as_ref()
-        .clone();
-    let auth = state
-        .sessions
-        .as_ref()
-        .and_then(|manager| manager.pinned_auth())
-        .unwrap_or_else(|| state.auth_manager.clone());
+    let (config, auth) = state.pinned_config_and_auth();
     let process_table = state.process_table.clone();
     let timeout = state.timeout;
 

@@ -137,11 +137,7 @@ async fn recovery_checkpoint_tool_commits_and_resource_stays_readable_after_reco
         "no checkpoint directory is created"
     );
 
-    sample(&session, vitals_machines::probe::ThermalState::Normal).await;
-    for _ in 0..10 {
-        advance(&clock);
-        sample(&session, vitals_machines::probe::ThermalState::Normal).await;
-    }
+    sample_until_recovered(&session, &clock).await;
     assert_eq!(
         session.machine_recovery_status().await.phase,
         Phase::Recovered
@@ -329,13 +325,7 @@ async fn recovery_checkpoint_rejects_stale_disabled_parked_and_unavailable_write
             .is_err()
     );
     session.state.lock().await.machine_recovery.begin_sample();
-    session
-        .state
-        .lock()
-        .await
-        .machine_recovery
-        .request_wait(&turn.sub_id)
-        .unwrap();
+    request_wait(&session, &turn).await;
     assert!(
         session
             .save_recovery_checkpoint(&turn, "parked", note())

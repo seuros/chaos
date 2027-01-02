@@ -30,6 +30,7 @@ use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::CancellationEvent;
 use crate::bottom_pane::bottom_pane_view::BottomPaneView;
 use crate::bottom_pane::form_layout::FormLayout;
+use crate::bottom_pane::form_layout::gutter;
 use crate::bottom_pane::single_line_input::SingleLineInput;
 use crate::render::renderable::Renderable;
 use chaos_ipc::ProcessId;
@@ -45,7 +46,6 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Stylize;
 use ratatui::text::Line;
-use ratatui::text::Span;
 use ratatui::widgets::Clear;
 use ratatui::widgets::Paragraph;
 use ratatui::widgets::Widget;
@@ -367,10 +367,6 @@ impl McpAddForm {
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────────
-
-fn gutter() -> Span<'static> {
-    "▌ ".fg(crate::theme::accent_color())
-}
 
 fn parse_stdio_env(input: &str) -> BTreeMap<String, String> {
     input

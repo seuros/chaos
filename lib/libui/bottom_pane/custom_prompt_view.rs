@@ -18,6 +18,7 @@ use super::popup_consts::standard_popup_hint_line;
 
 use super::CancellationEvent;
 use super::bottom_pane_view::BottomPaneView;
+use super::form_layout::gutter;
 use super::textarea::TextArea;
 use super::textarea::TextAreaState;
 
@@ -243,8 +244,4 @@ impl CustomPromptView {
         let text_height = self.textarea.desired_height(usable_width).clamp(1, 8);
         text_height.saturating_add(1).min(9)
     }
-}
-
-fn gutter() -> Span<'static> {
-    "▌ ".fg(crate::theme::accent_color())
 }

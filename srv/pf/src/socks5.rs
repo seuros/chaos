@@ -1,4 +1,5 @@
 use crate::config::NetworkMode;
+use crate::http_proxy::client_addr;
 use crate::network_policy::BlockDecisionAuditEventArgs;
 use crate::network_policy::NetworkDecision;
 use crate::network_policy::NetworkDecisionSource;
@@ -27,7 +28,6 @@ use rama::graceful::WeakScope;
 use rama::layer::AddInputExtensionLayer;
 use rama::net::client::ConnectRequest as TcpRequest;
 use rama::net::client::EstablishedClientConnection;
-use rama::net::stream::SocketInfo;
 use rama::proxy::socks5::Socks5Acceptor;
 use rama::proxy::socks5::server::DefaultConnector;
 use rama::proxy::socks5::server::DefaultUdpRelay;
@@ -146,10 +146,7 @@ async fn handle_socks5_tcp(
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid host").into());
     }
 
-    let client = req
-        .extensions()
-        .get_ref::<SocketInfo>()
-        .map(|info| info.peer_addr().to_string());
+    let client = client_addr(&req);
 
     match app_state.enabled().await {
         Ok(true) => {}
@@ -282,9 +279,7 @@ async fn inspect_socks5_udp(
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid host"));
     }
 
-    let client = extensions
-        .get_ref::<SocketInfo>()
-        .map(|info| info.peer_addr().to_string());
+    let client = client_addr(&extensions);
 
     match state.enabled().await {
         Ok(true) => {}

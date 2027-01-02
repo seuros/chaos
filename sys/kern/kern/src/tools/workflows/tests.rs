@@ -1,5 +1,6 @@
 use super::*;
 use crate::tools::context::ToolPayload;
+use crate::tools::groups;
 use crate::tools::parallel::ToolCallRuntime;
 use crate::tools::router::ToolRouter;
 use crate::turn_diff_tracker::TurnDiffTracker;
@@ -47,14 +48,7 @@ fn workflow_output_keeps_payload_out_of_parent_logs() {
 #[tokio::test]
 async fn native_leaf_uses_existing_dispatch_without_container_deadlock() -> anyhow::Result<()> {
     let (session, turn, tracker) = fixture().await;
-    session.services.tool_group_catalog.set_groups_enabled(
-        &session.services.tool_group_state,
-        [
-            crate::tools::groups::WORKFLOWS,
-            crate::tools::groups::FILESYSTEM,
-        ],
-        true,
-    )?;
+    groups::set_session_groups(&session, [groups::WORKFLOWS, groups::FILESYSTEM], true)?;
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("workflow_fixture.txt");
     std::fs::write(&path, "workflow fixture\n")?;
@@ -143,14 +137,7 @@ pub(super) async fn fixture() -> (
 }
 
 fn enable_workflow_and_session_groups(session: &crate::chaos::Session) -> anyhow::Result<()> {
-    session.services.tool_group_catalog.set_groups_enabled(
-        &session.services.tool_group_state,
-        [
-            crate::tools::groups::WORKFLOWS,
-            crate::tools::groups::SESSION,
-        ],
-        true,
-    )?;
+    groups::set_session_groups(&session, [groups::WORKFLOWS, groups::SESSION], true)?;
     Ok(())
 }
 
@@ -267,16 +254,8 @@ async fn native_ask_respects_hidden_user_input_and_fallback() -> anyhow::Result<
         "request_user_input",
         mcp_host::prelude::ToolExposure::groups([crate::tools::groups::SESSION]),
     )?;
-    session.services.tool_group_catalog.set_groups_enabled(
-        &session.services.tool_group_state,
-        [crate::tools::groups::WORKFLOWS],
-        true,
-    )?;
-    session.services.tool_group_catalog.set_groups_enabled(
-        &session.services.tool_group_state,
-        [crate::tools::groups::SESSION],
-        false,
-    )?;
+    groups::set_session_groups(&session, [groups::WORKFLOWS], true)?;
+    groups::set_session_groups(&session, [groups::SESSION], false)?;
     let output = WorkflowHandler
         .handle(invocation(
             session,
@@ -306,11 +285,7 @@ async fn native_sampling_refuses_clamped_transport_without_provider_calls() -> a
     let (session, turn, tracker) = fixture().await;
     let client = &session.services.model_client;
     client.set_clamped(true, client.clamp_backend()).await;
-    session.services.tool_group_catalog.set_groups_enabled(
-        &session.services.tool_group_state,
-        [crate::tools::groups::WORKFLOWS],
-        true,
-    )?;
+    groups::set_session_groups(&session, [groups::WORKFLOWS], true)?;
     let output = WorkflowHandler
         .handle(invocation(
             session,
@@ -401,11 +376,7 @@ pub(super) fn invocation(
 #[tokio::test]
 async fn condition_workflow_records_steps_and_owned_status() -> anyhow::Result<()> {
     let (session, turn, tracker) = fixture().await;
-    session.services.tool_group_catalog.set_groups_enabled(
-        &session.services.tool_group_state,
-        [crate::tools::groups::WORKFLOWS],
-        true,
-    )?;
+    groups::set_session_groups(&session, [groups::WORKFLOWS], true)?;
     let result = WorkflowHandler
         .handle(invocation(
             session.clone(),
@@ -497,11 +468,7 @@ async fn owned_cancel_reports_cancelling_until_executor_cleanup() -> anyhow::Res
 #[tokio::test]
 async fn invalid_or_hidden_calls_are_rejected_before_run_reservation() -> anyhow::Result<()> {
     let (session, turn, tracker) = fixture().await;
-    session.services.tool_group_catalog.set_groups_enabled(
-        &session.services.tool_group_state,
-        [crate::tools::groups::WORKFLOWS],
-        true,
-    )?;
+    groups::set_session_groups(&session, [groups::WORKFLOWS], true)?;
     for tree in [
         json!({"type":"call","id":"call","tool":"missing_tool","arguments":{}}),
         json!({"type":"call","id":"call","tool":"functions.run_workflow","arguments":{}}),
@@ -538,15 +505,7 @@ async fn container_dispatch_does_not_take_the_leaf_scheduler_permit() -> anyhow:
     let id = lease.id();
     let router = Arc::new(ToolRouter::from_config(
         &turn.tools_config,
-        crate::tools::router::ToolRouterParams {
-            mcp_tools: None,
-            app_tools: None,
-            dynamic_tools: &[],
-            catalog_tools: vec![],
-            halluacinate: None,
-            plan_mode: false,
-            tool_groups: None,
-        },
+        crate::tools::router::ToolRouterParams::bare(&[]),
     ));
     let held = session.services.tool_scheduler.acquire(false).await?;
     let call = crate::tools::router::ToolCall {

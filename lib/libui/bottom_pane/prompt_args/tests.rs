@@ -1,5 +1,6 @@
 use super::*;
-use chaos_ipc::custom_prompts::{CustomPrompt, PROMPTS_CMD_PREFIX};
+use crate::bottom_pane::tests::custom_prompt;
+use chaos_ipc::custom_prompts::PROMPTS_CMD_PREFIX;
 use chaos_ipc::user_input::{ByteRange, TextElement};
 use pretty_assertions::assert_eq;
 
@@ -18,13 +19,10 @@ pub(crate) fn prompt_args_suite() {
 }
 
 fn expand_arguments_basic() {
-    let prompts = vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: "Review $USER changes on $BRANCH".to_string(),
-        description: None,
-        argument_hint: None,
-    }];
+    let prompts = vec![custom_prompt(
+        "my-prompt",
+        "Review $USER changes on $BRANCH",
+    )];
 
     let out =
         expand_custom_prompt("/prompts:my-prompt USER=Alice BRANCH=main", &[], &prompts).unwrap();
@@ -38,13 +36,7 @@ fn expand_arguments_basic() {
 }
 
 fn quoted_values_ok() {
-    let prompts = vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: "Pair $USER with $BRANCH".to_string(),
-        description: None,
-        argument_hint: None,
-    }];
+    let prompts = vec![custom_prompt("my-prompt", "Pair $USER with $BRANCH")];
 
     let out = expand_custom_prompt(
         "/prompts:my-prompt USER=\"Alice Smith\" BRANCH=dev-main",
@@ -62,13 +54,7 @@ fn quoted_values_ok() {
 }
 
 fn invalid_arg_token_reports_error() {
-    let prompts = vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: "Review $USER changes".to_string(),
-        description: None,
-        argument_hint: None,
-    }];
+    let prompts = vec![custom_prompt("my-prompt", "Review $USER changes")];
     let err = expand_custom_prompt("/prompts:my-prompt USER=Alice stray", &[], &prompts)
         .unwrap_err()
         .user_message();
@@ -76,13 +62,10 @@ fn invalid_arg_token_reports_error() {
 }
 
 fn missing_required_args_reports_error() {
-    let prompts = vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: "Review $USER changes on $BRANCH".to_string(),
-        description: None,
-        argument_hint: None,
-    }];
+    let prompts = vec![custom_prompt(
+        "my-prompt",
+        "Review $USER changes on $BRANCH",
+    )];
     let err = expand_custom_prompt("/prompts:my-prompt USER=Alice", &[], &prompts)
         .unwrap_err()
         .user_message();
@@ -102,13 +85,7 @@ fn escaped_placeholder_is_ignored() {
 }
 
 fn escaped_placeholder_remains_literal() {
-    let prompts = vec![CustomPrompt {
-        name: "my-prompt".to_string(),
-        path: "/tmp/my-prompt.md".to_string().into(),
-        content: "literal $$USER".to_string(),
-        description: None,
-        argument_hint: None,
-    }];
+    let prompts = vec![custom_prompt("my-prompt", "literal $$USER")];
 
     let out = expand_custom_prompt("/prompts:my-prompt", &[], &prompts).unwrap();
     assert_eq!(
@@ -131,29 +108,30 @@ fn positional_args_treat_placeholder_with_spaces_as_single_token() {
     )];
 
     let args = parse_positional_args(&rest, &text_elements);
-    assert_eq!(
-        args,
-        vec![
-            PromptArg {
-                text: "alpha".to_string(),
-                text_elements: Vec::new(),
-            },
-            PromptArg {
-                text: placeholder.to_string(),
-                text_elements: vec![TextElement::new(
-                    ByteRange {
-                        start: 0,
-                        end: placeholder.len(),
-                    },
-                    Some(placeholder.to_string()),
-                )],
-            },
-            PromptArg {
-                text: "beta".to_string(),
-                text_elements: Vec::new(),
-            }
-        ]
-    );
+    assert_eq!(args, alpha_placeholder_beta_args(placeholder));
+}
+
+fn alpha_placeholder_beta_args(placeholder: &str) -> Vec<PromptArg> {
+    vec![
+        PromptArg {
+            text: "alpha".to_string(),
+            text_elements: Vec::new(),
+        },
+        PromptArg {
+            text: placeholder.to_string(),
+            text_elements: vec![TextElement::new(
+                ByteRange {
+                    start: 0,
+                    end: placeholder.len(),
+                },
+                Some(placeholder.to_string()),
+            )],
+        },
+        PromptArg {
+            text: "beta".to_string(),
+            text_elements: Vec::new(),
+        },
+    ]
 }
 
 fn extract_positional_args_shifts_element_offsets_into_args_str() {
@@ -167,29 +145,7 @@ fn extract_positional_args_shifts_element_offsets_into_args_str() {
     )];
 
     let args = extract_positional_args_for_prompt_line(&line, "my-prompt", &text_elements);
-    assert_eq!(
-        args,
-        vec![
-            PromptArg {
-                text: "alpha".to_string(),
-                text_elements: Vec::new(),
-            },
-            PromptArg {
-                text: placeholder.to_string(),
-                text_elements: vec![TextElement::new(
-                    ByteRange {
-                        start: 0,
-                        end: placeholder.len(),
-                    },
-                    Some(placeholder.to_string()),
-                )],
-            },
-            PromptArg {
-                text: "beta".to_string(),
-                text_elements: Vec::new(),
-            }
-        ]
-    );
+    assert_eq!(args, alpha_placeholder_beta_args(placeholder));
 }
 
 fn key_value_args_treat_placeholder_with_spaces_as_single_token() {

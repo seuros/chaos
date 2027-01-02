@@ -174,10 +174,7 @@ async fn killed_process_cannot_replay_or_lose_pending_usage() {
     // Fault-inject the storage clock boundary rather than waiting 90 seconds.
     // Operators must NEVER edit lease timestamps this way.
     database.expire(&ready.session_id).await;
-    let (manager, recovered) =
-        SessionManager::restore(8, Duration::from_secs(3600), store.clone(), &capacity)
-            .await
-            .unwrap();
+    let (manager, recovered) = restored(store.clone(), &capacity).await;
     assert!(
         recovered.is_empty(),
         "must not boot any executor after the crash"
@@ -213,13 +210,7 @@ async fn killed_process_cannot_replay_or_lose_pending_usage() {
         session.close().is_err(),
         "death is not external containment"
     );
-    let accounting = session
-        .ledger
-        .get()
-        .unwrap()
-        .accounting(ready.turn_id)
-        .await
-        .unwrap();
+    let accounting = super::accounting(&session, ready.turn_id).await;
     assert_eq!(accounting.invocations.len(), 1);
     assert_eq!(
         accounting.invocations[0].request.invocation_id,
@@ -309,13 +300,7 @@ async fn killed_process_cannot_replay_or_lose_pending_usage() {
         .await
         .unwrap();
     assert_eq!(capacity.available_permits(), 1);
-    let resolved = session
-        .ledger
-        .get()
-        .unwrap()
-        .accounting(ready.turn_id)
-        .await
-        .unwrap();
+    let resolved = super::accounting(&session, ready.turn_id).await;
     assert_eq!(resolved.invocations, accounting.invocations);
     database.close().await;
 }

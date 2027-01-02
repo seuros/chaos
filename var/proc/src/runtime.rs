@@ -75,7 +75,7 @@ pub use recovery_checkpoints::{
 };
 pub use settings::{ApprovalState, RememberedApproval, SettingsSnapshot};
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
 // "Partition" is the retention bucket we cap at 10 MiB:
 // - one bucket per non-null process_id
@@ -192,6 +192,188 @@ fn project_trust_event(
     Ok((event, subject))
 }
 
+fn project_trust_change_event(
+    path: &str,
+    change: &ProjectTrustChange,
+    audit: &ProjectTrustAudit,
+) -> anyhow::Result<(String, String)> {
+    project_trust_event(
+        path,
+        change.expected,
+        change.desired,
+        Some(audit.installation_id.as_str()),
+        &audit.actor,
+        audit.manifest_digest.as_deref(),
+    )
+}
+
+fn project_trust_record(
+    (project_path, trust_level, updated_at): (String, String, i64),
+) -> anyhow::Result<ProjectTrustRecord> {
+    Ok(ProjectTrustRecord {
+        project_path,
+        trust_level: parse_trust_level(&trust_level)?,
+        updated_at,
+    })
+}
+
+async fn record_sqlite_configuration_event<'e>(
+    executor: impl sqlx::SqliteExecutor<'e>,
+    event: &str,
+    subject: String,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO configuration_events (id, event, subject, created_at) \
+         VALUES (?, ?, ?, UNIXEPOCH())",
+    )
+    .bind(Uuid::now_v7().to_string())
+    .bind(event)
+    .bind(subject)
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
+async fn record_postgres_configuration_event<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    event: &str,
+    subject: String,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO configuration_events (id, event, subject, created_at) \
+         VALUES ($1, $2, $3, EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT)",
+    )
+    .bind(Uuid::now_v7().to_string())
+    .bind(event)
+    .bind(subject)
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
+async fn sqlite_project_trust<'e>(
+    executor: impl sqlx::SqliteExecutor<'e>,
+    path: &str,
+) -> anyhow::Result<Option<TrustLevel>> {
+    sqlx::query_scalar::<_, String>("SELECT trust_level FROM project_trust WHERE project_path = ?")
+        .bind(path)
+        .fetch_optional(executor)
+        .await?
+        .map(|level| parse_trust_level(&level))
+        .transpose()
+}
+
+async fn postgres_project_trust<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    path: &str,
+) -> anyhow::Result<Option<TrustLevel>> {
+    sqlx::query_scalar::<_, String>("SELECT trust_level FROM project_trust WHERE project_path = $1")
+        .bind(path)
+        .fetch_optional(executor)
+        .await?
+        .map(|level| parse_trust_level(&level))
+        .transpose()
+}
+
+async fn upsert_sqlite_global_mcp_server<'e>(
+    executor: impl sqlx::SqliteExecutor<'e>,
+    name: &str,
+    config: &McpServerConfig,
+) -> anyhow::Result<u64> {
+    let result = sqlx::query(
+        "INSERT INTO global_mcp_servers (name, config_json, created_at, updated_at) \
+         VALUES (?, ?, UNIXEPOCH(), UNIXEPOCH()) \
+         ON CONFLICT(name) DO UPDATE SET config_json = excluded.config_json, \
+         updated_at = UNIXEPOCH()",
+    )
+    .bind(name)
+    .bind(serde_json::to_string(config)?)
+    .execute(executor)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+async fn upsert_postgres_global_mcp_server<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    name: &str,
+    config: &McpServerConfig,
+) -> anyhow::Result<u64> {
+    let result = sqlx::query(
+        "INSERT INTO global_mcp_servers (name, config_json, created_at, updated_at) \
+         VALUES ($1, $2, EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT, \
+         EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT) \
+         ON CONFLICT (name) DO UPDATE SET config_json = EXCLUDED.config_json, \
+         updated_at = EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT",
+    )
+    .bind(name)
+    .bind(serde_json::to_value(config)?)
+    .execute(executor)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+fn process_ids(ids: Vec<String>) -> anyhow::Result<Vec<ProcessId>> {
+    ids.into_iter()
+        .map(|id| Ok(ProcessId::try_from(id)?))
+        .collect()
+}
+
+fn sort_column(sort_key: SortKey) -> &'static str {
+    match sort_key {
+        SortKey::CreatedAt => "created_at",
+        SortKey::UpdatedAt => "updated_at",
+    }
+}
+
+fn processes_page(
+    mut items: Vec<ProcessMetadata>,
+    page_size: usize,
+    sort_key: SortKey,
+) -> ProcessesPage {
+    let num_scanned_rows = items.len();
+    let next_anchor = if items.len() > page_size {
+        items.pop();
+        items
+            .last()
+            .and_then(|item| anchor_from_item(item, sort_key))
+    } else {
+        None
+    };
+    ProcessesPage {
+        items,
+        next_anchor,
+        num_scanned_rows,
+    }
+}
+
+fn rollout_metadata(
+    existing: Option<&ProcessMetadata>,
+    builder: &ProcessMetadataBuilder,
+    items: &[RolloutItem],
+    default_provider: &str,
+    updated_at_override: Option<jiff::Timestamp>,
+) -> ProcessMetadata {
+    let mut metadata = existing
+        .cloned()
+        .unwrap_or_else(|| builder.build(default_provider));
+    for item in items {
+        apply_rollout_item(&mut metadata, item, default_provider);
+    }
+    if let Some(existing) = existing {
+        metadata.prefer_existing_git_info(existing);
+    }
+    metadata.updated_at = updated_at_override.unwrap_or_else(jiff::Timestamp::now);
+    metadata
+}
+
+fn max_runtime_seconds_i64(params: &MinionJobCreateParams) -> anyhow::Result<Option<i64>> {
+    params
+        .max_runtime_seconds
+        .map(i64::try_from)
+        .transpose()
+        .map_err(|_| anyhow::anyhow!("invalid max_runtime_seconds value"))
+}
+
 #[derive(Clone)]
 pub struct StateRuntime {
     chaos_home: PathBuf,
@@ -261,21 +443,7 @@ impl StateRuntime {
     }
 
     async fn get_project_trust(&self, project_path: &Path) -> anyhow::Result<Option<TrustLevel>> {
-        let row = sqlx::query(
-            r#"
-SELECT trust_level
-FROM project_trust
-WHERE project_path = ?
-            "#,
-        )
-        .bind(project_path.to_string_lossy().to_string())
-        .fetch_optional(self.pool())
-        .await?;
-        row.map(|row| {
-            let trust_level: String = row.try_get("trust_level")?;
-            parse_trust_level(&trust_level)
-        })
-        .transpose()
+        sqlite_project_trust(self.pool(), &project_path.to_string_lossy()).await
     }
 
     async fn set_project_trust(
@@ -286,14 +454,7 @@ WHERE project_path = ?
     ) -> anyhow::Result<()> {
         let path = project_path.to_string_lossy().to_string();
         let mut tx = self.pool().begin_with("BEGIN IMMEDIATE").await?;
-        let before = sqlx::query_scalar::<_, String>(
-            "SELECT trust_level FROM project_trust WHERE project_path = ?",
-        )
-        .bind(&path)
-        .fetch_optional(&mut *tx)
-        .await?
-        .map(|level| parse_trust_level(&level))
-        .transpose()?;
+        let before = sqlite_project_trust(&mut *tx, &path).await?;
         sqlx::query(
             r#"
 INSERT INTO project_trust (
@@ -324,36 +485,19 @@ SET trust_level = excluded.trust_level,
             "onboarding",
             None,
         )?;
-        sqlx::query(
-            "INSERT INTO configuration_events (id, event, subject, created_at) \
-             VALUES (?, ?, ?, UNIXEPOCH())",
-        )
-        .bind(Uuid::now_v7().to_string())
-        .bind(event)
-        .bind(subject)
-        .execute(&mut *tx)
-        .await?;
+        record_sqlite_configuration_event(&mut *tx, &event, subject).await?;
         tx.commit().await?;
         Ok(())
     }
 
     async fn list_project_trust(&self) -> anyhow::Result<Vec<ProjectTrustRecord>> {
-        let rows = sqlx::query(
+        let rows = sqlx::query_as(
             "SELECT project_path, trust_level, updated_at FROM project_trust \
              ORDER BY project_path ASC",
         )
         .fetch_all(self.pool())
         .await?;
-        rows.into_iter()
-            .map(|row| {
-                let trust_level: String = row.try_get("trust_level")?;
-                Ok(ProjectTrustRecord {
-                    project_path: row.try_get("project_path")?,
-                    trust_level: parse_trust_level(&trust_level)?,
-                    updated_at: row.try_get("updated_at")?,
-                })
-            })
-            .collect()
+        rows.into_iter().map(project_trust_record).collect()
     }
 
     async fn apply_project_trust_changes(
@@ -409,33 +553,12 @@ WHERE project_path = ? AND trust_level = ?
                 }
             };
             if !ok {
-                let found =
-                    sqlx::query("SELECT trust_level FROM project_trust WHERE project_path = ?")
-                        .bind(&path)
-                        .fetch_optional(&mut *tx)
-                        .await?
-                        .map(|row| parse_trust_level(&row.try_get::<String, _>("trust_level")?))
-                        .transpose()?;
+                let found = sqlite_project_trust(&mut *tx, &path).await?;
                 return Err(project_trust_conflict(change, found));
             }
             if change.expected != Some(change.desired) {
-                let (event, subject) = project_trust_event(
-                    &path,
-                    change.expected,
-                    change.desired,
-                    Some(audit.installation_id.as_str()),
-                    &audit.actor,
-                    audit.manifest_digest.as_deref(),
-                )?;
-                sqlx::query(
-                    "INSERT INTO configuration_events (id, event, subject, created_at) \
-                     VALUES (?, ?, ?, UNIXEPOCH())",
-                )
-                .bind(Uuid::now_v7().to_string())
-                .bind(event)
-                .bind(subject)
-                .execute(&mut *tx)
-                .await?;
+                let (event, subject) = project_trust_change_event(&path, change, audit)?;
+                record_sqlite_configuration_event(&mut *tx, &event, subject).await?;
             }
         }
         tx.commit().await?;
@@ -487,28 +610,7 @@ WHERE name = ?
         name: &str,
         config: &McpServerConfig,
     ) -> anyhow::Result<()> {
-        sqlx::query(
-            r#"
-INSERT INTO global_mcp_servers (
-    name,
-    config_json,
-    created_at,
-    updated_at
-) VALUES (
-    ?,
-    ?,
-    UNIXEPOCH(),
-    UNIXEPOCH()
-)
-ON CONFLICT(name) DO UPDATE
-SET config_json = excluded.config_json,
-    updated_at = UNIXEPOCH()
-            "#,
-        )
-        .bind(name)
-        .bind(serde_json::to_string(config)?)
-        .execute(self.pool())
-        .await?;
+        upsert_sqlite_global_mcp_server(self.pool(), name, config).await?;
         Ok(())
     }
 
@@ -570,17 +672,7 @@ WHERE name = ?
     ) -> anyhow::Result<bool> {
         let mut tx = self.pool().begin().await?;
         let changed = match config {
-            Some(config) => sqlx::query(
-                "INSERT INTO global_mcp_servers (name, config_json, created_at, updated_at) \
-                 VALUES (?, ?, UNIXEPOCH(), UNIXEPOCH()) \
-                 ON CONFLICT(name) DO UPDATE SET config_json = excluded.config_json, \
-                 updated_at = UNIXEPOCH()",
-            )
-            .bind(name)
-            .bind(serde_json::to_string(config)?)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected(),
+            Some(config) => upsert_sqlite_global_mcp_server(&mut *tx, name, config).await?,
             None => sqlx::query("DELETE FROM global_mcp_servers WHERE name = ?")
                 .bind(name)
                 .execute(&mut *tx)
@@ -588,14 +680,11 @@ WHERE name = ?
                 .rows_affected(),
         } > 0;
         if changed {
-            sqlx::query(
-                "INSERT INTO configuration_events (id, event, subject, created_at) \
-                 VALUES (?, ?, ?, UNIXEPOCH())",
+            record_sqlite_configuration_event(
+                &mut *tx,
+                event.as_str(),
+                mcp_server_subject(name, actor)?,
             )
-            .bind(Uuid::now_v7().to_string())
-            .bind(event.as_str())
-            .bind(mcp_server_subject(name, actor)?)
-            .execute(&mut *tx)
             .await?;
         }
         tx.commit().await?;
@@ -608,16 +697,12 @@ WHERE name = ?
         event: McpServerEvent,
         actor: &str,
     ) -> anyhow::Result<()> {
-        sqlx::query(
-            "INSERT INTO configuration_events (id, event, subject, created_at) \
-             VALUES (?, ?, ?, UNIXEPOCH())",
+        record_sqlite_configuration_event(
+            self.pool(),
+            event.as_str(),
+            mcp_server_subject(name, actor)?,
         )
-        .bind(Uuid::now_v7().to_string())
-        .bind(event.as_str())
-        .bind(mcp_server_subject(name, actor)?)
-        .execute(self.pool())
-        .await?;
-        Ok(())
+        .await
     }
 
     async fn replace_global_mcp_servers(
@@ -690,85 +775,27 @@ impl RuntimeDbHandle {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub async fn list_processes(
-        &self,
-        page_size: usize,
-        anchor: Option<&crate::Anchor>,
-        sort_key: crate::SortKey,
-        allowed_sources: &[String],
-        model_providers: Option<&[String]>,
-        archived_only: bool,
-        search_term: Option<&str>,
-    ) -> anyhow::Result<crate::ProcessesPage> {
-        match self {
-            Self::Postgres(runtime) => {
-                runtime
-                    .list_processes(
-                        page_size,
-                        anchor,
-                        sort_key,
-                        allowed_sources,
-                        model_providers,
-                        archived_only,
-                        search_term,
-                    )
-                    .await
-            }
-            Self::Sqlite(runtime) => {
-                runtime
-                    .list_processes(
-                        page_size,
-                        anchor,
-                        sort_key,
-                        allowed_sources,
-                        model_providers,
-                        archived_only,
-                        search_term,
-                    )
-                    .await
-            }
-        }
-    }
-
-    pub async fn list_process_ids(
-        &self,
-        limit: usize,
-        anchor: Option<&crate::Anchor>,
-        sort_key: crate::SortKey,
-        allowed_sources: &[String],
-        model_providers: Option<&[String]>,
-        archived_only: bool,
-    ) -> anyhow::Result<Vec<ProcessId>> {
-        match self {
-            Self::Postgres(runtime) => {
-                runtime
-                    .list_process_ids(
-                        limit,
-                        anchor,
-                        sort_key,
-                        allowed_sources,
-                        model_providers,
-                        archived_only,
-                    )
-                    .await
-            }
-            Self::Sqlite(runtime) => {
-                runtime
-                    .list_process_ids(
-                        limit,
-                        anchor,
-                        sort_key,
-                        allowed_sources,
-                        model_providers,
-                        archived_only,
-                    )
-                    .await
-            }
-        }
-    }
-
     chaos_dispatch::backend_dispatch! {
+        #[allow(clippy::too_many_arguments)]
+        pub async fn list_processes(
+            &self,
+            page_size: usize,
+            anchor: Option<&crate::Anchor>,
+            sort_key: crate::SortKey,
+            allowed_sources: &[String],
+            model_providers: Option<&[String]>,
+            archived_only: bool,
+            search_term: Option<&str>,
+        ) -> anyhow::Result<crate::ProcessesPage>;
+        pub async fn list_process_ids(
+            &self,
+            limit: usize,
+            anchor: Option<&crate::Anchor>,
+            sort_key: crate::SortKey,
+            allowed_sources: &[String],
+            model_providers: Option<&[String]>,
+            archived_only: bool,
+        ) -> anyhow::Result<Vec<ProcessId>>;
         pub async fn archive_process_metadata(
             &self,
             id: ProcessId,
@@ -1102,21 +1129,7 @@ impl PostgresRuntime {
     }
 
     async fn get_project_trust(&self, project_path: &Path) -> anyhow::Result<Option<TrustLevel>> {
-        let row = sqlx::query(
-            r#"
-SELECT trust_level
-FROM project_trust
-WHERE project_path = $1
-            "#,
-        )
-        .bind(project_path.to_string_lossy().to_string())
-        .fetch_optional(&self.pool)
-        .await?;
-        row.map(|row| {
-            let trust_level: String = row.try_get("trust_level")?;
-            parse_trust_level(&trust_level)
-        })
-        .transpose()
+        postgres_project_trust(&self.pool, &project_path.to_string_lossy()).await
     }
 
     async fn set_project_trust(
@@ -1185,36 +1198,19 @@ ON CONFLICT (project_path) DO NOTHING
             "onboarding",
             None,
         )?;
-        sqlx::query(
-            "INSERT INTO configuration_events (id, event, subject, created_at) \
-             VALUES ($1, $2, $3, EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT)",
-        )
-        .bind(Uuid::now_v7().to_string())
-        .bind(event)
-        .bind(subject)
-        .execute(&mut *tx)
-        .await?;
+        record_postgres_configuration_event(&mut *tx, &event, subject).await?;
         tx.commit().await?;
         Ok(())
     }
 
     async fn list_project_trust(&self) -> anyhow::Result<Vec<ProjectTrustRecord>> {
-        let rows = sqlx::query(
+        let rows = sqlx::query_as(
             "SELECT project_path, trust_level, updated_at FROM project_trust \
              ORDER BY project_path ASC",
         )
         .fetch_all(&self.pool)
         .await?;
-        rows.into_iter()
-            .map(|row| {
-                let trust_level: String = row.try_get("trust_level")?;
-                Ok(ProjectTrustRecord {
-                    project_path: row.try_get("project_path")?,
-                    trust_level: parse_trust_level(&trust_level)?,
-                    updated_at: row.try_get("updated_at")?,
-                })
-            })
-            .collect()
+        rows.into_iter().map(project_trust_record).collect()
     }
 
     async fn apply_project_trust_changes(
@@ -1274,33 +1270,12 @@ WHERE project_path = $2 AND trust_level = $3
                 }
             };
             if !ok {
-                let found =
-                    sqlx::query("SELECT trust_level FROM project_trust WHERE project_path = $1")
-                        .bind(&path)
-                        .fetch_optional(&mut *tx)
-                        .await?
-                        .map(|row| parse_trust_level(&row.try_get::<String, _>("trust_level")?))
-                        .transpose()?;
+                let found = postgres_project_trust(&mut *tx, &path).await?;
                 return Err(project_trust_conflict(change, found));
             }
             if change.expected != Some(change.desired) {
-                let (event, subject) = project_trust_event(
-                    &path,
-                    change.expected,
-                    change.desired,
-                    Some(audit.installation_id.as_str()),
-                    &audit.actor,
-                    audit.manifest_digest.as_deref(),
-                )?;
-                sqlx::query(
-                    "INSERT INTO configuration_events (id, event, subject, created_at) \
-                     VALUES ($1, $2, $3, EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT)",
-                )
-                .bind(Uuid::now_v7().to_string())
-                .bind(event)
-                .bind(subject)
-                .execute(&mut *tx)
-                .await?;
+                let (event, subject) = project_trust_change_event(&path, change, audit)?;
+                record_postgres_configuration_event(&mut *tx, &event, subject).await?;
             }
         }
         tx.commit().await?;
@@ -1352,28 +1327,7 @@ WHERE name = $1
         name: &str,
         config: &McpServerConfig,
     ) -> anyhow::Result<()> {
-        sqlx::query(
-            r#"
-INSERT INTO global_mcp_servers (
-    name,
-    config_json,
-    created_at,
-    updated_at
-) VALUES (
-    $1,
-    $2,
-    EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT,
-    EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT
-)
-ON CONFLICT (name) DO UPDATE
-SET config_json = EXCLUDED.config_json,
-    updated_at = EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT
-            "#,
-        )
-        .bind(name)
-        .bind(serde_json::to_value(config)?)
-        .execute(&self.pool)
-        .await?;
+        upsert_postgres_global_mcp_server(&self.pool, name, config).await?;
         Ok(())
     }
 
@@ -1434,18 +1388,7 @@ WHERE name = $1
     ) -> anyhow::Result<bool> {
         let mut tx = self.pool.begin().await?;
         let changed = match config {
-            Some(config) => sqlx::query(
-                "INSERT INTO global_mcp_servers (name, config_json, created_at, updated_at) \
-                 VALUES ($1, $2, EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT, \
-                 EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT) \
-                 ON CONFLICT (name) DO UPDATE SET config_json = EXCLUDED.config_json, \
-                 updated_at = EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT",
-            )
-            .bind(name)
-            .bind(serde_json::to_value(config)?)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected(),
+            Some(config) => upsert_postgres_global_mcp_server(&mut *tx, name, config).await?,
             None => sqlx::query("DELETE FROM global_mcp_servers WHERE name = $1")
                 .bind(name)
                 .execute(&mut *tx)
@@ -1453,14 +1396,11 @@ WHERE name = $1
                 .rows_affected(),
         } > 0;
         if changed {
-            sqlx::query(
-                "INSERT INTO configuration_events (id, event, subject, created_at) \
-                 VALUES ($1, $2, $3, EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT)",
+            record_postgres_configuration_event(
+                &mut *tx,
+                event.as_str(),
+                mcp_server_subject(name, actor)?,
             )
-            .bind(Uuid::now_v7().to_string())
-            .bind(event.as_str())
-            .bind(mcp_server_subject(name, actor)?)
-            .execute(&mut *tx)
             .await?;
         }
         tx.commit().await?;
@@ -1473,16 +1413,12 @@ WHERE name = $1
         event: McpServerEvent,
         actor: &str,
     ) -> anyhow::Result<()> {
-        sqlx::query(
-            "INSERT INTO configuration_events (id, event, subject, created_at) \
-             VALUES ($1, $2, $3, EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT)",
+        record_postgres_configuration_event(
+            &self.pool,
+            event.as_str(),
+            mcp_server_subject(name, actor)?,
         )
-        .bind(Uuid::now_v7().to_string())
-        .bind(event.as_str())
-        .bind(mcp_server_subject(name, actor)?)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
+        .await
     }
 
     async fn replace_global_mcp_servers(
@@ -1555,7 +1491,7 @@ WHERE id = $1
         parent_process_id: ProcessId,
         agent_role: &str,
     ) -> anyhow::Result<Vec<ProcessId>> {
-        let rows = sqlx::query(
+        let ids = sqlx::query_scalar(
             r#"
 SELECT id
 FROM processes
@@ -1569,12 +1505,7 @@ ORDER BY created_at ASC, id ASC
         .bind(agent_role)
         .fetch_all(&self.pool)
         .await?;
-        rows.into_iter()
-            .map(|row| {
-                let id: String = row.try_get("id")?;
-                Ok(ProcessId::try_from(id)?)
-            })
-            .collect()
+        process_ids(ids)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1625,24 +1556,11 @@ FROM processes
         push_process_order_and_limit_postgres(&mut builder, sort_key, limit);
 
         let rows = builder.build().fetch_all(&self.pool).await?;
-        let mut items = rows
+        let items = rows
             .iter()
             .map(process_from_pg_row)
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let num_scanned_rows = items.len();
-        let next_anchor = if items.len() > page_size {
-            items.pop();
-            items
-                .last()
-                .and_then(|item| anchor_from_item(item, sort_key))
-        } else {
-            None
-        };
-        Ok(crate::ProcessesPage {
-            items,
-            next_anchor,
-            num_scanned_rows,
-        })
+        Ok(processes_page(items, page_size, sort_key))
     }
 
     async fn list_process_ids(
@@ -1666,13 +1584,8 @@ FROM processes
         );
         push_process_order_and_limit_postgres(&mut builder, sort_key, limit);
 
-        let rows = builder.build().fetch_all(&self.pool).await?;
-        rows.into_iter()
-            .map(|row| {
-                let id: String = row.try_get("id")?;
-                Ok(ProcessId::try_from(id)?)
-            })
-            .collect()
+        let ids = builder.build_query_scalar().fetch_all(&self.pool).await?;
+        process_ids(ids)
     }
 
     async fn get_dynamic_tools(
@@ -1774,17 +1687,13 @@ ON CONFLICT(process_id, position) DO NOTHING
         }
 
         let existing_metadata = self.get_process(builder.id).await?;
-        let mut metadata = existing_metadata
-            .clone()
-            .unwrap_or_else(|| builder.build(&self.default_provider));
-        for item in items {
-            apply_rollout_item(&mut metadata, item, &self.default_provider);
-        }
-        if let Some(existing_metadata) = existing_metadata.as_ref() {
-            metadata.prefer_existing_git_info(existing_metadata);
-        }
-        let updated_at = updated_at_override.unwrap_or_else(jiff::Timestamp::now);
-        metadata.updated_at = updated_at;
+        let metadata = rollout_metadata(
+            existing_metadata.as_ref(),
+            builder,
+            items,
+            &self.default_provider,
+            updated_at_override,
+        );
 
         self.upsert_process(&metadata, new_process_memory_mode)
             .await?;
@@ -1901,11 +1810,7 @@ ON CONFLICT(id) DO UPDATE SET
     ) -> anyhow::Result<MinionJob> {
         let now = jiff::Timestamp::now().as_second();
         let input_headers_json = serde_json::to_value(&params.input_headers)?;
-        let max_runtime_seconds = params
-            .max_runtime_seconds
-            .map(i64::try_from)
-            .transpose()
-            .map_err(|_| anyhow::anyhow!("invalid max_runtime_seconds value"))?;
+        let max_runtime_seconds = max_runtime_seconds_i64(params)?;
         let mut tx = self.pool.begin().await?;
         sqlx::query(
             r#"
@@ -2181,32 +2086,29 @@ WHERE id = $5 AND status = $6
         Ok(result.rows_affected() > 0)
     }
 
-    async fn get_minion_job_status(&self, job_id: &str) -> anyhow::Result<MinionJobStatus> {
+    async fn stored_minion_job_status(
+        &self,
+        job_id: &str,
+    ) -> anyhow::Result<Option<MinionJobStatus>> {
         let row = sqlx::query("SELECT status FROM agent_jobs WHERE id = $1")
             .bind(job_id)
             .fetch_optional(&self.pool)
             .await?;
-        let row = row.ok_or_else(|| anyhow::anyhow!("minion job {job_id} not found"))?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
         let status: String = row.try_get("status")?;
-        MinionJobStatus::parse(status.as_str())
+        MinionJobStatus::parse(status.as_str()).map(Some)
+    }
+
+    async fn get_minion_job_status(&self, job_id: &str) -> anyhow::Result<MinionJobStatus> {
+        self.stored_minion_job_status(job_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("minion job {job_id} not found"))
     }
 
     async fn is_minion_job_cancelled(&self, job_id: &str) -> anyhow::Result<bool> {
-        let row = sqlx::query(
-            r#"
-SELECT status
-FROM agent_jobs
-WHERE id = $1
-            "#,
-        )
-        .bind(job_id)
-        .fetch_optional(&self.pool)
-        .await?;
-        let Some(row) = row else {
-            return Ok(false);
-        };
-        let status: String = row.try_get("status")?;
-        Ok(MinionJobStatus::parse(status.as_str())? == MinionJobStatus::Cancelled)
+        Ok(self.stored_minion_job_status(job_id).await? == Some(MinionJobStatus::Cancelled))
     }
 
     async fn mark_minion_job_item_running_with_thread(
@@ -2404,6 +2306,20 @@ WHERE job_id = $5
     }
 }
 
+fn optional_timestamp(row: &PgRow, column: &str) -> anyhow::Result<Option<jiff::Timestamp>> {
+    row.try_get::<Option<i64>, _>(column)?
+        .map(timestamp_from_epoch)
+        .transpose()
+}
+
+fn optional_json(row: &PgRow, column: &str) -> anyhow::Result<Option<Value>> {
+    Ok(row
+        .try_get::<Option<String>, _>(column)?
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()?)
+}
+
 fn process_from_pg_row(row: &PgRow) -> anyhow::Result<crate::ProcessMetadata> {
     let first_user_message: String = row.try_get("first_user_message")?;
     let id: String = row.try_get("id")?;
@@ -2422,10 +2338,7 @@ fn process_from_pg_row(row: &PgRow) -> anyhow::Result<crate::ProcessMetadata> {
         approval_mode: row.try_get("approval_mode")?,
         tokens_used: row.try_get("tokens_used")?,
         first_user_message: (!first_user_message.is_empty()).then_some(first_user_message),
-        archived_at: row
-            .try_get::<Option<i64>, _>("archived_at")?
-            .map(timestamp_from_epoch)
-            .transpose()?,
+        archived_at: optional_timestamp(row, "archived_at")?,
         git_sha: row.try_get("git_sha")?,
         git_branch: row.try_get("git_branch")?,
         git_origin_url: row.try_get("git_origin_url")?,
@@ -2433,18 +2346,11 @@ fn process_from_pg_row(row: &PgRow) -> anyhow::Result<crate::ProcessMetadata> {
 }
 
 fn minion_job_from_pg_row(row: &PgRow) -> anyhow::Result<MinionJob> {
-    let output_schema_json = row
-        .try_get::<Option<String>, _>("output_schema_json")?
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()?;
+    let output_schema_json = optional_json(row, "output_schema_json")?;
     let input_headers_json: String = row.try_get("input_headers_json")?;
     let input_headers = serde_json::from_str(input_headers_json.as_str())?;
-    let max_runtime_seconds = row
-        .try_get::<Option<i64>, _>("max_runtime_seconds")?
-        .map(u64::try_from)
-        .transpose()
-        .map_err(|_| anyhow::anyhow!("invalid max_runtime_seconds value"))?;
+    let max_runtime_seconds =
+        crate::model::max_runtime_seconds_u64(row.try_get("max_runtime_seconds")?)?;
     let status: String = row.try_get("status")?;
     Ok(MinionJob {
         id: row.try_get("id")?,
@@ -2459,14 +2365,8 @@ fn minion_job_from_pg_row(row: &PgRow) -> anyhow::Result<MinionJob> {
         output_csv_path: row.try_get("output_csv_path")?,
         created_at: timestamp_from_epoch(row.try_get("created_at")?)?,
         updated_at: timestamp_from_epoch(row.try_get("updated_at")?)?,
-        started_at: row
-            .try_get::<Option<i64>, _>("started_at")?
-            .map(timestamp_from_epoch)
-            .transpose()?,
-        completed_at: row
-            .try_get::<Option<i64>, _>("completed_at")?
-            .map(timestamp_from_epoch)
-            .transpose()?,
+        started_at: optional_timestamp(row, "started_at")?,
+        completed_at: optional_timestamp(row, "completed_at")?,
         last_error: row.try_get("last_error")?,
     })
 }
@@ -2482,22 +2382,12 @@ fn minion_job_item_from_pg_row(row: &PgRow) -> anyhow::Result<MinionJobItem> {
         status: MinionJobItemStatus::parse(status.as_str())?,
         assigned_process_id: row.try_get("assigned_process_id")?,
         attempt_count: row.try_get("attempt_count")?,
-        result_json: row
-            .try_get::<Option<String>, _>("result_json")?
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()?,
+        result_json: optional_json(row, "result_json")?,
         last_error: row.try_get("last_error")?,
         created_at: timestamp_from_epoch(row.try_get("created_at")?)?,
         updated_at: timestamp_from_epoch(row.try_get("updated_at")?)?,
-        completed_at: row
-            .try_get::<Option<i64>, _>("completed_at")?
-            .map(timestamp_from_epoch)
-            .transpose()?,
-        reported_at: row
-            .try_get::<Option<i64>, _>("reported_at")?
-            .map(timestamp_from_epoch)
-            .transpose()?,
+        completed_at: optional_timestamp(row, "completed_at")?,
+        reported_at: optional_timestamp(row, "reported_at")?,
     })
 }
 
@@ -2541,10 +2431,7 @@ fn push_process_filters_postgres<'a>(
     }
     if let Some(anchor) = anchor {
         let anchor_ts = anchor.ts.as_second();
-        let column = match sort_key {
-            crate::SortKey::CreatedAt => "created_at",
-            crate::SortKey::UpdatedAt => "updated_at",
-        };
+        let column = sort_column(sort_key);
         builder.push(" AND (");
         builder.push(column);
         builder.push(" < ");
@@ -2564,12 +2451,8 @@ fn push_process_order_and_limit_postgres(
     sort_key: crate::SortKey,
     limit: usize,
 ) {
-    let order_column = match sort_key {
-        crate::SortKey::CreatedAt => "created_at",
-        crate::SortKey::UpdatedAt => "updated_at",
-    };
     builder.push(" ORDER BY ");
-    builder.push(order_column);
+    builder.push(sort_column(sort_key));
     builder.push(" DESC, id DESC");
     builder.push(" LIMIT ");
     builder.push_bind(limit as i64);

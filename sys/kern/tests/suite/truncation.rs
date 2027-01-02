@@ -6,20 +6,30 @@ use chaos_ipc::protocol::SandboxPolicy;
 use chaos_test_fixtures::TEST_MODEL;
 use core_test_support::assert_regex_match;
 use core_test_support::insert_mcp_server;
-use core_test_support::mcp_server_config;
+use core_test_support::mount_function_call_then_done;
 use core_test_support::responses;
-use core_test_support::responses::ev_assistant_message;
-use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
-use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
-use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
+use core_test_support::sse_final_message;
+use core_test_support::sse_with_event;
+use core_test_support::stdio_mcp_server_config;
 use core_test_support::stdio_server_bin;
+use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
 use serde_json::Value;
 use serde_json::json;
+use wiremock::MockServer;
+
+async fn build_with_output_limit(server: &MockServer, limit: usize) -> Result<TestChaos> {
+    test_chaos()
+        .with_model(TEST_MODEL)
+        .with_config(move |config| {
+            config.tool_output_token_limit = Some(limit);
+        })
+        .build(server)
+        .await
+}
 
 // Verifies that a standard tool call (shell_command) exceeding the model formatting
 // limits is truncated before being sent back to the model.
@@ -30,11 +40,7 @@ async fn tool_call_output_configured_limit_chars_type() -> Result<()> {
     let server = start_mock_server().await;
 
     // Use a model that exposes the shell_command tool.
-    let mut builder = test_chaos().with_model(TEST_MODEL).with_config(|config| {
-        config.tool_output_token_limit = Some(100_000);
-    });
-
-    let fixture = builder.build(&server).await?;
+    let fixture = build_with_output_limit(&server, 100_000).await?;
 
     let call_id = "shell-too-large";
     let command = "seq 1 100000";
@@ -44,23 +50,7 @@ async fn tool_call_output_configured_limit_chars_type() -> Result<()> {
     });
 
     // First response: model tells us to run the tool; second: complete the turn.
-    mount_sse_once(
-        &server,
-        sse(vec![
-            responses::ev_response_created("resp-1"),
-            responses::ev_function_call(call_id, "shell_command", &serde_json::to_string(&args)?),
-            responses::ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-    let mock2 = mount_sse_once(
-        &server,
-        sse(vec![
-            responses::ev_assistant_message("msg-1", "done"),
-            responses::ev_completed("resp-2"),
-        ]),
-    )
-    .await;
+    let mock2 = mount_function_call_then_done(&server, call_id, "shell_command", &args).await?;
 
     fixture
         .submit_turn_with_policy("trigger big shell output", SandboxPolicy::RootAccess)
@@ -114,23 +104,7 @@ async fn tool_call_output_exceeds_limit_truncated_chars_limit() -> Result<()> {
     });
 
     // First response: model tells us to run the tool; second: complete the turn.
-    mount_sse_once(
-        &server,
-        sse(vec![
-            responses::ev_response_created("resp-1"),
-            responses::ev_function_call(call_id, "shell_command", &serde_json::to_string(&args)?),
-            responses::ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-    let mock2 = mount_sse_once(
-        &server,
-        sse(vec![
-            responses::ev_assistant_message("msg-1", "done"),
-            responses::ev_completed("resp-2"),
-        ]),
-    )
-    .await;
+    let mock2 = mount_function_call_then_done(&server, call_id, "shell_command", &args).await?;
 
     fixture
         .submit_turn_with_policy("trigger big shell output", SandboxPolicy::RootAccess)
@@ -169,10 +143,7 @@ async fn byte_policy_marker_reports_bytes() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let mut builder = test_chaos().with_model(TEST_MODEL).with_config(|config| {
-        config.tool_output_token_limit = Some(50); // ~200 byte cap
-    });
-    let fixture = builder.build(&server).await?;
+    let fixture = build_with_output_limit(&server, 50).await?; // ~200 byte cap
 
     let call_id = "shell-byte-marker";
     let args = json!({
@@ -180,23 +151,7 @@ async fn byte_policy_marker_reports_bytes() -> Result<()> {
         "timeout_ms": 5_000,
     });
 
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "shell_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-    let done_mock = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
-    )
-    .await;
+    let done_mock = mount_function_call_then_done(&server, call_id, "shell_command", &args).await?;
 
     fixture
         .submit_turn_with_policy("run the shell tool", SandboxPolicy::RootAccess)
@@ -220,10 +175,7 @@ async fn shell_command_output_not_truncated_with_custom_limit() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let mut builder = test_chaos().with_model(TEST_MODEL).with_config(|config| {
-        config.tool_output_token_limit = Some(50_000); // ample budget
-    });
-    let fixture = builder.build(&server).await?;
+    let fixture = build_with_output_limit(&server, 50_000).await?; // ample budget
 
     let call_id = "shell-no-trunc";
     let args = json!({
@@ -232,23 +184,7 @@ async fn shell_command_output_not_truncated_with_custom_limit() -> Result<()> {
     });
     let expected_body: String = (1..=1000).map(|i| format!("{i}\n")).collect();
 
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "shell_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-    let done_mock = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
-    )
-    .await;
+    let done_mock = mount_function_call_then_done(&server, call_id, "shell_command", &args).await?;
 
     fixture
         .submit_turn_with_policy(
@@ -289,19 +225,15 @@ async fn mcp_tool_call_output_not_truncated_with_custom_limit() -> Result<()> {
 
     mount_sse_once(
         &server,
-        sse(vec![
-            responses::ev_response_created("resp-1"),
+        sse_with_event(
+            "resp-1",
             responses::ev_function_call(call_id, &tool_name, &args_json.to_string()),
-            responses::ev_completed("resp-1"),
-        ]),
+        ),
     )
     .await;
     let mock2 = mount_sse_once(
         &server,
-        sse(vec![
-            responses::ev_assistant_message("msg-1", "mcp_test echo tool completed."),
-            responses::ev_completed("resp-2"),
-        ]),
+        sse_final_message("msg-1", "mcp_test echo tool completed.", "resp-2"),
     )
     .await;
 
@@ -312,16 +244,7 @@ async fn mcp_tool_call_output_not_truncated_with_custom_limit() -> Result<()> {
         insert_mcp_server(
             config,
             server_name,
-            mcp_server_config(
-                chaos_kern::config::types::McpServerTransportConfig::Stdio {
-                    command: mcp_test_test_server_bin,
-                    args: Vec::new(),
-                    env: None,
-                    env_vars: Vec::new(),
-                    cwd: None,
-                },
-                std::time::Duration::from_secs(10),
-            ),
+            stdio_mcp_server_config(mcp_test_test_server_bin, None, Vec::new()),
         );
     });
     let fixture = builder.build(&server).await?;

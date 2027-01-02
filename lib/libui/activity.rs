@@ -218,22 +218,8 @@ impl Tracker {
 
     /// Resolving one prompt must not hide other concurrent prompts.
     pub fn note_op(&mut self, process_id: ProcessId, op: &Op, now: Instant) {
-        if let Op::UserInputAnswer { id, call_id, .. } = op {
-            if let Some(state) = self.processes.get_mut(&process_id) {
-                if state
-                    .data_mut()
-                    .inputs
-                    .remove(&format!("input:{id}:{call_id}"))
-                {
-                    if state.data().turn.is_some() {
-                        state.refresh_phase();
-                        state.data_mut().expecting_since = Some(now);
-                    }
-                }
-            }
-            return;
-        }
         let key = match op {
+            Op::UserInputAnswer { id, call_id, .. } => format!("input:{id}:{call_id}"),
             Op::ExecApproval { id, .. } => format!("exec:{id}"),
             Op::PatchApproval { id, .. } => format!("patch:{id}"),
             Op::RequestPermissionsResponse { id, .. } => format!("permissions:{id}"),

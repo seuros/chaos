@@ -75,12 +75,38 @@ async fn send_request(stream: &mut TcpStream, request: &str) {
         .expect("write request");
 }
 
+const POST_RESPONSES: &str =
+    "POST /v1/responses HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n";
+
+async fn open_request(uri: &str, request: &str) -> TcpStream {
+    let mut stream = connect(uri).await;
+    send_request(&mut stream, request).await;
+    stream
+}
+
+fn ungated(body: &str) -> StreamingSseChunk {
+    StreamingSseChunk {
+        gate: None,
+        body: body.to_string(),
+    }
+}
+
+async fn assert_plain_text_response(request: &str, status: u16, expected_body: &str) {
+    let (server, _) = start_streaming_sse_server(Vec::new()).await;
+    let mut stream = open_request(server.uri(), request).await;
+    let response = read_to_end(&mut stream).await;
+    let (headers, body) = split_response(&response);
+    assert_eq!(status_code(headers), status);
+    assert_eq!(header_value(headers, "content-type"), Some("text/plain"));
+    assert_eq!(body, expected_body);
+    server.shutdown().await;
+}
+
 #[tokio::test]
 async fn get_models_returns_empty_list() {
     let (server, _) = start_streaming_sse_server(Vec::new()).await;
-    let mut stream = connect(server.uri()).await;
-    send_request(
-        &mut stream,
+    let mut stream = open_request(
+        server.uri(),
         "GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
     )
     .await;
@@ -104,23 +130,9 @@ async fn get_models_returns_empty_list() {
 
 #[tokio::test]
 async fn post_responses_streams_in_order_and_closes() {
-    let chunks = vec![
-        StreamingSseChunk {
-            gate: None,
-            body: "event: one\n\n".to_string(),
-        },
-        StreamingSseChunk {
-            gate: None,
-            body: "event: two\n\n".to_string(),
-        },
-    ];
+    let chunks = vec![ungated("event: one\n\n"), ungated("event: two\n\n")];
     let (server, mut completions) = start_streaming_sse_server(vec![chunks]).await;
-    let mut stream = connect(server.uri()).await;
-    send_request(
-        &mut stream,
-        "POST /v1/responses HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n",
-    )
-    .await;
+    let mut stream = open_request(server.uri(), POST_RESPONSES).await;
     let response = read_to_end(&mut stream).await;
     let (headers, body) = split_response(&response);
     assert_eq!(status_code(headers), 200);
@@ -140,17 +152,9 @@ async fn post_responses_streams_in_order_and_closes() {
 
 #[tokio::test]
 async fn none_gate_streams_immediately() {
-    let chunks = vec![StreamingSseChunk {
-        gate: None,
-        body: "event: immediate\n\n".to_string(),
-    }];
+    let chunks = vec![ungated("event: immediate\n\n")];
     let (server, _) = start_streaming_sse_server(vec![chunks]).await;
-    let mut stream = connect(server.uri()).await;
-    send_request(
-        &mut stream,
-        "POST /v1/responses HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n",
-    )
-    .await;
+    let mut stream = open_request(server.uri(), POST_RESPONSES).await;
     let (headers, remainder) = read_until(&mut stream, "\r\n\r\n").await;
     let (headers, _) = split_response(&headers);
     assert_eq!(status_code(headers), 200);
@@ -161,19 +165,7 @@ async fn none_gate_streams_immediately() {
 
 #[tokio::test]
 async fn post_responses_with_no_queue_returns_500() {
-    let (server, _) = start_streaming_sse_server(Vec::new()).await;
-    let mut stream = connect(server.uri()).await;
-    send_request(
-        &mut stream,
-        "POST /v1/responses HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n",
-    )
-    .await;
-    let response = read_to_end(&mut stream).await;
-    let (headers, body) = split_response(&response);
-    assert_eq!(status_code(headers), 500);
-    assert_eq!(header_value(headers, "content-type"), Some("text/plain"));
-    assert_eq!(body, "no responses queued");
-    server.shutdown().await;
+    assert_plain_text_response(POST_RESPONSES, 500, "no responses queued").await;
 }
 
 #[tokio::test]
@@ -191,12 +183,7 @@ async fn gated_chunks_wait_for_signal_and_preserve_order() {
         },
     ];
     let (server, _) = start_streaming_sse_server(vec![chunks]).await;
-    let mut stream = connect(server.uri()).await;
-    send_request(
-        &mut stream,
-        "POST /v1/responses HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n",
-    )
-    .await;
+    let mut stream = open_request(server.uri(), POST_RESPONSES).await;
     let (headers, remainder) = read_until(&mut stream, "\r\n\r\n").await;
     let (headers, _) = split_response(&headers);
     assert_eq!(status_code(headers), 200);
@@ -230,33 +217,17 @@ async fn gated_chunks_wait_for_signal_and_preserve_order() {
 
 #[tokio::test]
 async fn multiple_responses_are_fifo_and_completion_timestamps_monotonic() {
-    let first_chunks = vec![StreamingSseChunk {
-        gate: None,
-        body: "event: first\n\n".to_string(),
-    }];
-    let second_chunks = vec![StreamingSseChunk {
-        gate: None,
-        body: "event: second\n\n".to_string(),
-    }];
+    let first_chunks = vec![ungated("event: first\n\n")];
+    let second_chunks = vec![ungated("event: second\n\n")];
     let (server, mut completions) =
         start_streaming_sse_server(vec![first_chunks, second_chunks]).await;
 
-    let mut first_stream = connect(server.uri()).await;
-    send_request(
-        &mut first_stream,
-        "POST /v1/responses HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n",
-    )
-    .await;
+    let mut first_stream = open_request(server.uri(), POST_RESPONSES).await;
     let first_response = read_to_end(&mut first_stream).await;
     let (_, first_body) = split_response(&first_response);
     assert_eq!(first_body, "event: first\n\n");
 
-    let mut second_stream = connect(server.uri()).await;
-    send_request(
-        &mut second_stream,
-        "POST /v1/responses HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n",
-    )
-    .await;
+    let mut second_stream = open_request(server.uri(), POST_RESPONSES).await;
     let second_response = read_to_end(&mut second_stream).await;
     let (_, second_body) = split_response(&second_response);
     assert_eq!(second_body, "event: second\n\n");
@@ -274,32 +245,17 @@ async fn multiple_responses_are_fifo_and_completion_timestamps_monotonic() {
 
 #[tokio::test]
 async fn unknown_route_returns_404() {
-    let (server, _) = start_streaming_sse_server(Vec::new()).await;
-    let mut stream = connect(server.uri()).await;
-    send_request(
-        &mut stream,
+    assert_plain_text_response(
         "GET /v1/unknown HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        404,
+        "not found",
     )
     .await;
-    let response = read_to_end(&mut stream).await;
-    let (headers, body) = split_response(&response);
-    assert_eq!(status_code(headers), 404);
-    assert_eq!(header_value(headers, "content-type"), Some("text/plain"));
-    assert_eq!(body, "not found");
-    server.shutdown().await;
 }
 
 #[tokio::test]
 async fn malformed_request_returns_400() {
-    let (server, _) = start_streaming_sse_server(Vec::new()).await;
-    let mut stream = connect(server.uri()).await;
-    send_request(&mut stream, "BAD\r\n\r\n").await;
-    let response = read_to_end(&mut stream).await;
-    let (headers, body) = split_response(&response);
-    assert_eq!(status_code(headers), 400);
-    assert_eq!(header_value(headers, "content-type"), Some("text/plain"));
-    assert_eq!(body, "bad request");
-    server.shutdown().await;
+    assert_plain_text_response("BAD\r\n\r\n", 400, "bad request").await;
 }
 
 #[tokio::test]
@@ -308,11 +264,8 @@ async fn responses_post_drains_request_body() {
 data: {"type":"response.completed","response":{"id":"resp-1"}}
 
 "#;
-    let (server, mut completions) = start_streaming_sse_server(vec![vec![StreamingSseChunk {
-        gate: None,
-        body: response_body.to_string(),
-    }]])
-    .await;
+    let (server, mut completions) =
+        start_streaming_sse_server(vec![vec![ungated(response_body)]]).await;
 
     let url = format!("{}/v1/responses", server.uri());
     let payload = serde_json::json!({
@@ -387,16 +340,7 @@ async fn take_next_stream_consumes_in_lockstep() {
     let (first_tx, first_rx) = oneshot::channel();
     let (second_tx, second_rx) = oneshot::channel();
     let state = TokioMutex::new(StreamingSseState {
-        responses: VecDeque::from(vec![
-            vec![StreamingSseChunk {
-                gate: None,
-                body: "first".to_string(),
-            }],
-            vec![StreamingSseChunk {
-                gate: None,
-                body: "second".to_string(),
-            }],
-        ]),
+        responses: VecDeque::from(vec![vec![ungated("first")], vec![ungated("second")]]),
         completions: VecDeque::from(vec![first_tx, second_tx]),
     });
 

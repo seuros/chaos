@@ -181,7 +181,7 @@ fn collab_agent_error(agent_id: ProcessId, err: ChaosErr) -> FunctionCallError {
     }
 }
 
-fn process_spawn_source(
+pub(super) fn process_spawn_source(
     parent_process_id: ProcessId,
     depth: i32,
     agent_role: Option<&str>,

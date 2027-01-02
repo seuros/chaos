@@ -1,9 +1,8 @@
-use super::*;
+use crate::runtime::test_support::sqlite_db;
 
 #[tokio::test]
 async fn agent_roles_round_trip_with_revision_checks() -> anyhow::Result<()> {
-    let home = tempfile::tempdir()?;
-    let db = RuntimeDbHandle::Sqlite(StateRuntime::init(home.path().into(), "test".into()).await?);
+    let (_home, db) = sqlite_db().await?;
     assert!(db.list_agent_roles().await?.is_empty());
 
     let first = db

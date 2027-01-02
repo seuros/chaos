@@ -12,7 +12,7 @@ use protocol::v1::schema::{
     ToolCallUpdate, ToolCallUpdateFields, ToolKind,
 };
 
-use crate::projection::{preview, tool_preview};
+use crate::projection::{preview, preview_or_omitted, tool_preview};
 
 async fn text(context: &SessionContext, mut text: &str, user: bool) -> protocol::Result<()> {
     while !text.is_empty() {
@@ -53,11 +53,7 @@ fn output_preview(output: &FunctionCallOutputPayload) -> String {
                     }
                 }
             }
-            if text.is_empty() {
-                "[Non-text tool output omitted]".into()
-            } else {
-                preview(&text)
-            }
+            preview_or_omitted(&text)
         }
     }
 }

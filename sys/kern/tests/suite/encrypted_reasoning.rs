@@ -9,6 +9,7 @@ use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
+use core_test_support::sse_with_event;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
 use core_test_support::wait_for_event;
@@ -61,11 +62,7 @@ async fn rejected_encrypted_reasoning_is_dropped_and_turn_retried() -> Result<()
                     "code": "invalid_encrypted_content"
                 }
             })]),
-            sse(vec![
-                ev_response_created("resp-2"),
-                ev_assistant_message("msg-2", "second"),
-                ev_completed("resp-2"),
-            ]),
+            sse_with_event("resp-2", ev_assistant_message("msg-2", "second")),
         ],
     )
     .await;

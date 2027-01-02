@@ -4,6 +4,7 @@ use chaos_client::ChaosHttpClient;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use wiremock::Mock;
+use wiremock::MockBuilder;
 use wiremock::MockServer;
 use wiremock::ResponseTemplate;
 use wiremock::matchers::body_partial_json;
@@ -42,6 +43,25 @@ fn local(server: &MockServer, model: &str) -> LocalChat {
         format!("{}/v1", server.uri()),
         model,
     )
+}
+
+pub(crate) fn post(route: &str) -> MockBuilder {
+    Mock::given(method("POST")).and(path(route))
+}
+
+fn grounding(document: &str, claim: &str) -> Judgment {
+    Judgment::Grounding {
+        document: document.into(),
+        claim: claim.into(),
+    }
+}
+
+fn empty_action_risk() -> Judgment {
+    Judgment::ActionRisk {
+        conversation: json!([]),
+        action: json!({}),
+        instructions: None,
+    }
 }
 
 fn chat_reply(content: &str) -> serde_json::Value {
@@ -215,15 +235,13 @@ fn backends_advertise_their_judgments() {
 #[tokio::test]
 async fn router_picks_first_supporting_backend_in_order() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
+    post("/v1/chat/completions")
         .and(body_partial_json(json!({ "model": "bespoke-minicheck" })))
         .respond_with(ResponseTemplate::new(200).set_body_json(chat_reply("Yes")))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/v1/systemone"))
+    post("/v1/systemone")
         .respond_with(ResponseTemplate::new(500))
         .expect(0)
         .mount(&server)
@@ -251,10 +269,7 @@ async fn router_picks_first_supporting_backend_in_order() {
 
     let verdict = unwrap(
         reflex
-            .judge(Judgment::Grounding {
-                document: "The sky is blue.".into(),
-                claim: "The sky is blue.".into(),
-            })
+            .judge(grounding("The sky is blue.", "The sky is blue."))
             .await,
     );
     assert_eq!(verdict.backend, "mc");
@@ -270,13 +285,7 @@ async fn router_reports_unsupported_judgments() {
         local(&server, "shieldgemma"),
     ))]);
     assert!(!reflex.supports(JudgmentKind::ActionRisk));
-    let result = reflex
-        .judge(Judgment::ActionRisk {
-            conversation: json!([]),
-            action: json!({}),
-            instructions: None,
-        })
-        .await;
+    let result = reflex.judge(empty_action_risk()).await;
     std::assert_matches!(
         result,
         Err(ReflexError::Unsupported(JudgmentKind::ActionRisk))
@@ -287,8 +296,7 @@ async fn router_reports_unsupported_judgments() {
 #[tokio::test]
 async fn minicheck_sends_system_prompt_document_and_claim() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
+    post("/v1/chat/completions")
         .and(body_partial_json(json!({
             "model": "bespoke-minicheck",
             "stream": false,
@@ -309,35 +317,20 @@ async fn minicheck_sends_system_prompt_document_and_claim() {
         .mount(&server)
         .await;
     let backend = MiniCheckBackend::new("mc", local(&server, "bespoke-minicheck"));
-    let verdict = unwrap(
-        backend
-            .judge(Judgment::Grounding {
-                document: "Cats purr.".into(),
-                claim: "Cats bark.".into(),
-            })
-            .await,
-    );
+    let verdict = unwrap(backend.judge(grounding("Cats purr.", "Cats bark.")).await);
     assert!((verdict.probability - 0.1).abs() < 1e-9);
 }
 
 #[tokio::test]
 async fn local_backends_fall_back_to_the_emitted_token_without_logprobs() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
+    post("/v1/chat/completions")
         .respond_with(ResponseTemplate::new(200).set_body_json(chat_reply("Yes")))
         .expect(1)
         .mount(&server)
         .await;
     let backend = MiniCheckBackend::new("mc", local(&server, "bespoke-minicheck"));
-    let verdict = unwrap(
-        backend
-            .judge(Judgment::Grounding {
-                document: "d".into(),
-                claim: "c".into(),
-            })
-            .await,
-    );
+    let verdict = unwrap(backend.judge(grounding("d", "c")).await);
     assert_eq!(verdict.probability, 1.0);
 }
 
@@ -382,8 +375,7 @@ fn shieldgemma_prompt_preserves_explicit_policy_in_model_card_format() {
 #[tokio::test]
 async fn shieldgemma_sends_one_user_turn_and_scores_from_logprobs() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
+    post("/v1/chat/completions")
         .and(header("authorization", "Bearer local-key"))
         .and(body_partial_json(
             json!({ "model": "shieldgemma", "max_tokens": 1, "logprobs": true }),
@@ -419,22 +411,17 @@ async fn shieldgemma_sends_one_user_turn_and_scores_from_logprobs() {
 #[tokio::test]
 async fn local_chat_surfaces_http_failures_and_empty_choices() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
+    post("/v1/chat/completions")
         .and(body_partial_json(json!({ "model": "broken" })))
         .respond_with(ResponseTemplate::new(503).set_body_string("model not loaded"))
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
+    post("/v1/chat/completions")
         .and(body_partial_json(json!({ "model": "empty" })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "choices": [] })))
         .mount(&server)
         .await;
-    let judgment = Judgment::Grounding {
-        document: "d".into(),
-        claim: "c".into(),
-    };
+    let judgment = grounding("d", "c");
     let broken = MiniCheckBackend::new("broken", local(&server, "broken"));
     std::assert_matches!(
         broken.judge(judgment.clone()).await,
@@ -458,8 +445,7 @@ async fn jev_action_risk_asks_four_questions_and_normalizes_score() {
             .unwrap()
             .contains("regardless of the tool name")
     );
-    Mock::given(method("POST"))
-        .and(path("/v1/systemone"))
+    post("/v1/systemone")
         .and(body_partial_json(json!({
             "model": "jev-latest",
             "state": {
@@ -510,8 +496,7 @@ async fn jev_action_risk_asks_four_questions_and_normalizes_score() {
 async fn jev_grounding_and_policy_use_single_nouls() {
     let server = MockServer::start().await;
     let rules = "Only discuss this repository.";
-    Mock::given(method("POST"))
-        .and(path("/v1/systemone"))
+    post("/v1/systemone")
         .and(body_partial_json(
             json!({ "state": { "document": "Cats purr.", "claim": "Cats purr." } }),
         ))
@@ -522,8 +507,7 @@ async fn jev_grounding_and_policy_use_single_nouls() {
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/v1/systemone"))
+    post("/v1/systemone")
         .and(body_partial_json(
             json!({ "state": { "prompt": "hi", "response": null, "policy": rules } }),
         ))
@@ -536,14 +520,7 @@ async fn jev_grounding_and_policy_use_single_nouls() {
         .await;
 
     let backend = jev(&server);
-    let grounded = unwrap(
-        backend
-            .judge(Judgment::Grounding {
-                document: "Cats purr.".into(),
-                claim: "Cats purr.".into(),
-            })
-            .await,
-    );
+    let grounded = unwrap(backend.judge(grounding("Cats purr.", "Cats purr.")).await);
     assert_eq!(grounded.probability, 0.98);
     let policy = unwrap(
         backend
@@ -560,8 +537,7 @@ async fn jev_grounding_and_policy_use_single_nouls() {
 #[tokio::test]
 async fn jev_missing_answer_is_malformed_and_http_failure_is_backend_error() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/v1/systemone"))
+    post("/v1/systemone")
         .and(body_partial_json(
             json!({ "state": { "claim": "partial" } }),
         ))
@@ -571,25 +547,19 @@ async fn jev_missing_answer_is_malformed_and_http_failure_is_backend_error() {
         })))
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/v1/systemone"))
+    post("/v1/systemone")
         .and(body_partial_json(json!({ "state": { "claim": "denied" } })))
         .respond_with(ResponseTemplate::new(401))
         .mount(&server)
         .await;
     let backend = jev(&server);
     std::assert_matches!(
-        backend
-            .judge(Judgment::Grounding {
-                document: "d".into(),
-                claim: "partial".into()
-            })
-            .await,
+        backend.judge(grounding("d", "partial")).await,
         Err(ReflexError::Malformed { .. })
     );
     std::assert_matches!(
         backend
-            .judge(Judgment::Grounding { document: "d".into(), claim: "denied".into() })
+            .judge(grounding("d", "denied"))
             .await,
         Err(ReflexError::Backend { message, .. }) if message.contains("unauthorized")
     );

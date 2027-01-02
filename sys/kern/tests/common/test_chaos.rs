@@ -90,7 +90,7 @@ impl TestChaosBuilder {
     pub fn with_model(self, model: &str) -> Self {
         let new_model = model.to_string();
         self.with_config(move |config| {
-            config.model = Some(new_model.clone());
+            config.model = Some(new_model);
         })
     }
 
@@ -368,6 +368,7 @@ impl TestChaos {
                 &sandbox_policy,
                 self.session_configured.model.clone(),
                 service_tier,
+                /*collaboration_mode*/ None,
             ))
             .await?;
         Ok(())

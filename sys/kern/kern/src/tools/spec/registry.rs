@@ -53,30 +53,33 @@ pub(crate) const WEB_SEARCH_CONTENT_TYPES: [&str; 2] = ["text", "image"];
 /// serialization. Test-only entry point that discovers catalog tools via
 /// inventory.
 #[cfg(test)]
+pub(crate) fn registered_catalog_tools() -> Vec<(String, chaos_traits::catalog::CatalogTool)> {
+    use chaos_traits::catalog::CatalogRegistration;
+    use std::collections::HashSet;
+    let mut seen_modules = HashSet::new();
+    inventory::iter::<CatalogRegistration>
+        .into_iter()
+        .filter(|reg| seen_modules.insert(reg.name))
+        .flat_map(|reg| {
+            let name = reg.name.to_string();
+            (reg.tools)().into_iter().map(move |t| (name.clone(), t))
+        })
+        .collect()
+}
+
+#[cfg(test)]
 pub(crate) fn build_specs(
     config: &ToolsConfig,
     mcp_tools: Option<HashMap<String, chaos_mcp_runtime::manager::McpToolInfo>>,
     app_tools: Option<HashMap<String, ToolInfo>>,
     dynamic_tools: &[DynamicToolSpec],
 ) -> ToolRegistryBuilder {
-    use chaos_traits::catalog::CatalogRegistration;
-    use std::collections::HashSet;
-    let mut seen_modules = HashSet::new();
-    let catalog_tools: Vec<(String, chaos_traits::catalog::CatalogTool)> =
-        inventory::iter::<CatalogRegistration>
-            .into_iter()
-            .filter(|reg| seen_modules.insert(reg.name))
-            .flat_map(|reg| {
-                let name = reg.name.to_string();
-                (reg.tools)().into_iter().map(move |t| (name.clone(), t))
-            })
-            .collect();
     build_specs_with_discoverable_tools(
         config,
         mcp_tools,
         app_tools,
         dynamic_tools,
-        catalog_tools,
+        registered_catalog_tools(),
         None,
         false,
         None,

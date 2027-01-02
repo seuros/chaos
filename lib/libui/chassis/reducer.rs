@@ -88,10 +88,10 @@ impl FrontendState {
 
     pub fn mark_kernel_gone(&mut self) {
         self.lifecycle.shutdown();
-        self.transcript.push(TranscriptEntry::Notice {
-            level: NoticeLevel::Error,
-            text: "op_tx closed — kernel is gone".to_string(),
-        });
+        self.push_notice(
+            NoticeLevel::Error,
+            "op_tx closed — kernel is gone".to_string(),
+        );
     }
 
     pub fn apply_event(&mut self, event: Event) {
@@ -122,17 +122,15 @@ impl FrontendState {
                 self.finalize_stream_entry(StreamKind::Reasoning, &reasoning.text);
             }
             EventMsg::ExecCommandBegin(begin) => {
-                let idx = self.transcript.len();
-                self.transcript.push(TranscriptEntry::Exec {
-                    command: begin.command,
-                    cwd: begin.cwd,
-                    exit_code: None,
-                    output: String::new(),
-                });
-                self.lifecycle
-                    .pending_mut()
-                    .calls
-                    .insert(begin.call_id, idx);
+                self.push_call_entry(
+                    begin.call_id,
+                    TranscriptEntry::Exec {
+                        command: begin.command,
+                        cwd: begin.cwd,
+                        exit_code: None,
+                        output: String::new(),
+                    },
+                );
             }
             EventMsg::ExecCommandEnd(end) => {
                 let preview = if !end.aggregated_output.is_empty() {
@@ -159,16 +157,14 @@ impl FrontendState {
                 }
             }
             EventMsg::McpToolCallBegin(begin) => {
-                let idx = self.transcript.len();
-                self.transcript.push(TranscriptEntry::Tool {
-                    server: begin.invocation.server,
-                    tool: begin.invocation.tool,
-                    result: None,
-                });
-                self.lifecycle
-                    .pending_mut()
-                    .calls
-                    .insert(begin.call_id, idx);
+                self.push_call_entry(
+                    begin.call_id,
+                    TranscriptEntry::Tool {
+                        server: begin.invocation.server,
+                        tool: begin.invocation.tool,
+                        result: None,
+                    },
+                );
             }
             EventMsg::McpToolCallEnd(end) => {
                 let outcome = match &end.result {
@@ -188,38 +184,29 @@ impl FrontendState {
                 }
             }
             EventMsg::Error(err) => {
-                self.transcript.push(TranscriptEntry::Notice {
-                    level: NoticeLevel::Error,
-                    text: format_error(&err.message, err.chaos_error_info.as_ref()),
-                });
+                self.push_notice(
+                    NoticeLevel::Error,
+                    format_error(&err.message, err.chaos_error_info.as_ref()),
+                );
                 self.lifecycle.finish();
             }
             EventMsg::StreamError(err) => {
-                self.transcript.push(TranscriptEntry::Notice {
-                    level: NoticeLevel::Warn,
-                    text: format!(
+                self.push_notice(
+                    NoticeLevel::Warn,
+                    format!(
                         "stream hiccup: {}",
                         format_error(&err.message, err.chaos_error_info.as_ref())
                     ),
-                });
+                );
             }
             EventMsg::Warning(warn) => {
-                self.transcript.push(TranscriptEntry::Notice {
-                    level: NoticeLevel::Warn,
-                    text: warn.message,
-                });
+                self.push_notice(NoticeLevel::Warn, warn.message);
             }
             EventMsg::BackgroundEvent(bg) => {
-                self.transcript.push(TranscriptEntry::Notice {
-                    level: NoticeLevel::Info,
-                    text: bg.message,
-                });
+                self.push_notice(NoticeLevel::Info, bg.message);
             }
             EventMsg::DeprecationNotice(notice) => {
-                self.transcript.push(TranscriptEntry::Notice {
-                    level: NoticeLevel::Warn,
-                    text: format!("deprecated: {notice:?}"),
-                });
+                self.push_notice(NoticeLevel::Warn, format!("deprecated: {notice:?}"));
             }
             EventMsg::TokenCount(tc) => {
                 if let Some(info) = tc.info {
@@ -245,15 +232,7 @@ impl FrontendState {
         }
 
         let idx = self.transcript.len();
-        let entry = match kind {
-            StreamKind::Agent => TranscriptEntry::Agent {
-                content: delta.to_string(),
-            },
-            StreamKind::Reasoning => TranscriptEntry::Reasoning {
-                content: delta.to_string(),
-            },
-        };
-        self.transcript.push(entry);
+        self.transcript.push(kind.entry(delta));
         self.lifecycle.pending_mut().streams.insert(item_id, idx);
     }
 
@@ -261,20 +240,8 @@ impl FrontendState {
         for idx in (0..self.transcript.len()).rev() {
             match &self.transcript[idx] {
                 TranscriptEntry::User { .. } => break,
-                TranscriptEntry::Agent { .. } if kind == StreamKind::Agent => {
-                    self.transcript[idx] = TranscriptEntry::Agent {
-                        content: full.to_string(),
-                    };
-                    self.lifecycle
-                        .pending_mut()
-                        .streams
-                        .retain(|_, value| *value != idx);
-                    return;
-                }
-                TranscriptEntry::Reasoning { .. } if kind == StreamKind::Reasoning => {
-                    self.transcript[idx] = TranscriptEntry::Reasoning {
-                        content: full.to_string(),
-                    };
+                entry if kind.owns(entry) => {
+                    self.transcript[idx] = kind.entry(full);
                     self.lifecycle
                         .pending_mut()
                         .streams
@@ -285,14 +252,18 @@ impl FrontendState {
             }
         }
 
-        self.transcript.push(match kind {
-            StreamKind::Agent => TranscriptEntry::Agent {
-                content: full.to_string(),
-            },
-            StreamKind::Reasoning => TranscriptEntry::Reasoning {
-                content: full.to_string(),
-            },
-        });
+        self.transcript.push(kind.entry(full));
+    }
+
+    fn push_notice(&mut self, level: NoticeLevel, text: String) {
+        self.transcript
+            .push(TranscriptEntry::Notice { level, text });
+    }
+
+    fn push_call_entry(&mut self, call_id: String, entry: TranscriptEntry) {
+        let idx = self.transcript.len();
+        self.transcript.push(entry);
+        self.lifecycle.pending_mut().calls.insert(call_id, idx);
     }
 }
 
@@ -300,6 +271,27 @@ impl FrontendState {
 enum StreamKind {
     Agent,
     Reasoning,
+}
+
+impl StreamKind {
+    fn entry(self, content: &str) -> TranscriptEntry {
+        match self {
+            Self::Agent => TranscriptEntry::Agent {
+                content: content.to_string(),
+            },
+            Self::Reasoning => TranscriptEntry::Reasoning {
+                content: content.to_string(),
+            },
+        }
+    }
+
+    fn owns(self, entry: &TranscriptEntry) -> bool {
+        matches!(
+            (self, entry),
+            (Self::Agent, TranscriptEntry::Agent { .. })
+                | (Self::Reasoning, TranscriptEntry::Reasoning { .. })
+        )
+    }
 }
 
 /// Render an `ErrorEvent`-style message + optional structured tag into a

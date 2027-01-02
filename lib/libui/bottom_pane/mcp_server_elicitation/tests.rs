@@ -1,5 +1,6 @@
 use super::*;
 use crate::app_event::AppEvent;
+use crate::bottom_pane::bottom_pane_view::BottomPaneView;
 use crate::test_support::make_app_event_sender_with_rx;
 use crate::test_support::renderable_first_char_string;
 use chaos_ipc::ProcessId;
@@ -134,6 +135,60 @@ fn persist_approval_request(process_id: ProcessId) -> McpServerElicitationFormRe
     .expect("expected approval fallback")
 }
 
+fn confirm_boolean_request(process_id: ProcessId) -> McpServerElicitationFormRequest {
+    McpServerElicitationFormRequest::from_event(
+        process_id,
+        form_request("Allow this request?", confirm_boolean_schema(), None),
+    )
+    .expect("expected supported form")
+}
+
+fn untitled_confirm_request(message: &str) -> McpServerElicitationFormRequest {
+    McpServerElicitationFormRequest::from_event(
+        ProcessId::default(),
+        form_request(
+            message,
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "confirmed": {
+                        "type": "boolean",
+                        "title": "Confirm",
+                    }
+                },
+            }),
+            None,
+        ),
+    )
+    .expect("expected supported form")
+}
+
+fn tool_approval_request(process_id: ProcessId) -> McpServerElicitationFormRequest {
+    McpServerElicitationFormRequest::from_event(
+        process_id,
+        form_request(
+            "Allow this request?",
+            empty_object_schema(),
+            tool_approval_meta(&[], None, None),
+        ),
+    )
+    .expect("expected approval fallback")
+}
+
+fn resolved_elicitation(
+    decision: ElicitationAction,
+    content: Option<Value>,
+    meta: Option<Value>,
+) -> Op {
+    Op::ResolveElicitation {
+        server_name: "server-1".to_string(),
+        request_id: McpRequestId::String("request-1".to_string()),
+        decision,
+        content,
+        meta,
+    }
+}
+
 fn expect_resolved_op(
     rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
     process_id: ProcessId,
@@ -165,15 +220,13 @@ fn assert_persist_choice_sets_meta(selected_idx: usize, persist_value: &str) {
     let op = expect_resolved_op(&mut rx, process_id);
     assert_eq!(
         op,
-        Op::ResolveElicitation {
-            server_name: "server-1".to_string(),
-            request_id: McpRequestId::String("request-1".to_string()),
-            decision: ElicitationAction::Accept,
-            content: None,
-            meta: Some(serde_json::json!({
+        resolved_elicitation(
+            ElicitationAction::Accept,
+            None,
+            Some(serde_json::json!({
                 APPROVAL_PERSIST_KEY: persist_value,
-            })),
-        }
+            }))
+        )
     );
 }
 
@@ -198,11 +251,7 @@ pub(crate) fn mcp_server_elicitation_suite() {
 
 fn parses_boolean_form_request() {
     let process_id = ProcessId::default();
-    let request = McpServerElicitationFormRequest::from_event(
-        process_id,
-        form_request("Allow this request?", confirm_boolean_schema(), None),
-    )
-    .expect("expected supported form");
+    let request = confirm_boolean_request(process_id);
 
     assert_eq!(
         request,
@@ -310,15 +359,7 @@ fn missing_schema_uses_approval_actions() {
 
 fn empty_tool_approval_schema_uses_approval_actions() {
     let process_id = ProcessId::default();
-    let request = McpServerElicitationFormRequest::from_event(
-        process_id,
-        form_request(
-            "Allow this request?",
-            empty_object_schema(),
-            tool_approval_meta(&[], None, None),
-        ),
-    )
-    .expect("expected approval fallback");
+    let request = tool_approval_request(process_id);
 
     assert_eq!(
         request,
@@ -445,11 +486,7 @@ fn tool_approval_display_params_prefer_explicit_display_order() {
 fn submit_sends_accept_with_typed_content() {
     let (tx, mut rx) = test_sender();
     let process_id = ProcessId::default();
-    let request = McpServerElicitationFormRequest::from_event(
-        process_id,
-        form_request("Allow this request?", confirm_boolean_schema(), None),
-    )
-    .expect("expected supported form");
+    let request = confirm_boolean_request(process_id);
     let mut overlay = McpServerElicitationOverlay::new(request, tx, true, false, false);
 
     overlay.select_current_option(true);
@@ -458,15 +495,13 @@ fn submit_sends_accept_with_typed_content() {
     let op = expect_resolved_op(&mut rx, process_id);
     assert_eq!(
         op,
-        Op::ResolveElicitation {
-            server_name: "server-1".to_string(),
-            request_id: McpRequestId::String("request-1".to_string()),
-            decision: ElicitationAction::Accept,
-            content: Some(serde_json::json!({
+        resolved_elicitation(
+            ElicitationAction::Accept,
+            Some(serde_json::json!({
                 "confirmed": true,
             })),
-            meta: None,
-        }
+            None
+        )
     );
 }
 
@@ -479,14 +514,9 @@ fn empty_tool_approval_schema_always_allow_sets_persist_meta() {
 }
 
 fn ctrl_c_cancels_elicitation() {
-    use crate::bottom_pane::bottom_pane_view::BottomPaneView;
     let (tx, mut rx) = test_sender();
     let process_id = ProcessId::default();
-    let request = McpServerElicitationFormRequest::from_event(
-        process_id,
-        form_request("Allow this request?", confirm_boolean_schema(), None),
-    )
-    .expect("expected supported form");
+    let request = confirm_boolean_request(process_id);
     let mut overlay = McpServerElicitationOverlay::new(request, tx, true, false, false);
 
     assert_eq!(
@@ -497,70 +527,15 @@ fn ctrl_c_cancels_elicitation() {
     let op = expect_resolved_op(&mut rx, process_id);
     assert_eq!(
         op,
-        Op::ResolveElicitation {
-            server_name: "server-1".to_string(),
-            request_id: McpRequestId::String("request-1".to_string()),
-            decision: ElicitationAction::Cancel,
-            content: None,
-            meta: None,
-        }
+        resolved_elicitation(ElicitationAction::Cancel, None, None)
     );
 }
 
 fn queues_requests_fifo() {
-    use crate::bottom_pane::bottom_pane_view::BottomPaneView;
     let (tx, _rx) = test_sender();
-    let first = McpServerElicitationFormRequest::from_event(
-        ProcessId::default(),
-        form_request(
-            "First",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "confirmed": {
-                        "type": "boolean",
-                        "title": "Confirm",
-                    }
-                },
-            }),
-            None,
-        ),
-    )
-    .expect("expected supported form");
-    let second = McpServerElicitationFormRequest::from_event(
-        ProcessId::default(),
-        form_request(
-            "Second",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "confirmed": {
-                        "type": "boolean",
-                        "title": "Confirm",
-                    }
-                },
-            }),
-            None,
-        ),
-    )
-    .expect("expected supported form");
-    let third = McpServerElicitationFormRequest::from_event(
-        ProcessId::default(),
-        form_request(
-            "Third",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "confirmed": {
-                        "type": "boolean",
-                        "title": "Confirm",
-                    }
-                },
-            }),
-            None,
-        ),
-    )
-    .expect("expected supported form");
+    let first = untitled_confirm_request("First");
+    let second = untitled_confirm_request("Second");
+    let third = untitled_confirm_request("Third");
     let mut overlay = McpServerElicitationOverlay::new(first, tx, true, false, false);
 
     overlay.try_consume_mcp_server_elicitation_request(second);
@@ -578,11 +553,7 @@ fn queues_requests_fifo() {
 
 fn boolean_form_snapshot() {
     let (tx, _rx) = test_sender();
-    let request = McpServerElicitationFormRequest::from_event(
-        ProcessId::default(),
-        form_request("Allow this request?", confirm_boolean_schema(), None),
-    )
-    .expect("expected supported form");
+    let request = confirm_boolean_request(ProcessId::default());
     let overlay = McpServerElicitationOverlay::new(request, tx, true, false, false);
 
     assert_snapshot!(
@@ -593,15 +564,7 @@ fn boolean_form_snapshot() {
 
 fn approval_form_tool_approval_snapshot() {
     let (tx, _rx) = test_sender();
-    let request = McpServerElicitationFormRequest::from_event(
-        ProcessId::default(),
-        form_request(
-            "Allow this request?",
-            empty_object_schema(),
-            tool_approval_meta(&[], None, None),
-        ),
-    )
-    .expect("expected approval fallback");
+    let request = tool_approval_request(ProcessId::default());
     let overlay = McpServerElicitationOverlay::new(request, tx, true, false, false);
 
     assert_snapshot!(

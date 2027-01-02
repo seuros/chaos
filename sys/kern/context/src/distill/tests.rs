@@ -1,6 +1,15 @@
 use super::*;
 use pretty_assertions::assert_eq;
 
+fn user_message_text(item: &ResponseItem) -> String {
+    match item {
+        ResponseItem::Message { role, content, .. } if role == "user" => {
+            content_items_to_text(content).unwrap_or_default()
+        }
+        other => panic!("unexpected item in history: {other:?}"),
+    }
+}
+
 #[test]
 fn content_items_to_text_joins_non_empty_segments() {
     let items = vec![
@@ -105,12 +114,7 @@ fn build_token_limited_compacted_history_truncates_overlong_user_messages() {
     let truncated_message = &history[0];
     let summary_message = &history[1];
 
-    let truncated_text = match truncated_message {
-        ResponseItem::Message { role, content, .. } if role == "user" => {
-            content_items_to_text(content).unwrap_or_default()
-        }
-        other => panic!("unexpected item in history: {other:?}"),
-    };
+    let truncated_text = user_message_text(truncated_message);
 
     assert!(
         truncated_text.contains("tokens truncated"),
@@ -121,12 +125,7 @@ fn build_token_limited_compacted_history_truncates_overlong_user_messages() {
         "truncated user message should not include the full oversized user text"
     );
 
-    let summary_text = match summary_message {
-        ResponseItem::Message { role, content, .. } if role == "user" => {
-            content_items_to_text(content).unwrap_or_default()
-        }
-        other => panic!("unexpected item in history: {other:?}"),
-    };
+    let summary_text = user_message_text(summary_message);
     assert_eq!(summary_text, "SUMMARY");
 }
 

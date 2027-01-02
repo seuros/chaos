@@ -1,4 +1,5 @@
 use super::StateRuntime;
+use crate::runtime::test_support::init_runtime;
 use crate::runtime::test_support::unique_temp_dir;
 use pretty_assertions::assert_eq;
 
@@ -25,10 +26,7 @@ async fn init_creates_runtime_db() {
 
 #[tokio::test]
 async fn backfill_state_persists_progress_and_completion() {
-    let chaos_home = unique_temp_dir();
-    let runtime = StateRuntime::init(chaos_home.clone(), "test-provider".to_string())
-        .await
-        .expect("initialize runtime");
+    let (chaos_home, runtime) = init_runtime().await;
 
     let initial = runtime
         .backfill()
@@ -78,10 +76,7 @@ async fn backfill_state_persists_progress_and_completion() {
 
 #[tokio::test]
 async fn backfill_claim_is_singleton_until_stale_and_blocked_when_complete() {
-    let chaos_home = unique_temp_dir();
-    let runtime = StateRuntime::init(chaos_home.clone(), "test-provider".to_string())
-        .await
-        .expect("initialize runtime");
+    let (chaos_home, runtime) = init_runtime().await;
 
     let claimed = runtime
         .backfill()
@@ -135,10 +130,7 @@ WHERE id = 1
 
 #[tokio::test]
 async fn mark_backfill_running_is_idempotent_after_claim() {
-    let chaos_home = unique_temp_dir();
-    let runtime = StateRuntime::init(chaos_home.clone(), "test-provider".to_string())
-        .await
-        .expect("initialize runtime");
+    let (chaos_home, runtime) = init_runtime().await;
 
     let claimed = runtime
         .backfill()

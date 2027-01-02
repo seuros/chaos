@@ -25,6 +25,14 @@ fn table() -> ProcessTable {
     )
 }
 
+fn rollout_items(items: &[ResponseItem]) -> Vec<RolloutItem> {
+    items
+        .iter()
+        .cloned()
+        .map(RolloutItem::ResponseItem)
+        .collect()
+}
+
 #[test]
 fn drops_from_last_user_only() {
     let items = [
@@ -52,11 +60,7 @@ fn drops_from_last_user_only() {
         assistant_msg("a4"),
     ];
 
-    let initial: Vec<RolloutItem> = items
-        .iter()
-        .cloned()
-        .map(RolloutItem::ResponseItem)
-        .collect();
+    let initial = rollout_items(&items);
     let truncated = truncate_before_nth_user_message(InitialHistory::Forked(initial), 1);
     let got_items = truncated.get_rollout_items();
     let expected_items = vec![
@@ -69,11 +73,7 @@ fn drops_from_last_user_only() {
         serde_json::to_value(&expected_items).unwrap()
     );
 
-    let initial2: Vec<RolloutItem> = items
-        .iter()
-        .cloned()
-        .map(RolloutItem::ResponseItem)
-        .collect();
+    let initial2 = rollout_items(&items);
     let truncated2 = truncate_before_nth_user_message(InitialHistory::Forked(initial2), 2);
     assert_matches!(truncated2, InitialHistory::New);
 }
@@ -87,11 +87,7 @@ async fn ignores_session_prefix_messages_when_truncating() {
     items.push(user_msg("second question"));
     items.push(assistant_msg("answer"));
 
-    let rollout_items: Vec<RolloutItem> = items
-        .iter()
-        .cloned()
-        .map(RolloutItem::ResponseItem)
-        .collect();
+    let rollout_items = rollout_items(&items);
 
     let truncated = truncate_before_nth_user_message(InitialHistory::Forked(rollout_items), 1);
     let got_items = truncated.get_rollout_items();
@@ -315,20 +311,30 @@ async fn insert_live_descendant(
     (id, session, entered, release)
 }
 
+async fn insert_completed_process(table: &ProcessTable) -> ProcessId {
+    table
+        .insert_status_only_process_for_tests(crate::minions::AgentStatus::Completed(None))
+        .await
+        .0
+}
+
+fn spawn_descendant_shutdown(
+    table: &Arc<ProcessTable>,
+    root: ProcessId,
+) -> tokio::task::JoinHandle<ChaosResult<()>> {
+    let table = table.clone();
+    tokio::spawn(async move { table.shutdown_descendants_and_wait(root).await })
+}
+
 #[tokio::test]
 async fn descendant_containment_retains_ownership_across_cancellation_and_late_grandchildren() {
     let table = Arc::new(table());
-    let (root, _) = table
-        .insert_status_only_process_for_tests(crate::minions::AgentStatus::Completed(None))
-        .await;
+    let root = insert_completed_process(&table).await;
     let (child, _, entered, release) = insert_live_descendant(&table, root).await;
     let (unrelated, unrelated_session, _, unrelated_release) =
         insert_live_descendant(&table, ProcessId::new()).await;
     assert!(!table.process_tree_is_quiescent(root).await.unwrap());
-    let first = tokio::spawn({
-        let table = table.clone();
-        async move { table.shutdown_descendants_and_wait(root).await }
-    });
+    let first = spawn_descendant_shutdown(&table, root);
     entered.notified().await;
     first.abort();
     assert!(first.await.unwrap_err().is_cancelled());
@@ -339,10 +345,7 @@ async fn descendant_containment_retains_ownership_across_cancellation_and_late_g
     let (grandchild, _, grandchild_entered, grandchild_release) =
         insert_live_descendant(&table, child).await;
     release.notify_one();
-    let retry = tokio::spawn({
-        let table = table.clone();
-        async move { table.shutdown_descendants_and_wait(root).await }
-    });
+    let retry = spawn_descendant_shutdown(&table, root);
     grandchild_entered.notified().await;
     assert!(table.get_process(child).await.is_ok());
     assert!(table.get_process(grandchild).await.is_ok());
@@ -378,12 +381,8 @@ async fn descendant_containment_retains_ownership_across_cancellation_and_late_g
 #[tokio::test]
 async fn abandoned_descendant_boot_blocks_quiescence_and_cannot_claim_containment() {
     let table = table();
-    let (root, _) = table
-        .insert_status_only_process_for_tests(crate::minions::AgentStatus::Completed(None))
-        .await;
-    let (other, _) = table
-        .insert_status_only_process_for_tests(crate::minions::AgentStatus::Completed(None))
-        .await;
+    let root = insert_completed_process(&table).await;
+    let other = insert_completed_process(&table).await;
     let pending = table.state.pending_admission(root).unwrap();
     assert!(!table.process_tree_is_quiescent(root).await.unwrap());
     assert!(table.process_tree_is_quiescent(other).await.unwrap());
@@ -399,9 +398,7 @@ async fn abandoned_descendant_boot_blocks_quiescence_and_cannot_claim_containmen
 #[tokio::test]
 async fn quiescence_snapshot_cannot_miss_a_child_inserted_before_its_pending_entry_clears() {
     let table = table();
-    let (root, _) = table
-        .insert_status_only_process_for_tests(crate::minions::AgentStatus::Completed(None))
-        .await;
+    let root = insert_completed_process(&table).await;
     let root_process = table.get_process(root).await.unwrap();
     // Block after registry snapshot, while reading the root's configuration.
     let state = root_process.chaos.session.state.lock().await;

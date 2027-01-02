@@ -8,8 +8,11 @@ use crate::status_indicator_widget::STATUS_DETAILS_DEFAULT_MAX_LINES;
 use crate::status_indicator_widget::StatusDetailsCapitalization;
 use crate::test_render::buffer_to_first_char_string;
 use crate::test_render::render_to_first_char_string;
+use crate::test_support::area_with_desired_height;
 use crate::test_support::make_app_event_sender;
 use crate::test_support::make_app_event_sender_with_rx;
+use crate::test_support::renderable_buffer;
+use chaos_ipc::custom_prompts::CustomPrompt;
 use chaos_ipc::protocol::Op;
 use crossterm::event::KeyEventKind;
 use crossterm::event::KeyModifiers;
@@ -44,6 +47,30 @@ fn make_test_pane() -> BottomPane {
 fn make_test_pane_with_rx() -> (BottomPane, tokio::sync::mpsc::UnboundedReceiver<AppEvent>) {
     let (tx, rx) = make_app_event_sender_with_rx();
     (BottomPane::new(test_pane_params(tx)), rx)
+}
+
+pub(crate) fn custom_prompt(name: &str, content: &str) -> CustomPrompt {
+    CustomPrompt {
+        name: name.to_string(),
+        path: format!("/tmp/{name}.md").into(),
+        content: content.to_string(),
+        description: None,
+        argument_hint: None,
+    }
+}
+
+fn first_char_row(buf: &Buffer, y: u16) -> String {
+    let mut row = String::new();
+    for x in 0..buf.area().width {
+        row.push(buf[(x, y)].symbol().chars().next().unwrap_or(' '));
+    }
+    row
+}
+
+fn assert_no_interrupt(rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>, message: &str) {
+    while let Ok(ev) = rx.try_recv() {
+        assert!(!matches!(ev, AppEvent::ChaosOp(Op::Interrupt)), "{message}");
+    }
 }
 
 fn exec_request() -> ApprovalRequest {
@@ -139,13 +166,9 @@ fn overlay_not_shown_above_approval_modal() {
 
     // Render and verify the top row does not include an overlay.
     let area = Rect::new(0, 0, 60, 6);
-    let mut buf = Buffer::empty(area);
-    pane.render(area, &mut buf);
+    let buf = renderable_buffer(&pane, area);
 
-    let mut r0 = String::new();
-    for x in 0..area.width {
-        r0.push(buf[(x, 0)].symbol().chars().next().unwrap_or(' '));
-    }
+    let r0 = first_char_row(&buf, 0);
     assert!(
         !r0.contains("Working"),
         "overlay should not render above modal"
@@ -162,9 +185,6 @@ fn composer_shown_after_denied_while_task_running() {
     pane.push_approval_request(exec_request());
 
     // Simulate pressing 'n' (No) on the modal.
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
     pane.handle_key_event(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
 
     // After denial, since the task is still running, the status indicator should be
@@ -178,12 +198,8 @@ fn composer_shown_after_denied_while_task_running() {
     // Give the animation thread a moment to tick.
     std::thread::sleep(Duration::from_millis(120));
     let area = Rect::new(0, 0, 40, 6);
-    let mut buf = Buffer::empty(area);
-    pane.render(area, &mut buf);
-    let mut row0 = String::new();
-    for x in 0..area.width {
-        row0.push(buf[(x, 0)].symbol().chars().next().unwrap_or(' '));
-    }
+    let buf = renderable_buffer(&pane, area);
+    let row0 = first_char_row(&buf, 0);
     assert!(
         row0.contains("Working"),
         "expected Working header after denial on row 0: {row0:?}"
@@ -192,10 +208,7 @@ fn composer_shown_after_denied_while_task_running() {
     // Composer placeholder should be visible somewhere below.
     let mut found_composer = false;
     for y in 1..area.height {
-        let mut row = String::new();
-        for x in 0..area.width {
-            row.push(buf[(x, y)].symbol().chars().next().unwrap_or(' '));
-        }
+        let row = first_char_row(&buf, y);
         if row.contains("Ask Agent") {
             found_composer = true;
             break;
@@ -215,8 +228,7 @@ fn status_indicator_visible_during_command_execution() {
 
     // Use a height that allows the status line to be visible above the composer.
     let area = Rect::new(0, 0, 40, 6);
-    let mut buf = Buffer::empty(area);
-    pane.render(area, &mut buf);
+    let buf = renderable_buffer(&pane, area);
 
     let bufs = buffer_to_first_char_string(&buf);
     assert!(bufs.contains("• Working"), "expected Working header");
@@ -273,12 +285,9 @@ fn status_only_snapshot() {
 
     pane.set_task_running(true);
 
-    let width = 48;
-    let height = pane.desired_height(width);
-    let area = Rect::new(0, 0, width, height);
     assert_snapshot!(
         "status_only_snapshot",
-        render_to_first_char_string(&pane, area)
+        render_to_first_char_string(&pane, area_with_desired_height(&pane, 48))
     );
 }
 
@@ -311,12 +320,9 @@ fn status_with_details_and_queued_messages_snapshot() {
     );
     pane.set_pending_input_preview(vec!["Queued follow-up question".to_string()], Vec::new());
 
-    let width = 48;
-    let height = pane.desired_height(width);
-    let area = Rect::new(0, 0, width, height);
     assert_snapshot!(
         "status_with_details_and_queued_messages_snapshot",
-        render_to_first_char_string(&pane, area)
+        render_to_first_char_string(&pane, area_with_desired_height(&pane, 48))
     );
 }
 
@@ -327,12 +333,9 @@ fn queued_messages_visible_when_status_hidden_snapshot() {
     pane.set_pending_input_preview(vec!["Queued follow-up question".to_string()], Vec::new());
     pane.hide_status_indicator();
 
-    let width = 48;
-    let height = pane.desired_height(width);
-    let area = Rect::new(0, 0, width, height);
     assert_snapshot!(
         "queued_messages_visible_when_status_hidden_snapshot",
-        render_to_first_char_string(&pane, area)
+        render_to_first_char_string(&pane, area_with_desired_height(&pane, 48))
     );
 }
 
@@ -342,12 +345,9 @@ fn status_and_queued_messages_snapshot() {
     pane.set_task_running(true);
     pane.set_pending_input_preview(vec!["Queued follow-up question".to_string()], Vec::new());
 
-    let width = 48;
-    let height = pane.desired_height(width);
-    let area = Rect::new(0, 0, width, height);
     assert_snapshot!(
         "status_and_queued_messages_snapshot",
-        render_to_first_char_string(&pane, area)
+        render_to_first_char_string(&pane, area_with_desired_height(&pane, 48))
     );
 }
 
@@ -360,10 +360,7 @@ fn remote_images_render_above_composer_text() {
     ]);
 
     assert_eq!(pane.composer_text(), "");
-    let width = 48;
-    let height = pane.desired_height(width);
-    let area = Rect::new(0, 0, width, height);
-    let snapshot = render_to_first_char_string(&pane, area);
+    let snapshot = render_to_first_char_string(&pane, area_with_desired_height(&pane, 48));
     assert!(snapshot.contains("[Image #1]"));
     assert!(snapshot.contains("[Image #2]"));
 }
@@ -393,12 +390,10 @@ fn esc_with_slash_command_popup_does_not_interrupt_task() {
 
     pane.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
 
-    while let Ok(ev) = rx.try_recv() {
-        assert!(
-            !matches!(ev, AppEvent::ChaosOp(Op::Interrupt)),
-            "expected Esc to not send Op::Interrupt while command popup is active"
-        );
-    }
+    assert_no_interrupt(
+        &mut rx,
+        "expected Esc to not send Op::Interrupt while command popup is active",
+    );
     assert_eq!(pane.composer_text(), "/");
 }
 
@@ -417,12 +412,10 @@ fn esc_with_agent_command_without_popup_does_not_interrupt_task() {
 
     pane.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
 
-    while let Ok(ev) = rx.try_recv() {
-        assert!(
-            !matches!(ev, AppEvent::ChaosOp(Op::Interrupt)),
-            "expected Esc to not send Op::Interrupt while typing `/agent`"
-        );
-    }
+    assert_no_interrupt(
+        &mut rx,
+        "expected Esc to not send Op::Interrupt while typing `/agent`",
+    );
     assert_eq!(pane.composer_text(), "/agent ");
 }
 
@@ -452,12 +445,10 @@ fn esc_repeat_and_release_after_dismissing_agent_picker_do_not_interrupt_task() 
         ));
     }
 
-    while let Ok(ev) = rx.try_recv() {
-        assert!(
-            !matches!(ev, AppEvent::ChaosOp(Op::Interrupt)),
-            "expected held Esc after dismissing agent picker to not interrupt"
-        );
-    }
+    assert_no_interrupt(
+        &mut rx,
+        "expected held Esc after dismissing agent picker to not interrupt",
+    );
     assert!(
         pane.no_modal_or_popup_active(),
         "expected Esc press to dismiss the agent picker"

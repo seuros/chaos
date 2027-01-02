@@ -6,7 +6,6 @@ use std::future::Future;
 use std::pin::Pin;
 
 use chaos_abi::ContentItem;
-use chaos_abi::Secret;
 use chaos_abi::SpoolBackend;
 use chaos_abi::SpoolError;
 use chaos_abi::SpoolItem;
@@ -17,12 +16,16 @@ use chaos_abi::TurnResult;
 use chaos_abi::turn_result::TurnError;
 use chaos_abi::turn_result::TurnOutput;
 use chaos_client::ChaosHttpClient;
+use chaos_client::ChaosRequestBuilder;
 use rama::http::HeaderValue;
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
 
-use super::classify_status;
+use super::SpoolClient;
+use super::decode_as;
+use super::decode_json;
+use super::send_for_text;
 use crate::anthropic::ANTHROPIC_VERSION;
 use crate::anthropic::ANTHROPIC_VERSION_HEADER;
 use crate::anthropic::build_request_body;
@@ -31,10 +34,7 @@ use crate::common::MIME_APPLICATION_JSON;
 const DEFAULT_BASE_URL: &str = "https://api.anthropic.com/v1";
 
 pub struct AnthropicSpoolBackend {
-    base_url: String,
-    api_key: Secret<String>,
-    default_model: String,
-    client: ChaosHttpClient,
+    inner: SpoolClient,
 }
 
 impl AnthropicSpoolBackend {
@@ -44,93 +44,48 @@ impl AnthropicSpoolBackend {
 
     pub fn with_base_url(api_key: String, default_model: String, base_url: String) -> Self {
         Self {
-            base_url,
-            api_key: Secret::new(api_key),
-            default_model,
-            client: ChaosHttpClient::default_client(),
+            inner: SpoolClient::new(api_key, default_model, base_url),
         }
     }
 
     pub fn with_http_client(mut self, client: ChaosHttpClient) -> Self {
-        self.client = client;
+        self.inner.http = client;
         self
     }
 
     fn url(&self, path: &str) -> String {
-        format!("{}{}", self.base_url.trim_end_matches('/'), path,)
+        self.inner.url(path)
     }
 
     fn model_for(&self, req: &TurnRequest) -> String {
-        if req.model.is_empty() {
-            self.default_model.clone()
-        } else {
-            req.model.clone()
-        }
+        self.inner.model_for(req)
+    }
+
+    fn authorized(&self, request: ChaosRequestBuilder) -> Result<ChaosRequestBuilder, SpoolError> {
+        let key = HeaderValue::from_str(self.inner.api_key.expose())
+            .map_err(|e| SpoolError::Other(format!("invalid api key header: {e}")))?;
+        Ok(request
+            .header("x-api-key", key)
+            .header(ANTHROPIC_VERSION_HEADER, ANTHROPIC_VERSION))
     }
 
     async fn get_json(&self, url: &str) -> Result<Value, SpoolError> {
-        let key = HeaderValue::from_str(self.api_key.expose())
-            .map_err(|e| SpoolError::Other(format!("invalid api key header: {e}")))?;
-        let resp = self
-            .client
-            .get(url)
-            .header("x-api-key", key)
-            .header(ANTHROPIC_VERSION_HEADER, ANTHROPIC_VERSION)
-            .header("accept", MIME_APPLICATION_JSON)
-            .send()
-            .await
-            .map_err(|e| SpoolError::Other(format!("GET {url}: {e}")))?;
-        let status = resp.status();
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| SpoolError::Other(format!("read body: {e}")))?;
-        classify_status(status, &body)?;
-        serde_json::from_str(&body)
-            .map_err(|e| SpoolError::Translation(format!("decode: {e}; body={body}")))
+        let request = self
+            .authorized(self.inner.http.get(url))?
+            .header("accept", MIME_APPLICATION_JSON);
+        decode_json(&send_for_text(request, "GET", url).await?)
     }
 
     async fn get_text(&self, url: &str) -> Result<String, SpoolError> {
-        let key = HeaderValue::from_str(self.api_key.expose())
-            .map_err(|e| SpoolError::Other(format!("invalid api key header: {e}")))?;
-        let resp = self
-            .client
-            .get(url)
-            .header("x-api-key", key)
-            .header(ANTHROPIC_VERSION_HEADER, ANTHROPIC_VERSION)
-            .send()
-            .await
-            .map_err(|e| SpoolError::Other(format!("GET {url}: {e}")))?;
-        let status = resp.status();
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| SpoolError::Other(format!("read body: {e}")))?;
-        classify_status(status, &body)?;
-        Ok(body)
+        send_for_text(self.authorized(self.inner.http.get(url))?, "GET", url).await
     }
 
     async fn post_json(&self, url: &str, body: Value) -> Result<Value, SpoolError> {
-        let key = HeaderValue::from_str(self.api_key.expose())
-            .map_err(|e| SpoolError::Other(format!("invalid api key header: {e}")))?;
-        let resp = self
-            .client
-            .post(url)
-            .header("x-api-key", key)
-            .header(ANTHROPIC_VERSION_HEADER, ANTHROPIC_VERSION)
+        let request = self
+            .authorized(self.inner.http.post(url))?
             .header("accept", MIME_APPLICATION_JSON)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| SpoolError::Other(format!("POST {url}: {e}")))?;
-        let status = resp.status();
-        let text = resp
-            .text()
-            .await
-            .map_err(|e| SpoolError::Other(format!("read body: {e}")))?;
-        classify_status(status, &text)?;
-        serde_json::from_str(&text)
-            .map_err(|e| SpoolError::Translation(format!("decode: {e}; body={text}")))
+            .json(&body);
+        decode_json(&send_for_text(request, "POST", url).await?)
     }
 }
 
@@ -165,8 +120,7 @@ impl SpoolBackend for AnthropicSpoolBackend {
             let payload = json!({ "requests": requests });
             let url = self.url("/messages/batches");
             let env: BatchEnvelope =
-                serde_json::from_value(self.post_json(&url, payload).await?)
-                    .map_err(|e| SpoolError::Translation(format!("decode submit envelope: {e}")))?;
+                decode_as(self.post_json(&url, payload).await?, "submit envelope")?;
             Ok(env.id)
         })
     }
@@ -177,8 +131,7 @@ impl SpoolBackend for AnthropicSpoolBackend {
     ) -> Pin<Box<dyn Future<Output = Result<SpoolStatusReport, SpoolError>> + Send + '_>> {
         let url = self.url(&format!("/messages/batches/{batch_id}"));
         Box::pin(async move {
-            let env: BatchEnvelope = serde_json::from_value(self.get_json(&url).await?)
-                .map_err(|e| SpoolError::Translation(format!("decode poll envelope: {e}")))?;
+            let env: BatchEnvelope = decode_as(self.get_json(&url).await?, "poll envelope")?;
             let phase = match env.processing_status.as_str() {
                 "in_progress" => SpoolPhase::InProgress,
                 "ended" => SpoolPhase::Completed,
@@ -202,8 +155,8 @@ impl SpoolBackend for AnthropicSpoolBackend {
     ) -> Pin<Box<dyn Future<Output = Result<Vec<SpoolItem>, SpoolError>> + Send + '_>> {
         let envelope_url = self.url(&format!("/messages/batches/{batch_id}"));
         Box::pin(async move {
-            let env: BatchEnvelope = serde_json::from_value(self.get_json(&envelope_url).await?)
-                .map_err(|e| SpoolError::Translation(format!("decode fetch envelope: {e}")))?;
+            let env: BatchEnvelope =
+                decode_as(self.get_json(&envelope_url).await?, "fetch envelope")?;
             let results_url = env
                 .results_url
                 .ok_or_else(|| SpoolError::Other("batch ended but results_url missing".into()))?;

@@ -176,11 +176,7 @@ pub(super) fn closed_fence(block: &str) -> bool {
 }
 
 #[cfg(test)]
-fn test_cwd() -> PathBuf {
-    // These tests only need a stable absolute cwd; using temp_dir() avoids baking Unix- or
-    // Windows-specific root semantics into the fixtures.
-    std::env::temp_dir()
-}
+use crate::test_support::test_cwd;
 
 #[cfg(test)]
 pub fn simulate_stream_markdown_for_tests(deltas: &[&str], finalize: bool) -> Vec<Line<'static>> {

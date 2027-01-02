@@ -32,11 +32,7 @@ mcp_oauth_callback_port = 5678
     let cfg: ConfigToml =
         toml::from_str(&toml).expect("TOML deserialization should succeed for callback port");
 
-    let config = Config::load_from_base_config_with_overrides(
-        cfg,
-        ConfigOverrides::default(),
-        chaos_home.path().to_path_buf(),
-    )?;
+    let config = load_config_in(cfg, &chaos_home)?;
 
     assert_eq!(config.mcp_oauth_callback_port, Some(5678));
     Ok(())
@@ -53,11 +49,7 @@ allow_login_shell = false
     ))
     .expect("TOML deserialization should succeed for allow_login_shell");
 
-    let config = Config::load_from_base_config_with_overrides(
-        cfg,
-        ConfigOverrides::default(),
-        chaos_home.path().to_path_buf(),
-    )?;
+    let config = load_config_in(cfg, &chaos_home)?;
 
     assert!(!config.permissions.allow_login_shell);
     Ok(())
@@ -75,11 +67,7 @@ mcp_oauth_callback_url = "https://example.com/callback"
     let cfg: ConfigToml =
         toml::from_str(&toml).expect("TOML deserialization should succeed for callback URL");
 
-    let config = Config::load_from_base_config_with_overrides(
-        cfg,
-        ConfigOverrides::default(),
-        chaos_home.path().to_path_buf(),
-    )?;
+    let config = load_config_in(cfg, &chaos_home)?;
 
     assert_eq!(
         config.mcp_oauth_callback_url.as_deref(),

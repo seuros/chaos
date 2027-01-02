@@ -34,17 +34,14 @@ pub fn content_items_to_text(content: &[ContentItem]) -> Option<String> {
     let mut pieces = Vec::new();
     for item in content {
         match item {
-            ContentItem::InputText { text } | ContentItem::OutputText { text } => {
+            ContentItem::InputText { text }
+            | ContentItem::OutputText { text }
+            | ContentItem::Document { text, .. } => {
                 if !text.is_empty() {
                     pieces.push(text.as_str());
                 }
             }
             ContentItem::InputImage { .. } => {}
-            ContentItem::Document { text, .. } => {
-                if !text.is_empty() {
-                    pieces.push(text.as_str());
-                }
-            }
         }
     }
     if pieces.is_empty() {
@@ -168,13 +165,7 @@ fn build_compacted_history_with_limit(
     }
 
     for message in selected_messages {
-        history.push(ResponseItem::Message {
-            id: None,
-            role: "user".to_string(),
-            content: vec![ContentItem::InputText { text: message }],
-            end_turn: None,
-            phase: None,
-        });
+        history.push(user_text_message(message));
     }
 
     let summary_text = if summary_text.is_empty() {
@@ -183,15 +174,19 @@ fn build_compacted_history_with_limit(
         summary_text.to_string()
     };
 
-    history.push(ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText { text: summary_text }],
-        end_turn: None,
-        phase: None,
-    });
+    history.push(user_text_message(summary_text));
 
     history
+}
+
+pub(crate) fn user_text_message(text: String) -> ResponseItem {
+    ResponseItem::Message {
+        id: None,
+        role: "user".to_string(),
+        content: vec![ContentItem::InputText { text }],
+        end_turn: None,
+        phase: None,
+    }
 }
 
 /// Returns whether an item from remote compaction output should be preserved.

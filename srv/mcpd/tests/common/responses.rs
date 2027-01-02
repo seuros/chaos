@@ -15,12 +15,16 @@ pub fn create_shell_command_sse_response(
         "workdir": workdir.map(|w| w.to_string_lossy()),
         "timeout_ms": timeout_ms,
     }))?;
+    Ok(function_call_sse(call_id, "shell_command", &arguments))
+}
+
+fn function_call_sse(call_id: &str, name: &str, arguments: &str) -> String {
     let response_id = format!("resp-{call_id}");
-    Ok(responses::sse(vec![
+    responses::sse(vec![
         responses::ev_response_created(&response_id),
-        responses::ev_function_call(call_id, "shell_command", &arguments),
+        responses::ev_function_call(call_id, name, arguments),
         responses::ev_completed(&response_id),
-    ]))
+    ])
 }
 
 pub fn create_final_assistant_message_sse_response(message: &str) -> anyhow::Result<String> {
@@ -34,12 +38,7 @@ pub fn create_final_assistant_message_sse_response(message: &str) -> anyhow::Res
 
 pub fn create_enable_tools_sse_response(groups: &[&str], call_id: &str) -> anyhow::Result<String> {
     let arguments = serde_json::to_string(&json!({ "groups": groups }))?;
-    let response_id = format!("resp-{call_id}");
-    Ok(responses::sse(vec![
-        responses::ev_response_created(&response_id),
-        responses::ev_function_call(call_id, "enable_tools", &arguments),
-        responses::ev_completed(&response_id),
-    ]))
+    Ok(function_call_sse(call_id, "enable_tools", &arguments))
 }
 
 pub fn create_apply_patch_sse_response(

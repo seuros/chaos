@@ -1,7 +1,4 @@
 use super::*;
-use chaos_kern::test_support::text_input;
-use core_test_support::user_turn;
-use core_test_support::wait_for_completion;
 
 async fn wait_for_recorded_stdio_pids(path: &Path, expected: usize) -> anyhow::Result<Vec<u32>> {
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -50,46 +47,34 @@ async fn stdio_client_identity_survives_server_refresh() -> anyhow::Result<()> {
     let server_name = "mcp_test_identity";
     let tool_name = format!("mcp__{server_name}__echo");
 
-    mount_sse_once(
+    mount_call_then_message(
         &server,
-        responses::sse(vec![
-            responses::ev_response_created("resp-before-refresh"),
-            responses::ev_function_call(
-                "call-before-refresh",
-                &tool_name,
-                "{\"message\":\"before refresh\"}",
-            ),
-            responses::ev_completed("resp-before-refresh"),
-        ]),
+        responses::ev_function_call(
+            "call-before-refresh",
+            &tool_name,
+            "{\"message\":\"before refresh\"}",
+        ),
+        [
+            "resp-before-refresh",
+            "msg-before-refresh",
+            "resp-before-refresh-final",
+        ],
+        "first identity observed",
     )
     .await;
-    mount_sse_once(
+    mount_call_then_message(
         &server,
-        responses::sse(vec![
-            responses::ev_assistant_message("msg-before-refresh", "first identity observed"),
-            responses::ev_completed("resp-before-refresh-final"),
-        ]),
-    )
-    .await;
-    mount_sse_once(
-        &server,
-        responses::sse(vec![
-            responses::ev_response_created("resp-after-refresh"),
-            responses::ev_function_call(
-                "call-after-refresh",
-                &tool_name,
-                "{\"message\":\"after refresh\"}",
-            ),
-            responses::ev_completed("resp-after-refresh"),
-        ]),
-    )
-    .await;
-    mount_sse_once(
-        &server,
-        responses::sse(vec![
-            responses::ev_assistant_message("msg-after-refresh", "second identity observed"),
-            responses::ev_completed("resp-after-refresh-final"),
-        ]),
+        responses::ev_function_call(
+            "call-after-refresh",
+            &tool_name,
+            "{\"message\":\"after refresh\"}",
+        ),
+        [
+            "resp-after-refresh",
+            "msg-after-refresh",
+            "resp-after-refresh-final",
+        ],
+        "second identity observed",
     )
     .await;
 
@@ -102,50 +87,30 @@ async fn stdio_client_identity_survives_server_refresh() -> anyhow::Result<()> {
             insert_mcp_server(
                 config,
                 server_name,
-                mcp_server_config(
-                    McpServerTransportConfig::Stdio {
-                        command: mcp_test_server_bin,
-                        args: Vec::new(),
-                        env: Some(HashMap::from([
-                            ("MCP_TEST_INCLUDE_CLIENT_ID".to_string(), "1".to_string()),
-                            (
-                                "CHAOS_MCP_CLIENT_ID".to_string(),
-                                "configured-spoof".to_string(),
-                            ),
-                            (
-                                "MCP_TEST_PID_FILE".to_string(),
-                                configured_pid_file.display().to_string(),
-                            ),
-                        ])),
-                        env_vars: Vec::new(),
-                        cwd: None,
-                    },
-                    Duration::from_secs(10),
+                stdio_mcp_server_config(
+                    mcp_test_server_bin,
+                    Some(HashMap::from([
+                        ("MCP_TEST_INCLUDE_CLIENT_ID".to_string(), "1".to_string()),
+                        (
+                            "CHAOS_MCP_CLIENT_ID".to_string(),
+                            "configured-spoof".to_string(),
+                        ),
+                        (
+                            "MCP_TEST_PID_FILE".to_string(),
+                            configured_pid_file.display().to_string(),
+                        ),
+                    ])),
+                    Vec::new(),
                 ),
             );
         })
         .build(&server)
         .await?;
-    let session_model = fixture.session_configured.model.clone();
     let mut pids = wait_for_recorded_stdio_pids(&pid_file, 1).await?;
 
-    fixture
-        .process
-        .submit(user_turn(
-            text_input("read the stdio MCP client identity"),
-            fixture.cwd.path(),
-            &SandboxPolicy::new_read_only_policy(),
-            session_model.clone(),
-        ))
-        .await?;
+    start_read_only_turn(&fixture, "read the stdio MCP client identity").await?;
 
-    let first_end = wait_for_event(&fixture.process, |event| {
-        matches!(event, EventMsg::McpToolCallEnd(_))
-    })
-    .await;
-    let EventMsg::McpToolCallEnd(first_end) = first_end else {
-        unreachable!("event guard guarantees McpToolCallEnd");
-    };
+    let first_end = wait_for_mcp_tool_call_end(&fixture.process).await;
     let first_result = first_end
         .result
         .as_ref()
@@ -193,23 +158,9 @@ async fn stdio_client_identity_survives_server_refresh() -> anyhow::Result<()> {
         wait_for_process_exit(retired_pid).await?;
     }
 
-    fixture
-        .process
-        .submit(user_turn(
-            text_input("read the stdio MCP client identity again"),
-            fixture.cwd.path(),
-            &SandboxPolicy::new_read_only_policy(),
-            session_model,
-        ))
-        .await?;
+    start_read_only_turn(&fixture, "read the stdio MCP client identity again").await?;
 
-    let second_end = wait_for_event(&fixture.process, |event| {
-        matches!(event, EventMsg::McpToolCallEnd(_))
-    })
-    .await;
-    let EventMsg::McpToolCallEnd(second_end) = second_end else {
-        unreachable!("event guard guarantees McpToolCallEnd");
-    };
+    let second_end = wait_for_mcp_tool_call_end(&fixture.process).await;
     let second_result = second_end
         .result
         .as_ref()

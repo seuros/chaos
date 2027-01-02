@@ -1,6 +1,14 @@
 use chaos_kern::test_support::text_input;
+use core_test_support::ev_function_call_json;
+use core_test_support::responses::ResponseMock;
+use core_test_support::sse_final_message;
+use core_test_support::sse_function_call;
+use core_test_support::sse_with_event;
+use core_test_support::submit_root_turn;
 use core_test_support::user_turn;
 use core_test_support::wait_for_completion;
+use core_test_support::wait_for_exec_command_begin;
+use core_test_support::wait_for_exec_command_end;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
@@ -19,7 +27,6 @@ use core_test_support::process::wait_for_pid_file;
 use core_test_support::process::wait_for_process_exit;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
@@ -31,7 +38,6 @@ use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::TestChaosHarness;
 use core_test_support::test_chaos::test_chaos;
 use core_test_support::wait_for_event;
-use core_test_support::wait_for_event_match;
 use core_test_support::wait_for_event_with_timeout;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
@@ -137,6 +143,19 @@ fn collect_tool_outputs(bodies: &[Value]) -> Result<HashMap<String, ParsedExecOu
     Ok(outputs)
 }
 
+fn collect_request_outputs(
+    request_log: &ResponseMock,
+) -> Result<HashMap<String, ParsedExecOutput>> {
+    let requests = request_log.requests();
+    assert!(!requests.is_empty(), "expected at least one POST request");
+    let bodies = requests
+        .into_iter()
+        .map(|request| request.body_json())
+        .collect::<Vec<_>>();
+
+    collect_tool_outputs(&bodies)
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn exec_intercepts_apply_patch_exec_command() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -154,16 +173,8 @@ async fn exec_intercepts_apply_patch_exec_command() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, "exec_command", &args)?,
+        sse_with_event("resp-2", ev_assistant_message("msg-1", "done")),
     ];
     mount_sse_sequence(harness.server(), responses).await;
 
@@ -172,14 +183,7 @@ async fn exec_intercepts_apply_patch_exec_command() -> Result<()> {
     let cwd = test.cwd_path().to_path_buf();
     let session_model = test.session_configured.model.clone();
 
-    chaos
-        .submit(user_turn(
-            text_input("apply patch via exec"),
-            cwd,
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(&chaos, "apply patch via exec", cwd, session_model).await?;
 
     let mut saw_patch_begin = false;
     let mut patch_end = None;
@@ -273,35 +277,20 @@ async fn exec_emits_exec_command_begin_event() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_assistant_message("msg-1", "finished"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, "exec_command", &args)?,
+        sse_with_event("resp-2", ev_assistant_message("msg-1", "finished")),
     ];
     mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
+    submit_root_turn(
+        &chaos,
+        "emit begin event",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
-    chaos
-        .submit(user_turn(
-            text_input("emit begin event"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
-
-    let begin_event = wait_for_event_match(&chaos, |msg| match msg {
-        EventMsg::ExecCommandBegin(event) if event.call_id == call_id => Some(event.clone()),
-        _ => None,
-    })
-    .await;
+    let begin_event = wait_for_exec_command_begin(&chaos, call_id).await;
 
     assert_command(&begin_event.command, "-lc", "/bin/echo hello exec");
 
@@ -339,35 +328,20 @@ async fn exec_resolves_relative_workdir() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_assistant_message("msg-1", "finished"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, "exec_command", &args)?,
+        sse_with_event("resp-2", ev_assistant_message("msg-1", "finished")),
     ];
     mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
+    submit_root_turn(
+        &chaos,
+        "run relative workdir test",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
-    chaos
-        .submit(user_turn(
-            text_input("run relative workdir test"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
-
-    let begin_event = wait_for_event_match(&chaos, |msg| match msg {
-        EventMsg::ExecCommandBegin(event) if event.call_id == call_id => Some(event.clone()),
-        _ => None,
-    })
-    .await;
+    let begin_event = wait_for_exec_command_begin(&chaos, call_id).await;
 
     assert_eq!(
         begin_event.cwd,
@@ -408,35 +382,20 @@ async fn exec_respects_workdir_override() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_assistant_message("msg-1", "finished"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, "exec_command", &args)?,
+        sse_with_event("resp-2", ev_assistant_message("msg-1", "finished")),
     ];
     let request_log = mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
+    submit_root_turn(
+        &chaos,
+        "run workdir test",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
-    chaos
-        .submit(user_turn(
-            text_input("run workdir test"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
-
-    let begin_event = wait_for_event_match(&chaos, |msg| match msg {
-        EventMsg::ExecCommandBegin(event) if event.call_id == call_id => Some(event.clone()),
-        _ => None,
-    })
-    .await;
+    let begin_event = wait_for_exec_command_begin(&chaos, call_id).await;
 
     assert_eq!(
         begin_event.cwd, workdir,
@@ -480,44 +439,21 @@ async fn exec_emits_exec_command_end_event() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_function_call(
-                poll_call_id,
-                "write_stdin",
-                &serde_json::to_string(&poll_args)?,
-            ),
-            ev_completed("resp-2"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-3"),
-            ev_assistant_message("msg-1", "finished"),
-            ev_completed("resp-3"),
-        ]),
+        sse_function_call("resp-1", call_id, "exec_command", &args)?,
+        sse_function_call("resp-2", poll_call_id, "write_stdin", &poll_args)?,
+        sse_with_event("resp-3", ev_assistant_message("msg-1", "finished")),
     ];
     mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
+    submit_root_turn(
+        &chaos,
+        "emit end event",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
-    chaos
-        .submit(user_turn(
-            text_input("emit end event"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
-
-    let end_event = wait_for_event_match(&chaos, |msg| match msg {
-        EventMsg::ExecCommandEnd(ev) if ev.call_id == call_id => Some(ev.clone()),
-        _ => None,
-    })
-    .await;
+    let end_event = wait_for_exec_command_end(&chaos, call_id).await;
 
     assert_eq!(end_event.exit_code, 0);
     assert!(
@@ -552,35 +488,20 @@ async fn exec_emits_output_delta_for_exec_command() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_assistant_message("msg-1", "finished"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, "exec_command", &args)?,
+        sse_with_event("resp-2", ev_assistant_message("msg-1", "finished")),
     ];
     mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
+    submit_root_turn(
+        &chaos,
+        "emit delta",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
-    chaos
-        .submit(user_turn(
-            text_input("emit delta"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
-
-    let event = wait_for_event_match(&chaos, |msg| match msg {
-        EventMsg::ExecCommandEnd(ev) if ev.call_id == call_id => Some(ev.clone()),
-        _ => None,
-    })
-    .await;
+    let event = wait_for_exec_command_end(&chaos, call_id).await;
 
     let text = event.stdout;
     assert!(
@@ -616,29 +537,18 @@ async fn exec_full_lifecycle_with_background_end_event() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_assistant_message("msg-1", "finished"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, "exec_command", &args)?,
+        sse_with_event("resp-2", ev_assistant_message("msg-1", "finished")),
     ];
     mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("exercise full exec lifecycle"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "exercise full exec lifecycle",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     let mut begin_event = None;
     let mut end_event = None;
@@ -721,42 +631,19 @@ async fn exec_emits_terminal_interaction_for_write_stdin() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(
-                open_call_id,
-                "exec_command",
-                &serde_json::to_string(&open_args)?,
-            ),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_function_call(
-                stdin_call_id,
-                "write_stdin",
-                &serde_json::to_string(&stdin_args)?,
-            ),
-            ev_completed("resp-2"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-3"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-3"),
-        ]),
+        sse_function_call("resp-1", open_call_id, "exec_command", &open_args)?,
+        sse_function_call("resp-2", stdin_call_id, "write_stdin", &stdin_args)?,
+        sse_with_event("resp-3", ev_assistant_message("msg-1", "done")),
     ];
     let request_log = mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("stdin delta"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "stdin delta",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     let mut terminal_interaction = None;
 
@@ -840,60 +727,36 @@ async fn exec_terminal_interaction_captures_delayed_output() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(
-                open_call_id,
-                "exec_command",
-                &serde_json::to_string(&open_args)?,
-            ),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_function_call(
-                first_poll_call_id,
-                "write_stdin",
-                &serde_json::to_string(&first_poll_args)?,
-            ),
-            ev_completed("resp-2"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-3"),
-            ev_function_call(
-                second_poll_call_id,
-                "write_stdin",
-                &serde_json::to_string(&second_poll_args)?,
-            ),
-            ev_completed("resp-3"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-4"),
-            ev_function_call(
-                third_poll_call_id,
-                "write_stdin",
-                &serde_json::to_string(&third_poll_args)?,
-            ),
-            ev_completed("resp-4"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-5"),
-            ev_assistant_message("msg-1", "complete"),
-            ev_completed("resp-5"),
-        ]),
+        sse_function_call("resp-1", open_call_id, "exec_command", &open_args)?,
+        sse_function_call(
+            "resp-2",
+            first_poll_call_id,
+            "write_stdin",
+            &first_poll_args,
+        )?,
+        sse_function_call(
+            "resp-3",
+            second_poll_call_id,
+            "write_stdin",
+            &second_poll_args,
+        )?,
+        sse_function_call(
+            "resp-4",
+            third_poll_call_id,
+            "write_stdin",
+            &third_poll_args,
+        )?,
+        sse_with_event("resp-5", ev_assistant_message("msg-1", "complete")),
     ];
     mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("delayed terminal interaction output"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "delayed terminal interaction output",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     let mut begin_event = None;
     let mut end_event = None;
@@ -1005,42 +868,19 @@ async fn exec_emits_one_begin_and_one_end_event() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(
-                open_call_id,
-                "exec_command",
-                &serde_json::to_string(&open_args)?,
-            ),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_function_call(
-                poll_call_id,
-                "write_stdin",
-                &serde_json::to_string(&poll_args)?,
-            ),
-            ev_completed("resp-2"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-3"),
-            ev_assistant_message("msg-1", "complete"),
-            ev_completed("resp-3"),
-        ]),
+        sse_function_call("resp-1", open_call_id, "exec_command", &open_args)?,
+        sse_function_call("resp-2", poll_call_id, "write_stdin", &poll_args)?,
+        sse_with_event("resp-3", ev_assistant_message("msg-1", "complete")),
     ];
     mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("check poll event behavior"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "check poll event behavior",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     let mut begin_events = Vec::new();
     let mut end_events = Vec::new();
@@ -1106,39 +946,22 @@ async fn exec_command_reports_chunk_and_exit_metadata() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, "exec_command", &args)?,
+        sse_final_message("msg-1", "done", "resp-2"),
     ];
     let request_log = mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("run metadata test"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "run metadata test",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     wait_for_completion(&chaos).await;
 
-    let requests = request_log.requests();
-    assert!(!requests.is_empty(), "expected at least one POST request");
-    let bodies = requests
-        .into_iter()
-        .map(|request| request.body_json())
-        .collect::<Vec<_>>();
-
-    let outputs = collect_tool_outputs(&bodies)?;
+    let outputs = collect_request_outputs(&request_log)?;
     let metadata = outputs
         .get(call_id)
         .expect("missing exec_command metadata output");
@@ -1204,40 +1027,22 @@ async fn exec_defaults_to_pipe() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, "exec_command", &args)?,
+        sse_with_event("resp-2", ev_assistant_message("msg-1", "done")),
     ];
     let request_log = mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("check default pipe mode"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "check default pipe mode",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     wait_for_completion(&chaos).await;
 
-    let requests = request_log.requests();
-    assert!(!requests.is_empty(), "expected at least one POST request");
-    let bodies = requests
-        .into_iter()
-        .map(|request| request.body_json())
-        .collect::<Vec<_>>();
-
-    let outputs = collect_tool_outputs(&bodies)?;
+    let outputs = collect_request_outputs(&request_log)?;
     let output = outputs
         .get(call_id)
         .expect("missing default pipe exec output");
@@ -1275,40 +1080,22 @@ async fn exec_can_enable_tty() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, "exec_command", &args)?,
+        sse_with_event("resp-2", ev_assistant_message("msg-1", "done")),
     ];
     let request_log = mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("check tty enabled"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "check tty enabled",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     wait_for_completion(&chaos).await;
 
-    let requests = request_log.requests();
-    assert!(!requests.is_empty(), "expected at least one POST request");
-    let bodies = requests
-        .into_iter()
-        .map(|request| request.body_json())
-        .collect::<Vec<_>>();
-
-    let outputs = collect_tool_outputs(&bodies)?;
+    let outputs = collect_request_outputs(&request_log)?;
     let output = outputs
         .get(call_id)
         .expect("missing tty-enabled exec output");
@@ -1346,39 +1133,22 @@ async fn exec_respects_early_exit_notifications() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, "exec_command", &args)?,
+        sse_final_message("msg-1", "done", "resp-2"),
     ];
     let request_log = mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("watch early exit timing"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "watch early exit timing",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     wait_for_completion(&chaos).await;
 
-    let requests = request_log.requests();
-    assert!(!requests.is_empty(), "expected at least one POST request");
-    let bodies = requests
-        .into_iter()
-        .map(|request| request.body_json())
-        .collect::<Vec<_>>();
-
-    let outputs = collect_tool_outputs(&bodies)?;
+    let outputs = collect_request_outputs(&request_log)?;
     let output = outputs
         .get(call_id)
         .expect("missing early exit exec output");
@@ -1444,61 +1214,24 @@ async fn write_stdin_returns_exit_metadata_and_clears_session() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(
-                start_call_id,
-                "exec_command",
-                &serde_json::to_string(&start_args)?,
-            ),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_function_call(
-                send_call_id,
-                "write_stdin",
-                &serde_json::to_string(&send_args)?,
-            ),
-            ev_completed("resp-2"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-3"),
-            ev_function_call(
-                exit_call_id,
-                "write_stdin",
-                &serde_json::to_string(&exit_args)?,
-            ),
-            ev_completed("resp-3"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "all done"),
-            ev_completed("resp-4"),
-        ]),
+        sse_function_call("resp-1", start_call_id, "exec_command", &start_args)?,
+        sse_function_call("resp-2", send_call_id, "write_stdin", &send_args)?,
+        sse_function_call("resp-3", exit_call_id, "write_stdin", &exit_args)?,
+        sse_final_message("msg-1", "all done", "resp-4"),
     ];
     let request_log = mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("test write_stdin exit behavior"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "test write_stdin exit behavior",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     wait_for_completion(&chaos).await;
 
-    let requests = request_log.requests();
-    assert!(!requests.is_empty(), "expected at least one POST request");
-    let bodies = requests
-        .into_iter()
-        .map(|request| request.body_json())
-        .collect::<Vec<_>>();
-
-    let outputs = collect_tool_outputs(&bodies)?;
+    let outputs = collect_request_outputs(&request_log)?;
 
     let start_output = outputs
         .get(start_call_id)
@@ -1599,58 +1332,23 @@ async fn exec_emits_end_event_when_session_dies_via_stdin() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(
-                start_call_id,
-                "exec_command",
-                &serde_json::to_string(&start_args)?,
-            ),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_function_call(
-                echo_call_id,
-                "write_stdin",
-                &serde_json::to_string(&echo_args)?,
-            ),
-            ev_completed("resp-2"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-3"),
-            ev_function_call(
-                exit_call_id,
-                "write_stdin",
-                &serde_json::to_string(&exit_args)?,
-            ),
-            ev_completed("resp-3"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-4"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-4"),
-        ]),
+        sse_function_call("resp-1", start_call_id, "exec_command", &start_args)?,
+        sse_function_call("resp-2", echo_call_id, "write_stdin", &echo_args)?,
+        sse_function_call("resp-3", exit_call_id, "write_stdin", &exit_args)?,
+        sse_with_event("resp-4", ev_assistant_message("msg-1", "done")),
     ];
     mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("end on exit"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "end on exit",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     // We expect the ExecCommandEnd event to match the initial exec_command call_id.
-    let end_event = wait_for_event_match(&chaos, |msg| match msg {
-        EventMsg::ExecCommandEnd(ev) if ev.call_id == start_call_id => Some(ev.clone()),
-        _ => None,
-    })
-    .await;
+    let end_event = wait_for_exec_command_end(&chaos, start_call_id).await;
 
     assert_eq!(end_event.exit_code, 0);
 
@@ -1686,35 +1384,20 @@ async fn exec_keeps_long_running_session_after_turn_end() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, "exec_command", &args)?,
+        sse_with_event("resp-2", ev_assistant_message("msg-1", "done")),
     ];
     mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
+    submit_root_turn(
+        &chaos,
+        "keep exec process after turn end",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
-    chaos
-        .submit(user_turn(
-            text_input("keep exec process after turn end"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
-
-    let begin_event = wait_for_event_match(&chaos, |msg| match msg {
-        EventMsg::ExecCommandBegin(ev) if ev.call_id == call_id => Some(ev.clone()),
-        _ => None,
-    })
-    .await;
+    let begin_event = wait_for_exec_command_begin(&chaos, call_id).await;
 
     let _begin_process_id = begin_event
         .process_id
@@ -1768,29 +1451,18 @@ async fn exec_interrupt_preserves_long_running_session() -> Result<()> {
         "yield_time_ms": 30000,
     });
 
-    let responses = vec![sse(vec![
-        ev_response_created("resp-1"),
-        ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-        ev_completed("resp-1"),
-    ])];
+    let responses = vec![sse_function_call("resp-1", call_id, "exec_command", &args)?];
     mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
+    submit_root_turn(
+        &chaos,
+        "interrupt long-running exec",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
-    chaos
-        .submit(user_turn(
-            text_input("interrupt long-running exec"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
-
-    let _begin_event = wait_for_event_match(&chaos, |msg| match msg {
-        EventMsg::ExecCommandBegin(ev) if ev.call_id == call_id => Some(ev.clone()),
-        _ => None,
-    })
-    .await;
+    let _begin_event = wait_for_exec_command_begin(&chaos, call_id).await;
 
     let pid = wait_for_pid_file(&pid_path).await?;
     assert!(
@@ -1843,52 +1515,23 @@ async fn exec_reuses_session_via_stdin() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(
-                first_call_id,
-                "exec_command",
-                &serde_json::to_string(&first_args)?,
-            ),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_function_call(
-                second_call_id,
-                "write_stdin",
-                &serde_json::to_string(&second_args)?,
-            ),
-            ev_completed("resp-2"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "all done"),
-            ev_completed("resp-3"),
-        ]),
+        sse_function_call("resp-1", first_call_id, "exec_command", &first_args)?,
+        sse_function_call("resp-2", second_call_id, "write_stdin", &second_args)?,
+        sse_final_message("msg-1", "all done", "resp-3"),
     ];
     let request_log = mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("run exec"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "run exec",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     wait_for_completion(&chaos).await;
 
-    let requests = request_log.requests();
-    assert!(!requests.is_empty(), "expected at least one POST request");
-    let bodies = requests
-        .into_iter()
-        .map(|request| request.body_json())
-        .collect::<Vec<_>>();
-
-    let outputs = collect_tool_outputs(&bodies)?;
+    let outputs = collect_request_outputs(&request_log)?;
 
     let start_output = outputs
         .get(first_call_id)
@@ -1962,41 +1605,19 @@ fixture.sleep(0.2)
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(
-                first_call_id,
-                "exec_command",
-                &serde_json::to_string(&first_args)?,
-            ),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_function_call(
-                second_call_id,
-                "write_stdin",
-                &serde_json::to_string(&second_args)?,
-            ),
-            ev_completed("resp-2"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "lag handled"),
-            ev_completed("resp-3"),
-        ]),
+        sse_function_call("resp-1", first_call_id, "exec_command", &first_args)?,
+        sse_function_call("resp-2", second_call_id, "write_stdin", &second_args)?,
+        sse_final_message("msg-1", "lag handled", "resp-3"),
     ];
     let request_log = mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("exercise lag handling"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "exercise lag handling",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
     // This is a worst case scenario for the truncate logic.
     wait_for_event_with_timeout(
         &chaos,
@@ -2005,14 +1626,7 @@ fixture.sleep(0.2)
     )
     .await;
 
-    let requests = request_log.requests();
-    assert!(!requests.is_empty(), "expected at least one POST request");
-    let bodies = requests
-        .into_iter()
-        .map(|request| request.body_json())
-        .collect::<Vec<_>>();
-
-    let outputs = collect_tool_outputs(&bodies)?;
+    let outputs = collect_request_outputs(&request_log)?;
 
     let start_output = outputs
         .get(first_call_id)
@@ -2064,39 +1678,22 @@ async fn exec_formats_large_output_summary() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, "exec_command", &args)?,
+        sse_final_message("msg-1", "done", "resp-2"),
     ];
     let request_log = mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("summarize large output"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "summarize large output",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     wait_for_completion(&chaos).await;
 
-    let requests = request_log.requests();
-    assert!(!requests.is_empty(), "expected at least one POST request");
-    let bodies = requests
-        .into_iter()
-        .map(|request| request.body_json())
-        .collect::<Vec<_>>();
-
-    let outputs = collect_tool_outputs(&bodies)?;
+    let outputs = collect_request_outputs(&request_log)?;
     let large_output = outputs.get(call_id).expect("missing large output summary");
 
     let output_text = large_output.output.replace("\r\n", "\n");
@@ -2149,15 +1746,8 @@ async fn exec_runs_under_sandbox() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, "exec_command", &args)?,
+        sse_final_message("msg-1", "done", "resp-2"),
     ];
     let request_log = mount_sse_sequence(&server, responses).await;
 
@@ -2174,14 +1764,7 @@ async fn exec_runs_under_sandbox() -> Result<()> {
 
     wait_for_completion(&chaos).await;
 
-    let requests = request_log.requests();
-    assert!(!requests.is_empty(), "expected at least one POST request");
-    let bodies = requests
-        .into_iter()
-        .map(|request| request.body_json())
-        .collect::<Vec<_>>();
-
-    let outputs = collect_tool_outputs(&bodies)?;
+    let outputs = collect_request_outputs(&request_log)?;
     let output = outputs.get(call_id).expect("missing output");
 
     assert_eq!(output.output.trim_end_matches(['\r', '\n']), "hello");
@@ -2220,29 +1803,9 @@ async fn exec_repl_prompt_under_seatbelt() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(
-                startup_call_id,
-                "exec_command",
-                &serde_json::to_string(&startup_args)?,
-            ),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_function_call(
-                exit_call_id,
-                "write_stdin",
-                &serde_json::to_string(&exit_args)?,
-            ),
-            ev_completed("resp-2"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-3"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-3"),
-        ]),
+        sse_function_call("resp-1", startup_call_id, "exec_command", &startup_args)?,
+        sse_function_call("resp-2", exit_call_id, "write_stdin", &exit_args)?,
+        sse_with_event("resp-3", ev_assistant_message("msg-1", "done")),
     ];
     let request_log = mount_sse_sequence(&server, responses).await;
 
@@ -2259,14 +1822,7 @@ async fn exec_repl_prompt_under_seatbelt() -> Result<()> {
 
     wait_for_completion(&chaos).await;
 
-    let requests = request_log.requests();
-    assert!(!requests.is_empty(), "expected at least one POST request");
-    let bodies = requests
-        .into_iter()
-        .map(|request| request.body_json())
-        .collect::<Vec<_>>();
-
-    let outputs = collect_tool_outputs(&bodies)?;
+    let outputs = collect_request_outputs(&request_log)?;
     let startup_output = outputs
         .get(startup_call_id)
         .expect("missing repl startup output");
@@ -2317,39 +1873,22 @@ async fn exec_runs_on_all_platforms() -> Result<()> {
     });
 
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, "exec_command", &args)?,
+        sse_final_message("msg-1", "done", "resp-2"),
     ];
     let request_log = mount_sse_sequence(&server, responses).await;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("summarize large output"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "summarize large output",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     wait_for_completion(&chaos).await;
 
-    let requests = request_log.requests();
-    assert!(!requests.is_empty(), "expected at least one POST request");
-    let bodies = requests
-        .into_iter()
-        .map(|request| request.body_json())
-        .collect::<Vec<_>>();
-
-    let outputs = collect_tool_outputs(&bodies)?;
+    let outputs = collect_request_outputs(&request_log)?;
     let output = outputs.get(call_id).expect("missing output");
 
     // TODO: Weaker match because windows produces control characters
@@ -2394,16 +1933,16 @@ async fn exec_prunes_exited_sessions_first() -> Result<()> {
     });
 
     let mut events = vec![ev_response_created("resp-prune-1")];
-    events.push(ev_function_call(
+    events.push(ev_function_call_json(
         keep_call_id,
         "exec_command",
-        &serde_json::to_string(&keep_args)?,
-    ));
-    events.push(ev_function_call(
+        &keep_args,
+    )?);
+    events.push(ev_function_call_json(
         prune_call_id,
         "exec_command",
-        &serde_json::to_string(&prune_args)?,
-    ));
+        &prune_args,
+    )?);
 
     for idx in 0..FILLER_SESSIONS {
         let filler_args = serde_json::json!({
@@ -2411,11 +1950,11 @@ async fn exec_prunes_exited_sessions_first() -> Result<()> {
             "yield_time_ms": 250,
         });
         let call_id = format!("exec-prune-fill-{idx}");
-        events.push(ev_function_call(
+        events.push(ev_function_call_json(
             &call_id,
             "exec_command",
-            &serde_json::to_string(&filler_args)?,
-        ));
+            &filler_args,
+        )?);
     }
 
     let keep_write_call_id = "exec-prune-keep-write";
@@ -2424,11 +1963,11 @@ async fn exec_prunes_exited_sessions_first() -> Result<()> {
         "session_id": 1000,
         "yield_time_ms": 500,
     });
-    events.push(ev_function_call(
+    events.push(ev_function_call_json(
         keep_write_call_id,
         "write_stdin",
-        &serde_json::to_string(&keep_write_args)?,
-    ));
+        &keep_write_args,
+    )?);
 
     let probe_call_id = "exec-prune-probe";
     let probe_args = serde_json::json!({
@@ -2436,32 +1975,26 @@ async fn exec_prunes_exited_sessions_first() -> Result<()> {
         "session_id": 1001,
         "yield_time_ms": 500,
     });
-    events.push(ev_function_call(
+    events.push(ev_function_call_json(
         probe_call_id,
         "write_stdin",
-        &serde_json::to_string(&probe_args)?,
-    ));
+        &probe_args,
+    )?);
 
     events.push(ev_completed("resp-prune-1"));
     let first_response = sse(events);
-    let completion_response = sse(vec![
-        ev_response_created("resp-prune-2"),
-        ev_assistant_message("msg-prune", "done"),
-        ev_completed("resp-prune-2"),
-    ]);
+    let completion_response =
+        sse_with_event("resp-prune-2", ev_assistant_message("msg-prune", "done"));
     let response_mock =
         mount_sse_sequence(&server, vec![first_response, completion_response]).await;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("fill session cache"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "fill session cache",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     wait_for_completion(&chaos).await;
 

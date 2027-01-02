@@ -1,13 +1,10 @@
-use std::borrow::Cow;
-
 use chaos_ipc::protocol::{EventMsg, RolloutItem};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::migrate::Migrator;
+use sqlx::Connection;
 use sqlx::types::Json;
-use sqlx::{Connection, Row};
 
-use super::{POSTGRES_STATE_MIGRATOR, STATE_MIGRATOR, prior_migrations};
+use super::{POSTGRES_STATE_MIGRATOR, STATE_MIGRATOR, postgres_schema_before, sqlite_before};
 
 const PROCESS_ID: &str = "01a07d43-796f-7881-a045-fdfe8dbdb79b";
 const SQLITE_VERSION: i64 = 40;
@@ -63,7 +60,8 @@ fn fixtures() -> Vec<Value> {
     ]
 }
 
-fn check_rows(rows: Vec<Value>) {
+fn check_rows(rows: Vec<Json<Value>>) {
+    let rows: Vec<Value> = rows.into_iter().map(|row| row.0).collect();
     let mut expected = fixtures();
     for side in ["total_token_usage", "last_token_usage"] {
         let usage = &mut expected[0]["payload"]["info"][side];
@@ -104,13 +102,7 @@ const GUARD: &str = "UPDATE journal_entries SET recorded_at = 999";
 
 #[tokio::test]
 async fn sqlite_journal_payloads_upgrade_without_losing_recorded_values() -> anyhow::Result<()> {
-    let mut connection = sqlx::SqliteConnection::connect("sqlite::memory:").await?;
-    Migrator {
-        migrations: Cow::Borrowed(prior_migrations(&STATE_MIGRATOR, SQLITE_VERSION)),
-        ..Migrator::DEFAULT
-    }
-    .run(&mut connection)
-    .await?;
+    let mut connection = sqlite_before(SQLITE_VERSION).await?;
     sqlx::query(SEED_PROCESS)
         .bind(PROCESS_ID)
         .execute(&mut connection)
@@ -126,12 +118,10 @@ async fn sqlite_journal_payloads_upgrade_without_losing_recorded_values() -> any
             .await?;
     }
     STATE_MIGRATOR.run(&mut connection).await?;
-    let rows = sqlx::query(SELECT).fetch_all(&mut connection).await?;
-    check_rows(
-        rows.iter()
-            .map(|row| row.get::<Json<Value>, _>(0).0)
-            .collect(),
-    );
+    let rows = sqlx::query_scalar(SELECT)
+        .fetch_all(&mut connection)
+        .await?;
+    check_rows(rows);
     let error = sqlx::query(GUARD).execute(&mut connection).await.err();
     assert!(error.is_some_and(|error| error.to_string().contains("append-only")));
     connection.close().await?;
@@ -144,15 +134,7 @@ async fn postgres_journal_payloads_upgrade_without_losing_recorded_values() -> a
     let url = std::env::var("TEST_DATABASE_URL")?;
     let mut connection = sqlx::PgConnection::connect(&url).await?;
     let mut tx = connection.begin().await?;
-    let schema = format!("journal_payload_test_{}", uuid::Uuid::new_v4().simple());
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "CREATE SCHEMA {schema}; SET LOCAL search_path = {schema};"
-    )))
-    .execute(&mut *tx)
-    .await?;
-    for step in prior_migrations(&POSTGRES_STATE_MIGRATOR, POSTGRES_VERSION) {
-        sqlx::raw_sql(step.sql.as_str()).execute(&mut *tx).await?;
-    }
+    postgres_schema_before(&mut tx, "journal_payload_test", POSTGRES_VERSION).await?;
     sqlx::query(SEED_PROCESS)
         .bind(PROCESS_ID)
         .execute(&mut *tx)
@@ -176,12 +158,8 @@ async fn postgres_journal_payloads_upgrade_without_losing_recorded_values() -> a
             .execute(&mut *tx)
             .await?;
     }
-    let rows = sqlx::query(SELECT).fetch_all(&mut *tx).await?;
-    check_rows(
-        rows.iter()
-            .map(|row| row.get::<Json<Value>, _>(0).0)
-            .collect(),
-    );
+    let rows = sqlx::query_scalar(SELECT).fetch_all(&mut *tx).await?;
+    check_rows(rows);
     sqlx::raw_sql("SAVEPOINT guard").execute(&mut *tx).await?;
     let error = sqlx::query(GUARD).execute(&mut *tx).await.err();
     assert!(error.is_some_and(|error| error.to_string().contains("append-only")));

@@ -245,18 +245,5 @@ fn discovery_policy_applies_image_fallback_and_native_tools_independently() {
 }
 
 fn empty_request() -> TurnRequest {
-    TurnRequest {
-        ephemeral: Vec::new(),
-        continuation: None,
-        model: String::new(),
-        instructions: String::new(),
-        input: vec![],
-        tools: vec![],
-        parallel_tool_calls: false,
-        reasoning: None,
-        output_schema: None,
-        verbosity: None,
-        turn_state: None,
-        extensions: serde_json::Map::new(),
-    }
+    crate::endpoint::test_support::empty_turn_request("")
 }

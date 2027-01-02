@@ -38,17 +38,13 @@ impl CronStore {
     where
         F: FnMut() -> String,
     {
-        let now_ts = jiff::Timestamp::now();
-        let now = now_ts.as_second();
+        let (now, next_run_at) = creation_times(&params.schedule)?;
         let scope = params.scope.as_str();
-
-        let parsed = Schedule::parse(&params.schedule)?;
-        let next_run_at = parsed.next_after(now_ts).ok();
 
         for _ in 0..JOB_ID_GENERATION_ATTEMPTS {
             let id = next_id();
 
-            match sqlx::query(
+            let inserted = sqlx::query(
                 "INSERT INTO cron_jobs (id, name, schedule, command, scope, project_path, session_id, enabled, next_run_at, created_at, updated_at, kind, manifest_id, execution_policy)
                  VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)",
             )
@@ -66,19 +62,13 @@ impl CronStore {
             .bind(&params.manifest_id)
             .bind(&params.execution_policy)
             .execute(&self.pool)
-            .await
-            {
-                Ok(_) => {
-                    return Ok(params.created_job(id, now, next_run_at));
-                }
-                Err(err) if is_unique_id_collision(&err) => continue,
-                Err(err) => return Err(err.into()),
+            .await;
+            if id_accepted(inserted)? {
+                return Ok(params.created_job(id, now, next_run_at));
             }
         }
 
-        anyhow::bail!(
-            "failed to allocate unique cron job id after {JOB_ID_GENERATION_ATTEMPTS} attempts"
-        )
+        Err(job_id_exhausted())
     }
 
     /// List all jobs, optionally filtered by scope and/or project path.
@@ -261,17 +251,13 @@ impl PostgresCronStore {
     where
         F: FnMut() -> String,
     {
-        let now_ts = jiff::Timestamp::now();
-        let now = now_ts.as_second();
+        let (now, next_run_at) = creation_times(&params.schedule)?;
         let scope = params.scope.as_str();
-
-        let parsed = Schedule::parse(&params.schedule)?;
-        let next_run_at = parsed.next_after(now_ts).ok();
 
         for _ in 0..JOB_ID_GENERATION_ATTEMPTS {
             let id = next_id();
 
-            match sqlx::query(
+            let inserted = sqlx::query(
                 "INSERT INTO cron_jobs (id, name, schedule, command, scope, project_path, session_id, enabled, next_run_at, created_at, updated_at, kind, manifest_id, execution_policy)
                  VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE, $8, $9, $10, $11, $12, $13)",
             )
@@ -289,19 +275,13 @@ impl PostgresCronStore {
             .bind(&params.manifest_id)
             .bind(&params.execution_policy)
             .execute(&self.pool)
-            .await
-            {
-                Ok(_) => {
-                    return Ok(params.created_job(id, now, next_run_at));
-                }
-                Err(err) if is_unique_id_collision(&err) => continue,
-                Err(err) => return Err(err.into()),
+            .await;
+            if id_accepted(inserted)? {
+                return Ok(params.created_job(id, now, next_run_at));
             }
         }
 
-        anyhow::bail!(
-            "failed to allocate unique cron job id after {JOB_ID_GENERATION_ATTEMPTS} attempts"
-        )
+        Err(job_id_exhausted())
     }
 
     pub async fn list(
@@ -478,6 +458,26 @@ fn generate_job_id() -> String {
     let mut id = uuid::Uuid::new_v4().simple().to_string();
     id.truncate(JOB_ID_HEX_CHARS);
     id
+}
+
+fn creation_times(schedule: &str) -> anyhow::Result<(i64, Option<i64>)> {
+    let now_ts = jiff::Timestamp::now();
+    let parsed = Schedule::parse(schedule)?;
+    Ok((now_ts.as_second(), parsed.next_after(now_ts).ok()))
+}
+
+fn id_accepted<T>(inserted: Result<T, sqlx::Error>) -> anyhow::Result<bool> {
+    match inserted {
+        Ok(_) => Ok(true),
+        Err(err) if is_unique_id_collision(&err) => Ok(false),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn job_id_exhausted() -> anyhow::Error {
+    anyhow::anyhow!(
+        "failed to allocate unique cron job id after {JOB_ID_GENERATION_ATTEMPTS} attempts"
+    )
 }
 
 fn is_unique_id_collision(err: &sqlx::Error) -> bool {

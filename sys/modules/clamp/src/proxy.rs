@@ -503,4 +503,4 @@ pub(crate) fn error_response(status: StatusCode) -> Response {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

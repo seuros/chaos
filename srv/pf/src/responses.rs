@@ -74,13 +74,17 @@ pub fn blocked_message(reason: &str) -> &'static str {
     }
 }
 
-pub fn blocked_text_response(reason: &str) -> Response {
+fn blocked_text(reason: &str, message: impl Into<Body>) -> Response {
     Response::builder()
         .status(StatusCode::FORBIDDEN)
         .header("content-type", "text/plain")
         .header("x-proxy-error", blocked_header_value(reason))
-        .body(Body::from(blocked_message(reason)))
+        .body(message.into())
         .unwrap_or_else(|_| Response::new(Body::from("blocked")))
+}
+
+pub fn blocked_text_response(reason: &str) -> Response {
+    blocked_text(reason, blocked_message(reason))
 }
 pub fn blocked_message_with_policy(reason: &str, details: &PolicyDecisionDetails<'_>) -> String {
     let _ = (details.reason, details.host);
@@ -91,12 +95,7 @@ pub fn blocked_text_response_with_policy(
     reason: &str,
     details: &PolicyDecisionDetails<'_>,
 ) -> Response {
-    Response::builder()
-        .status(StatusCode::FORBIDDEN)
-        .header("content-type", "text/plain")
-        .header("x-proxy-error", blocked_header_value(reason))
-        .body(Body::from(blocked_message_with_policy(reason, details)))
-        .unwrap_or_else(|_| Response::new(Body::from("blocked")))
+    blocked_text(reason, blocked_message_with_policy(reason, details))
 }
 
 #[cfg(test)]

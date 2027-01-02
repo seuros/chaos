@@ -50,28 +50,19 @@ pub enum Error {
 }
 
 impl Error {
-    pub fn with_location(self, location: ErrorLocation) -> Self {
-        match self {
-            Error::ExampleDidNotMatch {
-                rules,
-                examples,
-                location: None,
-            } => Error::ExampleDidNotMatch {
-                rules,
-                examples,
-                location: Some(location),
-            },
-            Error::ExampleDidMatch {
-                rule,
-                example,
-                location: None,
-            } => Error::ExampleDidMatch {
-                rule,
-                example,
-                location: Some(location),
-            },
-            other => other,
+    pub fn with_location(mut self, location: ErrorLocation) -> Self {
+        if let Error::ExampleDidNotMatch {
+            location: slot @ None,
+            ..
         }
+        | Error::ExampleDidMatch {
+            location: slot @ None,
+            ..
+        } = &mut self
+        {
+            *slot = Some(location);
+        }
+        self
     }
 
     pub fn location(&self) -> Option<ErrorLocation> {

@@ -188,14 +188,7 @@ impl ToolHandler for BatchJobHandler {
             ..
         } = invocation;
 
-        let arguments = match payload {
-            ToolPayload::Function { arguments } => arguments,
-            _ => {
-                return Err(FunctionCallError::RespondToModel(
-                    "minion jobs handler received unsupported payload".to_string(),
-                ));
-            }
-        };
+        let arguments = crate::tools::handlers::extract_function_arguments(payload, "minion jobs")?;
 
         match tool_name.as_str() {
             "spawn_minions_on_csv" => spawn_minions_on_csv::handle(session, turn, arguments).await,

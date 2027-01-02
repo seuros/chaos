@@ -1,3 +1,4 @@
+use crate::harness::attr_map;
 use crate::harness::build_runtime_metrics_with_defaults;
 use crate::harness::counter_attributes;
 use crate::harness::test_session_telemetry;
@@ -6,7 +7,6 @@ use chaos_snitch::TelemetryAuthMode;
 use chaos_snitch::metrics::Result;
 use chaos_test_fixtures::TEST_MODEL;
 use pretty_assertions::assert_eq;
-use std::collections::BTreeMap;
 
 #[test]
 fn snapshot_collects_metrics_without_shutdown() -> Result<()> {
@@ -22,10 +22,10 @@ fn snapshot_collects_metrics_without_shutdown() -> Result<()> {
 
     let attrs = counter_attributes(&snapshot, "chaos.tool.call");
 
-    let expected = BTreeMap::from([
-        ("service".to_string(), "chaos-cli".to_string()),
-        ("success".to_string(), "true".to_string()),
-        ("tool".to_string(), "shell".to_string()),
+    let expected = attr_map(&[
+        ("service", "chaos-cli"),
+        ("success", "true"),
+        ("tool", "shell"),
     ]);
     assert_eq!(attrs, expected);
 
@@ -51,18 +51,15 @@ fn manager_snapshot_metrics_collects_without_shutdown() -> Result<()> {
     let snapshot = manager.snapshot_metrics()?;
     let attrs = counter_attributes(&snapshot, "chaos.tool.call");
 
-    let expected = BTreeMap::from([
-        ("app.version".to_string(), CHAOS_VERSION.to_string()),
-        (
-            "auth_mode".to_string(),
-            TelemetryAuthMode::ApiKey.to_string(),
-        ),
-        ("model".to_string(), TEST_MODEL.to_string()),
-        ("originator".to_string(), "test_originator".to_string()),
-        ("service".to_string(), "chaos-cli".to_string()),
-        ("session_source".to_string(), "cli".to_string()),
-        ("success".to_string(), "true".to_string()),
-        ("tool".to_string(), "shell".to_string()),
+    let expected = attr_map(&[
+        ("app.version", CHAOS_VERSION),
+        ("auth_mode", &TelemetryAuthMode::ApiKey.to_string()),
+        ("model", TEST_MODEL),
+        ("originator", "test_originator"),
+        ("service", "chaos-cli"),
+        ("session_source", "cli"),
+        ("success", "true"),
+        ("tool", "shell"),
     ]);
     assert_eq!(attrs, expected);
 

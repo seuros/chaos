@@ -9,8 +9,10 @@ use chaos_kern::config::ConfigBuilder;
 use chaos_kern::test_support::{
     auth_manager_from_auth_with_home, process_table_with_models_provider_and_home,
 };
+use rama::bytes::Bytes;
 use rama::futures::stream;
-use rama::http::Body;
+use rama::http::body::util::BodyExt;
+use rama::http::{Body, Request, Response};
 use tokio::sync::Semaphore;
 
 use crate::{ServeCli, ServerState, monitor, sessions::SessionManager};
@@ -27,6 +29,16 @@ pub(crate) fn serve_cli() -> ServeCli {
         mcp_max_streams: 4,
         ..Default::default()
     }
+}
+
+pub(crate) fn trigger(body: Body) -> Request {
+    Request::builder()
+        .method("POST")
+        .uri("/api/trigger")
+        .header("authorization", "Bearer test-token")
+        .header("content-type", "application/json")
+        .body(body)
+        .unwrap()
 }
 
 pub(crate) async fn server_state(
@@ -88,4 +100,12 @@ pub(crate) fn counting_body(polls: &Arc<AtomicUsize>) -> Body {
         polls.fetch_add(1, Ordering::SeqCst);
         Poll::Ready(Some(Ok::<_, Infallible>("1234")))
     }))
+}
+
+pub(crate) async fn body_bytes(response: Response) -> Bytes {
+    response.into_body().collect().await.unwrap().to_bytes()
+}
+
+pub(crate) async fn body_json(response: Response) -> serde_json::Value {
+    serde_json::from_slice(&body_bytes(response).await).unwrap()
 }

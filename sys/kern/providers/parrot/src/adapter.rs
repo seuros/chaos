@@ -3,19 +3,15 @@
 //! This module bridges between the provider-neutral Chaos-ABI types and
 //! the OpenAI-specific wire format used by [`ResponsesClient`].
 
-use crate::common::OpenAiVerbosity;
 use crate::common::Reasoning;
 use crate::common::ResponseEvent;
 use crate::common::ResponsesApiRequest;
-use crate::common::TextControls;
-use crate::common::TextFormat;
-use crate::common::TextFormatType;
+use crate::common::create_text_param_for_request;
 use crate::representer::Representer;
 use chaos_abi::AbiError;
 use chaos_abi::ToolDef;
 use chaos_abi::TurnEvent;
 use chaos_abi::TurnRequest;
-use chaos_abi::Verbosity as VerbosityConfig;
 use serde_json::Value;
 
 // ---------------------------------------------------------------------------
@@ -61,7 +57,7 @@ pub(crate) fn turn_request_to_api_request(
         Vec::new()
     };
 
-    let text = build_text_controls(req.verbosity, &req.output_schema);
+    let text = create_text_param_for_request(req.verbosity, &req.output_schema);
 
     // Read provider-specific fields from extensions.
     let store = req
@@ -130,30 +126,6 @@ fn tool_def_to_openai(tool: ToolDef) -> Value {
     }
 }
 
-// ---------------------------------------------------------------------------
-// TextControls builder
-// ---------------------------------------------------------------------------
-
-fn build_text_controls(
-    verbosity: Option<VerbosityConfig>,
-    output_schema: &Option<Value>,
-) -> Option<TextControls> {
-    if verbosity.is_none() && output_schema.is_none() {
-        return None;
-    }
-
-    Some(TextControls {
-        verbosity: verbosity.map(OpenAiVerbosity::from),
-        format: output_schema.as_ref().map(|schema| TextFormat {
-            r#type: TextFormatType::JsonSchema,
-            strict: true,
-            schema: schema.clone(),
-            name: "codex_output_schema".to_string(),
-        }),
-    })
-}
-
-// ---------------------------------------------------------------------------
 // ResponseEvent ↔ TurnEvent conversions
 // ---------------------------------------------------------------------------
 

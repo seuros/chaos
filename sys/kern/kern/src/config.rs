@@ -1195,32 +1195,29 @@ pub(crate) fn resolve_web_search_mode_for_turn(
 ) -> WebSearchMode {
     let preferred = web_search_mode.value();
 
-    if matches!(
+    let fallbacks = if matches!(
         vfs_policy.kind,
         chaos_ipc::permissions::VfsPolicyKind::Unrestricted
     ) && preferred != WebSearchMode::Disabled
     {
-        for mode in [
+        [
             WebSearchMode::Live,
             WebSearchMode::Cached,
             WebSearchMode::Disabled,
-        ] {
-            if web_search_mode.can_set(&mode).is_ok() {
-                return mode;
-            }
-        }
+        ]
     } else {
         if web_search_mode.can_set(&preferred).is_ok() {
             return preferred;
         }
-        for mode in [
+        [
             WebSearchMode::Cached,
             WebSearchMode::Live,
             WebSearchMode::Disabled,
-        ] {
-            if web_search_mode.can_set(&mode).is_ok() {
-                return mode;
-            }
+        ]
+    };
+    for mode in fallbacks {
+        if web_search_mode.can_set(&mode).is_ok() {
+            return mode;
         }
     }
 
@@ -1246,12 +1243,17 @@ pub(crate) fn normalize_storage_url(storage_url: Option<&str>) -> anyhow::Result
     Ok(Some(storage_url.to_string()))
 }
 
+fn resolved_runtime_storage(
+    chaos_home: &std::path::Path,
+) -> std::io::Result<crate::user_settings::ResolvedBootstrap> {
+    runtime_storage_config(chaos_home)
+        .map_err(|err| std::io::Error::other(format!("failed to resolve runtime storage: {err}")))
+}
+
 pub async fn load_global_mcp_servers(
     chaos_home: &std::path::Path,
 ) -> std::io::Result<BTreeMap<String, McpServerConfig>> {
-    let bootstrap = runtime_storage_config(chaos_home).map_err(|err| {
-        std::io::Error::other(format!("failed to resolve runtime storage: {err}"))
-    })?;
+    let bootstrap = resolved_runtime_storage(chaos_home)?;
     load_global_mcp_servers_from_runtime_db(&bootstrap.storage_url, &bootstrap.storage_home).await
 }
 
@@ -1259,9 +1261,7 @@ pub async fn load_global_mcp_server(
     chaos_home: &std::path::Path,
     name: &str,
 ) -> std::io::Result<Option<McpServerConfig>> {
-    let bootstrap = runtime_storage_config(chaos_home).map_err(|err| {
-        std::io::Error::other(format!("failed to resolve runtime storage: {err}"))
-    })?;
+    let bootstrap = resolved_runtime_storage(chaos_home)?;
     load_global_mcp_server_from_runtime_db(&bootstrap.storage_url, &bootstrap.storage_home, name)
         .await
 }

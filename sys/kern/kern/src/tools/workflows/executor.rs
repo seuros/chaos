@@ -54,11 +54,7 @@ pub(crate) async fn run(
                 .await.map_err(failure)
         } => router?,
     };
-    if !router
-        .visible_specs()
-        .iter()
-        .any(|spec| spec.name() == "run_workflow")
-    {
+    if !router.shows("run_workflow") {
         return Err(failure("workflows are not enabled for this caller"));
     }
     let prepared = dispatch::prepare(args.tree, &router)?;

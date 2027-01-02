@@ -1,4 +1,6 @@
 use super::*;
+use crate::render::line_utils::line_plain_text;
+use crate::test_support::plain_line_strings;
 use itertools::Itertools as _;
 use pretty_assertions::assert_eq;
 use ratatui::style::Stylize;
@@ -26,11 +28,20 @@ where
     out
 }
 
-fn concat_line(line: &Line) -> String {
-    line.spans
-        .iter()
-        .map(|s| s.content.as_ref())
-        .collect::<String>()
+#[track_caller]
+fn assert_wraps_to(text: &str, width: usize, expected: &[&str]) {
+    let line = Line::from(text);
+    let out = word_wrap_line(&line, width);
+    assert_eq!(out.len(), expected.len());
+    for (line, expected) in out.iter().zip(expected) {
+        assert_eq!(line_plain_text(line), *expected);
+    }
+}
+
+fn bullet_indent_opts() -> RtOptions<'static> {
+    RtOptions::new(8)
+        .initial_indent(Line::from("- "))
+        .subsequent_indent(Line::from("  "))
 }
 
 pub(crate) fn wrapping_suite() {
@@ -76,18 +87,11 @@ pub(crate) fn wrapping_suite() {
 }
 
 fn trivial_unstyled_no_indents_wide_width() {
-    let line = Line::from("hello");
-    let out = word_wrap_line(&line, 10);
-    assert_eq!(out.len(), 1);
-    assert_eq!(concat_line(&out[0]), "hello");
+    assert_wraps_to("hello", 10, &["hello"]);
 }
 
 fn simple_unstyled_wrap_narrow_width() {
-    let line = Line::from("hello world");
-    let out = word_wrap_line(&line, 5);
-    assert_eq!(out.len(), 2);
-    assert_eq!(concat_line(&out[0]), "hello");
-    assert_eq!(concat_line(&out[1]), "world");
+    assert_wraps_to("hello world", 5, &["hello", "world"]);
 }
 
 fn simple_styled_wrap_preserves_styles() {
@@ -97,26 +101,24 @@ fn simple_styled_wrap_preserves_styles() {
     ]);
     let out = word_wrap_line(&line, 6);
     assert_eq!(out.len(), 2);
-    assert_eq!(concat_line(&out[0]), "hello");
+    assert_eq!(line_plain_text(&out[0]), "hello");
     assert_eq!(out[0].spans.len(), 1);
     assert_eq!(out[0].spans[0].style.fg, Some(crate::theme::error_color()));
-    assert_eq!(concat_line(&out[1]), "world");
+    assert_eq!(line_plain_text(&out[1]), "world");
     assert_eq!(out[1].spans.len(), 1);
     assert_eq!(out[1].spans[0].style.fg, None);
 }
 
 fn with_initial_and_subsequent_indents() {
-    let opts = RtOptions::new(8)
-        .initial_indent(Line::from("- "))
-        .subsequent_indent(Line::from("  "));
+    let opts = bullet_indent_opts();
     let line = Line::from("hello world foo");
     let out = word_wrap_line(&line, opts);
-    assert!(concat_line(&out[0]).starts_with("- "));
-    assert!(concat_line(&out[1]).starts_with("  "));
-    assert!(concat_line(&out[2]).starts_with("  "));
-    assert_eq!(concat_line(&out[0]), "- hello");
-    assert_eq!(concat_line(&out[1]), "  world");
-    assert_eq!(concat_line(&out[2]), "  foo");
+    assert!(line_plain_text(&out[0]).starts_with("- "));
+    assert!(line_plain_text(&out[1]).starts_with("  "));
+    assert!(line_plain_text(&out[2]).starts_with("  "));
+    assert_eq!(line_plain_text(&out[0]), "- hello");
+    assert_eq!(line_plain_text(&out[1]), "  world");
+    assert_eq!(line_plain_text(&out[2]), "  foo");
 }
 
 fn empty_initial_indent_subsequent_spaces() {
@@ -125,32 +127,22 @@ fn empty_initial_indent_subsequent_spaces() {
         .subsequent_indent(Line::from("    "));
     let line = Line::from("hello world foobar");
     let out = word_wrap_line(&line, opts);
-    assert!(concat_line(&out[0]).starts_with("hello"));
+    assert!(line_plain_text(&out[0]).starts_with("hello"));
     for l in &out[1..] {
-        assert!(concat_line(l).starts_with("    "));
+        assert!(line_plain_text(l).starts_with("    "));
     }
 }
 
 fn empty_input_yields_single_empty_line() {
-    let line = Line::from("");
-    let out = word_wrap_line(&line, 10);
-    assert_eq!(out.len(), 1);
-    assert_eq!(concat_line(&out[0]), "");
+    assert_wraps_to("", 10, &[""]);
 }
 
 fn leading_spaces_preserved_on_first_line() {
-    let line = Line::from("   hello");
-    let out = word_wrap_line(&line, 8);
-    assert_eq!(out.len(), 1);
-    assert_eq!(concat_line(&out[0]), "   hello");
+    assert_wraps_to("   hello", 8, &["   hello"]);
 }
 
 fn multiple_spaces_between_words_dont_start_next_line_with_spaces() {
-    let line = Line::from("hello   world");
-    let out = word_wrap_line(&line, 8);
-    assert_eq!(out.len(), 2);
-    assert_eq!(concat_line(&out[0]), "hello");
-    assert_eq!(concat_line(&out[1]), "world");
+    assert_wraps_to("hello   world", 8, &["hello", "world"]);
 }
 
 fn break_words_false_allows_overflow_for_long_word() {
@@ -158,15 +150,11 @@ fn break_words_false_allows_overflow_for_long_word() {
     let line = Line::from("supercalifragilistic");
     let out = word_wrap_line(&line, opts);
     assert_eq!(out.len(), 1);
-    assert_eq!(concat_line(&out[0]), "supercalifragilistic");
+    assert_eq!(line_plain_text(&out[0]), "supercalifragilistic");
 }
 
 fn hyphen_splitter_breaks_at_hyphen() {
-    let line = Line::from("hello-world");
-    let out = word_wrap_line(&line, 7);
-    assert_eq!(out.len(), 2);
-    assert_eq!(concat_line(&out[0]), "hello-");
-    assert_eq!(concat_line(&out[1]), "world");
+    assert_wraps_to("hello-world", 7, &["hello-", "world"]);
 }
 
 fn indent_consumes_width_leaving_one_char_space() {
@@ -176,17 +164,13 @@ fn indent_consumes_width_leaving_one_char_space() {
     let line = Line::from("hello");
     let out = word_wrap_line(&line, opts);
     assert_eq!(out.len(), 3);
-    assert_eq!(concat_line(&out[0]), ">>>>h");
-    assert_eq!(concat_line(&out[1]), "--el");
-    assert_eq!(concat_line(&out[2]), "--lo");
+    assert_eq!(line_plain_text(&out[0]), ">>>>h");
+    assert_eq!(line_plain_text(&out[1]), "--el");
+    assert_eq!(line_plain_text(&out[2]), "--lo");
 }
 
 fn wide_unicode_wraps_by_display_width() {
-    let line = Line::from("😀😀😀");
-    let out = word_wrap_line(&line, 4);
-    assert_eq!(out.len(), 2);
-    assert_eq!(concat_line(&out[0]), "😀😀");
-    assert_eq!(concat_line(&out[1]), "😀");
+    assert_wraps_to("😀😀😀", 4, &["😀😀", "😀"]);
 }
 
 fn styled_split_within_span_preserves_style() {
@@ -198,19 +182,17 @@ fn styled_split_within_span_preserves_style() {
     assert_eq!(out[1].spans.len(), 1);
     assert_eq!(out[0].spans[0].style.fg, Some(crate::theme::error_color()));
     assert_eq!(out[1].spans[0].style.fg, Some(crate::theme::error_color()));
-    assert_eq!(concat_line(&out[0]), "ab");
-    assert_eq!(concat_line(&out[1]), "cd");
+    assert_eq!(line_plain_text(&out[0]), "ab");
+    assert_eq!(line_plain_text(&out[1]), "cd");
 }
 
 fn wrap_lines_applies_initial_indent_only_once() {
-    let opts = RtOptions::new(8)
-        .initial_indent(Line::from("- "))
-        .subsequent_indent(Line::from("  "));
+    let opts = bullet_indent_opts();
 
     let lines = vec![Line::from("hello world"), Line::from("foo bar baz")];
     let out = word_wrap_lines(lines, opts);
 
-    let rendered: Vec<String> = out.iter().map(concat_line).collect();
+    let rendered = plain_line_strings(&out);
     assert!(rendered[0].starts_with("- "));
     for r in rendered.iter().skip(1) {
         assert!(r.starts_with("  "));
@@ -220,19 +202,17 @@ fn wrap_lines_applies_initial_indent_only_once() {
 fn wrap_lines_without_indents_is_concat_of_single_wraps() {
     let lines = vec![Line::from("hello"), Line::from("world!")];
     let out = word_wrap_lines(lines, 10);
-    let rendered: Vec<String> = out.iter().map(concat_line).collect();
+    let rendered = plain_line_strings(&out);
     assert_eq!(rendered, vec!["hello", "world!"]);
 }
 
 fn wrap_lines_borrowed_applies_initial_indent_only_once() {
-    let opts = RtOptions::new(8)
-        .initial_indent(Line::from("- "))
-        .subsequent_indent(Line::from("  "));
+    let opts = bullet_indent_opts();
 
     let lines = [Line::from("hello world"), Line::from("foo bar baz")];
     let out = word_wrap_lines_borrowed(lines.iter(), opts);
 
-    let rendered: Vec<String> = out.iter().map(concat_line).collect();
+    let rendered = plain_line_strings(&out);
     assert!(rendered.first().unwrap().starts_with("- "));
     for r in rendered.iter().skip(1) {
         assert!(r.starts_with("  "));
@@ -242,21 +222,21 @@ fn wrap_lines_borrowed_applies_initial_indent_only_once() {
 fn wrap_lines_borrowed_without_indents_is_concat_of_single_wraps() {
     let lines = [Line::from("hello"), Line::from("world!")];
     let out = word_wrap_lines_borrowed(lines.iter(), 10);
-    let rendered: Vec<String> = out.iter().map(concat_line).collect();
+    let rendered = plain_line_strings(&out);
     assert_eq!(rendered, vec!["hello", "world!"]);
 }
 
 fn wrap_lines_accepts_borrowed_iterators() {
     let lines = [Line::from("hello world"), Line::from("foo bar baz")];
     let out = word_wrap_lines(lines, 10);
-    let rendered: Vec<String> = out.iter().map(concat_line).collect();
+    let rendered = plain_line_strings(&out);
     assert_eq!(rendered, vec!["hello", "world", "foo bar", "baz"]);
 }
 
 fn wrap_lines_accepts_str_slices() {
     let lines = ["hello world", "goodnight moon"];
     let out = word_wrap_lines(lines, 12);
-    let rendered: Vec<String> = out.iter().map(concat_line).collect();
+    let rendered = plain_line_strings(&out);
     assert_eq!(rendered, vec!["hello world", "goodnight", "moon"]);
 }
 
@@ -297,7 +277,7 @@ fn ascii_space_separator_with_no_hyphenation_keeps_url_intact() {
 
     assert_eq!(out.len(), 1);
     assert_eq!(
-        concat_line(&out[0]),
+        line_plain_text(&out[0]),
         "http://example.com/long-url-with-dashes-wider-than-terminal-window/blah-blah-blah-text/more-gibberish-text"
     );
 }
@@ -377,7 +357,7 @@ fn adaptive_wrap_line_keeps_long_url_like_token_intact() {
     let out = adaptive_wrap_line(&line, RtOptions::new(20));
     assert_eq!(out.len(), 1);
     assert_eq!(
-        concat_line(&out[0]),
+        line_plain_text(&out[0]),
         "example.test/a-very-long-path-with-many-segments-and-query?x=1&y=2"
     );
 }
@@ -398,12 +378,12 @@ fn adaptive_wrap_line_mixed_line_wraps_long_non_url_token() {
 
     assert!(
         out.iter()
-            .any(|line| concat_line(line).contains("https://ex.com")),
+            .any(|line| line_plain_text(line).contains("https://ex.com")),
         "expected URL token to remain present, got: {out:?}"
     );
     assert!(
         !out.iter()
-            .any(|line| concat_line(line).contains(long_non_url)),
+            .any(|line| line_plain_text(line).contains(long_non_url)),
         "expected long non-url token to wrap on mixed lines, got: {out:?}"
     );
 }

@@ -1,9 +1,5 @@
 use super::*;
-use std::string::ToString;
-
-fn vec_str(args: &[&str]) -> Vec<String> {
-    args.iter().map(ToString::to_string).collect()
-}
+use crate::vec_str;
 
 #[test]
 fn known_safe_examples() {

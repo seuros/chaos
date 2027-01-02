@@ -191,6 +191,11 @@ impl Session {
             anyhow::bail!("metered descendants cannot adopt stored process history");
         }
 
+        let event_persistence_mode = if session_configuration.persist_extended_history {
+            EventPersistenceMode::Extended
+        } else {
+            EventPersistenceMode::Limited
+        };
         let (conversation_id, rollout_params) = match &initial_history {
             InitialHistory::New | InitialHistory::Forked(_) => {
                 let conversation_id = ProcessId::default();
@@ -204,11 +209,7 @@ impl Session {
                             text: session_configuration.base_instructions.clone(),
                         },
                         session_configuration.dynamic_tools.clone(),
-                        if session_configuration.persist_extended_history {
-                            EventPersistenceMode::Extended
-                        } else {
-                            EventPersistenceMode::Limited
-                        },
+                        event_persistence_mode,
                     )
                     .with_protected_context(session_configuration.protected_context.clone()),
                 )
@@ -218,11 +219,7 @@ impl Session {
                 RolloutRecorderParams::resume(
                     resumed_history.conversation_id,
                     session_source,
-                    if session_configuration.persist_extended_history {
-                        EventPersistenceMode::Extended
-                    } else {
-                        EventPersistenceMode::Limited
-                    },
+                    event_persistence_mode,
                 ),
             ),
         };
@@ -869,15 +866,7 @@ impl Session {
             .list_all_tools()
             .instrument(info_span!("session_init.mcp_tools"))
             .await;
-        let catalog_tools = mcp_tools
-            .values()
-            .map(|tool_info| {
-                (
-                    tool_info.server_name.clone(),
-                    chaos_mcp_runtime::catalog_conv::mcp_tool_info_to_catalog_tool(tool_info),
-                )
-            })
-            .collect();
+        let catalog_tools = crate::chaos::mcp_integration::mcp_catalog_tools(&mcp_tools);
         sess.services
             .mcp_registry
             .bootstrap(

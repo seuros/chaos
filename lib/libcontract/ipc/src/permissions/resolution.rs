@@ -13,6 +13,7 @@ use super::VfsPath;
 use super::VfsPolicy;
 use super::VfsPolicyKind;
 use super::VfsSpecialPath;
+use super::path_entry;
 use crate::git_pointer::is_git_pointer_file;
 use crate::git_pointer::resolve_gitdir_from_file;
 use crate::protocol::NetworkAccess;
@@ -84,10 +85,7 @@ impl VfsPolicy {
         }
         let mut policy = self.clone();
         if !self.can_write_path_with_cwd(directory, cwd) {
-            policy.entries.push(VfsEntry {
-                path: VfsPath::Path { path },
-                access: VfsAccessMode::Write,
-            });
+            policy.entries.push(path_entry(path, VfsAccessMode::Write));
         }
         policy
     }

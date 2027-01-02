@@ -280,6 +280,19 @@ impl ToolRegistry {
             }
         }
 
+        let report_rejected = |message: &str| {
+            otel.tool_result_with_tags(
+                tool_name.as_ref(),
+                &call_id_owned,
+                log_payload.as_ref(),
+                Duration::ZERO,
+                /*success*/ false,
+                message,
+                &metric_tags,
+                mcp_server_ref,
+                mcp_server_origin_ref,
+            );
+        };
         let handler = match self.handler(tool_name.as_ref(), tool_namespace.as_deref()) {
             Some(handler) => handler,
             None => {
@@ -288,34 +301,14 @@ impl ToolRegistry {
                     tool_name.as_ref(),
                     tool_namespace.as_deref(),
                 );
-                otel.tool_result_with_tags(
-                    tool_name.as_ref(),
-                    &call_id_owned,
-                    log_payload.as_ref(),
-                    Duration::ZERO,
-                    /*success*/ false,
-                    &message,
-                    &metric_tags,
-                    mcp_server_ref,
-                    mcp_server_origin_ref,
-                );
+                report_rejected(&message);
                 return Err(FunctionCallError::RespondToModel(message));
             }
         };
 
         if !handler.matches_kind(&invocation.payload) {
             let message = format!("tool {tool_name} invoked with incompatible payload");
-            otel.tool_result_with_tags(
-                tool_name.as_ref(),
-                &call_id_owned,
-                log_payload.as_ref(),
-                Duration::ZERO,
-                /*success*/ false,
-                &message,
-                &metric_tags,
-                mcp_server_ref,
-                mcp_server_origin_ref,
-            );
+            report_rejected(&message);
             return Err(FunctionCallError::Fatal(message));
         }
 

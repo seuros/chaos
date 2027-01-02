@@ -91,16 +91,7 @@ async fn recovery_and_no_turn_notification_commit_together_without_duplicate_eve
         assert!(fixture.session.resolve(request.clone()).await.is_err());
         assert_eq!(fixture.capacity.available_permits(), 0);
         assert!(deliveries(&fixture).await.is_empty());
-        assert!(matches!(
-            fixture
-                .store
-                .call(ExecutionRequest::GetResolution {
-                    session_id: Uuid::parse_str(&fixture.session.id).unwrap()
-                })
-                .await
-                .unwrap(),
-            ExecutionResponse::Resolution(None)
-        ));
+        fixture.assert_unresolved().await;
         fixture.db.clear_outbox_fault().await;
         fixture.db.expire(&fixture.session.id).await;
         let (_manager, recovered, capacity) = fixture.restored().await;

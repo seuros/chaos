@@ -110,14 +110,12 @@ pub fn load_local_wav_with_limit(
     let mut options = OpenOptions::new();
     options.read(true);
     options.custom_flags(libc::O_NONBLOCK);
-    let file = options.open(path).map_err(|source| AudioError::Read {
+    let read_error = |source| AudioError::Read {
         path: path.to_path_buf(),
         source,
-    })?;
-    let metadata = file.metadata().map_err(|source| AudioError::Read {
-        path: path.to_path_buf(),
-        source,
-    })?;
+    };
+    let file = options.open(path).map_err(read_error)?;
+    let metadata = file.metadata().map_err(read_error)?;
     if !metadata.is_file() {
         return Err(AudioError::NotRegularFile {
             path: path.to_path_buf(),
@@ -136,10 +134,7 @@ pub fn load_local_wav_with_limit(
     let read_limit = max_u64.saturating_add(1);
     file.take(read_limit)
         .read_to_end(&mut bytes)
-        .map_err(|source| AudioError::Read {
-            path: path.to_path_buf(),
-            source,
-        })?;
+        .map_err(read_error)?;
     if bytes.len() > max_bytes {
         return Err(AudioError::TooLarge {
             path: path.to_path_buf(),
@@ -163,6 +158,14 @@ pub fn load_local_wav_with_limit(
     })
 }
 
+fn le_u16(bytes: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([bytes[at], bytes[at + 1]])
+}
+
+fn le_u32(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
 /// Validate a RIFF/WAVE container in memory and return its duration in
 /// milliseconds when a valid `fmt ` byte rate and `data` chunk are present.
 pub fn validate_wav_bytes(bytes: &[u8]) -> Result<Option<u64>, String> {
@@ -174,7 +177,7 @@ pub fn validate_wav_bytes(bytes: &[u8]) -> Result<Option<u64>, String> {
     if &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err("missing RIFF/WAVE magic header (only WAV is supported)".into());
     }
-    let riff_size = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
+    let riff_size = le_u32(bytes, 4) as usize;
     if riff_size < 4 {
         return Err("WAV RIFF header size is smaller than the WAVE form tag".into());
     }
@@ -194,12 +197,7 @@ pub fn validate_wav_bytes(bytes: &[u8]) -> Result<Option<u64>, String> {
 
     while cursor + 8 <= riff_end {
         let chunk_id = &bytes[cursor..cursor + 4];
-        let chunk_len = u32::from_le_bytes([
-            bytes[cursor + 4],
-            bytes[cursor + 5],
-            bytes[cursor + 6],
-            bytes[cursor + 7],
-        ]) as usize;
+        let chunk_len = le_u32(bytes, cursor + 4) as usize;
         cursor += 8;
 
         let Some(chunk_end) = cursor.checked_add(chunk_len) else {
@@ -213,22 +211,12 @@ pub fn validate_wav_bytes(bytes: &[u8]) -> Result<Option<u64>, String> {
             if chunk_len < 16 {
                 return Err("WAV `fmt ` chunk is shorter than 16 bytes".into());
             }
-            let audio_format = u16::from_le_bytes([bytes[cursor], bytes[cursor + 1]]);
-            let channels = u16::from_le_bytes([bytes[cursor + 2], bytes[cursor + 3]]);
-            let sample_rate = u32::from_le_bytes([
-                bytes[cursor + 4],
-                bytes[cursor + 5],
-                bytes[cursor + 6],
-                bytes[cursor + 7],
-            ]);
-            let rate = u32::from_le_bytes([
-                bytes[cursor + 8],
-                bytes[cursor + 9],
-                bytes[cursor + 10],
-                bytes[cursor + 11],
-            ]);
-            let block_align = u16::from_le_bytes([bytes[cursor + 12], bytes[cursor + 13]]);
-            let bits_per_sample = u16::from_le_bytes([bytes[cursor + 14], bytes[cursor + 15]]);
+            let audio_format = le_u16(bytes, cursor);
+            let channels = le_u16(bytes, cursor + 2);
+            let sample_rate = le_u32(bytes, cursor + 4);
+            let rate = le_u32(bytes, cursor + 8);
+            let block_align = le_u16(bytes, cursor + 12);
+            let bits_per_sample = le_u16(bytes, cursor + 14);
             if channels == 0 {
                 return Err("WAV `fmt ` chunk reports zero channels".into());
             }

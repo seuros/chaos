@@ -350,6 +350,10 @@ fn render_journal_entry(entry: &JournalEntry) -> Option<TranscriptEntry> {
     })
 }
 
+fn tool_call(text: String) -> Option<(&'static str, Option<String>, String)> {
+    Some(("tool_call", Some("assistant".to_string()), text))
+}
+
 fn render_response_item(item: &ResponseItem) -> Option<(&'static str, Option<String>, String)> {
     match item {
         ResponseItem::Message { role, content, .. } => Some((
@@ -367,11 +371,7 @@ fn render_response_item(item: &ResponseItem) -> Option<(&'static str, Option<Str
                 .as_ref()
                 .map(|namespace| format!("{namespace}.{name}"))
                 .unwrap_or_else(|| name.clone());
-            Some((
-                "tool_call",
-                Some("assistant".to_string()),
-                format!("{qualified_name} {arguments}"),
-            ))
+            tool_call(format!("{qualified_name} {arguments}"))
         }
         ResponseItem::FunctionCallOutput {
             output, tool_name, ..
@@ -393,11 +393,7 @@ fn render_response_item(item: &ResponseItem) -> Option<(&'static str, Option<Str
                     .unwrap_or_else(|| "[image output omitted]".to_string())
             ),
         )),
-        ResponseItem::CustomToolCall { name, input, .. } => Some((
-            "tool_call",
-            Some("assistant".to_string()),
-            format!("{name} {input}"),
-        )),
+        ResponseItem::CustomToolCall { name, input, .. } => tool_call(format!("{name} {input}")),
         ResponseItem::LocalShellCall { action, .. } => {
             let LocalShellAction::Exec(exec) = action;
             let cwd = exec
@@ -405,21 +401,13 @@ fn render_response_item(item: &ResponseItem) -> Option<(&'static str, Option<Str
                 .as_deref()
                 .map(|cwd| format!(" (cwd: {cwd})"))
                 .unwrap_or_default();
-            Some((
-                "tool_call",
-                Some("assistant".to_string()),
-                format!("local_shell {}{cwd}", exec.command.join(" ")),
-            ))
+            tool_call(format!("local_shell {}{cwd}", exec.command.join(" ")))
         }
         ResponseItem::ToolSearchCall {
             execution,
             arguments,
             ..
-        } => Some((
-            "tool_call",
-            Some("assistant".to_string()),
-            format!("tool_search[{execution}] {arguments}"),
-        )),
+        } => tool_call(format!("tool_search[{execution}] {arguments}")),
         ResponseItem::ToolSearchOutput {
             status,
             execution,

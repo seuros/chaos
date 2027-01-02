@@ -43,6 +43,12 @@ fn run_probe(envs: &[(&str, &Path)]) -> std::process::Output {
         .unwrap_or_else(|error| panic!("failed to run custom_ca_probe: {error}"))
 }
 
+fn probe_with_cert_file(name: &str, contents: &str) -> std::process::Output {
+    let temp_dir = TempDir::new().expect("tempdir");
+    let cert_path = write_cert_file(&temp_dir, name, contents);
+    run_probe(&[(SSL_CERT_FILE_ENV, cert_path.as_path())])
+}
+
 fn assert_probe_succeeded(output: &std::process::Output) {
     assert!(
         output.status.success(),
@@ -51,75 +57,54 @@ fn assert_probe_succeeded(output: &std::process::Output) {
     );
 }
 
+fn assert_probe_rejected(output: &std::process::Output, reason: &str) {
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(reason));
+    assert!(stderr.contains("SSL_CERT_FILE"));
+}
+
 #[test]
 fn uses_ssl_cert_file() {
-    let temp_dir = TempDir::new().expect("tempdir");
-    let cert_path = write_cert_file(&temp_dir, "ca.pem", TEST_CERT_1);
-
-    let output = run_probe(&[(SSL_CERT_FILE_ENV, cert_path.as_path())]);
+    let output = probe_with_cert_file("ca.pem", TEST_CERT_1);
 
     assert_probe_succeeded(&output);
 }
 
 #[test]
 fn handles_multi_certificate_bundle() {
-    let temp_dir = TempDir::new().expect("tempdir");
     let bundle = format!("{TEST_CERT_1}\n{TEST_CERT_2}");
-    let cert_path = write_cert_file(&temp_dir, "bundle.pem", &bundle);
-
-    let output = run_probe(&[(SSL_CERT_FILE_ENV, cert_path.as_path())]);
+    let output = probe_with_cert_file("bundle.pem", &bundle);
 
     assert_probe_succeeded(&output);
 }
 
 #[test]
 fn rejects_empty_pem_file_with_hint() {
-    let temp_dir = TempDir::new().expect("tempdir");
-    let cert_path = write_cert_file(&temp_dir, "empty.pem", "");
+    let output = probe_with_cert_file("empty.pem", "");
 
-    let output = run_probe(&[(SSL_CERT_FILE_ENV, cert_path.as_path())]);
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("no certificates found in PEM file"));
-    assert!(stderr.contains("SSL_CERT_FILE"));
+    assert_probe_rejected(&output, "no certificates found in PEM file");
 }
 
 #[test]
 fn rejects_malformed_pem_with_hint() {
-    let temp_dir = TempDir::new().expect("tempdir");
-    let cert_path = write_cert_file(
-        &temp_dir,
-        "malformed.pem",
-        "-----BEGIN CERTIFICATE-----\nMIIBroken",
-    );
+    let output = probe_with_cert_file("malformed.pem", "-----BEGIN CERTIFICATE-----\nMIIBroken");
 
-    let output = run_probe(&[(SSL_CERT_FILE_ENV, cert_path.as_path())]);
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("failed to parse PEM file"));
-    assert!(stderr.contains("SSL_CERT_FILE"));
+    assert_probe_rejected(&output, "failed to parse PEM file");
 }
 
 #[test]
 fn accepts_openssl_trusted_certificate() {
-    let temp_dir = TempDir::new().expect("tempdir");
-    let cert_path = write_cert_file(&temp_dir, "trusted.pem", TRUSTED_TEST_CERT);
-
-    let output = run_probe(&[(SSL_CERT_FILE_ENV, cert_path.as_path())]);
+    let output = probe_with_cert_file("trusted.pem", TRUSTED_TEST_CERT);
 
     assert_probe_succeeded(&output);
 }
 
 #[test]
 fn accepts_bundle_with_crl() {
-    let temp_dir = TempDir::new().expect("tempdir");
     let crl = "-----BEGIN X509 CRL-----\nMIIC\n-----END X509 CRL-----";
     let bundle = format!("{TEST_CERT_1}\n{crl}");
-    let cert_path = write_cert_file(&temp_dir, "bundle_crl.pem", &bundle);
-
-    let output = run_probe(&[(SSL_CERT_FILE_ENV, cert_path.as_path())]);
+    let output = probe_with_cert_file("bundle_crl.pem", &bundle);
 
     assert_probe_succeeded(&output);
 }

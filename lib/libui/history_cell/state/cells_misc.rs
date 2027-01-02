@@ -139,20 +139,22 @@ pub fn new_approval_decision_cell(
     use chaos_ipc::protocol::NetworkPolicyRuleAction;
     use chaos_ipc::protocol::ReviewDecision::*;
 
+    let approved_to_run = |scope: &'static str| {
+        let snippet = Span::from(render::exec_snippet(&command)).dim();
+        (
+            "✔ ".fg(crate::theme::success_color()),
+            vec![
+                actor.subject().into(),
+                "approved".bold(),
+                " chaos to run ".into(),
+                snippet,
+                scope.bold(),
+            ],
+        )
+    };
+
     let (symbol, summary): (Span<'static>, Vec<Span<'static>>) = match decision {
-        Approved => {
-            let snippet = Span::from(render::exec_snippet(&command)).dim();
-            (
-                "✔ ".fg(crate::theme::success_color()),
-                vec![
-                    actor.subject().into(),
-                    "approved".bold(),
-                    " chaos to run ".into(),
-                    snippet,
-                    " this time".bold(),
-                ],
-            )
-        }
+        Approved => approved_to_run(" this time"),
         ApprovedExecpolicyAmendment {
             proposed_execpolicy_amendment,
         } => {
@@ -168,19 +170,7 @@ pub fn new_approval_decision_cell(
                 ],
             )
         }
-        ApprovedForSession => {
-            let snippet = Span::from(render::exec_snippet(&command)).dim();
-            (
-                "✔ ".fg(crate::theme::success_color()),
-                vec![
-                    actor.subject().into(),
-                    "approved".bold(),
-                    " chaos to run ".into(),
-                    snippet,
-                    " every time this session".bold(),
-                ],
-            )
-        }
+        ApprovedForSession => approved_to_run(" every time this session"),
         NetworkPolicyAmendment {
             network_policy_amendment,
         } => match network_policy_amendment.action {

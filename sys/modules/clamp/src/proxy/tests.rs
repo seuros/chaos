@@ -6,8 +6,8 @@ use std::sync::Mutex;
 
 /// Captures exchanges in memory for assertions.
 #[derive(Default)]
-struct TestSink {
-    recorded: Mutex<Vec<WiretapExchange>>,
+pub(crate) struct TestSink {
+    pub(crate) recorded: Mutex<Vec<WiretapExchange>>,
 }
 
 impl TestSink {
@@ -129,14 +129,19 @@ async fn tee_records_on_early_drop() {
 
 // --- Full-proxy round trips against a mock upstream ---
 
-/// Spawn a mock upstream: `/error` → 500, everything else → 200 SSE.
-async fn start_mock_upstream() -> u16 {
-    let exec = WeakScope::detached();
-    let listener = TcpListener::build(exec.clone())
+pub(crate) async fn local_listener(exec: WeakScope) -> (TcpListener, u16) {
+    let listener = TcpListener::build(exec)
         .bind_address("127.0.0.1:0")
         .await
         .unwrap();
     let port = listener.local_addr().unwrap().port();
+    (listener, port)
+}
+
+/// Spawn a mock upstream: `/error` → 500, everything else → 200 SSE.
+async fn start_mock_upstream() -> u16 {
+    let exec = WeakScope::detached();
+    let (listener, port) = local_listener(exec.clone()).await;
     let svc = HttpServer::auto(exec).service(Arc::new(service_fn(|req: Request| async move {
         let resp = if req
             .uri()
@@ -155,6 +160,16 @@ async fn start_mock_upstream() -> u16 {
         listener.serve(svc).await;
     });
     port
+}
+
+async fn start_proxy() -> (Arc<TestSink>, WiretapProxy) {
+    let upstream = start_mock_upstream().await;
+    let sink = Arc::new(TestSink::default());
+    let proxy =
+        WiretapProxy::start_with_upstream(sink.clone(), &format!("http://127.0.0.1:{upstream}"))
+            .await
+            .unwrap();
+    (sink, proxy)
 }
 
 async fn post(port: u16, path: &str, body: &'static str) -> (u16, String) {
@@ -184,11 +199,7 @@ async fn post(port: u16, path: &str, body: &'static str) -> (u16, String) {
 #[tokio::test]
 async fn global_egress_routes_claude_code_through_gateway() {
     let exec = WeakScope::detached();
-    let listener = TcpListener::build(exec.clone())
-        .bind_address("127.0.0.1:0")
-        .await
-        .unwrap();
-    let port = listener.local_addr().unwrap().port();
+    let (listener, port) = local_listener(exec.clone()).await;
     let http = HttpServer::auto(exec).service(Arc::new(service_fn(|req: Request| async move {
         assert_eq!(
             req.uri().request_target(),
@@ -222,12 +233,7 @@ async fn global_egress_routes_claude_code_through_gateway() {
 
 #[tokio::test]
 async fn proxy_records_non_json_request_body() {
-    let upstream = start_mock_upstream().await;
-    let sink = Arc::new(TestSink::default());
-    let proxy =
-        WiretapProxy::start_with_upstream(sink.clone(), &format!("http://127.0.0.1:{upstream}"))
-            .await
-            .unwrap();
+    let (sink, proxy) = start_proxy().await;
 
     let (status, body) = post(proxy.port(), "/v1/messages", "this is not json {{{").await;
     assert_eq!(status, 200);
@@ -242,12 +248,7 @@ async fn proxy_records_non_json_request_body() {
 
 #[tokio::test]
 async fn proxy_records_upstream_error_status() {
-    let upstream = start_mock_upstream().await;
-    let sink = Arc::new(TestSink::default());
-    let proxy =
-        WiretapProxy::start_with_upstream(sink.clone(), &format!("http://127.0.0.1:{upstream}"))
-            .await
-            .unwrap();
+    let (sink, proxy) = start_proxy().await;
 
     let (status, _) = post(proxy.port(), "/error", "{}").await;
     assert_eq!(status, 500);
@@ -257,12 +258,7 @@ async fn proxy_records_upstream_error_status() {
 
 #[tokio::test]
 async fn proxy_handles_concurrent_turns() {
-    let upstream = start_mock_upstream().await;
-    let sink = Arc::new(TestSink::default());
-    let proxy =
-        WiretapProxy::start_with_upstream(sink.clone(), &format!("http://127.0.0.1:{upstream}"))
-            .await
-            .unwrap();
+    let (sink, proxy) = start_proxy().await;
     let port = proxy.port();
 
     let mut handles = Vec::new();

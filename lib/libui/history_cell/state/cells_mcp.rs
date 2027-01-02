@@ -167,13 +167,7 @@ impl HistoryCell for McpToolCallCell {
                             let text = Self::render_content_block(block, detail_wrap_width);
                             for segment in text.split('\n') {
                                 let line = Line::from(segment.to_string().dim());
-                                let wrapped = adaptive_wrap_line(
-                                    &line,
-                                    RtOptions::new(detail_wrap_width)
-                                        .initial_indent("".into())
-                                        .subsequent_indent("    ".into()),
-                                );
-                                detail_lines.extend(wrapped.iter().map(line_to_static));
+                                push_wrapped_detail(&mut detail_lines, &line, detail_wrap_width);
                             }
                         }
                     }
@@ -185,13 +179,7 @@ impl HistoryCell for McpToolCallCell {
                         width as usize,
                     );
                     let err_line = Line::from(err_text.dim());
-                    let wrapped = adaptive_wrap_line(
-                        &err_line,
-                        RtOptions::new(detail_wrap_width)
-                            .initial_indent("".into())
-                            .subsequent_indent("    ".into()),
-                    );
-                    detail_lines.extend(wrapped.iter().map(line_to_static));
+                    push_wrapped_detail(&mut detail_lines, &err_line, detail_wrap_width);
                 }
             }
         }
@@ -214,6 +202,16 @@ impl HistoryCell for McpToolCallCell {
         }
         Some((self.start_time.elapsed().as_millis() / 50) as u64)
     }
+}
+
+fn push_wrapped_detail(detail_lines: &mut Vec<Line<'static>>, line: &Line<'_>, width: usize) {
+    let wrapped = adaptive_wrap_line(
+        line,
+        RtOptions::new(width)
+            .initial_indent("".into())
+            .subsequent_indent("    ".into()),
+    );
+    detail_lines.extend(wrapped.iter().map(line_to_static));
 }
 
 pub fn new_active_mcp_tool_call(

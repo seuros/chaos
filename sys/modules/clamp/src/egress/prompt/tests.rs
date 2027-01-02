@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::*;
+use crate::egress::tests::framed_body;
 
 const CLOUD_CODE: &str = "cloudcode-pa.googleapis.com";
 const DAILY_CLOUD_CODE: &str = "daily-cloudcode-pa.googleapis.com";
@@ -36,6 +37,10 @@ async fn payload(req: Request) -> Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
+async fn rewritten_payload(prompt: &AntigravitySystemPrompt, req: Request, host: &str) -> Value {
+    payload(prompt.rewrite(req, host).await.unwrap()).await
+}
+
 #[tokio::test]
 async fn cloud_code_replaces_only_the_system_prompt_and_repairs_framing() {
     for host in [
@@ -61,13 +66,7 @@ async fn cloud_code_replaces_only_the_system_prompt_and_repairs_framing() {
             );
             assert!(!rewritten.headers().contains_key("digest"));
             assert!(!rewritten.headers().contains_key(TRANSFER_ENCODING));
-            let length: usize = rewritten.headers()[CONTENT_LENGTH]
-                .to_str()
-                .unwrap()
-                .parse()
-                .unwrap();
-            let bytes = rewritten.into_body().collect().await.unwrap().to_bytes();
-            assert_eq!(length, bytes.len());
+            let bytes = framed_body(rewritten).await;
 
             let actual: Value = serde_json::from_slice(&bytes).unwrap();
             let mut expected = original;
@@ -105,13 +104,7 @@ async fn gzipped_generation_request_is_decoded_rewritten_and_forwarded_plain() {
 
         let rewritten = prompt.rewrite(req, DAILY_CLOUD_CODE).await.unwrap();
         assert!(!rewritten.headers().contains_key(CONTENT_ENCODING));
-        let length: usize = rewritten.headers()[CONTENT_LENGTH]
-            .to_str()
-            .unwrap()
-            .parse()
-            .unwrap();
-        let bytes = rewritten.into_body().collect().await.unwrap().to_bytes();
-        assert_eq!(length, bytes.len());
+        let bytes = framed_body(rewritten).await;
         let actual: Value = serde_json::from_slice(&bytes).unwrap();
         let mut expected = original.clone();
         expected["request"]["systemInstruction"] = json!({"parts": [{"text": text}]});
@@ -158,13 +151,7 @@ async fn gemini_replaces_system_prompt_without_a_cloud_code_envelope() {
             "tools": []
         });
         let req = generation_request(path, original);
-        let actual = payload(
-            prompt
-                .rewrite(req, "generativelanguage.googleapis.com")
-                .await
-                .unwrap(),
-        )
-        .await;
+        let actual = rewritten_payload(&prompt, req, "generativelanguage.googleapis.com").await;
         assert_eq!(
             actual["systemInstruction"],
             json!({"parts": [{"text": "ChaOS instructions"}]})
@@ -189,11 +176,10 @@ async fn resumed_connections_use_updated_prompts_and_empty_means_no_cli_defaults
         prompt.update(text.clone()).unwrap();
         let mut original = cloud_request();
         original["request"]["system_instruction"] = json!({"parts": [{"text": "stale alias"}]});
-        let actual = payload(
-            connection
-                .rewrite(generation_request(GENERATE, original), CLOUD_CODE)
-                .await
-                .unwrap(),
+        let actual = rewritten_payload(
+            &connection,
+            generation_request(GENERATE, original),
+            CLOUD_CODE,
         )
         .await;
         assert!(actual["request"].get("system_instruction").is_none());
@@ -212,13 +198,8 @@ async fn resumed_connections_use_updated_prompts_and_empty_means_no_cli_defaults
 async fn missing_system_field_is_populated_but_missing_generation_envelope_is_rejected() {
     let prompt = AntigravitySystemPrompt::new("canonical instructions".to_string());
     let original = json!({"request": {"contents": []}});
-    let actual = payload(
-        prompt
-            .rewrite(generation_request(GENERATE, original), CLOUD_CODE)
-            .await
-            .unwrap(),
-    )
-    .await;
+    let actual =
+        rewritten_payload(&prompt, generation_request(GENERATE, original), CLOUD_CODE).await;
     assert_eq!(
         actual["request"]["systemInstruction"]["parts"][0]["text"],
         "canonical instructions"
@@ -354,6 +335,27 @@ fn cloud_request_with_user_text(model: &str, user_text: &str) -> Value {
     })
 }
 
+async fn rewritten_user_text(
+    prompt: &AntigravitySystemPrompt,
+    model: &str,
+    user_text: &str,
+    host: &str,
+) -> Value {
+    rewritten_payload(
+        prompt,
+        generation_request(GENERATE, cloud_request_with_user_text(model, user_text)),
+        host,
+    )
+    .await
+}
+
+fn part_count(payload: &Value, content: usize) -> usize {
+    payload["request"]["contents"][content]["parts"]
+        .as_array()
+        .unwrap()
+        .len()
+}
+
 #[tokio::test]
 async fn armed_audio_splices_inline_data_beside_permanent_placeholder() {
     let prompt = AntigravitySystemPrompt::new("ChaOS instructions".to_string());
@@ -368,13 +370,7 @@ async fn armed_audio_splices_inline_data_beside_permanent_placeholder() {
         cloud_request_with_user_text("gemini-4-neon-high", user_text),
     );
     let rewritten = prompt.rewrite(req, DAILY_CLOUD_CODE).await.unwrap();
-    let content_length: usize = rewritten.headers()[CONTENT_LENGTH]
-        .to_str()
-        .unwrap()
-        .parse()
-        .unwrap();
-    let bytes = rewritten.into_body().collect().await.unwrap().to_bytes();
-    assert_eq!(content_length, bytes.len());
+    let bytes = framed_body(rewritten).await;
 
     let actual: Value = serde_json::from_slice(&bytes).unwrap();
     let parts = actual["request"]["contents"][0]["parts"]
@@ -401,26 +397,8 @@ async fn non_matching_auxiliary_and_history_echo_requests_never_splice_audio() {
     let user_text = "[audio clip: tones.wav, 1.0 s, id deadbeef]";
 
     // 1. Unarmed turn: placeholder in text never triggers splice.
-    let unarmed = payload(
-        prompt
-            .rewrite(
-                generation_request(
-                    GENERATE,
-                    cloud_request_with_user_text("gemini-4-neon-high", user_text),
-                ),
-                CLOUD_CODE,
-            )
-            .await
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(
-        unarmed["request"]["contents"][0]["parts"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
+    let unarmed = rewritten_user_text(&prompt, "gemini-4-neon-high", user_text, CLOUD_CODE).await;
+    assert_eq!(part_count(&unarmed, 0), 1);
 
     // Arm for gemini-4-neon-high.
     let guard = prompt
@@ -431,26 +409,9 @@ async fn non_matching_auxiliary_and_history_echo_requests_never_splice_audio() {
         .unwrap();
 
     // 2. Different model (auxiliary model) with matching nonce -> no splice.
-    let wrong_model = payload(
-        prompt
-            .rewrite(
-                generation_request(
-                    GENERATE,
-                    cloud_request_with_user_text("gemini-4-flash-low", user_text),
-                ),
-                CLOUD_CODE,
-            )
-            .await
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(
-        wrong_model["request"]["contents"][0]["parts"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
+    let wrong_model =
+        rewritten_user_text(&prompt, "gemini-4-flash-low", user_text, CLOUD_CODE).await;
+    assert_eq!(part_count(&wrong_model, 0), 1);
 
     // 3. Auxiliary call on the SAME model (no tools) copying user text + nonce -> no splice.
     let mut same_model_aux = cloud_request_with_user_text("gemini-4-neon-high", user_text);
@@ -458,20 +419,13 @@ async fn non_matching_auxiliary_and_history_echo_requests_never_splice_audio() {
         .as_object_mut()
         .unwrap()
         .remove("tools");
-    let aux_resp = payload(
-        prompt
-            .rewrite(generation_request(GENERATE, same_model_aux), CLOUD_CODE)
-            .await
-            .unwrap(),
+    let aux_resp = rewritten_payload(
+        &prompt,
+        generation_request(GENERATE, same_model_aux),
+        CLOUD_CODE,
     )
     .await;
-    assert_eq!(
-        aux_resp["request"]["contents"][0]["parts"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
+    assert_eq!(part_count(&aux_resp, 0), 1);
 
     // 4. Placeholder echoed only in a role="model" part -> no splice.
     let echo_req = json!({
@@ -485,27 +439,10 @@ async fn non_matching_auxiliary_and_history_echo_requests_never_splice_audio() {
             "tools": [{"functionDeclarations": [{"name": "chaos_tool"}]}]
         }
     });
-    let echo_resp = payload(
-        prompt
-            .rewrite(generation_request(GENERATE, echo_req), CLOUD_CODE)
-            .await
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(
-        echo_resp["request"]["contents"][0]["parts"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(
-        echo_resp["request"]["contents"][1]["parts"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
+    let echo_resp =
+        rewritten_payload(&prompt, generation_request(GENERATE, echo_req), CLOUD_CODE).await;
+    assert_eq!(part_count(&echo_resp, 0), 1);
+    assert_eq!(part_count(&echo_resp, 1), 1);
 
     // None of those non-matching requests counted as a delivery.
     assert_eq!(guard.disarm().unwrap(), 0);
@@ -523,26 +460,9 @@ async fn multi_step_turn_splices_every_matching_request_and_clears_on_disarm() {
 
     let user_text = "[audio clip: tones.wav, 1.0 s, id abc12345]";
     // Step 1: initial generation request.
-    let step1 = payload(
-        prompt
-            .rewrite(
-                generation_request(
-                    GENERATE,
-                    cloud_request_with_user_text("gemini-4-neon-high", user_text),
-                ),
-                DAILY_CLOUD_CODE,
-            )
-            .await
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(
-        step1["request"]["contents"][0]["parts"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
+    let step1 =
+        rewritten_user_text(&prompt, "gemini-4-neon-high", user_text, DAILY_CLOUD_CODE).await;
+    assert_eq!(part_count(&step1, 0), 2);
 
     // Step 2: post-tool-call request in the same turn resends contents[0].
     let step2_payload = json!({
@@ -557,54 +477,21 @@ async fn multi_step_turn_splices_every_matching_request_and_clears_on_disarm() {
             "tools": [{"functionDeclarations": [{"name": "chaos_tool"}]}]
         }
     });
-    let step2 = payload(
-        prompt
-            .rewrite(
-                generation_request(GENERATE, step2_payload),
-                DAILY_CLOUD_CODE,
-            )
-            .await
-            .unwrap(),
+    let step2 = rewritten_payload(
+        &prompt,
+        generation_request(GENERATE, step2_payload),
+        DAILY_CLOUD_CODE,
     )
     .await;
-    assert_eq!(
-        step2["request"]["contents"][0]["parts"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
-    assert_eq!(
-        step2["request"]["contents"][2]["parts"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
+    assert_eq!(part_count(&step2, 0), 2);
+    assert_eq!(part_count(&step2, 2), 1);
 
     assert_eq!(guard.disarm().unwrap(), 2);
 
     // Resumed turn after disarm: same placeholder text receives NO audio.
-    let resumed = payload(
-        prompt
-            .rewrite(
-                generation_request(
-                    GENERATE,
-                    cloud_request_with_user_text("gemini-4-neon-high", user_text),
-                ),
-                DAILY_CLOUD_CODE,
-            )
-            .await
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(
-        resumed["request"]["contents"][0]["parts"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
+    let resumed =
+        rewritten_user_text(&prompt, "gemini-4-neon-high", user_text, DAILY_CLOUD_CODE).await;
+    assert_eq!(part_count(&resumed, 0), 1);
 }
 
 #[tokio::test]
@@ -697,20 +584,13 @@ async fn late_guard_drop_does_not_disarm_a_newer_turn_and_function_response_echo
             "tools": [{"functionDeclarations": [{"name": "read_session_history"}]}]
         }
     });
-    let rewritten = payload(
-        prompt
-            .rewrite(generation_request(GENERATE, req_with_tool_echo), CLOUD_CODE)
-            .await
-            .unwrap(),
+    let rewritten = rewritten_payload(
+        &prompt,
+        generation_request(GENERATE, req_with_tool_echo),
+        CLOUD_CODE,
     )
     .await;
-    assert_eq!(
-        rewritten["request"]["contents"][0]["parts"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
+    assert_eq!(part_count(&rewritten, 0), 2);
     assert_eq!(active_guard.disarm().unwrap(), 1);
 }
 
@@ -799,6 +679,19 @@ fn sample_tool_image(nonce: &str) -> AntigravityToolImageAttachment {
     }
 }
 
+fn stage_sample_tool_image(
+    prompt: &AntigravitySystemPrompt,
+    guard: &AntigravityToolImageGuard,
+    nonce: &str,
+) -> (AntigravityToolImageAttachment, String) {
+    let image = sample_tool_image(nonce);
+    prompt
+        .stage_tool_image(guard.generation_id(), image.clone())
+        .unwrap();
+    let marker = antigravity_tool_image_marker(&image.nonce);
+    (image, marker)
+}
+
 fn cloud_request_with_tool_image_marker(model: &str, tool_name: &str, marker: &str) -> Value {
     json!({
         "model": model,
@@ -820,11 +713,7 @@ async fn staged_tool_image_splices_into_matching_call_mcp_tool_function_response
     let guard = prompt
         .arm_tool_images("gemini-4-neon-medium".to_string())
         .unwrap();
-    let image = sample_tool_image("img1111111111111");
-    prompt
-        .stage_tool_image(guard.generation_id(), image.clone())
-        .unwrap();
-    let marker = antigravity_tool_image_marker(&image.nonce);
+    let (image, marker) = stage_sample_tool_image(&prompt, &guard, "img1111111111111");
 
     // Retry / subsequent step within the same turn splices cleanly each time.
     for _ in 0..2 {
@@ -832,7 +721,7 @@ async fn staged_tool_image_splices_into_matching_call_mcp_tool_function_response
             GENERATE,
             cloud_request_with_tool_image_marker("gemini-4-neon-medium", "call_mcp_tool", &marker),
         );
-        let rewritten = payload(prompt.rewrite(req, CLOUD_CODE).await.unwrap()).await;
+        let rewritten = rewritten_payload(&prompt, req, CLOUD_CODE).await;
         let fr = &rewritten["request"]["contents"][2]["parts"][0]["functionResponse"];
         assert_eq!(
             fr["parts"],
@@ -852,7 +741,7 @@ async fn staged_tool_image_splices_into_matching_call_mcp_tool_function_response
         GENERATE,
         cloud_request_with_tool_image_marker("gemini-4-neon-medium", "call_mcp_tool", &marker),
     );
-    let rewritten = payload(prompt.rewrite(req, CLOUD_CODE).await.unwrap()).await;
+    let rewritten = rewritten_payload(&prompt, req, CLOUD_CODE).await;
     assert!(
         rewritten["request"]["contents"][2]["parts"][0]["functionResponse"]
             .get("parts")
@@ -866,32 +755,18 @@ async fn tool_image_ignores_user_text_non_mcp_tools_wrong_model_and_auxiliary_ca
     let guard = prompt
         .arm_tool_images("gemini-4-neon-medium".to_string())
         .unwrap();
-    let image = sample_tool_image("img2222222222222");
-    prompt
-        .stage_tool_image(guard.generation_id(), image.clone())
-        .unwrap();
-    let marker = antigravity_tool_image_marker(&image.nonce);
+    let (_, marker) = stage_sample_tool_image(&prompt, &guard, "img2222222222222");
 
     // 1. Ordinary user text echoing the marker must not splice.
-    let user_text_req = generation_request(
-        GENERATE,
-        cloud_request_with_user_text("gemini-4-neon-medium", &marker),
-    );
-    let rewritten = payload(prompt.rewrite(user_text_req, CLOUD_CODE).await.unwrap()).await;
-    assert_eq!(
-        rewritten["request"]["contents"][0]["parts"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
+    let rewritten = rewritten_user_text(&prompt, "gemini-4-neon-medium", &marker, CLOUD_CODE).await;
+    assert_eq!(part_count(&rewritten, 0), 1);
 
     // 2. Non-call_mcp_tool functionResponse must not splice.
     let other_tool_req = generation_request(
         GENERATE,
         cloud_request_with_tool_image_marker("gemini-4-neon-medium", "read_file", &marker),
     );
-    let rewritten = payload(prompt.rewrite(other_tool_req, CLOUD_CODE).await.unwrap()).await;
+    let rewritten = rewritten_payload(&prompt, other_tool_req, CLOUD_CODE).await;
     assert!(
         rewritten["request"]["contents"][2]["parts"][0]["functionResponse"]
             .get("parts")
@@ -903,7 +778,7 @@ async fn tool_image_ignores_user_text_non_mcp_tools_wrong_model_and_auxiliary_ca
         GENERATE,
         cloud_request_with_tool_image_marker("gemini-4-flash", "call_mcp_tool", &marker),
     );
-    let rewritten = payload(prompt.rewrite(wrong_model_req, CLOUD_CODE).await.unwrap()).await;
+    let rewritten = rewritten_payload(&prompt, wrong_model_req, CLOUD_CODE).await;
     assert!(
         rewritten["request"]["contents"][2]["parts"][0]["functionResponse"]
             .get("parts")
@@ -915,7 +790,7 @@ async fn tool_image_ignores_user_text_non_mcp_tools_wrong_model_and_auxiliary_ca
         cloud_request_with_tool_image_marker("gemini-4-neon-medium", "call_mcp_tool", &marker);
     aux_body["request"].as_object_mut().unwrap().remove("tools");
     let aux_req = generation_request(GENERATE, aux_body);
-    let rewritten = payload(prompt.rewrite(aux_req, CLOUD_CODE).await.unwrap()).await;
+    let rewritten = rewritten_payload(&prompt, aux_req, CLOUD_CODE).await;
     assert!(
         rewritten["request"]["contents"][2]["parts"][0]["functionResponse"]
             .get("parts")
@@ -961,13 +836,8 @@ async fn duplicate_function_response_marker_omits_ambiguous_image_without_failin
             "tools": [{"functionDeclarations": [{"name": "call_mcp_tool"}]}]
         }
     });
-    let rewritten = payload(
-        prompt
-            .rewrite(generation_request(GENERATE, body), CLOUD_CODE)
-            .await
-            .unwrap(),
-    )
-    .await;
+    let rewritten =
+        rewritten_payload(&prompt, generation_request(GENERATE, body), CLOUD_CODE).await;
     let parts = rewritten["request"]["contents"][0]["parts"]
         .as_array()
         .unwrap();
@@ -1017,7 +887,7 @@ async fn late_tool_image_staging_for_expired_generation_leaves_replacement_turn_
         GENERATE,
         cloud_request_with_tool_image_marker("gemini-4-neon-high", "call_mcp_tool", &late_marker),
     );
-    let rewritten = payload(prompt.rewrite(late_req, CLOUD_CODE).await.unwrap()).await;
+    let rewritten = rewritten_payload(&prompt, late_req, CLOUD_CODE).await;
     assert!(
         rewritten["request"]["contents"][2]["parts"][0]["functionResponse"]
             .get("parts")
@@ -1032,7 +902,7 @@ async fn late_tool_image_staging_for_expired_generation_leaves_replacement_turn_
         GENERATE,
         cloud_request_with_tool_image_marker("gemini-4-neon-high", "call_mcp_tool", &turn2_marker),
     );
-    let rewritten = payload(prompt.rewrite(turn2_req, CLOUD_CODE).await.unwrap()).await;
+    let rewritten = rewritten_payload(&prompt, turn2_req, CLOUD_CODE).await;
     assert_eq!(
         rewritten["request"]["contents"][2]["parts"][0]["functionResponse"]["parts"],
         json!([{
@@ -1076,7 +946,7 @@ async fn late_tool_image_staging_handle_fails_closed_after_prompt_replacement() 
         GENERATE,
         cloud_request_with_tool_image_marker("gemini-4-neon-high", "call_mcp_tool", &late_marker),
     );
-    let rewritten = payload(prompt2.rewrite(late_req, CLOUD_CODE).await.unwrap()).await;
+    let rewritten = rewritten_payload(&prompt2, late_req, CLOUD_CODE).await;
     assert!(
         rewritten["request"]["contents"][2]["parts"][0]["functionResponse"]
             .get("parts")
@@ -1163,11 +1033,7 @@ async fn staged_tool_image_splices_into_model_role_function_response_like_antigr
     let guard = prompt
         .arm_tool_images("gemini-4-neon-high".to_string())
         .unwrap();
-    let image = sample_tool_image("img4444444444444");
-    prompt
-        .stage_tool_image(guard.generation_id(), image.clone())
-        .unwrap();
-    let marker = antigravity_tool_image_marker(&image.nonce);
+    let (image, marker) = stage_sample_tool_image(&prompt, &guard, "img4444444444444");
 
     // Antigravity emits functionResponse entries under role="model".
     let body = json!({
@@ -1182,13 +1048,8 @@ async fn staged_tool_image_splices_into_model_role_function_response_like_antigr
             "tools": [{"functionDeclarations": [{"name": "call_mcp_tool"}]}]
         }
     });
-    let rewritten = payload(
-        prompt
-            .rewrite(generation_request(GENERATE, body), CLOUD_CODE)
-            .await
-            .unwrap(),
-    )
-    .await;
+    let rewritten =
+        rewritten_payload(&prompt, generation_request(GENERATE, body), CLOUD_CODE).await;
     let fr = &rewritten["request"]["contents"][2]["parts"][0]["functionResponse"];
     assert_eq!(
         fr["parts"],
@@ -1212,23 +1073,13 @@ async fn staged_tool_image_splices_into_model_role_function_response_like_antigr
             "tools": [{"functionDeclarations": [{"name": "call_mcp_tool"}]}]
         }
     });
-    let rewritten_text_only = payload(
-        prompt
-            .rewrite(
-                generation_request(GENERATE, with_model_text.take()),
-                CLOUD_CODE,
-            )
-            .await
-            .unwrap(),
+    let rewritten_text_only = rewritten_payload(
+        &prompt,
+        generation_request(GENERATE, with_model_text.take()),
+        CLOUD_CODE,
     )
     .await;
-    assert_eq!(
-        rewritten_text_only["request"]["contents"][1]["parts"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
+    assert_eq!(part_count(&rewritten_text_only, 1), 1);
 
     assert_eq!(guard.disarm().unwrap(), 1);
 }
@@ -1243,11 +1094,7 @@ async fn disarm_or_replacement_during_body_read_fails_rewrite_without_sending_to
         let guard = prompt
             .arm_tool_images("gemini-4-neon-high".to_string())
             .unwrap();
-        let image = sample_tool_image("imgrace123456789");
-        prompt
-            .stage_tool_image(guard.generation_id(), image.clone())
-            .unwrap();
-        let marker = antigravity_tool_image_marker(&image.nonce);
+        let (_, marker) = stage_sample_tool_image(&prompt, &guard, "imgrace123456789");
         let body_bytes = serde_json::to_vec(&cloud_request_with_tool_image_marker(
             "gemini-4-neon-high",
             "call_mcp_tool",

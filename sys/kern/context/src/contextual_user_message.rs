@@ -41,13 +41,7 @@ impl ContextualUserFragmentDefinition {
     }
 
     pub fn into_message(self, text: String) -> ResponseItem {
-        ResponseItem::Message {
-            id: None,
-            role: "user".to_string(),
-            content: vec![ContentItem::InputText { text }],
-            end_turn: None,
-            phase: None,
-        }
+        crate::distill::user_text_message(text)
     }
 }
 

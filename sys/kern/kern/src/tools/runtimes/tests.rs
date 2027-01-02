@@ -7,6 +7,13 @@ use std::sync::Arc;
 use tempfile::tempdir;
 use tokio::sync::watch;
 
+fn captured_path_shell(dir: &tempfile::TempDir) -> Shell {
+    shell_with_environment(
+        HashMap::from([("PATH".to_string(), "/captured/bin".to_string())]),
+        dir.path().to_path_buf(),
+    )
+}
+
 fn shell_with_environment(vars: HashMap<String, String>, environment_cwd: PathBuf) -> Shell {
     let (_tx, shell_environment) = watch::channel(Some(Arc::new(ShellEnvironment {
         vars,
@@ -31,10 +38,7 @@ fn login_command() -> Vec<String> {
 #[test]
 fn captured_environment_replaces_login_profile_loading() {
     let dir = tempdir().expect("create temp dir");
-    let shell = shell_with_environment(
-        HashMap::from([("PATH".to_string(), "/captured/bin".to_string())]),
-        dir.path().to_path_buf(),
-    );
+    let shell = captured_path_shell(&dir);
     let process_id = ProcessId::new();
     let process_id_string = process_id.to_string();
 
@@ -115,10 +119,7 @@ fn sensitive_variables_require_explicit_opt_in() {
 #[test]
 fn explicit_overrides_win_without_entering_command_arguments() {
     let dir = tempdir().expect("create temp dir");
-    let shell = shell_with_environment(
-        HashMap::from([("PATH".to_string(), "/captured/bin".to_string())]),
-        dir.path().to_path_buf(),
-    );
+    let shell = captured_path_shell(&dir);
     let overrides = HashMap::from([
         ("PATH".to_string(), "/configured/bin".to_string()),
         ("API_KEY".to_string(), "explicit-secret".to_string()),
@@ -179,10 +180,7 @@ fn cwd_mismatch_uses_non_login_command_and_fallback_environment() {
 #[test]
 fn explicit_profile_mode_bypasses_captured_environment() {
     let dir = tempdir().expect("create temp dir");
-    let shell = shell_with_environment(
-        HashMap::from([("PATH".to_string(), "/captured/bin".to_string())]),
-        dir.path().to_path_buf(),
-    );
+    let shell = captured_path_shell(&dir);
     let fallback = HashMap::from([("PATH".to_string(), "/fallback/bin".to_string())]);
     let policy = ShellEnvironmentPolicy {
         use_profile: true,
@@ -207,10 +205,7 @@ fn explicit_profile_mode_bypasses_captured_environment() {
 #[test]
 fn non_login_commands_are_not_changed() {
     let dir = tempdir().expect("create temp dir");
-    let shell = shell_with_environment(
-        HashMap::from([("PATH".to_string(), "/captured/bin".to_string())]),
-        dir.path().to_path_buf(),
-    );
+    let shell = captured_path_shell(&dir);
     let fallback = HashMap::from([("PATH".to_string(), "/fallback/bin".to_string())]);
     let original = vec![
         "/bin/bash".to_string(),

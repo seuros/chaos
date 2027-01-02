@@ -122,14 +122,42 @@ fn config_toml_deserializes_model_availability_nux() {
     );
 }
 
-#[test]
-fn runtime_config_defaults_model_availability_nux() {
-    let cfg = Config::load_from_base_config_with_overrides(
-        ConfigToml::default(),
+fn assert_single_writable_root(config: &Config, expected_root: &AbsolutePathBuf) {
+    match config.permissions.sandbox_policy.get() {
+        SandboxPolicy::WorkspaceWrite { writable_roots, .. } => {
+            assert_eq!(
+                writable_roots
+                    .iter()
+                    .filter(|root| *root == expected_root)
+                    .count(),
+                1,
+                "expected single writable root entry for {}",
+                expected_root.display()
+            );
+        }
+        other => panic!("expected workspace-write policy, got {other:?}"),
+    }
+}
+
+fn load_config_in(cfg: ConfigToml, chaos_home: &TempDir) -> std::io::Result<Config> {
+    Config::load_from_base_config_with_overrides(
+        cfg,
+        ConfigOverrides::default(),
+        chaos_home.path().to_path_buf(),
+    )
+}
+
+fn load_config_toml(cfg: ConfigToml) -> std::io::Result<Config> {
+    Config::load_from_base_config_with_overrides(
+        cfg,
         ConfigOverrides::default(),
         tempdir().expect("tempdir").path().to_path_buf(),
     )
-    .expect("load config");
+}
+
+#[test]
+fn runtime_config_defaults_model_availability_nux() {
+    let cfg = load_config_toml(ConfigToml::default()).expect("load config");
 
     assert_eq!(
         cfg.model_availability_nux,
@@ -139,12 +167,7 @@ fn runtime_config_defaults_model_availability_nux() {
 
 #[test]
 fn runtime_config_defaults_clamp_to_false_and_parses_true() {
-    let default_cfg = Config::load_from_base_config_with_overrides(
-        ConfigToml::default(),
-        ConfigOverrides::default(),
-        tempdir().expect("tempdir").path().to_path_buf(),
-    )
-    .expect("load default config");
+    let default_cfg = load_config_toml(ConfigToml::default()).expect("load default config");
     assert!(!default_cfg.clamp);
     assert_eq!(default_cfg.clamp_backend, super::ClampBackend::ClaudeCode);
 
@@ -155,24 +178,14 @@ clamp_backend = "antigravity"
 "#,
     )
     .expect("clamp settings should deserialize from TOML");
-    let enabled_cfg = Config::load_from_base_config_with_overrides(
-        parsed,
-        ConfigOverrides::default(),
-        tempdir().expect("tempdir").path().to_path_buf(),
-    )
-    .expect("load clamped config");
+    let enabled_cfg = load_config_toml(parsed).expect("load clamped config");
     assert!(enabled_cfg.clamp);
     assert_eq!(enabled_cfg.clamp_backend, super::ClampBackend::Antigravity);
 }
 
 #[test]
 fn runtime_config_defaults_terminal_title_to_process_name_and_parses_agent() {
-    let default_cfg = Config::load_from_base_config_with_overrides(
-        ConfigToml::default(),
-        ConfigOverrides::default(),
-        tempdir().expect("tempdir").path().to_path_buf(),
-    )
-    .expect("load default config");
+    let default_cfg = load_config_toml(ConfigToml::default()).expect("load default config");
     assert_eq!(
         default_cfg.terminal_title,
         super::TerminalTitleMode::ProcessName
@@ -505,20 +518,7 @@ fn add_dir_override_extends_workspace_writable_roots() -> std::io::Result<()> {
     )?;
 
     let expected_backend = AbsolutePathBuf::try_from(backend).unwrap();
-    match config.permissions.sandbox_policy.get() {
-        SandboxPolicy::WorkspaceWrite { writable_roots, .. } => {
-            assert_eq!(
-                writable_roots
-                    .iter()
-                    .filter(|root| **root == expected_backend)
-                    .count(),
-                1,
-                "expected single writable root entry for {}",
-                expected_backend.display()
-            );
-        }
-        other => panic!("expected workspace-write policy, got {other:?}"),
-    }
+    assert_single_writable_root(&config, &expected_backend);
 
     Ok(())
 }
@@ -556,20 +556,7 @@ fn workspace_write_includes_explicit_writable_root_once() -> std::io::Result<()>
     )?;
 
     let expected_root = AbsolutePathBuf::from_absolute_path(&extra_root)?;
-    match config.permissions.sandbox_policy.get() {
-        SandboxPolicy::WorkspaceWrite { writable_roots, .. } => {
-            assert_eq!(
-                writable_roots
-                    .iter()
-                    .filter(|root| **root == expected_root)
-                    .count(),
-                1,
-                "expected single writable root entry for {}",
-                expected_root.display()
-            );
-        }
-        other => panic!("expected workspace-write policy, got {other:?}"),
-    }
+    assert_single_writable_root(&config, &expected_root);
 
     Ok(())
 }
@@ -579,11 +566,7 @@ fn config_defaults_to_file_cli_auth_store_mode() -> std::io::Result<()> {
     let chaos_home = TempDir::new()?;
     let cfg = ConfigToml::default();
 
-    let config = Config::load_from_base_config_with_overrides(
-        cfg,
-        ConfigOverrides::default(),
-        chaos_home.path().to_path_buf(),
-    )?;
+    let config = load_config_in(cfg, &chaos_home)?;
 
     assert_eq!(
         config.cli_auth_credentials_store_mode,
@@ -601,11 +584,7 @@ fn config_honors_explicit_keyring_auth_store_mode() -> std::io::Result<()> {
         ..Default::default()
     };
 
-    let config = Config::load_from_base_config_with_overrides(
-        cfg,
-        ConfigOverrides::default(),
-        chaos_home.path().to_path_buf(),
-    )?;
+    let config = load_config_in(cfg, &chaos_home)?;
 
     assert_eq!(
         config.cli_auth_credentials_store_mode,
@@ -623,11 +602,7 @@ fn feedback_enabled_defaults_to_true() -> std::io::Result<()> {
         ..Default::default()
     };
 
-    let config = Config::load_from_base_config_with_overrides(
-        cfg,
-        ConfigOverrides::default(),
-        chaos_home.path().to_path_buf(),
-    )?;
+    let config = load_config_in(cfg, &chaos_home)?;
 
     assert!(config.feedback_enabled);
 
@@ -1221,13 +1196,7 @@ fn hook_approval_policy_requires_explicit_opt_in() {
             HookApprovalPolicy::Automatic,
         ),
     ] {
-        let home = tempdir().unwrap();
-        let config = Config::load_from_base_config_with_overrides(
-            toml::from_str(text).unwrap(),
-            ConfigOverrides::default(),
-            home.path().into(),
-        )
-        .unwrap();
+        let config = load_config_toml(toml::from_str(text).unwrap()).unwrap();
         assert_eq!(config.hook_approval_policy, expected);
     }
     assert!(toml::from_str::<ConfigToml>("hook_approval_policy = 'typo'").is_err());
@@ -1236,13 +1205,7 @@ fn hook_approval_policy_requires_explicit_opt_in() {
 #[test]
 fn hook_output_limit_defaults_to_128_kib_and_accepts_an_override() {
     for (text, expected) in [("", 128), ("hook_output_limit_kib = 1024", 1024)] {
-        let home = tempdir().unwrap();
-        let config = Config::load_from_base_config_with_overrides(
-            toml::from_str(text).unwrap(),
-            ConfigOverrides::default(),
-            home.path().into(),
-        )
-        .unwrap();
+        let config = load_config_toml(toml::from_str(text).unwrap()).unwrap();
         assert_eq!(config.hook_output_limit_kib, expected);
     }
     assert!(toml::from_str::<ConfigToml>("hook_output_limit_kib = 'lots'").is_err());

@@ -123,10 +123,7 @@ pub(crate) async fn prepare(
 }
 
 fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    crate::hex(&Sha256::digest(bytes))
 }
 fn random() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
@@ -172,13 +169,7 @@ pub(crate) async fn admin(relay: &Relay, req: Request) -> Response {
         };
     }
     if req.method() != Method::POST
-        || auth::validate_bearer(
-            req.headers()
-                .get("authorization")
-                .and_then(|h| h.to_str().ok()),
-            &relay.admin,
-        )
-        .is_err()
+        || auth::validate_bearer(ingress::header(&req, "authorization"), &relay.admin).is_err()
     {
         return status(StatusCode::UNAUTHORIZED);
     }
@@ -245,7 +236,7 @@ pub(crate) async fn admin(relay: &Relay, req: Request) -> Response {
                 .collect::<Vec<_>>()
                 .join("-");
             let manual = format!("{address}/{groups}");
-            match req.headers().get("accept").and_then(|h| h.to_str().ok()) {
+            match ingress::header(&req, "accept") {
                 Some("application/json") => text(
                     json!({"code":manual,"qr":svg}).to_string(),
                     "application/json",
@@ -296,10 +287,7 @@ async fn phone(relay: &Relay, req: Request) -> Result<Response> {
     // Deliberately credential-free: no invite token, code, device or fleet
     // data is disclosed. Never place the lookup identifier in URLs/access logs.
     if req.method() == Method::GET && path == "/v1/pair-info" {
-        let Some(lookup) = req
-            .headers()
-            .get("x-chaos-pair-lookup")
-            .and_then(|h| h.to_str().ok())
+        let Some(lookup) = ingress::header(&req, "x-chaos-pair-lookup")
             .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
         else {
             return Ok(status(StatusCode::NOT_FOUND));

@@ -1,13 +1,21 @@
 use super::*;
 use pretty_assertions::assert_eq;
 use ratatui::style::{Modifier, Style};
-use ratatui::text::Text;
+use ratatui::text::{Span, Text};
 
 fn plain(text: &Text<'_>) -> Vec<String> {
     text.lines
         .iter()
         .map(std::string::ToString::to_string)
         .collect()
+}
+
+fn span_with_content<'a>(text: &'a Text<'_>, content: &str) -> &'a Span<'a> {
+    text.lines
+        .iter()
+        .flat_map(|line| &line.spans)
+        .find(|span| span.content == content)
+        .unwrap()
 }
 
 pub(super) fn backport_suite() {
@@ -30,22 +38,12 @@ fn tables_preserve_cell_styles_links_and_math() {
     assert!(rendered.contains("src/lib.rs:12"), "{rendered}");
     assert!(rendered.contains("α²"), "{rendered}");
     assert!(rendered.contains("[img] image"), "{rendered}");
-    let target = text
-        .lines
-        .iter()
-        .flat_map(|line| &line.spans)
-        .find(|span| span.content == "src/lib.rs:12")
-        .unwrap();
+    let target = span_with_content(&text, "src/lib.rs:12");
     assert_eq!(
         target.style.underline_color,
         Some(crate::osc8::register("file:///work/src/lib.rs"))
     );
-    let header = text
-        .lines
-        .iter()
-        .flat_map(|line| &line.spans)
-        .find(|span| span.content == "Header")
-        .unwrap();
+    let header = span_with_content(&text, "Header");
     assert!(header.style.add_modifier.contains(Modifier::BOLD));
     assert!(
         text.lines
@@ -59,12 +57,7 @@ fn tables_preserve_cell_styles_links_and_math() {
         Some(Path::new("/work")),
         Style::new().red().italic(),
     );
-    let code = styled
-        .lines
-        .iter()
-        .flat_map(|line| &line.spans)
-        .find(|span| span.content == "code")
-        .unwrap();
+    let code = span_with_content(&styled, "code");
     assert_eq!(code.style, Style::new().fg(crate::theme::accent_color()));
 }
 
@@ -275,12 +268,7 @@ fn new_blocks_do_not_restyle_following_prose() {
         None,
         Style::new().red(),
     );
-    let cell = text
-        .lines
-        .iter()
-        .flat_map(|line| &line.spans)
-        .find(|span| span.content == "cell")
-        .unwrap();
+    let cell = span_with_content(&text, "cell");
     assert_eq!(cell.style.fg, Some(ratatui::style::Color::Red));
     let after = text.lines.last().unwrap().spans.last().unwrap();
     assert_eq!(after.style, Style::new().red());

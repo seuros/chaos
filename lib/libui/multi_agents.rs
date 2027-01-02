@@ -119,21 +119,18 @@ pub fn previous_agent_shortcut_matches(
     allow_word_motion_fallback: bool,
 ) -> bool {
     previous_agent_shortcut().is_press(key_event)
-        || previous_agent_word_motion_fallback(key_event, allow_word_motion_fallback)
+        || word_motion_fallback(key_event, allow_word_motion_fallback, 'b')
 }
 
 /// Matches the canonical "next agent" binding plus platform-specific fallbacks that keep agent
 /// navigation working when enhanced key reporting is unavailable.
 pub fn next_agent_shortcut_matches(key_event: KeyEvent, allow_word_motion_fallback: bool) -> bool {
     next_agent_shortcut().is_press(key_event)
-        || next_agent_word_motion_fallback(key_event, allow_word_motion_fallback)
+        || word_motion_fallback(key_event, allow_word_motion_fallback, 'f')
 }
 
 #[cfg(target_os = "macos")]
-fn previous_agent_word_motion_fallback(
-    key_event: KeyEvent,
-    allow_word_motion_fallback: bool,
-) -> bool {
+fn word_motion_fallback(key_event: KeyEvent, allow_word_motion_fallback: bool, key: char) -> bool {
     // Some terminals, especially on macOS, send Option+b/f as word-motion keys instead of
     // Option+arrow events unless enhanced keyboard reporting is enabled. Callers should only
     // enable this fallback when the composer is empty so draft editing retains the expected
@@ -142,44 +139,19 @@ fn previous_agent_word_motion_fallback(
         && matches!(
             key_event,
             KeyEvent {
-                code: KeyCode::Char('b'),
+                code: KeyCode::Char(code),
                 modifiers: KeyModifiers::ALT,
                 kind: KeyEventKind::Press | KeyEventKind::Repeat,
                 ..
-            }
+            } if code == key
         )
 }
 
 #[cfg(not(target_os = "macos"))]
-fn previous_agent_word_motion_fallback(
+fn word_motion_fallback(
     _key_event: KeyEvent,
     _allow_word_motion_fallback: bool,
-) -> bool {
-    false
-}
-
-#[cfg(target_os = "macos")]
-fn next_agent_word_motion_fallback(key_event: KeyEvent, allow_word_motion_fallback: bool) -> bool {
-    // Some terminals, especially on macOS, send Option+b/f as word-motion keys instead of
-    // Option+arrow events unless enhanced keyboard reporting is enabled. Callers should only
-    // enable this fallback when the composer is empty so draft editing retains the expected
-    // word-wise motion behavior.
-    allow_word_motion_fallback
-        && matches!(
-            key_event,
-            KeyEvent {
-                code: KeyCode::Char('f'),
-                modifiers: KeyModifiers::ALT,
-                kind: KeyEventKind::Press | KeyEventKind::Repeat,
-                ..
-            }
-        )
-}
-
-#[cfg(not(target_os = "macos"))]
-fn next_agent_word_motion_fallback(
-    _key_event: KeyEvent,
-    _allow_word_motion_fallback: bool,
+    _key: char,
 ) -> bool {
     false
 }
@@ -201,11 +173,7 @@ pub fn spawn_end(
     let title = match new_process_id {
         Some(process_id) => title_with_agent(
             "Spawned",
-            AgentLabel {
-                process_id: Some(process_id),
-                nickname: new_agent_nickname.as_deref(),
-                role: new_agent_role.as_deref(),
-            },
+            agent_label(process_id, &new_agent_nickname, &new_agent_role),
             spawn_request,
         ),
         None => title_text("Agent spawn failed"),
@@ -229,14 +197,11 @@ pub fn interaction_end(ev: CollabAgentInteractionEndEvent) -> PlainHistoryCell {
         status: _,
     } = ev;
 
-    let title = title_with_agent(
+    let title = receiver_title(
         "Sent input to",
-        AgentLabel {
-            process_id: Some(receiver_process_id),
-            nickname: receiver_agent_nickname.as_deref(),
-            role: receiver_agent_role.as_deref(),
-        },
-        /*spawn_request*/ None,
+        receiver_process_id,
+        &receiver_agent_nickname,
+        &receiver_agent_role,
     );
 
     let mut details = Vec::new();
@@ -299,14 +264,11 @@ pub fn close_end(ev: CollabCloseEndEvent) -> PlainHistoryCell {
     } = ev;
 
     collab_event(
-        title_with_agent(
+        receiver_title(
             "Closed",
-            AgentLabel {
-                process_id: Some(receiver_process_id),
-                nickname: receiver_agent_nickname.as_deref(),
-                role: receiver_agent_role.as_deref(),
-            },
-            /*spawn_request*/ None,
+            receiver_process_id,
+            &receiver_agent_nickname,
+            &receiver_agent_role,
         ),
         Vec::new(),
     )
@@ -322,14 +284,11 @@ pub fn resume_begin(ev: CollabResumeBeginEvent) -> PlainHistoryCell {
     } = ev;
 
     collab_event(
-        title_with_agent(
+        receiver_title(
             "Resuming",
-            AgentLabel {
-                process_id: Some(receiver_process_id),
-                nickname: receiver_agent_nickname.as_deref(),
-                role: receiver_agent_role.as_deref(),
-            },
-            /*spawn_request*/ None,
+            receiver_process_id,
+            &receiver_agent_nickname,
+            &receiver_agent_role,
         ),
         Vec::new(),
     )
@@ -346,14 +305,11 @@ pub fn resume_end(ev: CollabResumeEndEvent) -> PlainHistoryCell {
     } = ev;
 
     collab_event(
-        title_with_agent(
+        receiver_title(
             "Resumed",
-            AgentLabel {
-                process_id: Some(receiver_process_id),
-                nickname: receiver_agent_nickname.as_deref(),
-                role: receiver_agent_role.as_deref(),
-            },
-            /*spawn_request*/ None,
+            receiver_process_id,
+            &receiver_agent_nickname,
+            &receiver_agent_role,
         ),
         vec![status_summary_line(&status)],
     )
@@ -382,6 +338,19 @@ fn title_with_agent(
     title_spans_line(spans)
 }
 
+fn receiver_title(
+    prefix: &str,
+    process_id: ProcessId,
+    nickname: &Option<String>,
+    role: &Option<String>,
+) -> Line<'static> {
+    title_with_agent(
+        prefix,
+        agent_label(process_id, nickname, role),
+        /*spawn_request*/ None,
+    )
+}
+
 fn title_spans_line(mut spans: Vec<Span<'static>>) -> Line<'static> {
     let mut title = Vec::with_capacity(spans.len() + 1);
     title.push(Span::from("• ").dim());
@@ -389,12 +358,20 @@ fn title_spans_line(mut spans: Vec<Span<'static>>) -> Line<'static> {
     title.into()
 }
 
-fn agent_label_from_ref(agent: &CollabAgentRef) -> AgentLabel<'_> {
+fn agent_label<'a>(
+    process_id: ProcessId,
+    nickname: &'a Option<String>,
+    role: &'a Option<String>,
+) -> AgentLabel<'a> {
     AgentLabel {
-        process_id: Some(agent.process_id),
-        nickname: agent.agent_nickname.as_deref(),
-        role: agent.agent_role.as_deref(),
+        process_id: Some(process_id),
+        nickname: nickname.as_deref(),
+        role: role.as_deref(),
     }
+}
+
+fn agent_label_from_ref(agent: &CollabAgentRef) -> AgentLabel<'_> {
+    agent_label(agent.process_id, &agent.agent_nickname, &agent.agent_role)
 }
 
 fn agent_label_line(agent: AgentLabel<'_>) -> Line<'static> {
@@ -494,6 +471,25 @@ fn merge_wait_receivers(
     receiver_agents
 }
 
+fn sorted_unnamed_entries<'a>(
+    statuses: impl Iterator<Item = (&'a ProcessId, &'a AgentStatus)>,
+) -> Vec<CollabAgentStatusEntry> {
+    let mut entries = statuses
+        .map(|(process_id, status)| CollabAgentStatusEntry {
+            process_id: *process_id,
+            agent_nickname: None,
+            agent_role: None,
+            status: status.clone(),
+        })
+        .collect::<Vec<_>>();
+    entries.sort_by(|left, right| {
+        left.process_id
+            .to_string()
+            .cmp(&right.process_id.to_string())
+    });
+    entries
+}
+
 fn wait_complete_lines(
     statuses: &HashMap<ProcessId, AgentStatus>,
     agent_statuses: &[CollabAgentStatusEntry],
@@ -503,43 +499,18 @@ fn wait_complete_lines(
     }
 
     let entries = if agent_statuses.is_empty() {
-        let mut entries = statuses
-            .iter()
-            .map(|(process_id, status)| CollabAgentStatusEntry {
-                process_id: *process_id,
-                agent_nickname: None,
-                agent_role: None,
-                status: status.clone(),
-            })
-            .collect::<Vec<_>>();
-        entries.sort_by(|left, right| {
-            left.process_id
-                .to_string()
-                .cmp(&right.process_id.to_string())
-        });
-        entries
+        sorted_unnamed_entries(statuses.iter())
     } else {
         let mut entries = agent_statuses.to_vec();
         let seen = entries
             .iter()
             .map(|entry| entry.process_id)
             .collect::<HashSet<_>>();
-        let mut extras = statuses
-            .iter()
-            .filter(|(process_id, _)| !seen.contains(process_id))
-            .map(|(process_id, status)| CollabAgentStatusEntry {
-                process_id: *process_id,
-                agent_nickname: None,
-                agent_role: None,
-                status: status.clone(),
-            })
-            .collect::<Vec<_>>();
-        extras.sort_by(|left, right| {
-            left.process_id
-                .to_string()
-                .cmp(&right.process_id.to_string())
-        });
-        entries.extend(extras);
+        entries.extend(sorted_unnamed_entries(
+            statuses
+                .iter()
+                .filter(|(process_id, _)| !seen.contains(process_id)),
+        ));
         entries
     };
 
@@ -552,11 +523,8 @@ fn wait_complete_lines(
                 agent_role,
                 status,
             } = entry;
-            let mut spans = agent_label_spans(AgentLabel {
-                process_id: Some(process_id),
-                nickname: agent_nickname.as_deref(),
-                role: agent_role.as_deref(),
-            });
+            let mut spans =
+                agent_label_spans(agent_label(process_id, &agent_nickname, &agent_role));
             spans.push(Span::from(": ").dim());
             spans.extend(status_summary_spans(&status));
             spans.into()
@@ -566,6 +534,17 @@ fn wait_complete_lines(
 
 fn status_summary_line(status: &AgentStatus) -> Line<'static> {
     status_summary_spans(status).into()
+}
+
+fn push_preview(spans: &mut Vec<Span<'static>>, text: &str, max_graphemes: usize) {
+    let preview = truncate_text(
+        &text.split_whitespace().collect::<Vec<_>>().join(" "),
+        max_graphemes,
+    );
+    if !preview.is_empty() {
+        spans.push(Span::from(" - ").dim());
+        spans.push(Span::from(preview));
+    }
 }
 
 fn status_summary_spans(status: &AgentStatus) -> Vec<Span<'static>> {
@@ -584,27 +563,13 @@ fn status_summary_spans(status: &AgentStatus) -> Vec<Span<'static>> {
         AgentStatus::Completed(message) => {
             let mut spans = vec![Span::from("Completed").fg(crate::theme::success_color())];
             if let Some(message) = message.as_ref() {
-                let message_preview = truncate_text(
-                    &message.split_whitespace().collect::<Vec<_>>().join(" "),
-                    COLLAB_AGENT_RESPONSE_PREVIEW_GRAPHEMES,
-                );
-                if !message_preview.is_empty() {
-                    spans.push(Span::from(" - ").dim());
-                    spans.push(Span::from(message_preview));
-                }
+                push_preview(&mut spans, message, COLLAB_AGENT_RESPONSE_PREVIEW_GRAPHEMES);
             }
             spans
         }
         AgentStatus::Errored(error) => {
             let mut spans = vec![Span::from("Error").fg(crate::theme::error_color())];
-            let error_preview = truncate_text(
-                &error.split_whitespace().collect::<Vec<_>>().join(" "),
-                COLLAB_AGENT_ERROR_PREVIEW_GRAPHEMES,
-            );
-            if !error_preview.is_empty() {
-                spans.push(Span::from(" - ").dim());
-                spans.push(Span::from(error_preview));
-            }
+            push_preview(&mut spans, error, COLLAB_AGENT_ERROR_PREVIEW_GRAPHEMES);
             spans
         }
         AgentStatus::Shutdown => vec![Span::from("Shutdown")],

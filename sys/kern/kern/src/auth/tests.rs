@@ -133,15 +133,7 @@ async fn pinned_external_refresh_rotates_tokens_but_rejects_another_identity() {
 #[tokio::test]
 async fn refresh_without_id_token() {
     let chaos_home = tempdir().unwrap();
-    let fake_jwt = write_auth_file(
-        AuthFileParams {
-            openai_api_key: None,
-            chatgpt_plan_type: Some("pro".to_string()),
-            chatgpt_account_id: None,
-        },
-        chaos_home.path(),
-    )
-    .expect("failed to write auth file");
+    let fake_jwt = write_pro_auth_file(chaos_home.path());
 
     let storage = create_auth_storage_at(
         chaos_home.path().to_path_buf(),
@@ -179,15 +171,7 @@ async fn concurrent_refresh_single_flights_to_one_request() {
     use wiremock::matchers::path;
 
     let chaos_home = tempdir().unwrap();
-    write_auth_file(
-        AuthFileParams {
-            openai_api_key: None,
-            chatgpt_plan_type: Some("pro".to_string()),
-            chatgpt_account_id: None,
-        },
-        chaos_home.path(),
-    )
-    .expect("failed to write auth file");
+    write_pro_auth_file(chaos_home.path());
 
     let server = MockServer::start().await;
     let refreshed_jwt = build_fake_jwt(Some("pro"), None);
@@ -395,15 +379,7 @@ fn missing_auth_json_returns_none() {
 #[serial(codex_api_key)]
 async fn pro_account_with_no_api_key_uses_chatgpt_auth() {
     let chaos_home = tempdir().unwrap();
-    let fake_jwt = write_auth_file(
-        AuthFileParams {
-            openai_api_key: None,
-            chatgpt_plan_type: Some("pro".to_string()),
-            chatgpt_account_id: None,
-        },
-        chaos_home.path(),
-    )
-    .expect("failed to write auth file");
+    let fake_jwt = write_pro_auth_file(chaos_home.path());
 
     let auth = super::load_auth(chaos_home.path(), false, AuthCredentialsStoreMode::File)
         .unwrap()
@@ -456,6 +432,18 @@ struct AuthFileParams {
     openai_api_key: Option<String>,
     chatgpt_plan_type: Option<String>,
     chatgpt_account_id: Option<String>,
+}
+
+fn write_pro_auth_file(chaos_home: &Path) -> String {
+    write_auth_file(
+        AuthFileParams {
+            openai_api_key: None,
+            chatgpt_plan_type: Some("pro".to_string()),
+            chatgpt_account_id: None,
+        },
+        chaos_home,
+    )
+    .expect("failed to write auth file")
 }
 
 fn write_auth_file(params: AuthFileParams, chaos_home: &Path) -> std::io::Result<String> {

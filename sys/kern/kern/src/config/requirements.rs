@@ -46,6 +46,15 @@ use super::{
     DEFAULT_AGENT_MAX_DEPTH, DEFAULT_AGENT_MAX_THREADS, DEFAULT_MINION_JOB_MAX_RUNTIME_SECONDS,
 };
 
+fn non_empty_trimmed(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
 pub(crate) fn resolve_egress_url(
     configured: Option<String>,
     environment: Option<std::ffi::OsString>,
@@ -476,15 +485,10 @@ impl Config {
             .unwrap_or(crate::exec::DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS)
             .max(crate::exec::MIN_EMPTY_YIELD_TIME_MS);
 
-        let forced_chatgpt_workspace_id =
-            cfg.forced_chatgpt_workspace_id.as_ref().and_then(|value| {
-                let trimmed = value.trim();
-                if trimmed.is_empty() {
-                    None
-                } else {
-                    Some(trimmed.to_string())
-                }
-            });
+        let forced_chatgpt_workspace_id = cfg
+            .forced_chatgpt_workspace_id
+            .as_deref()
+            .and_then(non_empty_trimmed);
 
         let forced_login_method = cfg.forced_login_method;
 
@@ -504,14 +508,9 @@ impl Config {
             _ => None,
         };
 
-        let compact_prompt = compact_prompt.or(cfg.compact_prompt).and_then(|value| {
-            let trimmed = value.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_string())
-            }
-        });
+        let compact_prompt = compact_prompt
+            .or(cfg.compact_prompt)
+            .and_then(|value| non_empty_trimmed(&value));
 
         let model_instructions_path = config_profile
             .model_instructions_file

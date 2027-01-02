@@ -102,17 +102,41 @@ fn sanitize_value(value: Value) -> Value {
     }
 }
 
+pub(crate) fn anyhow_model_error(error: anyhow::Error) -> FunctionCallError {
+    FunctionCallError::RespondToModel(format!("{error:#}"))
+}
+
+pub(crate) fn model_error(message: &str) -> FunctionCallError {
+    FunctionCallError::RespondToModel(message.to_string())
+}
+
+pub(crate) fn reviewer_orchestrator(
+    session: &std::sync::Arc<crate::chaos::Session>,
+    turn: &std::sync::Arc<crate::chaos::TurnContext>,
+) -> Result<
+    crate::reviewer_orchestration::ReviewerOrchestrator<
+        crate::reviewer_orchestration::SessionReviewerBoundary,
+    >,
+    FunctionCallError,
+> {
+    crate::reviewer_orchestration::SessionReviewerBoundary::orchestrator(
+        session.clone(),
+        turn.clone(),
+    )
+    .map_err(anyhow_model_error)
+}
+
 pub(crate) fn parse_arguments<T>(arguments: &str) -> Result<T, FunctionCallError>
 where
     T: for<'de> Deserialize<'de>,
 {
-    let raw: Value = serde_json::from_str(arguments).map_err(|err| {
-        FunctionCallError::RespondToModel(format!("failed to parse function arguments: {err}"))
-    })?;
+    let raw: Value = serde_json::from_str(arguments).map_err(parse_arguments_error)?;
     let sanitized = sanitize_value(raw);
-    serde_json::from_value(sanitized).map_err(|err| {
-        FunctionCallError::RespondToModel(format!("failed to parse function arguments: {err}"))
-    })
+    serde_json::from_value(sanitized).map_err(parse_arguments_error)
+}
+
+pub(crate) fn parse_arguments_error(err: serde_json::Error) -> FunctionCallError {
+    FunctionCallError::RespondToModel(format!("failed to parse function arguments: {err}"))
 }
 
 fn parse_arguments_with_base_path<T>(

@@ -252,46 +252,36 @@ pub(crate) async fn handle_mcp_server_elicitation_request(
             meta,
             message,
             requested_schema,
-        } => match decode_meta(meta) {
-            Ok(meta) => outgoing.request_form(message, requested_schema, meta),
-            Err(error) => {
-                error!(%error, "invalid forwarded elicitation metadata");
-                submit_resolve_elicitation(
-                    server_name,
-                    request_id,
-                    ApprovalElicitationResponse::cancel(),
-                    process,
-                )
-                .await;
-                return;
-            }
-        },
+        } => decode_meta(meta).map(|meta| outgoing.request_form(message, requested_schema, meta)),
         ForwardedElicitationRequestParams::Url {
             meta,
             message,
             url,
             elicitation_id,
-        } => match decode_meta(meta) {
-            Ok(meta) => outgoing.request_url(
+        } => decode_meta(meta).map(|meta| {
+            outgoing.request_url(
                 process_id,
                 server_name.clone(),
                 elicitation_id,
                 message,
                 url,
                 meta,
-            ),
-            Err(error) => {
-                error!(%error, "invalid forwarded elicitation metadata");
-                submit_resolve_elicitation(
-                    server_name,
-                    request_id,
-                    ApprovalElicitationResponse::cancel(),
-                    process,
-                )
-                .await;
-                return;
-            }
-        },
+            )
+        }),
+    };
+    let on_response = match on_response {
+        Ok(on_response) => on_response,
+        Err(error) => {
+            error!(%error, "invalid forwarded elicitation metadata");
+            submit_resolve_elicitation(
+                server_name,
+                request_id,
+                ApprovalElicitationResponse::cancel(),
+                process,
+            )
+            .await;
+            return;
+        }
     };
 
     tokio::spawn(async move {

@@ -265,15 +265,19 @@ fn tls_config_rejects_malformed_and_mismatched_private_keys() {
     ));
 }
 
+fn otlp_request(url: String) -> http::Request<Bytes> {
+    http::Request::builder()
+        .uri(url)
+        .body(Bytes::new())
+        .expect("OTLP request")
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn http_export_client_trusts_custom_ca_without_disabling_verification() {
     let fixture = TlsFixture::new();
     let client = build_http_client(&fixture.config(false), TIMEOUT_VAR).expect("custom CA client");
     let (url, server) = fixture.server(false).await;
-    let request = http::Request::builder()
-        .uri(url)
-        .body(Bytes::new())
-        .expect("OTLP request");
+    let request = otlp_request(url);
     let response = tokio::time::timeout(Duration::from_secs(5), client.send_bytes(request))
         .await
         .expect("TLS request deadline")
@@ -290,10 +294,7 @@ async fn http_export_client_trusts_custom_ca_without_disabling_verification() {
 
     let client = build_http_client(&OtelTlsConfig::default(), TIMEOUT_VAR).expect("default client");
     let (url, server) = fixture.server(false).await;
-    let request = http::Request::builder()
-        .uri(url)
-        .body(Bytes::new())
-        .expect("OTLP request");
+    let request = otlp_request(url);
     assert!(
         tokio::time::timeout(Duration::from_secs(5), client.send_bytes(request))
             .await
@@ -311,10 +312,7 @@ async fn async_http_export_client_authenticates_with_configured_mtls_identity() 
     let client =
         build_async_http_client(Some(&fixture.config(true)), TIMEOUT_VAR).expect("mTLS client");
     let (url, server) = fixture.server(true).await;
-    let request = http::Request::builder()
-        .uri(url)
-        .body(Bytes::new())
-        .expect("OTLP request");
+    let request = otlp_request(url);
     let response = tokio::time::timeout(Duration::from_secs(5), client.send_bytes(request))
         .await
         .expect("mTLS request deadline")
@@ -331,10 +329,7 @@ async fn async_http_export_client_authenticates_with_configured_mtls_identity() 
     let client = build_async_http_client(Some(&fixture.config(false)), TIMEOUT_VAR)
         .expect("anonymous client");
     let (url, server) = fixture.server(true).await;
-    let request = http::Request::builder()
-        .uri(url)
-        .body(Bytes::new())
-        .expect("OTLP request");
+    let request = otlp_request(url);
     assert!(
         tokio::time::timeout(Duration::from_secs(5), client.send_bytes(request))
             .await

@@ -2,24 +2,21 @@ use super::*;
 use crate::representer::ResponsesRepresenter;
 use chaos_abi::FunctionToolDef;
 use chaos_abi::ReasoningConfig;
+use chaos_abi::Verbosity as VerbosityConfig;
 use chaos_test_fixtures::TEST_MODEL;
 use serde_json::json;
 
 fn make_req(model: &str) -> TurnRequest {
-    TurnRequest {
-        ephemeral: Vec::new(),
-        continuation: None,
-        model: model.to_string(),
-        instructions: String::new(),
-        input: vec![],
-        tools: vec![],
-        parallel_tool_calls: false,
-        reasoning: None,
-        output_schema: None,
-        verbosity: None,
-        turn_state: None,
-        extensions: serde_json::Map::new(),
-    }
+    crate::endpoint::test_support::empty_turn_request(model)
+}
+
+fn ultra_req(model: &str) -> TurnRequest {
+    let mut req = make_req(model);
+    req.reasoning = Some(ReasoningConfig {
+        effort: Some(chaos_abi::ReasoningEffort::Ultra),
+        summary: None,
+    });
+    req
 }
 
 #[test]
@@ -343,11 +340,7 @@ fn turn_request_converts_to_responses_api_request() {
 
 #[test]
 fn ultra_effort_clamps_to_max_on_the_wire() {
-    let mut req = make_req("gpt-5.6-sol");
-    req.reasoning = Some(ReasoningConfig {
-        effort: Some(chaos_abi::ReasoningEffort::Ultra),
-        summary: None,
-    });
+    let req = ultra_req("gpt-5.6-sol");
 
     let api_req = turn_request_to_api_request(req, &ResponsesRepresenter).unwrap();
 
@@ -364,11 +357,7 @@ fn compatible_provider_preserves_ultra_effort_on_the_wire() {
     use crate::representer::OpenwAInnabeRepresenter;
     use crate::representer::SystemRole;
 
-    let mut req = make_req("grok-4");
-    req.reasoning = Some(ReasoningConfig {
-        effort: Some(chaos_abi::ReasoningEffort::Ultra),
-        summary: None,
-    });
+    let req = ultra_req("grok-4");
 
     let representer = OpenwAInnabeRepresenter::new(SystemRole::Anywhere);
     let api_req = turn_request_to_api_request(req, &representer).unwrap();
@@ -389,18 +378,8 @@ fn extensions_populate_openai_specific_fields() {
     extensions.insert("prompt_cache_key".to_string(), json!("conv-123"));
 
     let req = TurnRequest {
-        ephemeral: Vec::new(),
-        continuation: None,
-        model: TEST_MODEL.to_string(),
-        instructions: String::new(),
-        input: vec![],
-        tools: vec![],
-        parallel_tool_calls: false,
-        reasoning: None,
-        output_schema: None,
-        verbosity: None,
-        turn_state: None,
         extensions,
+        ..crate::endpoint::test_support::empty_turn_request(TEST_MODEL)
     };
 
     let api_req = turn_request_to_api_request(req, &ResponsesRepresenter).unwrap();

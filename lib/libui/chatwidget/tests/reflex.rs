@@ -30,13 +30,7 @@ pub(super) async fn run() {
             .set_composer_text(format!("/reflex {args}"), vec![], vec![]);
         chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
         assert!(chat.bottom_pane.composer_text().is_empty());
-        let lines = drain_insert_history(&mut rx);
-        let text = lines
-            .iter()
-            .flatten()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = cells_display_text(&drain_insert_history(&mut rx));
         assert!(text.contains("Usage: /reflex"));
         assert!(!text.contains("sk-do-not-record"));
         assert!(ops.try_recv().is_err());

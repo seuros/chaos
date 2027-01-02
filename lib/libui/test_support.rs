@@ -10,10 +10,12 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
+use std::path::PathBuf;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
+use crate::render::line_utils::line_plain_text;
 use crate::render::renderable::Renderable;
 use crate::test_render::buffer_to_string;
 use crate::test_render::render_to_first_char_string;
@@ -123,15 +125,110 @@ pub(crate) fn buffer_row_string(buf: &Buffer, row: u16) -> String {
 
 /// Convert rendered text lines into plain strings with span content concatenated.
 pub(crate) fn plain_line_strings(lines: &[Line<'_>]) -> Vec<String> {
-    lines
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>()
-        })
-        .collect()
+    lines.iter().map(line_plain_text).collect()
+}
+
+/// Streamed deltas of a reply that mixes loose and tight list items.
+pub(crate) fn loose_vs_tight_deltas() -> Vec<&'static str> {
+    vec![
+        "\n\n",
+        "Loose",
+        " vs",
+        ".",
+        " tight",
+        " list",
+        " items",
+        ":\n",
+        "1",
+        ".",
+        " Tight",
+        " item",
+        "\n",
+        "2",
+        ".",
+        " Another",
+        " tight",
+        " item",
+        "\n\n",
+        "1",
+        ".",
+        " Loose",
+        " item",
+        " with",
+        " its",
+        " own",
+        " paragraph",
+        ".\n\n",
+        "  ",
+        " This",
+        " paragraph",
+        " belongs",
+        " to",
+        " the",
+        " same",
+        " list",
+        " item",
+        ".\n\n",
+        "2",
+        ".",
+        " Second",
+        " loose",
+        " item",
+        " with",
+        " a",
+        " nested",
+        " list",
+        " after",
+        " a",
+        " blank",
+        " line",
+        ".\n\n",
+        "  ",
+        " -",
+        " Nested",
+        " bullet",
+        " under",
+        " a",
+        " loose",
+        " item",
+        "\n",
+        "  ",
+        " -",
+        " Another",
+        " nested",
+        " bullet",
+        "\n\n",
+    ]
+}
+
+/// Plain rendering of [`loose_vs_tight_deltas`].
+pub(crate) fn loose_vs_tight_rendered_lines() -> Vec<String> {
+    vec![
+        "Loose vs. tight list items:".to_string(),
+        "".to_string(),
+        "1. Tight item".to_string(),
+        "2. Another tight item".to_string(),
+        "3. Loose item with its own paragraph.".to_string(),
+        "".to_string(),
+        "   This paragraph belongs to the same list item.".to_string(),
+        "4. Second loose item with a nested list after a blank line.".to_string(),
+        "    - Nested bullet under a loose item".to_string(),
+        "    - Another nested bullet".to_string(),
+    ]
+}
+
+/// Stable absolute cwd for tests that only need one.
+pub(crate) fn test_cwd() -> PathBuf {
+    // These tests only need a stable absolute cwd; using temp_dir() avoids baking Unix- or
+    // Windows-specific root semantics into the fixtures.
+    std::env::temp_dir()
+}
+
+/// Render `source` in one pass with [`test_cwd`] as the cwd.
+pub(crate) fn full_markdown_render(source: &str) -> Vec<Line<'static>> {
+    let mut rendered = Vec::new();
+    crate::markdown::append_markdown(source, None, Some(test_cwd().as_path()), &mut rendered);
+    rendered
 }
 
 /// Convert a rendered buffer into per-row strings.

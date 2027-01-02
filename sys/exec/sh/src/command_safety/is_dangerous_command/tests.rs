@@ -1,8 +1,5 @@
 use super::*;
-
-fn vec_str(items: &[&str]) -> Vec<String> {
-    items.iter().map(std::string::ToString::to_string).collect()
-}
+use crate::vec_str;
 
 #[test]
 fn rm_rf_is_dangerous() {

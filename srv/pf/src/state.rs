@@ -83,6 +83,13 @@ pub fn build_config_state(
     })
 }
 
+pub(crate) fn lowercase_set(entries: &[String]) -> HashSet<String> {
+    entries
+        .iter()
+        .map(|entry| entry.to_ascii_lowercase())
+        .collect()
+}
+
 pub fn validate_policy_against_constraints(
     config: &NetworkProxyConfig,
     constraints: &NetworkProxyConstraints,
@@ -106,11 +113,22 @@ pub fn validate_policy_against_constraints(
         validator(&candidate)
     }
 
-    fn lowercase_set(entries: &[String]) -> HashSet<String> {
-        entries
-            .iter()
-            .map(|entry| entry.to_ascii_lowercase())
-            .collect()
+    fn require_allowed(
+        field_name: &'static str,
+        candidate: bool,
+        allowed: bool,
+    ) -> Result<(), NetworkProxyConstraintError> {
+        validate(candidate, move |candidate| {
+            if *candidate && !allowed {
+                Err(invalid_value(
+                    field_name,
+                    "true",
+                    "false (disabled by system requirements)",
+                ))
+            } else {
+                Ok(())
+            }
+        })
     }
 
     fn require_managed_entries(
@@ -153,17 +171,7 @@ pub fn validate_policy_against_constraints(
     validate_domain_patterns("network.allowed_domains", &config.network.allowed_domains)?;
     validate_domain_patterns("network.denied_domains", &config.network.denied_domains)?;
     if let Some(max_enabled) = constraints.enabled {
-        validate(enabled, move |candidate| {
-            if *candidate && !max_enabled {
-                Err(invalid_value(
-                    "network.enabled",
-                    "true",
-                    "false (disabled by system requirements)",
-                ))
-            } else {
-                Ok(())
-            }
-        })?;
+        require_allowed("network.enabled", enabled, max_enabled)?;
     }
 
     if let Some(max_mode) = constraints.mode {
@@ -180,74 +188,33 @@ pub fn validate_policy_against_constraints(
         })?;
     }
 
-    let allow_upstream_proxy = constraints.allow_upstream_proxy;
-    validate(
+    require_allowed(
+        "network.allow_upstream_proxy",
         config.network.allow_upstream_proxy,
-        move |candidate| match allow_upstream_proxy {
-            Some(true) | None => Ok(()),
-            Some(false) => {
-                if *candidate {
-                    Err(invalid_value(
-                        "network.allow_upstream_proxy",
-                        "true",
-                        "false (disabled by system requirements)",
-                    ))
-                } else {
-                    Ok(())
-                }
-            }
-        },
+        constraints.allow_upstream_proxy != Some(false),
     )?;
 
-    let allow_non_loopback_proxy = constraints.dangerously_allow_non_loopback_proxy;
-    validate(
+    require_allowed(
+        "network.dangerously_allow_non_loopback_proxy",
         config.network.dangerously_allow_non_loopback_proxy,
-        move |candidate| match allow_non_loopback_proxy {
-            Some(true) | None => Ok(()),
-            Some(false) => {
-                if *candidate {
-                    Err(invalid_value(
-                        "network.dangerously_allow_non_loopback_proxy",
-                        "true",
-                        "false (disabled by system requirements)",
-                    ))
-                } else {
-                    Ok(())
-                }
-            }
-        },
+        constraints.dangerously_allow_non_loopback_proxy != Some(false),
     )?;
 
     let allow_all_unix_sockets = constraints
         .dangerously_allow_all_unix_sockets
         .unwrap_or(constraints.allow_unix_sockets.is_none());
-    validate(
+    require_allowed(
+        "network.dangerously_allow_all_unix_sockets",
         config.network.dangerously_allow_all_unix_sockets,
-        move |candidate| {
-            if *candidate && !allow_all_unix_sockets {
-                Err(invalid_value(
-                    "network.dangerously_allow_all_unix_sockets",
-                    "true",
-                    "false (disabled by system requirements)",
-                ))
-            } else {
-                Ok(())
-            }
-        },
+        allow_all_unix_sockets,
     )?;
 
     if let Some(allow_local_binding) = constraints.allow_local_binding {
-        validate(config.network.allow_local_binding, move |candidate| {
-            if *candidate && !allow_local_binding {
-                Err(invalid_value(
-                    "network.allow_local_binding",
-                    "true",
-                    "false (disabled by system requirements)",
-                ))
-            } else {
-                Ok(())
-            }
-        })?;
+        require_allowed(
+            "network.allow_local_binding",
+            config.network.allow_local_binding,
+            allow_local_binding,
+        )?;
     }
 
     if let Some(allowed_domains) = &constraints.allowed_domains {

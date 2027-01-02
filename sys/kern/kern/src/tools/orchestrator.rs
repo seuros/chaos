@@ -248,19 +248,10 @@ impl ToolOrchestrator {
                 } else {
                     None
                 };
-                if network_policy_decision.is_some() && network_approval_context.is_none() {
-                    return Err(ToolError::Chaos(ChaosErr::Sandbox(SandboxErr::Denied {
-                        output,
-                        network_policy_decision,
-                    })));
-                }
-                if !tool.escalate_on_failure() {
-                    return Err(ToolError::Chaos(ChaosErr::Sandbox(SandboxErr::Denied {
-                        output,
-                        network_policy_decision,
-                    })));
-                }
-                if !tool.allows_no_sandbox_retry(req) {
+                if (network_policy_decision.is_some() && network_approval_context.is_none())
+                    || !tool.escalate_on_failure()
+                    || !tool.allows_no_sandbox_retry(req)
+                {
                     return Err(ToolError::Chaos(ChaosErr::Sandbox(SandboxErr::Denied {
                         output,
                         network_policy_decision,

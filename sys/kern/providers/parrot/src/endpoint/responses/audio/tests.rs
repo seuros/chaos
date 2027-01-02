@@ -1,7 +1,7 @@
 use super::splice;
-use crate::auth::AuthProvider;
 use crate::common::ResponsesApiRequest;
 use crate::endpoint::responses::{ResponsesClient, ResponsesOptions};
+use crate::endpoint::test_support::DummyAuth;
 use crate::error::ApiError;
 use crate::provider::Provider;
 use chaos_client::{Egress, HttpTransport, Request, Response, StreamResponse, TransportError};
@@ -76,14 +76,6 @@ fn fails_without_mutating_the_body_on_missing_or_duplicate_placeholder() {
     }
 }
 
-struct NoAuth;
-
-impl AuthProvider for NoAuth {
-    fn bearer_token(&self) -> Option<String> {
-        None
-    }
-}
-
 struct TestTransport(Option<Value>);
 
 impl HttpTransport for TestTransport {
@@ -139,7 +131,8 @@ async fn live_audio_requires_a_direct_non_storing_chatgpt_route() {
         (CHATGPT_BACKEND_BASE, true, false),
         (CHATGPT_BACKEND_BASE, false, true),
     ] {
-        let client = ResponsesClient::new(TestTransport(None), provider(base_url, egress), NoAuth);
+        let client =
+            ResponsesClient::new(TestTransport(None), provider(base_url, egress), DummyAuth);
         let options = ResponsesOptions {
             audio_clips: vec![(NONCE.into(), URL.into())],
             ..Default::default()
@@ -157,7 +150,7 @@ async fn rejects_multiple_live_clips_before_transport() {
     let client = ResponsesClient::new(
         TestTransport(None),
         provider(CHATGPT_BACKEND_BASE, false),
-        NoAuth,
+        DummyAuth,
     );
     for second_nonce in [NONCE, "123456789abc4def"] {
         let options = ResponsesOptions {
@@ -191,7 +184,7 @@ async fn sends_audio_on_the_allowed_route_and_keeps_audio_free_requests_unchange
         let client = ResponsesClient::new(
             TestTransport(Some(expected)),
             provider(base_url, egress),
-            NoAuth,
+            DummyAuth,
         );
         let result = client.stream_request(request, options).await;
         assert!(

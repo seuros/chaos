@@ -209,6 +209,11 @@ impl Daemon {
         Ok(())
     }
 
+    async fn post_request(&self, path: &str, request: &str) -> Result<Value> {
+        self.api("POST", path, Some(json!({"request": request})), false)
+            .await
+    }
+
     async fn api(
         &self,
         method: &str,
@@ -322,21 +327,21 @@ struct ToolProcess(PathBuf);
 impl ToolProcess {
     fn alive(&self) -> Result<bool> {
         let pid = std::fs::read_to_string(&self.0)?;
-        Ok(std::process::Command::new("/bin/kill")
-            .args(["-0", pid.trim()])
+        Ok(Self::kill("-0", &pid)?.success())
+    }
+
+    fn kill(signal: &str, pid: &str) -> std::io::Result<std::process::ExitStatus> {
+        std::process::Command::new("/bin/kill")
+            .args([signal, pid.trim()])
             .stderr(Stdio::null())
-            .status()?
-            .success())
+            .status()
     }
 }
 
 impl Drop for ToolProcess {
     fn drop(&mut self) {
         if let Ok(pid) = std::fs::read_to_string(&self.0) {
-            let _ = std::process::Command::new("/bin/kill")
-                .args(["-KILL", pid.trim()])
-                .stderr(Stdio::null())
-                .status();
+            let _ = Self::kill("-KILL", &pid);
         }
     }
 }
@@ -468,21 +473,11 @@ async fn real_daemon_steering_receipts_webhook_and_sigkill_recovery() -> Result<
     let turn = "00000000-0000-4000-8000-000000000001";
     let turn_path = format!("{session_path}/turns/{turn}");
     daemon
-        .api(
-            "POST",
-            &turn_path,
-            Some(json!({"request":"run the harmless command"})),
-            false,
-        )
+        .post_request(&turn_path, "run the harmless command")
         .await?;
     wait_requests(&provider, 2).await?;
     daemon
-        .api(
-            "POST",
-            &format!("{turn_path}/steer"),
-            Some(json!({"request":"E2E_STEERING_MARKER"})),
-            false,
-        )
+        .post_request(&format!("{turn_path}/steer"), "E2E_STEERING_MARKER")
         .await?;
     release
         .send(())
@@ -558,12 +553,7 @@ async fn real_daemon_steering_receipts_webhook_and_sigkill_recovery() -> Result<
     let tool = ToolProcess(daemon.work.join("child.pid"));
     daemon.wait_status(&session_path, "session", "idle").await?;
     daemon
-        .api(
-            "POST",
-            &interrupt_path,
-            Some(json!({"request":"start the bounded test child"})),
-            false,
-        )
+        .post_request(&interrupt_path, "start the bounded test child")
         .await?;
     tokio::time::timeout(WAIT, async {
         while std::fs::read_to_string(&tool.0).map_or(true, |pid| pid.trim().is_empty()) {
@@ -600,12 +590,7 @@ async fn real_daemon_steering_receipts_webhook_and_sigkill_recovery() -> Result<
     let crash_path = format!("{session_path}/turns/{crash_turn}");
     daemon.wait_status(&session_path, "session", "idle").await?;
     daemon
-        .api(
-            "POST",
-            &crash_path,
-            Some(json!({"request":"hold this response until killed"})),
-            false,
-        )
+        .post_request(&crash_path, "hold this response until killed")
         .await?;
     wait_requests(&provider, 5).await?;
     let generation = daemon.generation.clone();

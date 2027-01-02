@@ -1,7 +1,7 @@
 use chaos_kern::machine_status::{MachineStatus, MachineWarning};
 
 use super::super::machine::Source;
-use super::super::{BarWidget, Content, Tone};
+use super::super::{BarWidget, Content};
 
 pub(in crate::top_bar) fn new(source: Source) -> BarWidget {
     super::observed("disk", 210, source, present)
@@ -26,14 +26,8 @@ fn present(status: &MachineStatus) -> Content {
         // not a reason to hide the disk indicator. No snapshot is handled above.
         None => "disk ?".into(),
     };
-    let tone = if status
-        .warnings
-        .iter()
-        .any(|warning| matches!(warning, MachineWarning::LowDiskSpace { .. }))
-    {
-        Tone::Error
-    } else {
-        Tone::Normal
-    };
+    let tone = super::error_tone_if(status, |warning| {
+        matches!(warning, MachineWarning::LowDiskSpace { .. })
+    });
     Content::new(text).tone(tone)
 }

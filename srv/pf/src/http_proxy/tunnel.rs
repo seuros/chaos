@@ -1,4 +1,5 @@
 #[cfg(target_os = "macos")]
+use super::helpers::network_mode;
 use super::helpers::remove_hop_by_hop_request_headers;
 use crate::mitm;
 use crate::policy::normalize_host;
@@ -57,11 +58,7 @@ where
 }
 
 pub(super) async fn http_connect_proxy(upgraded: Upgraded) -> Result<(), Infallible> {
-    let mode = upgraded
-        .extensions()
-        .get_ref::<NetworkMode>()
-        .copied()
-        .unwrap_or(NetworkMode::Full);
+    let mode = network_mode(&upgraded);
 
     let Some(target) = upgraded
         .extensions()

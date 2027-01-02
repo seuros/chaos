@@ -24,6 +24,15 @@ fn policy_ctx(
     }
 }
 
+fn request(method: Method, uri: &str, host: &str) -> Request {
+    Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(HOST, host)
+        .body(Body::empty())
+        .unwrap()
+}
+
 #[tokio::test]
 async fn mitm_policy_blocks_disallowed_method_and_records_telemetry() {
     let app_state = Arc::new(network_proxy_state_for_policy(NetworkProxySettings {
@@ -31,12 +40,7 @@ async fn mitm_policy_blocks_disallowed_method_and_records_telemetry() {
         ..NetworkProxySettings::default()
     }));
     let ctx = policy_ctx(app_state.clone(), NetworkMode::Limited, "example.com", 443);
-    let req = Request::builder()
-        .method(Method::POST)
-        .uri("/v1/responses?api_key=secret")
-        .header(HOST, "example.com")
-        .body(Body::empty())
-        .unwrap();
+    let req = request(Method::POST, "/v1/responses?api_key=secret", "example.com");
 
     let response = mitm_blocking_response(&req, &ctx)
         .await
@@ -64,12 +68,7 @@ async fn mitm_policy_rejects_host_mismatch() {
         ..NetworkProxySettings::default()
     }));
     let ctx = policy_ctx(app_state.clone(), NetworkMode::Full, "example.com", 443);
-    let req = Request::builder()
-        .method(Method::GET)
-        .uri("/")
-        .header(HOST, "evil.example")
-        .body(Body::empty())
-        .unwrap();
+    let req = request(Method::GET, "/", "evil.example");
 
     let response = mitm_blocking_response(&req, &ctx)
         .await
@@ -88,12 +87,7 @@ async fn mitm_policy_rechecks_local_private_target_after_connect() {
         ..NetworkProxySettings::default()
     }));
     let ctx = policy_ctx(app_state.clone(), NetworkMode::Full, "10.0.0.1", 443);
-    let req = Request::builder()
-        .method(Method::GET)
-        .uri("/health?token=secret")
-        .header(HOST, "10.0.0.1")
-        .body(Body::empty())
-        .unwrap();
+    let req = request(Method::GET, "/health?token=secret", "10.0.0.1");
 
     let response = mitm_blocking_response(&req, &ctx)
         .await

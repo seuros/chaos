@@ -2,7 +2,7 @@ use chaos_abi::{
     AbiError, ContentItem, FunctionToolDef, ModelAdapter, ReasoningConfig, ReasoningEffort,
     ReasoningSummary, ResponseItem, ToolDef, TurnEvent, TurnRequest,
 };
-use chaos_client::{Egress, RamaTransport};
+use chaos_client::RamaTransport;
 use chaos_ipc::models::FunctionCallOutputPayload;
 use chaos_parrot::openai::{OpenAiAdapter, StaticAuthProvider};
 use chaos_parrot::{Provider, SessionRepresenter};
@@ -80,6 +80,22 @@ fn sse(items: &[Value]) -> TestResult<ResponseTemplate> {
     Ok(ResponseTemplate::new(200).set_body_raw(body, "text/event-stream"))
 }
 
+async fn mount_responses(
+    gateway: &MockServer,
+    responses_path: &str,
+    upstream: &str,
+    reply: ResponseTemplate,
+) {
+    Mock::given(method("POST"))
+        .and(path(responses_path))
+        .and(header("authorization", "Bearer kimi-test-key"))
+        .and(header("x-lsd-upstream", upstream))
+        .respond_with(reply)
+        .expect(1)
+        .mount(gateway)
+        .await;
+}
+
 async fn collect(
     adapter: &OpenAiAdapter<StaticAuthProvider>,
     request: TurnRequest,
@@ -116,7 +132,7 @@ async fn kimi_discovery_and_reasoning_tool_round_trip_use_the_selected_endpoint(
             base_url.into(),
             false,
         );
-        provider.egress = Some(Egress::parse(&format!("{}/egress/chaos", gateway.uri())).unwrap());
+        provider.egress = Some(super::gateway_egress(&gateway));
         provider.retry.max_attempts = 1;
         let adapter = OpenAiAdapter::new(
             RamaTransport::default_client_with_egress(provider.egress.clone()),
@@ -166,14 +182,8 @@ async fn kimi_discovery_and_reasoning_tool_round_trip_use_the_selected_endpoint(
             "arguments": "{}"
         });
         let responses_path = format!("/egress/chaos{api_path}/responses");
-        Mock::given(method("POST"))
-            .and(path(&responses_path))
-            .and(header("authorization", "Bearer kimi-test-key"))
-            .and(header("x-lsd-upstream", upstream))
-            .respond_with(sse(&[reasoning.clone(), call]).unwrap())
-            .expect(1)
-            .mount(&gateway)
-            .await;
+        let reply = sse(&[reasoning.clone(), call]).unwrap();
+        mount_responses(&gateway, &responses_path, upstream, reply).await;
 
         let mut request = turn(model, vec![]);
         request.reasoning.as_mut().unwrap().effort = Some(ReasoningEffort::None);
@@ -206,21 +216,13 @@ async fn kimi_discovery_and_reasoning_tool_round_trip_use_the_selected_endpoint(
         gateway.verify().await;
         gateway.reset().await;
 
-        Mock::given(method("POST"))
-            .and(path(&responses_path))
-            .and(header("authorization", "Bearer kimi-test-key"))
-            .and(header("x-lsd-upstream", upstream))
-            .respond_with(
-                sse(&[json!({
-                    "type": "message",
-                    "role": "assistant",
-                    "content": [{"type": "output_text", "text": "Done."}]
-                })])
-                .unwrap(),
-            )
-            .expect(1)
-            .mount(&gateway)
-            .await;
+        let reply = sse(&[json!({
+            "type": "message",
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": "Done."}]
+        })])
+        .unwrap();
+        mount_responses(&gateway, &responses_path, upstream, reply).await;
         let events = collect(&adapter, turn(model, history)).await.unwrap();
         assert!(events.iter().any(|event| matches!(
             event,

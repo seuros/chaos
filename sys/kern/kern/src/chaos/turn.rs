@@ -18,7 +18,6 @@ use chaos_ipc::protocol::HookRunSummary;
 use chaos_ipc::protocol::RolloutItem;
 use chaos_ipc::protocol::SessionSource;
 use chaos_ipc::protocol::SubAgentSource;
-use chaos_ipc::protocol::TurnStartedEvent;
 use chaos_ipc::protocol::WarningEvent;
 use chaos_ipc::user_input::UserInput;
 use jiff::Timestamp;
@@ -331,11 +330,7 @@ async fn run_turn_inner(
         return None;
     }
 
-    let event = EventMsg::TurnStarted(TurnStartedEvent {
-        turn_id: turn_context.sub_id.clone(),
-        model_context_window: turn_context.model_context_window(),
-        collaboration_mode_kind: turn_context.collaboration_mode.mode,
-    });
+    let event = turn_context.turn_started_event();
     sess.send_event(&turn_context, event).await;
     let _mcp_tools = if turn_context.apps_enabled() {
         match sess
@@ -1221,10 +1216,7 @@ pub(crate) async fn built_tools(
             catalog_tools,
             halluacinate: sess.services.halluacinate.clone(),
             plan_mode,
-            tool_groups: Some(crate::tools::groups::ToolGroupFilter {
-                catalog: &sess.services.tool_group_catalog,
-                state: sess.tool_group_state(),
-            }),
+            tool_groups: Some(crate::tools::groups::ToolGroupFilter::for_session(&sess)),
         },
     )))
 }

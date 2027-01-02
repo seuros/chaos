@@ -249,13 +249,7 @@ pub fn prepend_path_entry_for_chaos_aliases() -> std::io::Result<Arg0PathEntryGu
         .tempdir_in(&temp_root)?;
     let path = temp_dir.path();
 
-    let lock_path = path.join(LOCK_FILENAME);
-    let lock_file = File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&lock_path)?;
+    let lock_file = create_lock(path)?;
     lock_file.try_lock()?;
 
     for filename in &[APPLY_PATCH_ARG0, alcatraz::HELPER_ARG0, EXECVE_WRAPPER_ARG0] {
@@ -281,6 +275,16 @@ pub fn prepend_path_entry_for_chaos_aliases() -> std::io::Result<Arg0PathEntryGu
     }
 
     Ok(Arg0PathEntryGuard::new(temp_dir, lock_file))
+}
+
+fn create_lock(dir: &Path) -> std::io::Result<File> {
+    let lock_path = dir.join(LOCK_FILENAME);
+    File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path)
 }
 
 fn janitor_cleanup(temp_root: &Path) -> std::io::Result<()> {

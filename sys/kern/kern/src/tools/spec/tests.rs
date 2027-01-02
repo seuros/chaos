@@ -1393,25 +1393,8 @@ fn assert_model_tools(
     let router = ToolRouter::from_config(
         &tools_config,
         ToolRouterParams {
-            mcp_tools: None,
-            app_tools: None,
-            dynamic_tools: &[],
-            catalog_tools: {
-                use chaos_traits::catalog::CatalogRegistration;
-                use std::collections::HashSet;
-                let mut seen = HashSet::new();
-                inventory::iter::<CatalogRegistration>
-                    .into_iter()
-                    .filter(|reg| seen.insert(reg.name))
-                    .flat_map(|reg| {
-                        let name = reg.name.to_string();
-                        (reg.tools)().into_iter().map(move |t| (name.clone(), t))
-                    })
-                    .collect()
-            },
-            halluacinate: None,
-            plan_mode: false,
-            tool_groups: None,
+            catalog_tools: super::registry::registered_catalog_tools(),
+            ..ToolRouterParams::bare(&[])
         },
     );
     let model_visible_specs = router.model_visible_specs();
@@ -2034,38 +2017,40 @@ fn kernel_integer_tool_fields_are_advertised_as_integer() {
         }
     }
 
-    let ToolSpec::Function(tool) = create_read_session_history_tool() else {
-        panic!("read_session_history should be a function tool");
-    };
-    for field in ["before_seq", "max_items", "max_bytes"] {
-        assert_integer(&tool.parameters, field);
+    fn assert_integers(name: &str, spec: ToolSpec, fields: &[&str]) {
+        let ToolSpec::Function(tool) = spec else {
+            panic!("{name} should be a function tool");
+        };
+        for field in fields {
+            assert_integer(&tool.parameters, field);
+        }
     }
 
-    let ToolSpec::Function(tool) = create_search_session_history_tool() else {
-        panic!("search_session_history should be a function tool");
-    };
-    for field in ["before_seq", "max_results", "max_bytes"] {
-        assert_integer(&tool.parameters, field);
-    }
-
-    let ToolSpec::Function(tool) = create_exec_command_tool(true, false) else {
-        panic!("exec_command should be a function tool");
-    };
-    for field in ["yield_time_ms", "max_output_tokens"] {
-        assert_integer(&tool.parameters, field);
-    }
-
-    let ToolSpec::Function(tool) = create_write_stdin_tool() else {
-        panic!("write_stdin should be a function tool");
-    };
-    for field in ["session_id", "yield_time_ms", "max_output_tokens"] {
-        assert_integer(&tool.parameters, field);
-    }
-
-    let ToolSpec::Function(tool) = crate::tools::handlers::resume_attested_review::tool() else {
-        panic!("resume_attested_review should be a function tool");
-    };
-    assert_integer(&tool.parameters, "wait_ms");
+    assert_integers(
+        "read_session_history",
+        create_read_session_history_tool(),
+        &["before_seq", "max_items", "max_bytes"],
+    );
+    assert_integers(
+        "search_session_history",
+        create_search_session_history_tool(),
+        &["before_seq", "max_results", "max_bytes"],
+    );
+    assert_integers(
+        "exec_command",
+        create_exec_command_tool(true, false),
+        &["yield_time_ms", "max_output_tokens"],
+    );
+    assert_integers(
+        "write_stdin",
+        create_write_stdin_tool(),
+        &["session_id", "yield_time_ms", "max_output_tokens"],
+    );
+    assert_integers(
+        "resume_attested_review",
+        crate::tools::handlers::resume_attested_review::tool(),
+        &["wait_ms"],
+    );
 
     let output = super::schemas::exec_output_schema();
     assert_eq!(output["properties"]["wall_time_seconds"]["type"], "number");

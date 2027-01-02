@@ -119,27 +119,27 @@ async fn create_test_git_repo_with_remote(temp_dir: &TempDir) -> (PathBuf, Strin
         .await
         .expect("Failed to init bare remote");
 
-    Command::new("git")
-        .args(["remote", "add", "origin", remote_path.to_str().unwrap()])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to add remote");
+    git(
+        &repo_path,
+        &["remote", "add", "origin", remote_path.to_str().unwrap()],
+        "Failed to add remote",
+    )
+    .await;
 
-    let output = Command::new("git")
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to get branch");
+    let output = git(
+        &repo_path,
+        &["rev-parse", "--abbrev-ref", "HEAD"],
+        "Failed to get branch",
+    )
+    .await;
     let branch = String::from_utf8(output.stdout).unwrap().trim().to_string();
 
-    Command::new("git")
-        .args(["push", "-u", "origin", &branch])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to push initial commit");
+    git(
+        &repo_path,
+        &["push", "-u", "origin", &branch],
+        "Failed to push initial commit",
+    )
+    .await;
 
     (repo_path, branch)
 }
@@ -181,28 +181,28 @@ async fn test_collect_git_info_with_remote() {
     let repo_path = create_test_git_repo(&temp_dir).await;
 
     // Add a remote origin
-    Command::new("git")
-        .args([
+    git(
+        &repo_path,
+        &[
             "remote",
             "add",
             "origin",
             "https://github.com/example/repo.git",
-        ])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to add remote");
+        ],
+        "Failed to add remote",
+    )
+    .await;
 
     let git_info = collect_git_info(&repo_path)
         .await
         .expect("Should collect git info from repo");
 
-    let remote_url_output = Command::new("git")
-        .args(["remote", "get-url", "origin"])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to read remote url");
+    let remote_url_output = git(
+        &repo_path,
+        &["remote", "get-url", "origin"],
+        "Failed to read remote url",
+    )
+    .await;
     // Some dev environments rewrite remotes (e.g., force SSH), so compare against
     // whatever URL Git reports instead of a fixed placeholder.
     let expected_remote = String::from_utf8(remote_url_output.stdout)
@@ -220,21 +220,16 @@ async fn test_collect_git_info_detached_head() {
     let repo_path = create_test_git_repo(&temp_dir).await;
 
     // Get the current commit hash
-    let output = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to get HEAD");
+    let output = git(&repo_path, &["rev-parse", "HEAD"], "Failed to get HEAD").await;
     let commit_hash = String::from_utf8(output.stdout).unwrap().trim().to_string();
 
     // Checkout the commit directly (detached HEAD)
-    Command::new("git")
-        .args(["checkout", &commit_hash])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to checkout commit");
+    git(
+        &repo_path,
+        &["checkout", &commit_hash],
+        "Failed to checkout commit",
+    )
+    .await;
 
     let git_info = collect_git_info(&repo_path)
         .await
@@ -252,12 +247,12 @@ async fn test_collect_git_info_with_branch() {
     let repo_path = create_test_git_repo(&temp_dir).await;
 
     // Create and checkout a new branch
-    Command::new("git")
-        .args(["checkout", "-b", "feature-branch"])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to create branch");
+    git(
+        &repo_path,
+        &["checkout", "-b", "feature-branch"],
+        "Failed to create branch",
+    )
+    .await;
 
     let git_info = collect_git_info(&repo_path)
         .await
@@ -294,17 +289,30 @@ async fn test_get_has_changes_detects_tracked_and_untracked_changes() {
     assert_eq!(get_has_changes(&repo_path).await, Some(true));
 }
 
+async fn git(repo_path: &Path, args: &[&str], failure: &str) -> std::process::Output {
+    Command::new("git")
+        .args(args)
+        .current_dir(repo_path)
+        .output()
+        .await
+        .expect(failure)
+}
+
+async fn rev_parse_remote(repo_path: &Path, branch: &str) -> std::process::Output {
+    git(
+        repo_path,
+        &["rev-parse", &format!("origin/{branch}")],
+        "Failed to rev-parse remote",
+    )
+    .await
+}
+
 #[tokio::test]
 async fn test_get_git_working_tree_state_clean_repo() {
     let temp_dir = TempDir::new().expect("Failed to create temp dir");
     let (repo_path, branch) = create_test_git_repo_with_remote(&temp_dir).await;
 
-    let remote_sha = Command::new("git")
-        .args(["rev-parse", &format!("origin/{branch}")])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to rev-parse remote");
+    let remote_sha = rev_parse_remote(&repo_path, &branch).await;
     let remote_sha = String::from_utf8(remote_sha.stdout)
         .unwrap()
         .trim()
@@ -326,12 +334,7 @@ async fn test_get_git_working_tree_state_with_changes() {
     fs::write(&tracked, "modified").unwrap();
     fs::write(repo_path.join("untracked.txt"), "new").unwrap();
 
-    let remote_sha = Command::new("git")
-        .args(["rev-parse", &format!("origin/{branch}")])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to rev-parse remote");
+    let remote_sha = rev_parse_remote(&repo_path, &branch).await;
     let remote_sha = String::from_utf8(remote_sha.stdout)
         .unwrap()
         .trim()
@@ -350,32 +353,32 @@ async fn test_get_git_working_tree_state_branch_fallback() {
     let temp_dir = TempDir::new().expect("Failed to create temp dir");
     let (repo_path, _branch) = create_test_git_repo_with_remote(&temp_dir).await;
 
-    Command::new("git")
-        .args(["checkout", "-b", "feature"])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to create feature branch");
-    Command::new("git")
-        .args(["push", "-u", "origin", "feature"])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to push feature branch");
+    git(
+        &repo_path,
+        &["checkout", "-b", "feature"],
+        "Failed to create feature branch",
+    )
+    .await;
+    git(
+        &repo_path,
+        &["push", "-u", "origin", "feature"],
+        "Failed to push feature branch",
+    )
+    .await;
 
-    Command::new("git")
-        .args(["checkout", "-b", "local-branch"])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to create local branch");
+    git(
+        &repo_path,
+        &["checkout", "-b", "local-branch"],
+        "Failed to create local branch",
+    )
+    .await;
 
-    let remote_sha = Command::new("git")
-        .args(["rev-parse", "origin/feature"])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to rev-parse remote");
+    let remote_sha = git(
+        &repo_path,
+        &["rev-parse", "origin/feature"],
+        "Failed to rev-parse remote",
+    )
+    .await;
     let remote_sha = String::from_utf8(remote_sha.stdout)
         .unwrap()
         .trim()
@@ -500,30 +503,20 @@ async fn test_get_git_working_tree_state_unpushed_commit() {
     let temp_dir = TempDir::new().expect("Failed to create temp dir");
     let (repo_path, branch) = create_test_git_repo_with_remote(&temp_dir).await;
 
-    let remote_sha = Command::new("git")
-        .args(["rev-parse", &format!("origin/{branch}")])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to rev-parse remote");
+    let remote_sha = rev_parse_remote(&repo_path, &branch).await;
     let remote_sha = String::from_utf8(remote_sha.stdout)
         .unwrap()
         .trim()
         .to_string();
 
     fs::write(repo_path.join("test.txt"), "updated").unwrap();
-    Command::new("git")
-        .args(["add", "test.txt"])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to add file");
-    Command::new("git")
-        .args(["commit", "-m", "local change"])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to commit");
+    git(&repo_path, &["add", "test.txt"], "Failed to add file").await;
+    git(
+        &repo_path,
+        &["commit", "-m", "local change"],
+        "Failed to commit",
+    )
+    .await;
 
     let state = git_diff_to_remote(&repo_path)
         .await

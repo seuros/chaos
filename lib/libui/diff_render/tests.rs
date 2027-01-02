@@ -1,4 +1,5 @@
 use super::*;
+use crate::render::line_utils::line_plain_text;
 use crate::test_support::render_test_backend_debug;
 macro_rules! assert_snapshot {
     ($($arg:tt)*) => {
@@ -38,6 +39,29 @@ use inline::{
     wrap_styled_spans,
 };
 
+fn update_change(unified_diff: String) -> FileChange {
+    FileChange::Update {
+        unified_diff,
+        move_path: None,
+    }
+}
+
+fn add_change(content: &str) -> FileChange {
+    FileChange::Add {
+        content: content.to_string(),
+    }
+}
+
+fn delete_change(content: &str) -> FileChange {
+    FileChange::Delete {
+        content: content.to_string(),
+    }
+}
+
+fn fallback_line_bg(kind: DiffLineType, theme: DiffTheme, color_level: DiffColorLevel) -> Style {
+    style_line_bg_for(kind, fallback_diff_backgrounds(theme, color_level))
+}
+
 fn diff_summary_for_tests(
     changes: &HashMap<PathBuf, FileChange>,
 ) -> Vec<ratatui::text::Line<'static>> {
@@ -71,12 +95,7 @@ fn line_display_width(line: &ratatui::text::Line<'static>) -> usize {
 fn snapshot_lines_text(name: &str, lines: &[ratatui::text::Line<'static>]) {
     let text = lines
         .iter()
-        .map(|l| {
-            l.spans
-                .iter()
-                .map(|s| s.content.as_ref())
-                .collect::<String>()
-        })
+        .map(line_plain_text)
         .map(|s| s.trim_end().to_string())
         .collect::<Vec<_>>()
         .join("\n");
@@ -90,13 +109,7 @@ fn diff_gallery_changes() -> HashMap<PathBuf, FileChange> {
         "fn greet(name: &str) {\n    println!(\"hello\");\n    println!(\"bye\");\n}\n";
     let rust_modified = "fn greet(name: &str) {\n    println!(\"hello {name}\");\n    println!(\"emoji: 🚀✨ and CJK: 你好世界\");\n}\n";
     let rust_patch = diffy::create_patch(rust_original, rust_modified).to_string();
-    changes.insert(
-        PathBuf::from("src/lib.rs"),
-        FileChange::Update {
-            unified_diff: rust_patch,
-            move_path: None,
-        },
-    );
+    changes.insert(PathBuf::from("src/lib.rs"), update_change(rust_patch));
 
     let py_original = "def add(a, b):\n\treturn a + b\n\nprint(add(1, 2))\n";
     let py_modified = "def add(a, b):\n\treturn a + b + 42\n\nprint(add(1, 2))\n";
@@ -111,29 +124,20 @@ fn diff_gallery_changes() -> HashMap<PathBuf, FileChange> {
 
     changes.insert(
         PathBuf::from("assets/banner.txt"),
-        FileChange::Add {
-            content: "HEADER\tVALUE\nrocket\t🚀\ncity\t東京\n".to_string(),
-        },
+        add_change("HEADER\tVALUE\nrocket\t🚀\ncity\t東京\n"),
     );
     changes.insert(
         PathBuf::from("examples/new_sample.rs"),
-        FileChange::Add {
-            content: "pub fn greet(name: &str) {\n    println!(\"Hello, {name}!\");\n}\n"
-                .to_string(),
-        },
+        add_change("pub fn greet(name: &str) {\n    println!(\"Hello, {name}!\");\n}\n"),
     );
 
     changes.insert(
         PathBuf::from("tmp/obsolete.log"),
-        FileChange::Delete {
-            content: "old line 1\nold line 2\nold line 3\n".to_string(),
-        },
+        delete_change("old line 1\nold line 2\nold line 3\n"),
     );
     changes.insert(
         PathBuf::from("legacy/old_script.py"),
-        FileChange::Delete {
-            content: "def legacy(x):\n    return x + 1\nprint(legacy(3))\n".to_string(),
-        },
+        delete_change("def legacy(x):\n    return x + 1\nprint(legacy(3))\n"),
     );
 
     changes
@@ -270,13 +274,7 @@ fn ui_snapshot_apply_update_block() {
     let modified = "line one\nline two changed\nline three\n";
     let patch = diffy::create_patch(original, modified).to_string();
 
-    changes.insert(
-        PathBuf::from("example.txt"),
-        FileChange::Update {
-            unified_diff: patch,
-            move_path: None,
-        },
-    );
+    changes.insert(PathBuf::from("example.txt"), update_change(patch));
 
     let lines = diff_summary_for_tests(&changes);
 
@@ -306,20 +304,9 @@ fn ui_snapshot_apply_multiple_files_block() {
     let mut changes: HashMap<PathBuf, FileChange> = HashMap::new();
 
     let patch_a = diffy::create_patch("one\n", "one changed\n").to_string();
-    changes.insert(
-        PathBuf::from("a.txt"),
-        FileChange::Update {
-            unified_diff: patch_a,
-            move_path: None,
-        },
-    );
+    changes.insert(PathBuf::from("a.txt"), update_change(patch_a));
 
-    changes.insert(
-        PathBuf::from("b.txt"),
-        FileChange::Add {
-            content: "new\n".to_string(),
-        },
-    );
+    changes.insert(PathBuf::from("b.txt"), add_change("new\n"));
 
     let lines = diff_summary_for_tests(&changes);
 
@@ -328,12 +315,7 @@ fn ui_snapshot_apply_multiple_files_block() {
 
 fn ui_snapshot_apply_add_block() {
     let mut changes: HashMap<PathBuf, FileChange> = HashMap::new();
-    changes.insert(
-        PathBuf::from("new_file.txt"),
-        FileChange::Add {
-            content: "alpha\nbeta\n".to_string(),
-        },
-    );
+    changes.insert(PathBuf::from("new_file.txt"), add_change("alpha\nbeta\n"));
 
     let lines = diff_summary_for_tests(&changes);
 
@@ -344,9 +326,7 @@ fn ui_snapshot_apply_delete_block() {
     let mut changes: HashMap<PathBuf, FileChange> = HashMap::new();
     changes.insert(
         PathBuf::from("tmp_delete_example.txt"),
-        FileChange::Delete {
-            content: "first\nsecond\nthird\n".to_string(),
-        },
+        delete_change("first\nsecond\nthird\n"),
     );
 
     let lines = diff_summary_for_tests(&changes);
@@ -359,13 +339,7 @@ fn ui_snapshot_apply_update_block_wraps_long_lines() {
     let patch = diffy::create_patch(original, modified).to_string();
 
     let mut changes: HashMap<PathBuf, FileChange> = HashMap::new();
-    changes.insert(
-        PathBuf::from("long_example.txt"),
-        FileChange::Update {
-            unified_diff: patch,
-            move_path: None,
-        },
-    );
+    changes.insert(PathBuf::from("long_example.txt"), update_change(patch));
 
     let lines = create_diff_summary(&changes, &PathBuf::from("/"), 72);
 
@@ -378,13 +352,7 @@ fn ui_snapshot_apply_update_block_wraps_long_lines_text() {
     let patch = diffy::create_patch(original, modified).to_string();
 
     let mut changes: HashMap<PathBuf, FileChange> = HashMap::new();
-    changes.insert(
-        PathBuf::from("wrap_demo.txt"),
-        FileChange::Update {
-            unified_diff: patch,
-            move_path: None,
-        },
-    );
+    changes.insert(PathBuf::from("wrap_demo.txt"), update_change(patch));
 
     let lines = create_diff_summary(&changes, &PathBuf::from("/"), 28);
     snapshot_lines_text("apply_update_block_wraps_long_lines_text", &lines);
@@ -404,13 +372,7 @@ fn ui_snapshot_apply_update_block_line_numbers_three_digits_text() {
     let patch = diffy::create_patch(&original, &modified).to_string();
 
     let mut changes: HashMap<PathBuf, FileChange> = HashMap::new();
-    changes.insert(
-        PathBuf::from("hundreds.txt"),
-        FileChange::Update {
-            unified_diff: patch,
-            move_path: None,
-        },
-    );
+    changes.insert(PathBuf::from("hundreds.txt"), update_change(patch));
 
     let lines = create_diff_summary(&changes, &PathBuf::from("/"), 80);
     snapshot_lines_text("apply_update_block_line_numbers_three_digits_text", &lines);
@@ -508,16 +470,18 @@ fn ui_snapshot_ansi16_insert_delete_no_background() {
 
 fn truecolor_dark_theme_uses_configured_backgrounds() {
     assert_eq!(
-        style_line_bg_for(
+        fallback_line_bg(
             DiffLineType::Insert,
-            fallback_diff_backgrounds(DiffTheme::Dark, DiffColorLevel::TrueColor)
+            DiffTheme::Dark,
+            DiffColorLevel::TrueColor
         ),
         Style::default().bg(rgb_color(DARK_TC_ADD_LINE_BG_RGB))
     );
     assert_eq!(
-        style_line_bg_for(
+        fallback_line_bg(
             DiffLineType::Delete,
-            fallback_diff_backgrounds(DiffTheme::Dark, DiffColorLevel::TrueColor)
+            DiffTheme::Dark,
+            DiffColorLevel::TrueColor
         ),
         Style::default().bg(rgb_color(DARK_TC_DEL_LINE_BG_RGB))
     );
@@ -541,27 +505,31 @@ fn truecolor_dark_theme_uses_configured_backgrounds() {
 
 fn ansi256_dark_theme_uses_distinct_add_and_delete_backgrounds() {
     assert_eq!(
-        style_line_bg_for(
+        fallback_line_bg(
             DiffLineType::Insert,
-            fallback_diff_backgrounds(DiffTheme::Dark, DiffColorLevel::Ansi256)
+            DiffTheme::Dark,
+            DiffColorLevel::Ansi256
         ),
         Style::default().bg(indexed_color(DARK_256_ADD_LINE_BG_IDX))
     );
     assert_eq!(
-        style_line_bg_for(
+        fallback_line_bg(
             DiffLineType::Delete,
-            fallback_diff_backgrounds(DiffTheme::Dark, DiffColorLevel::Ansi256)
+            DiffTheme::Dark,
+            DiffColorLevel::Ansi256
         ),
         Style::default().bg(indexed_color(DARK_256_DEL_LINE_BG_IDX))
     );
     assert_ne!(
-        style_line_bg_for(
+        fallback_line_bg(
             DiffLineType::Insert,
-            fallback_diff_backgrounds(DiffTheme::Dark, DiffColorLevel::Ansi256)
+            DiffTheme::Dark,
+            DiffColorLevel::Ansi256
         ),
-        style_line_bg_for(
+        fallback_line_bg(
             DiffLineType::Delete,
-            fallback_diff_backgrounds(DiffTheme::Dark, DiffColorLevel::Ansi256)
+            DiffTheme::Dark,
+            DiffColorLevel::Ansi256
         ),
         "256-color mode should keep add/delete backgrounds distinct"
     );
@@ -624,16 +592,18 @@ fn ui_snapshot_theme_scope_background_resolution() {
 
 fn ansi16_disables_line_and_gutter_backgrounds() {
     assert_eq!(
-        style_line_bg_for(
+        fallback_line_bg(
             DiffLineType::Insert,
-            fallback_diff_backgrounds(DiffTheme::Dark, DiffColorLevel::Ansi16)
+            DiffTheme::Dark,
+            DiffColorLevel::Ansi16
         ),
         Style::default()
     );
     assert_eq!(
-        style_line_bg_for(
+        fallback_line_bg(
             DiffLineType::Delete,
-            fallback_diff_backgrounds(DiffTheme::Light, DiffColorLevel::Ansi16)
+            DiffTheme::Light,
+            DiffColorLevel::Ansi16
         ),
         Style::default()
     );
@@ -673,16 +643,18 @@ fn ansi16_disables_line_and_gutter_backgrounds() {
 
 fn light_truecolor_theme_uses_readable_gutter_and_line_backgrounds() {
     assert_eq!(
-        style_line_bg_for(
+        fallback_line_bg(
             DiffLineType::Insert,
-            fallback_diff_backgrounds(DiffTheme::Light, DiffColorLevel::TrueColor)
+            DiffTheme::Light,
+            DiffColorLevel::TrueColor
         ),
         Style::default().bg(rgb_color(LIGHT_TC_ADD_LINE_BG_RGB))
     );
     assert_eq!(
-        style_line_bg_for(
+        fallback_line_bg(
             DiffLineType::Delete,
-            fallback_diff_backgrounds(DiffTheme::Light, DiffColorLevel::TrueColor)
+            DiffTheme::Light,
+            DiffColorLevel::TrueColor
         ),
         Style::default().bg(rgb_color(LIGHT_TC_DEL_LINE_BG_RGB))
     );
@@ -960,13 +932,7 @@ fn update_diff_preserves_multiline_highlight_state_within_hunk() {
     let patch = diffy::create_patch(original, modified).to_string();
 
     let mut changes: HashMap<PathBuf, FileChange> = HashMap::new();
-    changes.insert(
-        PathBuf::from("demo.rs"),
-        FileChange::Update {
-            unified_diff: patch,
-            move_path: None,
-        },
-    );
+    changes.insert(PathBuf::from("demo.rs"), update_change(patch));
 
     let expected_multiline =
         highlight_code_to_styled_spans("    let s = \"hello\nworld\";\n", "rust")

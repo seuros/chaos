@@ -37,36 +37,21 @@ async fn http_workflows_tasks_and_apps_use_the_same_isolated_owner() {
             });
         }
         let response = service.serve(post(None, params)).await.unwrap();
-        let session = response.headers()["mcp-session-id"]
-            .to_str()
-            .unwrap()
-            .to_owned();
+        let session = session_id(&response);
         answer(response).await;
-        let initialized = service
-            .serve(post(
-                Some(&session),
-                json!({
-                    "jsonrpc":"2.0","method":"notifications/initialized"
-                }),
-            ))
-            .await
-            .unwrap();
-        assert_eq!(initialized.status(), StatusCode::ACCEPTED);
+        notify_initialized(&service, "test-token", &session).await;
         ids.push(session);
     }
     let rpc = |session: String, method: &'static str, params: Value| {
         let service = service.clone();
         async move {
-            answer(
-                service
-                    .serve(post(
-                        Some(&session),
-                        json!({
-                            "jsonrpc":"2.0","id":10,"method":method,"params":params
-                        }),
-                    ))
-                    .await
-                    .unwrap(),
+            ask(
+                &service,
+                "test-token",
+                &session,
+                json!({
+                    "jsonrpc":"2.0","id":10,"method":method,"params":params
+                }),
             )
             .await
         }

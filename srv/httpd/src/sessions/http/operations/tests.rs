@@ -1,5 +1,6 @@
 use super::*;
 use crate::sessions::durable::{Client, Store};
+use crate::sessions::tests::durability::restored;
 use crate::sessions::tests::durability::storage::Database;
 use chaos_snitch::tracing;
 use rama::Service;
@@ -48,10 +49,7 @@ async fn postgres_evidence_requires_operator_before_body_and_survives_nonexecuti
         recovery_only: false,
     });
     let capacity = Arc::new(Semaphore::new(1));
-    let (manager, recovered) =
-        SessionManager::restore(8, Duration::from_secs(3600), store, &capacity)
-            .await
-            .unwrap();
+    let (manager, recovered) = restored(store, &capacity).await;
     assert!(recovered.is_empty());
     let generation = manager.daemon_id.clone();
     let unique = Arc::get_mut(&mut state).unwrap();
@@ -127,10 +125,7 @@ async fn postgres_evidence_requires_operator_before_body_and_survives_nonexecuti
         policy: None,
         recovery_only: true,
     });
-    let (manager, recovered) =
-        SessionManager::restore(8, Duration::from_secs(3600), drain, &capacity)
-            .await
-            .unwrap();
+    let (manager, recovered) = restored(drain, &capacity).await;
     assert!(recovered.is_empty());
     let generation = manager.daemon_id.clone();
     Arc::get_mut(&mut state).unwrap().sessions = Some(Arc::new(manager));

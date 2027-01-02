@@ -329,32 +329,34 @@ fn open_unix_pty(size: TerminalSize) -> Result<(File, File)> {
     Ok(unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) })
 }
 
-/// Mark `fd` close-on-exec.
-pub fn set_cloexec(fd: RawFd) -> std::io::Result<()> {
+fn fd_flags(fd: RawFd) -> std::io::Result<libc::c_int> {
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
     if flags == -1 {
         return Err(std::io::Error::last_os_error());
     }
-    let result = unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
+    Ok(flags)
+}
+
+fn set_fd_flags(fd: RawFd, flags: libc::c_int) -> std::io::Result<()> {
+    let result = unsafe { libc::fcntl(fd, libc::F_SETFD, flags) };
     if result == -1 {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())
 }
 
+/// Mark `fd` close-on-exec.
+pub fn set_cloexec(fd: RawFd) -> std::io::Result<()> {
+    set_fd_flags(fd, fd_flags(fd)? | libc::FD_CLOEXEC)
+}
+
 pub(crate) fn clear_cloexec_on_preserved_fds(preserved_fds: &[RawFd]) -> std::io::Result<()> {
     for &fd in preserved_fds {
-        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-        if flags == -1 {
-            return Err(std::io::Error::last_os_error());
-        }
+        let flags = fd_flags(fd)?;
         if flags & libc::FD_CLOEXEC == 0 {
             continue;
         }
-        let result = unsafe { libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) };
-        if result == -1 {
-            return Err(std::io::Error::last_os_error());
-        }
+        set_fd_flags(fd, flags & !libc::FD_CLOEXEC)?;
     }
     Ok(())
 }

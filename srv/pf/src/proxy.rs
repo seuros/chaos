@@ -30,20 +30,19 @@ impl ReservedListeners {
     }
 
     fn take_http(&self) -> Option<StdTcpListener> {
-        let mut guard = self
-            .http
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.take()
+        take_listener(&self.http)
     }
 
     fn take_socks(&self) -> Option<StdTcpListener> {
-        let mut guard = self
-            .socks
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.take()
+        take_listener(&self.socks)
     }
+}
+
+fn take_listener(slot: &Mutex<Option<StdTcpListener>>) -> Option<StdTcpListener> {
+    let mut guard = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.take()
 }
 
 #[derive(Clone)]

@@ -7,20 +7,7 @@ fn openai_turn_preparation_does_not_apply_grok_subscription_policy() {
         "fixture-token".to_string(),
         Some("grok-4.3".to_string()),
     );
-    let mut request = TurnRequest {
-        ephemeral: Vec::new(),
-        continuation: None,
-        model: String::new(),
-        instructions: String::new(),
-        input: vec![],
-        tools: vec![],
-        parallel_tool_calls: false,
-        reasoning: None,
-        output_schema: None,
-        verbosity: None,
-        turn_state: None,
-        extensions: serde_json::Map::new(),
-    };
+    let mut request = crate::endpoint::test_support::empty_turn_request("");
     let options = adapter.prepare_turn(&mut request);
     assert_eq!(request.model, "grok-4.3");
     assert!(options.extra_headers.is_empty());

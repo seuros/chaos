@@ -66,10 +66,7 @@ async fn route(
     // that loses an accepted response cannot silently replay it after restart.
     let _ingress = if method != Method::GET {
         manager.ensure_running()?;
-        let expected = request
-            .headers()
-            .get("x-chaos-daemon-id")
-            .and_then(|v| v.to_str().ok());
+        let expected = ingress::header(&request, "x-chaos-daemon-id");
         match expected {
             None => {
                 return Err(ApiError::new(
@@ -199,10 +196,7 @@ async fn route(
             if method != Method::GET {
                 return Ok(method_not_allowed("GET"));
             }
-            let last_event_id = request
-                .headers()
-                .get("last-event-id")
-                .and_then(|value| value.to_str().ok());
+            let last_event_id = ingress::header(&request, "last-event-id");
             let after = if query.is_empty() {
                 match last_event_id {
                     Some(value) => value
@@ -216,15 +210,11 @@ async fn route(
                     .and_then(|value| value.parse::<u64>().ok())
                     .ok_or(ApiError::bad_request("expected an unsigned after cursor"))?
             };
-            let wants_stream = request
-                .headers()
-                .get("accept")
-                .and_then(|value| value.to_str().ok())
-                .is_some_and(|value| {
-                    value
-                        .split(',')
-                        .any(|mime| mime.trim() == "text/event-stream")
-                });
+            let wants_stream = ingress::header(&request, "accept").is_some_and(|value| {
+                value
+                    .split(',')
+                    .any(|mime| mime.trim() == "text/event-stream")
+            });
             if wants_stream {
                 // Validate before committing SSE response headers.
                 session.read_events(after).await?;
@@ -281,10 +271,7 @@ async fn route(
                     ApiError::new(StatusCode::NOT_FOUND, "recovery mutations disabled")
                 })?;
                 crate::auth::validate_bearer(
-                    request
-                        .headers()
-                        .get("x-chaos-recovery-authorization")
-                        .and_then(|value| value.to_str().ok()),
+                    ingress::header(&request, "x-chaos-recovery-authorization"),
                     token,
                 )
                 .map_err(|_| {

@@ -539,8 +539,7 @@ impl App {
         let selection = self.backtrack_selection(nth_user_message);
         self.close_transcript_overlay(tui);
         if let Some(selection) = selection {
-            self.apply_backtrack_rollback(selection);
-            tui.frame_requester().schedule_frame();
+            self.apply_backtrack_selection(tui, selection);
         }
     }
 

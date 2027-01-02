@@ -170,10 +170,7 @@ impl Session {
             },
             None => None,
         };
-        let configuration = {
-            let state = self.state.lock().await;
-            state.session_configuration.clone()
-        };
+        let configuration = self.session_configuration().await;
         let collaboration_mode = configuration.collaboration_mode.clone();
         let mode_registry = configuration.mode_registry.clone();
         let mode_policy = configuration.mode_policy.clone();

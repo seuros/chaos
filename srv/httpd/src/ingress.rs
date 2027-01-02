@@ -32,12 +32,15 @@ impl BodyError {
     }
 }
 
-pub(crate) fn validate_json_headers(request: &Request, limit: usize) -> Result<(), BodyError> {
-    let content_type = request
+pub(crate) fn header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
+    request
         .headers()
-        .get("content-type")
+        .get(name)
         .and_then(|value| value.to_str().ok())
-        .unwrap_or("");
+}
+
+pub(crate) fn validate_json_headers(request: &Request, limit: usize) -> Result<(), BodyError> {
+    let content_type = header(request, "content-type").unwrap_or("");
     // Accept MIME parameters, not JSON-like subtypes.
     if !content_type
         .split(';')
@@ -48,10 +51,7 @@ pub(crate) fn validate_json_headers(request: &Request, limit: usize) -> Result<(
     {
         return Err(BodyError::ContentType);
     }
-    if request
-        .headers()
-        .get("content-length")
-        .and_then(|value| value.to_str().ok())
+    if header(request, "content-length")
         .and_then(|value| value.parse::<usize>().ok())
         .is_some_and(|len| len > limit)
     {

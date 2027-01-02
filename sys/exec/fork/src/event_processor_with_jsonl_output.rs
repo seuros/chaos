@@ -489,11 +489,7 @@ impl EventProcessorWithJsonOutput {
     ) -> Vec<ProcessEvent> {
         let receiver_id = ev.receiver_process_id.to_string();
         let agent_state = CollabAgentState::from(ev.status.clone());
-        let status = if is_collab_failure(&ev.status) {
-            CollabToolCallStatus::Failed
-        } else {
-            CollabToolCallStatus::Completed
-        };
+        let status = collab_end_status(&ev.status);
         self.finish_collab_tool_call(
             &ev.call_id,
             CollabTool::SendInput,
@@ -564,11 +560,7 @@ impl EventProcessorWithJsonOutput {
     fn handle_collab_close_end(&mut self, ev: &CollabCloseEndEvent) -> Vec<ProcessEvent> {
         let receiver_id = ev.receiver_process_id.to_string();
         let agent_state = CollabAgentState::from(ev.status.clone());
-        let status = if is_collab_failure(&ev.status) {
-            CollabToolCallStatus::Failed
-        } else {
-            CollabToolCallStatus::Completed
-        };
+        let status = collab_end_status(&ev.status);
         self.finish_collab_tool_call(
             &ev.call_id,
             CollabTool::CloseAgent,
@@ -835,6 +827,14 @@ fn usage_from_tokens(
             .then_some(tokens.reasoning_output_tokens),
         provider_request_count: tokens.provider_request_count,
         complete,
+    }
+}
+
+fn collab_end_status(status: &CoreAgentStatus) -> CollabToolCallStatus {
+    if is_collab_failure(status) {
+        CollabToolCallStatus::Failed
+    } else {
+        CollabToolCallStatus::Completed
     }
 }
 

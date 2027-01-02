@@ -1,5 +1,4 @@
 use crate::config::OtelExporter;
-use crate::config::OtelHttpProtocol;
 use crate::metrics::MetricsError;
 use crate::metrics::Result;
 use crate::metrics::config::MetricsConfig;
@@ -12,7 +11,6 @@ use crate::metrics::validation::validate_tags;
 use crate::tracing::debug;
 use chaos_wchar::sanitize_metric_tag_value;
 use opentelemetry_otlp::OTEL_EXPORTER_OTLP_METRICS_TIMEOUT;
-use opentelemetry_otlp::Protocol;
 use opentelemetry_otlp::WithExportConfig;
 use opentelemetry_otlp::WithHttpConfig;
 use rama::telemetry::opentelemetry::KeyValue;
@@ -343,10 +341,7 @@ fn build_otlp_metric_exporter(
         } => {
             debug!("Using OTLP Http exporter for metrics: {endpoint}");
 
-            let protocol = match protocol {
-                OtelHttpProtocol::Binary => Protocol::HttpBinary,
-                OtelHttpProtocol::Json => Protocol::HttpJson,
-            };
+            let protocol = crate::otlp::http_protocol(&protocol);
 
             let mut exporter_builder = opentelemetry_otlp::MetricExporter::builder()
                 .with_http()

@@ -40,8 +40,12 @@ pub fn is_xai_endpoint(base_url: &str) -> bool {
     })
 }
 
+fn has_host(base_url: &str, host: &str) -> bool {
+    url::Url::parse(base_url).is_ok_and(|url| url.host_str() == Some(host))
+}
+
 fn is_grok_subscription_proxy(base_url: &str) -> bool {
-    url::Url::parse(base_url).is_ok_and(|url| url.host_str() == Some(GROK_SUBSCRIPTION_PROXY_HOST))
+    has_host(base_url, GROK_SUBSCRIPTION_PROXY_HOST)
 }
 
 pub struct XaiAdapter<A: AuthProvider> {
@@ -172,6 +176,10 @@ fn insert_grok_subscription_auth_headers(base_url: &str, headers: &mut HeaderMap
         HeaderName::from_static(XAI_TOKEN_AUTH_HEADER),
         HeaderValue::from_static(XAI_TOKEN_AUTH_VALUE),
     );
+    insert_grok_client_version(headers);
+}
+
+fn insert_grok_client_version(headers: &mut HeaderMap) {
     headers.insert(
         HeaderName::from_static(GROK_CLIENT_VERSION_HEADER),
         HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
@@ -182,10 +190,7 @@ fn insert_grok_subscription_headers(base_url: &str, model: &str, headers: &mut H
     if !is_grok_subscription_proxy(base_url) {
         return;
     }
-    headers.insert(
-        HeaderName::from_static(GROK_CLIENT_VERSION_HEADER),
-        HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
-    );
+    insert_grok_client_version(headers);
     if let Ok(model) = HeaderValue::from_str(model) {
         headers.insert(HeaderName::from_static(GROK_MODEL_OVERRIDE_HEADER), model);
     }
@@ -209,7 +214,7 @@ fn resolve_supports_images(base_url: &str, id: &str, declared: Option<bool>) -> 
 /// Native Responses tools are known on the API, not on the subscription proxy
 /// or arbitrary custom endpoints (including lookalike hosts).
 pub fn native_tools_for_base_url(base_url: &str) -> Vec<String> {
-    if url::Url::parse(base_url).is_ok_and(|url| url.host_str() == Some(XAI_API_HOST)) {
+    if has_host(base_url, XAI_API_HOST) {
         vec!["web_search".to_string(), "x_search".to_string()]
     } else {
         vec![]

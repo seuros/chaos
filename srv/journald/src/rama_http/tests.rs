@@ -1,59 +1,62 @@
 use std::sync::Arc;
 
 use chaos_ipc::ProcessId;
-use chaos_ipc::protocol::SessionSource;
 use rama::http::Body;
 use rama::http::Request;
+use rama::http::Response;
 use rama::http::StatusCode;
 use rama::http::body::util::BodyExt;
-use tempfile::tempdir;
 
 use super::JOURNAL_RPC_PATH;
 use super::JournalRpcServer;
 use super::PROTOCOL_VERSION;
 use super::SERVER_NAME;
 use super::SERVER_VERSION;
-use crate::CreateProcessInput;
 use crate::HelloRequest;
 use crate::JournalRequest;
 use crate::JournalResponse;
 use crate::RequestEnvelope;
 use crate::ResponseEnvelope;
-use crate::SqliteJournalStore;
+use crate::test_support::{cli_process, compacted, sqlite_store};
 
-#[tokio::test]
-async fn hello_round_trip_over_http() {
-    let temp_dir = tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));
-    let store = SqliteJournalStore::open(&temp_dir.path().join("journal.sqlite"))
-        .await
-        .unwrap_or_else(|err| panic!("open: {err}"));
-    let server = JournalRpcServer::new(Arc::new(store), "sqlite");
-    let request = Request::builder()
+fn post(body: Vec<u8>, what: &str) -> Request {
+    Request::builder()
         .method("POST")
         .uri(JOURNAL_RPC_PATH)
-        .body(Body::from(
-            serde_json::to_vec(&RequestEnvelope {
-                id: "1".to_string(),
-                request: JournalRequest::Hello(HelloRequest {
-                    client_name: "test".to_string(),
-                    protocol_version: 1,
-                }),
-            })
-            .unwrap_or_else(|err| panic!("serialize request: {err}")),
-        ))
-        .unwrap_or_else(|err| panic!("build request: {err}"));
+        .body(Body::from(body))
+        .unwrap_or_else(|err| panic!("build {what}request: {err}"))
+}
 
-    let response = server.handle_http(request).await;
-    assert_eq!(response.status(), StatusCode::OK);
-
+async fn read_envelope(response: Response, what: &str) -> ResponseEnvelope {
     let body = response
         .into_body()
         .collect()
         .await
-        .unwrap_or_else(|err| panic!("collect body: {err}"))
+        .unwrap_or_else(|err| panic!("collect {what}body: {err}"))
         .to_bytes();
-    let envelope: ResponseEnvelope =
-        serde_json::from_slice(&body).unwrap_or_else(|err| panic!("deserialize response: {err}"));
+    serde_json::from_slice(&body).unwrap_or_else(|err| panic!("deserialize {what}response: {err}"))
+}
+
+#[tokio::test]
+async fn hello_round_trip_over_http() {
+    let (_temp_dir, store) = sqlite_store().await;
+    let server = JournalRpcServer::new(Arc::new(store), "sqlite");
+    let request = post(
+        serde_json::to_vec(&RequestEnvelope {
+            id: "1".to_string(),
+            request: JournalRequest::Hello(HelloRequest {
+                client_name: "test".to_string(),
+                protocol_version: 1,
+            }),
+        })
+        .unwrap_or_else(|err| panic!("serialize request: {err}")),
+        "",
+    );
+
+    let response = server.handle_http(request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let envelope = read_envelope(response, "").await;
     assert!(envelope.ok);
     match envelope.result {
         Some(JournalResponse::Hello(hello)) => {
@@ -68,43 +71,26 @@ async fn hello_round_trip_over_http() {
 
 #[tokio::test]
 async fn create_process_round_trip_over_http() {
-    let temp_dir = tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));
-    let store = SqliteJournalStore::open(&temp_dir.path().join("journal.sqlite"))
-        .await
-        .unwrap_or_else(|err| panic!("open: {err}"));
+    let (temp_dir, store) = sqlite_store().await;
     let server = JournalRpcServer::new(Arc::new(store), "sqlite");
     let process_id = ProcessId::new();
-    let request = Request::builder()
-        .method("POST")
-        .uri(JOURNAL_RPC_PATH)
-        .body(Body::from(
-            serde_json::to_vec(&RequestEnvelope {
-                id: "create-1".to_string(),
-                request: JournalRequest::CreateProcess(CreateProcessInput {
-                    process_id,
-                    parent: None,
-                    source: SessionSource::Cli,
-                    cwd: temp_dir.path().to_path_buf(),
-                    created_at: jiff::Timestamp::now(),
-                    title: Some("rpc process".to_string()),
-                    model_provider: Some("openai".to_string()),
-                    cli_version: Some("47.0.0".to_string()),
-                }),
-            })
-            .unwrap_or_else(|err| panic!("serialize request: {err}")),
-        ))
-        .unwrap_or_else(|err| panic!("build request: {err}"));
+    let request = post(
+        serde_json::to_vec(&RequestEnvelope {
+            id: "create-1".to_string(),
+            request: JournalRequest::CreateProcess(cli_process(
+                process_id,
+                temp_dir.path().to_path_buf(),
+                jiff::Timestamp::now(),
+                "rpc process",
+            )),
+        })
+        .unwrap_or_else(|err| panic!("serialize request: {err}")),
+        "",
+    );
 
     let response = server.handle_http(request).await;
     assert_eq!(response.status(), StatusCode::OK);
-    let body = response
-        .into_body()
-        .collect()
-        .await
-        .unwrap_or_else(|err| panic!("collect body: {err}"))
-        .to_bytes();
-    let envelope: ResponseEnvelope =
-        serde_json::from_slice(&body).unwrap_or_else(|err| panic!("deserialize response: {err}"));
+    let envelope = read_envelope(response, "").await;
     assert!(envelope.ok);
     match envelope.result {
         Some(JournalResponse::CreateProcess(result)) => {
@@ -120,16 +106,12 @@ async fn initialize_process_round_trip_over_http() {
     use crate::InitializeProcessInput;
     use crate::JournalEntry;
     use crate::LoadJournalRequest;
-    use chaos_ipc::protocol::CompactedItem;
     use chaos_ipc::protocol::RolloutItem;
     use chaos_ipc::protocol::SessionMeta;
     use chaos_ipc::protocol::SessionMetaLine;
     use chaos_ipc::protocol::SessionSource;
 
-    let temp_dir = tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));
-    let store = SqliteJournalStore::open(&temp_dir.path().join("journal.sqlite"))
-        .await
-        .unwrap_or_else(|err| panic!("open: {err}"));
+    let (temp_dir, store) = sqlite_store().await;
     let server = JournalRpcServer::new(Arc::new(store), "sqlite");
     let process_id = ProcessId::new();
     let now = jiff::Timestamp::now();
@@ -156,24 +138,12 @@ async fn initialize_process_round_trip_over_http() {
         },
         git: None,
     });
-    let transcript_item = RolloutItem::Compacted(CompactedItem {
-        message: "opening turn".to_string(),
-        replacement_history: Vec::new(),
-    });
+    let transcript_item = compacted("opening turn");
 
     let request_body = serde_json::to_vec(&RequestEnvelope {
         id: "init-1".to_string(),
         request: JournalRequest::InitializeProcess(InitializeProcessInput {
-            create: CreateProcessInput {
-                process_id,
-                parent: None,
-                source: SessionSource::Cli,
-                cwd: temp_dir.path().to_path_buf(),
-                created_at: now,
-                title: Some("init-rpc".to_string()),
-                model_provider: Some("openai".to_string()),
-                cli_version: Some("47.0.0".to_string()),
-            },
+            create: cli_process(process_id, temp_dir.path().to_path_buf(), now, "init-rpc"),
             owner_id: "owner-rpc".to_string(),
             ttl_ms: 30_000,
             items: vec![
@@ -192,22 +162,11 @@ async fn initialize_process_round_trip_over_http() {
     })
     .unwrap_or_else(|err| panic!("serialize request: {err}"));
 
-    let request = Request::builder()
-        .method("POST")
-        .uri(JOURNAL_RPC_PATH)
-        .body(Body::from(request_body))
-        .unwrap_or_else(|err| panic!("build request: {err}"));
+    let request = post(request_body, "");
 
     let response = server.handle_http(request).await;
     assert_eq!(response.status(), StatusCode::OK);
-    let body = response
-        .into_body()
-        .collect()
-        .await
-        .unwrap_or_else(|err| panic!("collect body: {err}"))
-        .to_bytes();
-    let envelope: ResponseEnvelope =
-        serde_json::from_slice(&body).unwrap_or_else(|err| panic!("deserialize response: {err}"));
+    let envelope = read_envelope(response, "").await;
     assert!(envelope.ok, "envelope error: {:?}", envelope.error);
     let init_result = match envelope.result {
         Some(JournalResponse::InitializeProcess(result)) => *result,
@@ -224,23 +183,8 @@ async fn initialize_process_round_trip_over_http() {
         request: JournalRequest::LoadJournal(LoadJournalRequest { process_id }),
     })
     .unwrap_or_else(|err| panic!("serialize load: {err}"));
-    let load_response = server
-        .handle_http(
-            Request::builder()
-                .method("POST")
-                .uri(JOURNAL_RPC_PATH)
-                .body(Body::from(load_request))
-                .unwrap_or_else(|err| panic!("build load request: {err}")),
-        )
-        .await;
-    let load_body = load_response
-        .into_body()
-        .collect()
-        .await
-        .unwrap_or_else(|err| panic!("collect load body: {err}"))
-        .to_bytes();
-    let load_envelope: ResponseEnvelope = serde_json::from_slice(&load_body)
-        .unwrap_or_else(|err| panic!("deserialize load response: {err}"));
+    let load_response = server.handle_http(post(load_request, "load ")).await;
+    let load_envelope = read_envelope(load_response, "load ").await;
     assert!(load_envelope.ok);
     let loaded = match load_envelope.result {
         Some(JournalResponse::LoadJournal(loaded)) => loaded,

@@ -53,11 +53,7 @@ impl ExecutionRetentionRequest {
             ..
         } = self
         {
-            if manifest_digest.len() != 64
-                || !manifest_digest
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            {
+            if !is_sha256_hex(manifest_digest) {
                 return Err(invalid("archive digest must be lowercase SHA-256"));
             }
             for (value, bound) in [(archive_reference, 1024), (actor, 256)] {
@@ -347,7 +343,7 @@ macro_rules! impl_retention {
                 return Err(conflict(reason));
             }
             let snapshot = snapshot!($backend, tx, id, scope, row.1, row.3);
-            let json = serde_json::to_string(&snapshot).map_err(|source| JournalError::Serialize { field: "archive manifest", source })?;
+            let json = encode(&snapshot, "archive manifest")?;
             if json.len() > MAX_EXECUTION_ARCHIVE_BYTES {
                 return Err(conflict("archive evidence exceeds bounded manifest capacity"));
             }

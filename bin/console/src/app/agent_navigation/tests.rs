@@ -35,11 +35,7 @@ fn render_tabs(
 ) -> (String, Vec<ProcessId>) {
     let mut buf = ratatui::buffer::Buffer::empty(area);
     state.render_tabs(area, &mut buf, Some(active), Some(active));
-    let rendered = buf
-        .content
-        .iter()
-        .map(ratatui::buffer::Cell::symbol)
-        .collect();
+    let rendered = crate::tests::buffer_symbols(&buf);
     let visible_ids = state.tab_hits.iter().map(|(id, _)| *id).collect();
     (rendered, visible_ids)
 }

@@ -369,22 +369,12 @@ pub async fn run_connect_with_device_code(
             }
         };
         print_xai_device_code_prompt(&device_code);
-        match complete_xai_device_code_login(opts, device_code).await {
-            Ok(()) => {
-                eprintln!(
-                    "Successfully connected {} using your xAI account",
-                    config.model_provider.name
-                );
-                std::process::exit(0);
-            }
-            Err(err) => {
-                eprintln!(
-                    "Error connecting {} with device authorization: {err}",
-                    config.model_provider.name
-                );
-                std::process::exit(1);
-            }
-        }
+        exit_with_device_connection(
+            complete_xai_device_code_login(opts, device_code).await,
+            &config.model_provider.name,
+            "xAI",
+            "device authorization",
+        );
     }
     require_chatgpt_login(&config, "subscription");
     let forced_chatgpt_workspace_id = config.forced_chatgpt_workspace_id.clone();
@@ -398,26 +388,33 @@ pub async fn run_connect_with_device_code(
     if let Some(iss) = issuer_base_url {
         opts.issuer = iss;
     }
-    match run_chatgpt_account_flow(
-        opts,
-        LoginFlowMode::DeviceCode {
-            allow_browser_fallback: false,
-        },
+    exit_with_device_connection(
+        run_chatgpt_account_flow(
+            opts,
+            LoginFlowMode::DeviceCode {
+                allow_browser_fallback: false,
+            },
+        )
+        .await,
+        &config.model_provider.name,
+        "ChatGPT",
+        "device code",
     )
-    .await
-    {
+}
+
+fn exit_with_device_connection(
+    result: Result<(), impl std::fmt::Display>,
+    provider_name: &str,
+    account: &str,
+    method: &str,
+) -> ! {
+    match result {
         Ok(()) => {
-            eprintln!(
-                "Successfully connected {} using your ChatGPT account",
-                config.model_provider.name
-            );
+            eprintln!("Successfully connected {provider_name} using your {account} account");
             std::process::exit(0);
         }
-        Err(e) => {
-            eprintln!(
-                "Error connecting {} with device code: {e}",
-                config.model_provider.name
-            );
+        Err(err) => {
+            eprintln!("Error connecting {provider_name} with {method}: {err}");
             std::process::exit(1);
         }
     }
@@ -438,29 +435,17 @@ fn describe_provider_record(
 ) -> String {
     match record.resolved_mode() {
         chaos_ipc::api::AuthMode::ApiKey => format!("{provider_name}: API key connected"),
-        chaos_ipc::api::AuthMode::Chatgpt => {
-            let email = record
-                .tokens
-                .as_ref()
-                .and_then(|tokens| tokens.id_token.email.as_deref());
-            match email {
-                Some(email) => format!("{provider_name}: ChatGPT account ({email})"),
-                _ => format!("{provider_name}: ChatGPT account connected"),
-            }
-        }
+        chaos_ipc::api::AuthMode::Chatgpt => match account_email(record) {
+            Some(email) => format!("{provider_name}: ChatGPT account ({email})"),
+            _ => format!("{provider_name}: ChatGPT account connected"),
+        },
         chaos_ipc::api::AuthMode::ChatgptAuthTokens => {
             format!("{provider_name}: externally managed ChatGPT tokens connected")
         }
-        chaos_ipc::api::AuthMode::Xai => {
-            let email = record
-                .tokens
-                .as_ref()
-                .and_then(|tokens| tokens.id_token.email.as_deref());
-            match email {
-                Some(email) => format!("{provider_name}: xAI account ({email})"),
-                None => format!("{provider_name}: xAI account connected"),
-            }
-        }
+        chaos_ipc::api::AuthMode::Xai => match account_email(record) {
+            Some(email) => format!("{provider_name}: xAI account ({email})"),
+            None => format!("{provider_name}: xAI account connected"),
+        },
     }
 }
 
@@ -725,27 +710,30 @@ async fn request_account_usage(
             .get("grpc-status")
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<u8>().ok());
-        if header_grpc_status.is_some_and(|status| status != 0) {
-            return Err(if header_grpc_status == Some(16) {
-                AccountUsageFetchError::Unauthorized
-            } else {
-                AccountUsageFetchError::Invalid
-            });
-        }
+        check_grpc_status(header_grpc_status)?;
         let body = response
             .bytes()
             .await
             .map_err(|err| AccountUsageFetchError::Request(err.to_string()))?
             .to_vec();
         let trailer_grpc_status = grpc_web_status(&body);
-        if trailer_grpc_status.is_some_and(|status| status != 0) {
-            return Err(if trailer_grpc_status == Some(16) {
-                AccountUsageFetchError::Unauthorized
-            } else {
-                AccountUsageFetchError::Invalid
-            });
-        }
+        check_grpc_status(trailer_grpc_status)?;
         Ok(AccountUsagePayload::Bytes(body))
+    }
+}
+
+fn account_email(record: &ProviderAuthRecord) -> Option<&str> {
+    record
+        .tokens
+        .as_ref()
+        .and_then(|tokens| tokens.id_token.email.as_deref())
+}
+
+fn check_grpc_status(status: Option<u8>) -> Result<(), AccountUsageFetchError> {
+    match status {
+        None | Some(0) => Ok(()),
+        Some(16) => Err(AccountUsageFetchError::Unauthorized),
+        Some(_) => Err(AccountUsageFetchError::Invalid),
     }
 }
 

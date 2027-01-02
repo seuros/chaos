@@ -50,14 +50,7 @@ impl ExecutionReplayRequest {
     pub(crate) fn validate(&self) -> Result<(), JournalError> {
         let after = match self {
             Self::Append { after, event, .. } => {
-                if serde_json::to_vec(event)
-                    .map_err(|source| JournalError::Serialize {
-                        field: "replay event",
-                        source,
-                    })?
-                    .len()
-                    > MAX_EVENT_BYTES
-                {
+                if serialized_len(event, "replay event")? > MAX_EVENT_BYTES {
                     return Err(invalid("replay event exceeds bound"));
                 }
                 *after
@@ -122,11 +115,7 @@ macro_rules! impl_replay {
                     }
                     let next = (after as i64).checked_add(1)
                         .ok_or_else(|| invalid("replay sequence exhausted"))?;
-                    let json = serde_json::to_string(&event)
-                        .map_err(|source| JournalError::Serialize {
-                            field: "replay event",
-                            source,
-                        })?;
+                    let json = encode(&event, "replay event")?;
                     if current != after as i64 {
                         // A lost append response may reconcile only the exact
                         // already-committed observation, with current ownership.

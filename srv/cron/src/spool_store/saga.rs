@@ -4,6 +4,12 @@ use super::PostgresSpoolStore;
 use super::SpoolRow;
 use super::SpoolStore;
 
+const PENDING_SAGAS_SQL: &str = "\
+    SELECT manifest_id, backend, batch_id, status, request_count, payload_json, \
+            result_json, raw_result, error, submitted_at, completed_at, \
+            created_at, updated_at, saga_json \
+     FROM spool_jobs WHERE saga_json IS NOT NULL ORDER BY created_at ASC, manifest_id ASC";
+
 impl SpoolStore {
     pub async fn save_saga(
         &self,
@@ -24,14 +30,9 @@ impl SpoolStore {
     }
 
     pub async fn list_pending_sagas(&self) -> anyhow::Result<Vec<SpoolRow>> {
-        let rows = sqlx::query_as::<_, SpoolRow>(
-            "SELECT manifest_id, backend, batch_id, status, request_count, payload_json, \
-                    result_json, raw_result, error, submitted_at, completed_at, \
-                    created_at, updated_at, saga_json \
-             FROM spool_jobs WHERE saga_json IS NOT NULL ORDER BY created_at ASC, manifest_id ASC",
-        )
-        .fetch_all(&self.pool)
-        .await?;
+        let rows = sqlx::query_as::<_, SpoolRow>(PENDING_SAGAS_SQL)
+            .fetch_all(&self.pool)
+            .await?;
         Ok(rows)
     }
 }
@@ -56,14 +57,9 @@ impl PostgresSpoolStore {
     }
 
     pub async fn list_pending_sagas(&self) -> anyhow::Result<Vec<SpoolRow>> {
-        let rows = sqlx::query_as::<_, SpoolRow>(
-            "SELECT manifest_id, backend, batch_id, status, request_count, payload_json, \
-                    result_json, raw_result, error, submitted_at, completed_at, \
-                    created_at, updated_at, saga_json \
-             FROM spool_jobs WHERE saga_json IS NOT NULL ORDER BY created_at ASC, manifest_id ASC",
-        )
-        .fetch_all(&self.pool)
-        .await?;
+        let rows = sqlx::query_as::<_, SpoolRow>(PENDING_SAGAS_SQL)
+            .fetch_all(&self.pool)
+            .await?;
         Ok(rows)
     }
 }

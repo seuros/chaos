@@ -183,6 +183,25 @@ fn clamp_write_permission(path: AbsolutePathBuf) -> PermissionProfile {
     }
 }
 
+fn clamp_read_decision(
+    path: AbsolutePathBuf,
+    tool_name: &str,
+    local_tool_name: &str,
+    cwd: &std::path::Path,
+    file_system_policy: &VfsPolicy,
+) -> ClampToolPermissionDecision {
+    if can_read_path(file_system_policy, path.as_path(), cwd) {
+        return ClampToolPermissionDecision::Allow;
+    }
+    ClampToolPermissionDecision::AskPermissions {
+        permissions: clamp_read_permission(path),
+        reason: format!(
+            "Claude Code {tool_name} routes through local tool '{local_tool_name}' \
+             and requests filesystem read access."
+        ),
+    }
+}
+
 pub(crate) fn clamp_effective_vfs_policy(
     turn: &crate::chaos::TurnContext,
     granted_permissions: Option<&PermissionProfile>,
@@ -239,16 +258,9 @@ pub(crate) fn clamp_tool_permission_decision(
             local_tool_name,
             kind: ClampLocalToolKind::FsRead,
         } => match clamp_resolve_input_path(input, cwd, &["file_path", "path"]) {
-            Some(path) if can_read_path(file_system_policy, path.as_path(), cwd) => {
-                ClampToolPermissionDecision::Allow
+            Some(path) => {
+                clamp_read_decision(path, tool_name, local_tool_name, cwd, file_system_policy)
             }
-            Some(path) => ClampToolPermissionDecision::AskPermissions {
-                permissions: clamp_read_permission(path),
-                reason: format!(
-                    "Claude Code {tool_name} routes through local tool '{local_tool_name}' \
-                     and requests filesystem read access."
-                ),
-            },
             None => ClampToolPermissionDecision::Deny(format!(
                 "Claude Code {tool_name} request is missing a readable path."
             )),
@@ -275,16 +287,9 @@ pub(crate) fn clamp_tool_permission_decision(
             local_tool_name,
             kind: ClampLocalToolKind::FsReadPathOptional,
         } => match clamp_resolve_input_path(input, cwd, &["path"]) {
-            Some(path) if can_read_path(file_system_policy, path.as_path(), cwd) => {
-                ClampToolPermissionDecision::Allow
+            Some(path) => {
+                clamp_read_decision(path, tool_name, local_tool_name, cwd, file_system_policy)
             }
-            Some(path) => ClampToolPermissionDecision::AskPermissions {
-                permissions: clamp_read_permission(path),
-                reason: format!(
-                    "Claude Code {tool_name} routes through local tool '{local_tool_name}' \
-                     and requests filesystem read access."
-                ),
-            },
             None => ClampToolPermissionDecision::Allow,
         },
     }

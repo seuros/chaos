@@ -1,12 +1,13 @@
 use base64::Engine;
 use chaos_parrot::TransportError;
 use chaos_parrot::error::ApiError;
+use rama::http::HeaderMap;
 
-const REQUEST_ID_HEADER: &str = "x-request-id";
+pub(crate) const REQUEST_ID_HEADER: &str = "x-request-id";
 const OAI_REQUEST_ID_HEADER: &str = "x-oai-request-id";
-const CF_RAY_HEADER: &str = "cf-ray";
-const AUTH_ERROR_HEADER: &str = "x-openai-authorization-error";
-const X_ERROR_JSON_HEADER: &str = "x-error-json";
+pub(crate) const CF_RAY_HEADER: &str = "cf-ray";
+pub(crate) const AUTH_ERROR_HEADER: &str = "x-openai-authorization-error";
+pub(crate) const X_ERROR_JSON_HEADER: &str = "x-error-json";
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct ResponseDebugContext {
@@ -23,31 +24,42 @@ pub(crate) fn extract_response_debug_context(transport: &TransportError) -> Resp
         return context;
     };
 
-    let extract_header = |name: &str| {
-        headers
-            .as_ref()
-            .and_then(|headers| headers.get(name))
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_string)
-    };
-
-    context.request_id =
-        extract_header(REQUEST_ID_HEADER).or_else(|| extract_header(OAI_REQUEST_ID_HEADER));
-    context.cf_ray = extract_header(CF_RAY_HEADER);
-    context.auth_error = extract_header(AUTH_ERROR_HEADER);
-    context.auth_error_code = extract_header(X_ERROR_JSON_HEADER).and_then(|encoded| {
-        let decoded = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .ok()?;
-        let parsed = serde_json::from_slice::<serde_json::Value>(&decoded).ok()?;
-        parsed
-            .get("error")
-            .and_then(|error| error.get("code"))
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_string)
-    });
+    let headers = headers.as_ref();
+    context.request_id = extract_request_id(headers);
+    context.cf_ray = extract_header(headers, CF_RAY_HEADER);
+    context.auth_error = extract_header(headers, AUTH_ERROR_HEADER);
+    context.auth_error_code = extract_x_error_json_code(headers);
 
     context
+}
+
+pub(crate) fn extract_request_id(headers: Option<&HeaderMap>) -> Option<String> {
+    extract_header(headers, REQUEST_ID_HEADER)
+        .or_else(|| extract_header(headers, OAI_REQUEST_ID_HEADER))
+}
+
+pub(crate) fn extract_header(headers: Option<&HeaderMap>, name: &str) -> Option<String> {
+    headers.and_then(|map| {
+        map.get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string)
+    })
+}
+
+pub(crate) fn extract_x_error_json_code(headers: Option<&HeaderMap>) -> Option<String> {
+    x_error_json_code(extract_header(headers, X_ERROR_JSON_HEADER)?)
+}
+
+fn x_error_json_code(encoded: String) -> Option<String> {
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()?;
+    let parsed = serde_json::from_slice::<serde_json::Value>(&decoded).ok()?;
+    parsed
+        .get("error")
+        .and_then(|error| error.get("code"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
 }
 
 #[cfg_attr(not(test), allow(dead_code))]

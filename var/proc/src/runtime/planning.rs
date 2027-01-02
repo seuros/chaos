@@ -342,16 +342,23 @@ impl RuntimeDbHandle {
         pub async fn planning_mutate_attached(&self, actor: &PlanningActor, request: &PlanMutation, attached: &str) -> anyhow::Result<MutationResult>;
     }
 
+    async fn planning_dependency_plan(
+        &self,
+        plan: &str,
+    ) -> anyhow::Result<(&PostgresRuntime, String)> {
+        let Self::Postgres(db) = self else {
+            anyhow::bail!("unsupported_capability: dependencies require PostgreSQL");
+        };
+        Ok((db, db.planning_resolve_plan(plan).await?))
+    }
+
     pub async fn planning_graph(
         &self,
         plan: &str,
         task: Option<&str>,
         offset: i64,
     ) -> anyhow::Result<Page<Dependency>> {
-        let Self::Postgres(db) = self else {
-            anyhow::bail!("unsupported_capability: dependencies require PostgreSQL");
-        };
-        let id = db.planning_resolve_plan(plan).await?;
+        let (db, id) = self.planning_dependency_plan(plan).await?;
         let root = match task {
             Some(task) => Some(db.planning_task(&id, task, 0).await?.task.id),
             None => None,
@@ -375,10 +382,7 @@ impl RuntimeDbHandle {
         plan: &str,
         offset: i64,
     ) -> anyhow::Result<Page<ClosureMismatch>> {
-        let Self::Postgres(db) = self else {
-            anyhow::bail!("unsupported_capability: dependencies require PostgreSQL");
-        };
-        let id = db.planning_resolve_plan(plan).await?;
+        let (db, id) = self.planning_dependency_plan(plan).await?;
         let rows = sqlx::query_as(
             "SELECT ancestor_id,descendant_id FROM planning_validate_paths($1)
             ORDER BY ancestor_id,descendant_id LIMIT 51 OFFSET $2",
@@ -395,10 +399,7 @@ impl RuntimeDbHandle {
         plan: &str,
         expected_revision: i16,
     ) -> anyhow::Result<()> {
-        let Self::Postgres(db) = self else {
-            anyhow::bail!("unsupported_capability: dependencies require PostgreSQL");
-        };
-        let id = db.planning_resolve_plan(plan).await?;
+        let (db, id) = self.planning_dependency_plan(plan).await?;
         let mut tx = db.pool().begin().await?;
         sqlx::query("SELECT planning_lock($1)")
             .bind(&id)

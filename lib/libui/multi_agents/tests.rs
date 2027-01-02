@@ -1,5 +1,6 @@
 use super::*;
 use crate::history_cell::HistoryCell;
+use crate::test_support::plain_line_strings;
 #[cfg(target_os = "macos")]
 use crossterm::event::KeyEvent;
 #[cfg(target_os = "macos")]
@@ -220,17 +221,5 @@ fn collab_resume_interrupted_snapshot() {
 }
 
 fn cell_to_text(cell: &PlainHistoryCell) -> String {
-    cell.display_lines(200)
-        .iter()
-        .map(line_to_text)
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn line_to_text(line: &Line<'static>) -> String {
-    line.spans
-        .iter()
-        .map(|span| span.content.as_ref())
-        .collect::<Vec<_>>()
-        .join("")
+    plain_line_strings(&cell.display_lines(200)).join("\n")
 }

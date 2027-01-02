@@ -1,9 +1,9 @@
 use super::*;
+use crate::runtime::test_support::sqlite_db;
 
 #[tokio::test]
 async fn documents_are_scoped_by_kind_with_revision_checks() -> anyhow::Result<()> {
-    let home = tempfile::tempdir()?;
-    let db = RuntimeDbHandle::Sqlite(StateRuntime::init(home.path().into(), "test".into()).await?);
+    let (_home, db) = sqlite_db().await?;
 
     let first = db
         .put_document(

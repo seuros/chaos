@@ -83,6 +83,28 @@ pub(crate) struct ServerState {
 }
 
 impl ServerState {
+    fn recovery_only(&self) -> bool {
+        self.sessions
+            .as_ref()
+            .is_some_and(|manager| manager.recovery_only())
+    }
+
+    fn pinned_config_and_auth(&self) -> (Config, Arc<AuthManager>) {
+        let config = self
+            .sessions
+            .as_ref()
+            .and_then(|manager| manager.pinned_config())
+            .unwrap_or_else(|| self.config.clone())
+            .as_ref()
+            .clone();
+        let auth = self
+            .sessions
+            .as_ref()
+            .and_then(|manager| manager.pinned_auth())
+            .unwrap_or_else(|| self.auth_manager.clone());
+        (config, auth)
+    }
+
     async fn shutdown_sessions(&self) {
         #[cfg(feature = "mcpd")]
         if let Some(mcp) = &self.mcp {
@@ -491,4 +513,8 @@ fn clamp_requested(overrides: &[(String, toml::Value)]) -> bool {
     overrides
         .iter()
         .any(|(key, _)| key == "clamp" || key == "clamp_backend")
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }

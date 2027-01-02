@@ -26,20 +26,7 @@ impl ExternalInteractions {
             permit = session.tool_scheduler().acquire(false) =>
                 permit.map_err(|error| error.to_string())?,
         };
-        let turn = session
-            .try_effective_turn_context(&self.caller.invocation.turn)
-            .await
-            .map_err(|error| error.to_string())?;
-        let router = crate::chaos::built_tools(session, &turn, &[], cancellation)
-            .await
-            .map_err(|error| error.to_string())?;
-        if !router
-            .visible_specs()
-            .iter()
-            .any(|spec| spec.name() == "run_workflow")
-        {
-            return Err("workflows are no longer enabled for this caller".into());
-        }
+        super::workflow_turn(&self.caller).await?;
         let state = session.state.lock().await;
         if state.machine_recovery.parked() || state.machine_recovery.requested_turn().is_some() {
             return Err("machine recovery prevents workflow interaction".into());
@@ -86,6 +73,7 @@ impl TreeInteractions for ExternalInteractions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::groups;
     use chaos_synopsis::runs::{RunKind, RunRegistry};
     use rama::futures::FutureExt;
     use serde_json::json;
@@ -95,11 +83,7 @@ mod tests {
     -> anyhow::Result<()> {
         for cancel in [false, true] {
             let (session, turn, tracker) = super::super::tests::fixture().await;
-            session.services.tool_group_catalog.set_groups_enabled(
-                &session.services.tool_group_state,
-                [crate::tools::groups::WORKFLOWS],
-                true,
-            )?;
+            groups::set_session_groups(&session, [groups::WORKFLOWS], true)?;
             let registry = RunRegistry::default();
             let lease = registry.start(RunKind::Workflow)?;
             let caller = Caller {
@@ -124,11 +108,7 @@ mod tests {
             if cancel {
                 interactions.caller.cancellation.cancel();
             } else {
-                session.services.tool_group_catalog.set_groups_enabled(
-                    &session.services.tool_group_state,
-                    [crate::tools::groups::WORKFLOWS],
-                    false,
-                )?;
+                groups::set_session_groups(&session, [groups::WORKFLOWS], false)?;
             }
             drop(held);
             let error = tokio::time::timeout(Duration::from_secs(5), authorize)

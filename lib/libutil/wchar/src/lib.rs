@@ -84,23 +84,23 @@ pub fn normalize_markdown_hash_location_suffix(suffix: &str) -> Option<String> {
         Some((start, end)) => (start, Some(end)),
         None => (fragment, None),
     };
-    let (start_line, start_column) = parse_markdown_hash_location_point(start)?;
     let mut normalized = String::from(":");
-    normalized.push_str(start_line);
-    if let Some(column) = start_column {
+    push_markdown_hash_location_point(&mut normalized, start)?;
+    if let Some(end) = end {
+        normalized.push('-');
+        push_markdown_hash_location_point(&mut normalized, end)?;
+    }
+    Some(normalized)
+}
+
+fn push_markdown_hash_location_point(normalized: &mut String, point: &str) -> Option<()> {
+    let (line, column) = parse_markdown_hash_location_point(point)?;
+    normalized.push_str(line);
+    if let Some(column) = column {
         normalized.push(':');
         normalized.push_str(column);
     }
-    if let Some(end) = end {
-        let (end_line, end_column) = parse_markdown_hash_location_point(end)?;
-        normalized.push('-');
-        normalized.push_str(end_line);
-        if let Some(column) = end_column {
-            normalized.push(':');
-            normalized.push_str(column);
-        }
-    }
-    Some(normalized)
+    Some(())
 }
 
 fn parse_markdown_hash_location_point(point: &str) -> Option<(&str, Option<&str>)> {

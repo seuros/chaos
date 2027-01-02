@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use chaos_parrot::sanitize::{JsonSchema, ResponsesApiTool};
+use chaos_parrot::sanitize::JsonSchema;
 
 use crate::client_common::tools::ToolSpec;
 
@@ -132,18 +132,7 @@ pub(crate) fn tool(name: &str) -> ToolSpec {
              no namespace IDs accepted."
         }),
     );
-    ToolSpec::Function(ResponsesApiTool {
-        name: name.into(),
-        description: description.into(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(required),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(name, description, properties, Some(required), None)
 }
 
 fn string(description: &str) -> JsonSchema {

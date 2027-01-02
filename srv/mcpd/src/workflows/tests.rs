@@ -1,7 +1,6 @@
 use crate::{McpServerHandle, build_server, workflow_app};
 use anyhow::{Context, Result};
 use chaos_argv::Arg0DispatchPaths;
-use chaos_kern::config::{ConfigBuilder, ConfigOverrides};
 use mcp_host::prelude::Server;
 use mcp_host::protocol::types::JsonRpcRequest;
 use serde_json::{Value, json};
@@ -10,18 +9,9 @@ use std::time::Duration;
 
 async fn factory(home: &tempfile::TempDir) -> Result<McpServerHandle> {
     // In-process journal: these tests cover the MCP surface, not journald.
-    chaos_kern::test_support::bootstrap_sqlite(home.path())?;
-    let mut config = ConfigBuilder::default()
-        .chaos_home(home.path().to_path_buf())
-        .harness_overrides(ConfigOverrides {
-            cwd: Some(home.path().to_path_buf()),
-            ..Default::default()
-        })
-        .build()
-        .await?;
     // Offline catalog/configuration only; none of these tests executes a leaf
     // that can invoke a model, shell, MCP child, or external service.
-    config.clamp = true;
+    let config = crate::tests::clamped_config(home.path()).await?;
     Ok(build_server(
         Arc::new(config),
         Arg0DispatchPaths {
@@ -103,6 +93,10 @@ fn payload(result: &Value) -> Result<Value> {
             .as_str()
             .context("JSON text fallback")?,
     )?)
+}
+
+async fn workflow_status(server: &Server, session: &str, run_id: &Value) -> Result<Value> {
+    payload(&call(server, session, "workflow_status", json!({"run_id":run_id})).await?)
 }
 
 fn condition() -> Value {
@@ -204,17 +198,7 @@ async fn factory_synchronous_runs_cannot_be_read_or_cancelled_by_another_owner()
         assert_eq!(denied["isError"], true, "{denied}");
         assert!(denied.to_string().contains("unknown run"), "{denied}");
     }
-    let status = payload(
-        &call(
-            server,
-            "owner",
-            "workflow_status",
-            json!({
-                "run_id":first["run_id"]
-            }),
-        )
-        .await?,
-    )?;
+    let status = workflow_status(server, "owner", &first["run_id"]).await?;
     assert_eq!(status["run_id"], first["run_id"]);
     assert_eq!(status["status"]["outcome"], "success");
 
@@ -229,17 +213,7 @@ async fn factory_synchronous_runs_cannot_be_read_or_cancelled_by_another_owner()
     let refused = call(server, "owner", "run_workflow", condition()).await?;
     assert_eq!(refused["isError"], true, "{refused}");
     // Disabling admission cannot erase retained owned status.
-    let retained = payload(
-        &call(
-            server,
-            "owner",
-            "workflow_status",
-            json!({
-                "run_id":first["run_id"]
-            }),
-        )
-        .await?,
-    )?;
+    let retained = workflow_status(server, "owner", &first["run_id"]).await?;
     assert_eq!(retained["run_id"], first["run_id"]);
     let foreign_run = payload(&call(server, "foreign", "run_workflow", condition()).await?)?;
     assert_eq!(foreign_run["status"]["outcome"], "success");
@@ -291,17 +265,7 @@ async fn factory_optional_tasks_preserve_origin_and_enforce_sdk_task_ownership()
     assert!(completed.get("error").is_none(), "{completed}");
     let snapshot = payload(&completed["result"])?;
     assert_eq!(snapshot["status"]["outcome"], "success");
-    let status = payload(
-        &call(
-            server,
-            "task-owner",
-            "workflow_status",
-            json!({
-                "run_id":snapshot["run_id"]
-            }),
-        )
-        .await?,
-    )?;
+    let status = workflow_status(server, "task-owner", &snapshot["run_id"]).await?;
     assert_eq!(status["run_id"], snapshot["run_id"]);
     // Optional means the same current-protocol client can still call normally.
     let synchronous = payload(&call(server, "task-owner", "run_workflow", condition()).await?)?;

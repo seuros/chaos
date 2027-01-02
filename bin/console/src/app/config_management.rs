@@ -86,7 +86,20 @@ impl App {
         user_message_prefix: &str,
         log_message: &str,
     ) -> bool {
-        if let Err(err) = config.permissions.approval_policy.set(policy) {
+        self.policy_accepted(
+            config.permissions.approval_policy.set(policy),
+            user_message_prefix,
+            log_message,
+        )
+    }
+
+    fn policy_accepted<T>(
+        &mut self,
+        result: Result<T, impl std::fmt::Display>,
+        user_message_prefix: &str,
+        log_message: &str,
+    ) -> bool {
+        if let Err(err) = result {
             tracing::warn!(error = %err, "{log_message}");
             self.chat_widget
                 .add_error_message(format!("{user_message_prefix}: {err}"));
@@ -103,14 +116,11 @@ impl App {
         user_message_prefix: &str,
         log_message: &str,
     ) -> bool {
-        if let Err(err) = config.permissions.set_sandbox_policy(policy, &config.cwd) {
-            tracing::warn!(error = %err, "{log_message}");
-            self.chat_widget
-                .add_error_message(format!("{user_message_prefix}: {err}"));
-            return false;
-        }
-
-        true
+        self.policy_accepted(
+            config.permissions.set_sandbox_policy(policy, &config.cwd),
+            user_message_prefix,
+            log_message,
+        )
     }
 
     pub(super) fn fresh_session_config(&self) -> Config {

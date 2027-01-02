@@ -1,7 +1,7 @@
 use super::{
-    DynamicToolSpec, ProcessId, ProcessMetadata, ProcessMetadataBuilder, ProcessRow, ProcessesPage,
-    QueryBuilder, RolloutItem, Row, SortKey, Sqlite, StateRuntime, Value, anchor_from_item,
-    apply_rollout_item, datetime_to_epoch_seconds,
+    DynamicToolSpec, ProcessId, ProcessMetadata, ProcessMetadataBuilder, ProcessRow, QueryBuilder,
+    RolloutItem, Row, SortKey, Sqlite, StateRuntime, Value, datetime_to_epoch_seconds, process_ids,
+    processes_page, rollout_metadata, sort_column,
 };
 use chaos_ipc::protocol::SessionMetaLine;
 use tracing::warn;
@@ -70,7 +70,7 @@ WHERE id = ?
         parent_process_id: ProcessId,
         agent_role: &str,
     ) -> anyhow::Result<Vec<ProcessId>> {
-        let rows = sqlx::query(
+        let ids = sqlx::query_scalar(
             r#"
 SELECT id
 FROM processes
@@ -84,12 +84,7 @@ ORDER BY created_at ASC, id ASC
         .bind(agent_role)
         .fetch_all(self.pool.as_ref())
         .await?;
-        rows.into_iter()
-            .map(|row| {
-                let id: String = row.try_get("id")?;
-                Ok(ProcessId::try_from(id)?)
-            })
-            .collect()
+        process_ids(ids)
     }
 
     /// Get dynamic tools for a thread, if present.
@@ -175,24 +170,11 @@ FROM processes
         push_process_order_and_limit(&mut builder, sort_key, limit);
 
         let rows = builder.build().fetch_all(self.pool.as_ref()).await?;
-        let mut items = rows
+        let items = rows
             .into_iter()
             .map(|row| ProcessRow::try_from_row(&row).and_then(ProcessMetadata::try_from))
             .collect::<Result<Vec<_>, _>>()?;
-        let num_scanned_rows = items.len();
-        let next_anchor = if items.len() > page_size {
-            items.pop();
-            items
-                .last()
-                .and_then(|item| anchor_from_item(item, sort_key))
-        } else {
-            None
-        };
-        Ok(ProcessesPage {
-            items,
-            next_anchor,
-            num_scanned_rows,
-        })
+        Ok(processes_page(items, page_size, sort_key))
     }
 
     /// List thread ids using the underlying database (no rollout scanning).
@@ -217,13 +199,11 @@ FROM processes
         );
         push_process_order_and_limit(&mut builder, sort_key, limit);
 
-        let rows = builder.build().fetch_all(self.pool.as_ref()).await?;
-        rows.into_iter()
-            .map(|row| {
-                let id: String = row.try_get("id")?;
-                Ok(ProcessId::try_from(id)?)
-            })
-            .collect()
+        let ids = builder
+            .build_query_scalar()
+            .fetch_all(self.pool.as_ref())
+            .await?;
+        process_ids(ids)
     }
 
     /// Insert or replace thread metadata directly.
@@ -406,22 +386,13 @@ ON CONFLICT(process_id, position) DO NOTHING
             return Ok(());
         }
         let existing_metadata = self.get_process(builder.id).await?;
-        let mut metadata = existing_metadata
-            .clone()
-            .unwrap_or_else(|| builder.build(&self.default_provider));
-        for item in items {
-            apply_rollout_item(&mut metadata, item, &self.default_provider);
-        }
-        if let Some(existing_metadata) = existing_metadata.as_ref() {
-            metadata.prefer_existing_git_info(existing_metadata);
-        }
-        let updated_at = match updated_at_override {
-            Some(updated_at) => Some(updated_at),
-            None => Some(jiff::Timestamp::now()),
-        };
-        if let Some(updated_at) = updated_at {
-            metadata.updated_at = updated_at;
-        }
+        let metadata = rollout_metadata(
+            existing_metadata.as_ref(),
+            builder,
+            items,
+            &self.default_provider,
+            updated_at_override,
+        );
         // Keep the thread upsert before dynamic tools to satisfy the foreign key constraint:
         // process_dynamic_tools.process_id -> processes.id.
         let upsert_result = if existing_metadata.is_none() {
@@ -519,10 +490,7 @@ pub(super) fn push_process_filters<'a>(
     }
     if let Some(anchor) = anchor {
         let anchor_ts = datetime_to_epoch_seconds(anchor.ts);
-        let column = match sort_key {
-            SortKey::CreatedAt => "created_at",
-            SortKey::UpdatedAt => "updated_at",
-        };
+        let column = sort_column(sort_key);
         builder.push(" AND (");
         builder.push(column);
         builder.push(" < ");
@@ -542,12 +510,8 @@ pub(super) fn push_process_order_and_limit(
     sort_key: SortKey,
     limit: usize,
 ) {
-    let order_column = match sort_key {
-        SortKey::CreatedAt => "created_at",
-        SortKey::UpdatedAt => "updated_at",
-    };
     builder.push(" ORDER BY ");
-    builder.push(order_column);
+    builder.push(sort_column(sort_key));
     builder.push(" DESC, id DESC");
     builder.push(" LIMIT ");
     builder.push_bind(limit as i64);

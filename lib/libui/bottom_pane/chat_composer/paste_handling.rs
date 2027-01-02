@@ -271,6 +271,17 @@ impl ChatComposer {
             .collect();
     }
 
+    pub(super) fn with_pending_pastes_expanded(
+        text: String,
+        text_elements: Vec<TextElement>,
+        pending_pastes: &[(String, String)],
+    ) -> (String, Vec<TextElement>) {
+        if pending_pastes.is_empty() {
+            return (text, text_elements);
+        }
+        Self::expand_pending_pastes(&text, text_elements, pending_pastes)
+    }
+
     pub fn expand_pending_pastes(
         text: &str,
         mut elements: Vec<TextElement>,

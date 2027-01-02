@@ -1,4 +1,6 @@
 use super::*;
+use crate::response_debug_context::REQUEST_ID_HEADER;
+use crate::response_debug_context::X_ERROR_JSON_HEADER;
 use base64::Engine;
 use pretty_assertions::assert_eq;
 
@@ -189,7 +191,7 @@ fn map_api_error_extracts_identity_auth_details_from_headers() {
         rama::http::HeaderValue::from_static("ray-401"),
     );
     headers.insert(
-        X_OPENAI_AUTHORIZATION_ERROR_HEADER,
+        AUTH_ERROR_HEADER,
         rama::http::HeaderValue::from_static("missing_authorization_header"),
     );
     let x_error_json =

@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 use tempfile::TempDir;
 
-fn git(cwd: &Path, args: &[&str]) {
+fn run_git(cwd: &Path, args: &[&str]) -> std::process::Output {
     let output = Command::new("git")
         .args(args)
         .current_dir(cwd)
@@ -15,19 +15,15 @@ fn git(cwd: &Path, args: &[&str]) {
         "git {args:?} failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    output
+}
+
+fn git(cwd: &Path, args: &[&str]) {
+    run_git(cwd, args);
 }
 
 fn git_output(cwd: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .args(args)
-        .current_dir(cwd)
-        .output()
-        .expect("git should run");
-    assert!(
-        output.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output = run_git(cwd, args);
     String::from_utf8(output.stdout)
         .expect("git output should be utf-8")
         .trim()

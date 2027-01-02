@@ -61,6 +61,7 @@ pub use render::render_footer_from_props;
 pub use render::render_footer_hint_items;
 pub use render::render_footer_line;
 pub use render::reset_mode_after_activity;
+pub use render::shows_queue_hint;
 pub use render::single_line_footer_layout;
 pub use render::toggle_shortcut_mode;
 pub use render::uses_passive_footer_status_layout;

@@ -245,15 +245,22 @@ fn plan_info() -> ToolInfo {
 fn plan_handler<'a>(server: &'a TrustOperator, ctx: ExecutionContext<'a>) -> Fut<'a> {
     Box::pin(crate::telemetry::tool("trust_plan", async move {
         operator_actor(&ctx)?;
-        let params: ApplyParams = parse(ctx.params.clone())?;
-        let manifest = serde_json::to_string(&params.manifest)
-            .map_err(|err| ToolError::InvalidArguments(err.to_string()))?;
-        structured(
-            trust_admin::prepare_apply(&server.home, &manifest, &params.digest)
-                .await
-                .map_err(failed)?,
-        )
+        let (_, prepared) = prepare(server, &ctx).await?;
+        structured(prepared)
     }))
+}
+
+async fn prepare(
+    server: &TrustOperator,
+    ctx: &ExecutionContext<'_>,
+) -> Result<(ApplyParams, trust_admin::PreparedTrustChange), ToolError> {
+    let params: ApplyParams = parse(ctx.params.clone())?;
+    let manifest = serde_json::to_string(&params.manifest)
+        .map_err(|err| ToolError::InvalidArguments(err.to_string()))?;
+    let prepared = trust_admin::prepare_apply(&server.home, &manifest, &params.digest)
+        .await
+        .map_err(failed)?;
+    Ok((params, prepared))
 }
 
 fn apply_info() -> ToolInfo {
@@ -276,12 +283,7 @@ fn apply_info() -> ToolInfo {
 fn apply_handler<'a>(server: &'a TrustOperator, ctx: ExecutionContext<'a>) -> Fut<'a> {
     Box::pin(crate::telemetry::tool("trust_apply", async move {
         let actor = operator_actor(&ctx)?;
-        let params: ApplyParams = parse(ctx.params.clone())?;
-        let manifest = serde_json::to_string(&params.manifest)
-            .map_err(|err| ToolError::InvalidArguments(err.to_string()))?;
-        let prepared = trust_admin::prepare_apply(&server.home, &manifest, &params.digest)
-            .await
-            .map_err(failed)?;
+        let (params, prepared) = prepare(server, &ctx).await?;
         if !prepared.held.is_empty() && !params.allow_held {
             return Err(ToolError::Execution(format!(
                 "refusing: {} entries would be held and not carried; nothing was changed. \

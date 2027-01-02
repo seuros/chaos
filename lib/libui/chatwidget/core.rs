@@ -17,6 +17,7 @@ use chaos_kern::config::types::Notifications;
 
 use crate::bottom_pane::LocalImageAttachment;
 use crate::diff_render::display_path_for;
+use crate::history_cell::HistoryCell;
 use crate::status_indicator_widget::STATUS_DETAILS_DEFAULT_MAX_LINES;
 use crate::text_formatting::truncate_text;
 
@@ -84,6 +85,14 @@ impl ExecWaitStreak {
         }
         self.command_display = command_display.filter(|display| !display.is_empty());
     }
+}
+
+pub(super) fn active_cell_as<T: 'static>(
+    active_cell: &mut Option<Box<dyn HistoryCell>>,
+) -> Option<&mut T> {
+    active_cell
+        .as_mut()
+        .and_then(|cell| cell.as_any_mut().downcast_mut::<T>())
 }
 
 pub(super) fn is_exec_source(source: ExecCommandSource) -> bool {

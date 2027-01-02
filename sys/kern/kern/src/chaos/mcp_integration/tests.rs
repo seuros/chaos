@@ -1,11 +1,15 @@
 use super::*;
 use chaos_mcp_runtime::GuestError;
 
+fn transport_error() -> anyhow::Error {
+    anyhow::Error::from(GuestError::Transport(std::io::Error::other(
+        "connection dropped",
+    )))
+}
+
 #[test]
 fn classifies_guest_errors_through_anyhow_context() {
-    let transport = anyhow::Error::from(GuestError::Transport(std::io::Error::other(
-        "connection dropped",
-    )));
+    let transport = transport_error();
     assert!(is_transient(&transport));
     assert!(is_transient(&transport.context("MCP call failed")));
 
@@ -24,12 +28,7 @@ async fn transport_failures_open_breaker() {
     let server = "regression-transport-failures-open-breaker";
     for _ in 0..5 {
         let result = with_circuit_breaker(server, || async {
-            Err::<(), _>(
-                anyhow::Error::from(GuestError::Transport(std::io::Error::other(
-                    "connection dropped",
-                )))
-                .context("MCP call failed"),
-            )
+            Err::<(), _>(transport_error().context("MCP call failed"))
         })
         .await;
         assert!(result.is_err());

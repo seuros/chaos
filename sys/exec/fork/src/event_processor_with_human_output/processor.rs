@@ -425,26 +425,20 @@ impl EventProcessor for EventProcessorWithHumanOutput {
                 // it's easy to scan in the terminal output.
                 for (path, change) in changes.iter() {
                     match change {
-                        FileChange::Add { content } => {
+                        FileChange::Add { content } | FileChange::Delete { content } => {
                             let header = format!(
                                 "{} {}",
                                 format_file_change(change),
                                 path.to_string_lossy()
                             );
                             eprintln!("{}", header.style(self.magenta));
+                            let line_style = if matches!(change, FileChange::Add { .. }) {
+                                self.green
+                            } else {
+                                self.red
+                            };
                             for line in content.lines() {
-                                eprintln!("{}", line.style(self.green));
-                            }
-                        }
-                        FileChange::Delete { content } => {
-                            let header = format!(
-                                "{} {}",
-                                format_file_change(change),
-                                path.to_string_lossy()
-                            );
-                            eprintln!("{}", header.style(self.magenta));
-                            for line in content.lines() {
-                                eprintln!("{}", line.style(self.red));
+                                eprintln!("{}", line.style(line_style));
                             }
                         }
                         FileChange::Update {

@@ -2,8 +2,10 @@ use super::super::CancellationEvent;
 use super::*;
 use crate::app_event::AppEvent;
 use crate::bottom_pane::BottomPaneView;
-use crate::render::renderable::Renderable;
+use crate::test_support::area_with_desired_height;
 use crate::test_support::make_app_event_sender_with_rx;
+use crate::test_support::plain_line_strings;
+use crate::test_support::renderable_buffer;
 use crate::test_support::renderable_trim_end_string_at_desired_height;
 use chaos_ipc::ProcessId;
 use chaos_ipc::mcp::RequestId;
@@ -37,7 +39,6 @@ macro_rules! assert_snapshot {
 }
 use pretty_assertions::assert_eq;
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
 use request::exec_options;
 use request::permissions_options;
 
@@ -85,11 +86,64 @@ fn make_permissions_request() -> ApprovalRequest {
             network: Some(NetworkPermissions {
                 enabled: Some(true),
             }),
-            file_system: Some(FileSystemPermissions {
-                read: Some(vec![absolute_path("/tmp/readme.txt")]),
-                write: Some(vec![absolute_path("/tmp/out.txt")]),
-            }),
+            file_system: Some(tmp_file_system_permissions()),
         },
+    }
+}
+
+fn tmp_file_system_permissions() -> FileSystemPermissions {
+    FileSystemPermissions {
+        read: Some(vec![absolute_path("/tmp/readme.txt")]),
+        write: Some(vec![absolute_path("/tmp/out.txt")]),
+    }
+}
+
+fn cross_process_exec_request(process_id: ProcessId) -> ApprovalRequest {
+    ApprovalRequest::Exec {
+        process_id,
+        process_label: Some("Robie [scout]".to_string()),
+        model_name: OS_NAME.to_string(),
+        id: "test".to_string(),
+        command: vec!["echo".to_string(), "hi".to_string()],
+        reason: None,
+        available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
+        network_approval_context: None,
+        additional_permissions: None,
+    }
+}
+
+fn example_network_context() -> NetworkApprovalContext {
+    NetworkApprovalContext {
+        host: "example.com".to_string(),
+        protocol: NetworkApprovalProtocol::Https,
+    }
+}
+
+fn network_allow_decisions() -> [ReviewDecision; 4] {
+    [
+        ReviewDecision::Approved,
+        ReviewDecision::ApprovedForSession,
+        ReviewDecision::NetworkPolicyAmendment {
+            network_policy_amendment: NetworkPolicyAmendment {
+                host: "example.com".to_string(),
+                action: NetworkPolicyRuleAction::Allow,
+            },
+        },
+        ReviewDecision::Abort,
+    ]
+}
+
+fn network_exec_request(reason: Option<String>) -> ApprovalRequest {
+    ApprovalRequest::Exec {
+        process_id: ProcessId::new(),
+        process_label: None,
+        model_name: OS_NAME.to_string(),
+        id: "test".to_string(),
+        command: vec!["curl".to_string(), "https://example.com".to_string()],
+        reason,
+        available_decisions: network_allow_decisions().into(),
+        network_approval_context: Some(example_network_context()),
+        additional_permissions: None,
     }
 }
 
@@ -154,20 +208,7 @@ fn shortcut_triggers_selection() {
 fn o_opens_source_process_for_cross_process_approval() {
     let (tx, mut rx) = make_app_event_sender_with_rx();
     let process_id = ProcessId::new();
-    let mut view = ApprovalOverlay::new(
-        ApprovalRequest::Exec {
-            process_id,
-            process_label: Some("Robie [scout]".to_string()),
-            model_name: OS_NAME.to_string(),
-            id: "test".to_string(),
-            command: vec!["echo".to_string(), "hi".to_string()],
-            reason: None,
-            available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
-            network_approval_context: None,
-            additional_permissions: None,
-        },
-        tx,
-    );
+    let mut view = ApprovalOverlay::new(cross_process_exec_request(process_id), tx);
 
     view.handle_key_event(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
 
@@ -180,20 +221,7 @@ fn o_opens_source_process_for_cross_process_approval() {
 
 fn cross_process_footer_hint_mentions_o_shortcut() {
     let tx = crate::test_support::make_app_event_sender();
-    let view = ApprovalOverlay::new(
-        ApprovalRequest::Exec {
-            process_id: ProcessId::new(),
-            process_label: Some("Robie [scout]".to_string()),
-            model_name: OS_NAME.to_string(),
-            id: "test".to_string(),
-            command: vec!["echo".to_string(), "hi".to_string()],
-            reason: None,
-            available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
-            network_approval_context: None,
-            additional_permissions: None,
-        },
-        tx,
-    );
+    let view = ApprovalOverlay::new(cross_process_exec_request(ProcessId::new()), tx);
 
     assert_snapshot!(
         "approval_overlay_cross_process_prompt",
@@ -294,33 +322,7 @@ fn exec_prefix_option_emits_execpolicy_amendment() {
 
 fn network_deny_forever_shortcut_is_not_bound() {
     let (tx, mut rx) = make_app_event_sender_with_rx();
-    let mut view = ApprovalOverlay::new(
-        ApprovalRequest::Exec {
-            process_id: ProcessId::new(),
-            process_label: None,
-            model_name: OS_NAME.to_string(),
-            id: "test".to_string(),
-            command: vec!["curl".to_string(), "https://example.com".to_string()],
-            reason: None,
-            available_decisions: vec![
-                ReviewDecision::Approved,
-                ReviewDecision::ApprovedForSession,
-                ReviewDecision::NetworkPolicyAmendment {
-                    network_policy_amendment: NetworkPolicyAmendment {
-                        host: "example.com".to_string(),
-                        action: NetworkPolicyRuleAction::Allow,
-                    },
-                },
-                ReviewDecision::Abort,
-            ],
-            network_approval_context: Some(NetworkApprovalContext {
-                host: "example.com".to_string(),
-                protocol: NetworkApprovalProtocol::Https,
-            }),
-            additional_permissions: None,
-        },
-        tx,
-    );
+    let mut view = ApprovalOverlay::new(network_exec_request(None), tx);
     view.handle_key_event(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
 
     assert!(
@@ -358,22 +360,9 @@ fn header_includes_command_snippet() {
 }
 
 fn exec_options_cover_network_generic_and_additional_permission_labels() {
-    let network_context = NetworkApprovalContext {
-        host: "example.com".to_string(),
-        protocol: NetworkApprovalProtocol::Https,
-    };
+    let network_context = example_network_context();
     let options = exec_options(
-        &[
-            ReviewDecision::Approved,
-            ReviewDecision::ApprovedForSession,
-            ReviewDecision::NetworkPolicyAmendment {
-                network_policy_amendment: NetworkPolicyAmendment {
-                    host: "example.com".to_string(),
-                    action: NetworkPolicyRuleAction::Allow,
-                },
-            },
-            ReviewDecision::Abort,
-        ],
+        &network_allow_decisions(),
         Some(&network_context),
         None,
         OS_NAME,
@@ -412,10 +401,7 @@ fn exec_options_cover_network_generic_and_additional_permission_labels() {
     );
 
     let additional_permissions = PermissionProfile {
-        file_system: Some(FileSystemPermissions {
-            read: Some(vec![absolute_path("/tmp/readme.txt")]),
-            write: Some(vec![absolute_path("/tmp/out.txt")]),
-        }),
+        file_system: Some(tmp_file_system_permissions()),
         ..Default::default()
     };
     let options = exec_options(
@@ -486,10 +472,7 @@ fn additional_permissions_request(reason: Option<String>) -> ApprovalRequest {
             network: Some(NetworkPermissions {
                 enabled: Some(true),
             }),
-            file_system: Some(FileSystemPermissions {
-                read: Some(vec![absolute_path("/tmp/readme.txt")]),
-                write: Some(vec![absolute_path("/tmp/out.txt")]),
-            }),
+            file_system: Some(tmp_file_system_permissions()),
             ..Default::default()
         }),
     }
@@ -510,8 +493,7 @@ fn additional_permissions_prompt_shows_permission_rule_line() {
     let exec_request = additional_permissions_request(None);
 
     let view = ApprovalOverlay::new(exec_request, tx);
-    let mut buf = Buffer::empty(Rect::new(0, 0, 120, view.desired_height(120)));
-    view.render(Rect::new(0, 0, 120, view.desired_height(120)), &mut buf);
+    let buf = renderable_buffer(&view, area_with_desired_height(&view, 120));
 
     let rendered = buffer_symbol_rows(&buf);
 
@@ -584,34 +566,10 @@ fn additional_permissions_macos_prompt_snapshot() {
 
 fn network_exec_prompt_title_includes_host() {
     let tx = crate::test_support::make_app_event_sender();
-    let exec_request = ApprovalRequest::Exec {
-        process_id: ProcessId::new(),
-        process_label: None,
-        model_name: OS_NAME.to_string(),
-        id: "test".into(),
-        command: vec!["curl".into(), "https://example.com".into()],
-        reason: Some("network request blocked".into()),
-        available_decisions: vec![
-            ReviewDecision::Approved,
-            ReviewDecision::ApprovedForSession,
-            ReviewDecision::NetworkPolicyAmendment {
-                network_policy_amendment: NetworkPolicyAmendment {
-                    host: "example.com".to_string(),
-                    action: NetworkPolicyRuleAction::Allow,
-                },
-            },
-            ReviewDecision::Abort,
-        ],
-        network_approval_context: Some(NetworkApprovalContext {
-            host: "example.com".to_string(),
-            protocol: NetworkApprovalProtocol::Https,
-        }),
-        additional_permissions: None,
-    };
+    let exec_request = network_exec_request(Some("network request blocked".into()));
 
     let view = ApprovalOverlay::new(exec_request, tx);
-    let mut buf = Buffer::empty(Rect::new(0, 0, 100, view.desired_height(100)));
-    view.render(Rect::new(0, 0, 100, view.desired_height(100)), &mut buf);
+    let buf = renderable_buffer(&view, area_with_desired_height(&view, 100));
     assert_snapshot!("network_exec_prompt", format!("{buf:?}"));
 
     let rendered = buffer_symbol_rows(&buf);
@@ -645,15 +603,7 @@ fn exec_history_cell_wraps_with_two_space_indent() {
         history_cell::ApprovalDecisionActor::User,
     );
     let lines = cell.display_lines(28);
-    let rendered: Vec<String> = lines
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>()
-        })
-        .collect();
+    let rendered = plain_line_strings(&lines);
     let expected = vec![
         "✔ You approved chaos to run".to_string(),
         "  git add tui/src/render/".to_string(),

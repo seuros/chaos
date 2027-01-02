@@ -2,6 +2,35 @@ use super::*;
 use chaos_traits::catalog::CatalogPromptArgument;
 use serde_json::json;
 
+fn tool(name: &str, description: &str) -> CatalogTool {
+    CatalogTool {
+        name: name.to_string(),
+        description: description.to_string(),
+        input_schema: json!({"type": "object"}),
+        annotations: None,
+        read_only_hint: None,
+        supports_parallel_tool_calls: true,
+    }
+}
+
+fn resource(uri: &str, name: &str) -> CatalogResource {
+    CatalogResource {
+        uri: uri.to_string(),
+        name: name.to_string(),
+        description: None,
+        mime_type: None,
+    }
+}
+
+fn resource_template(uri_template: &str, name: &str) -> CatalogResourceTemplate {
+    CatalogResourceTemplate {
+        uri_template: uri_template.to_string(),
+        name: name.to_string(),
+        description: None,
+        mime_type: None,
+    }
+}
+
 #[test]
 fn from_inventory_discovers_static_modules() {
     let catalog = Catalog::from_inventory();
@@ -25,17 +54,7 @@ fn from_inventory_discovers_static_modules() {
 fn mcp_register_and_unregister() {
     let mut catalog = Catalog::from_inventory();
     let initial_count = catalog.tools().len();
-    catalog.register_mcp_tools(
-        "test-server",
-        vec![CatalogTool {
-            name: "test_tool".to_string(),
-            description: "A test tool".to_string(),
-            input_schema: json!({"type": "object"}),
-            annotations: None,
-            read_only_hint: None,
-            supports_parallel_tool_calls: true,
-        }],
-    );
+    catalog.register_mcp_tools("test-server", vec![tool("test_tool", "A test tool")]);
     assert_eq!(catalog.tools().len(), initial_count + 1);
     catalog.unregister_mcp("test-server");
     assert_eq!(catalog.tools().len(), initial_count);
@@ -48,34 +67,11 @@ fn unregister_mcp_tools_preserves_other_capability_types() {
     let initial_resource_count = catalog.resources().len();
     let initial_template_count = catalog.resource_templates().len();
     let initial_prompt_count = catalog.prompts().len();
-    catalog.register_mcp_tools(
-        "test-server",
-        vec![CatalogTool {
-            name: "test_tool".to_string(),
-            description: "A test tool".to_string(),
-            input_schema: json!({"type": "object"}),
-            annotations: None,
-            read_only_hint: None,
-            supports_parallel_tool_calls: true,
-        }],
-    );
-    catalog.register_mcp_resources(
-        "test-server",
-        vec![CatalogResource {
-            uri: "test://resource".to_string(),
-            name: "resource".to_string(),
-            description: None,
-            mime_type: None,
-        }],
-    );
+    catalog.register_mcp_tools("test-server", vec![tool("test_tool", "A test tool")]);
+    catalog.register_mcp_resources("test-server", vec![resource("test://resource", "resource")]);
     catalog.register_mcp_resource_templates(
         "test-server",
-        vec![CatalogResourceTemplate {
-            uri_template: "test://{name}".to_string(),
-            name: "template".to_string(),
-            description: None,
-            mime_type: None,
-        }],
+        vec![resource_template("test://{name}", "template")],
     );
     catalog.register_mcp_prompts(
         "test-server",
@@ -124,12 +120,7 @@ fn mcp_resources_register_and_unregister() {
     assert_eq!(catalog.resources().len(), 1);
     catalog.register_mcp_resource_templates(
         "fs-server",
-        vec![CatalogResourceTemplate {
-            uri_template: "file:///tmp/{name}".to_string(),
-            name: "tmp files".to_string(),
-            description: None,
-            mime_type: None,
-        }],
+        vec![resource_template("file:///tmp/{name}", "tmp files")],
     );
     assert_eq!(
         catalog.resource_templates().len(),
@@ -165,26 +156,8 @@ fn mcp_prompts_register_and_unregister() {
 #[test]
 fn unregister_mcp_clears_all_capability_types() {
     let mut catalog = Catalog::from_inventory();
-    catalog.register_mcp_tools(
-        "full-server",
-        vec![CatalogTool {
-            name: "tool_a".to_string(),
-            description: "A".to_string(),
-            input_schema: json!({"type": "object"}),
-            annotations: None,
-            read_only_hint: None,
-            supports_parallel_tool_calls: true,
-        }],
-    );
-    catalog.register_mcp_resources(
-        "full-server",
-        vec![CatalogResource {
-            uri: "res://a".to_string(),
-            name: "a".to_string(),
-            description: None,
-            mime_type: None,
-        }],
-    );
+    catalog.register_mcp_tools("full-server", vec![tool("tool_a", "A")]);
+    catalog.register_mcp_resources("full-server", vec![resource("res://a", "a")]);
     catalog.register_mcp_prompts(
         "full-server",
         vec![CatalogPrompt {
@@ -210,17 +183,7 @@ fn staged_mcp_catalog_gate_isolated_until_activation() {
         .tools()
         .len();
     let gate = McpCatalogGate::staging(Arc::clone(&live));
-    gate.register_mcp_tools(
-        "staged",
-        vec![CatalogTool {
-            name: "dynamic".to_string(),
-            description: "dynamic".to_string(),
-            input_schema: json!({"type": "object"}),
-            annotations: None,
-            read_only_hint: None,
-            supports_parallel_tool_calls: true,
-        }],
-    );
+    gate.register_mcp_tools("staged", vec![tool("dynamic", "dynamic")]);
     assert_eq!(
         live.read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

@@ -1,5 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use core_test_support::mount_function_call_then_done;
+use core_test_support::sse_final_message;
+use core_test_support::sse_function_call;
+use core_test_support::sse_with_event;
 use std::fs;
 use std::time::Duration;
 use std::time::Instant;
@@ -12,13 +16,8 @@ use chaos_test_fixtures::TEST_MODEL;
 
 use chaos_kern::sandboxing::SandboxPermissions;
 use core_test_support::assert_regex_match;
-use core_test_support::responses::ev_assistant_message;
-use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_custom_tool_call;
-use core_test_support::responses::ev_function_call;
-use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
-use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_chaos::test_chaos;
@@ -39,21 +38,13 @@ async fn custom_tool_unknown_returns_custom_output_error() -> Result<()> {
 
     let first = mount_sse_once(
         &server,
-        sse(vec![
-            ev_response_created("resp-1"),
+        sse_with_event(
+            "resp-1",
             ev_custom_tool_call(call_id, tool_name, "\"payload\""),
-            ev_completed("resp-1"),
-        ]),
+        ),
     )
     .await;
-    let mock = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
-    )
-    .await;
+    let mock = mount_sse_once(&server, sse_final_message("msg-1", "done", "resp-2")).await;
 
     test.submit_turn_with_policies(
         "invoke custom tool",
@@ -105,38 +96,15 @@ async fn shell_escalated_permissions_rejected_then_ok() -> Result<()> {
 
     mount_sse_once(
         &server,
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(
-                call_id_blocked,
-                "shell",
-                &serde_json::to_string(&first_args)?,
-            ),
-            ev_completed("resp-1"),
-        ]),
+        sse_function_call("resp-1", call_id_blocked, "shell", &first_args)?,
     )
     .await;
     let second_mock = mount_sse_once(
         &server,
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_function_call(
-                call_id_success,
-                "shell",
-                &serde_json::to_string(&second_args)?,
-            ),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-2", call_id_success, "shell", &second_args)?,
     )
     .await;
-    let third_mock = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-3"),
-        ]),
-    )
-    .await;
+    let third_mock = mount_sse_once(&server, sse_final_message("msg-1", "done", "resp-3")).await;
 
     test.submit_turn_with_policies(
         "run the shell command",
@@ -192,23 +160,7 @@ async fn shell_timeout_includes_timeout_prefix_and_metadata() -> Result<()> {
         "timeout_ms": timeout_ms,
     });
 
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "shell", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-    let second_mock = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
-    )
-    .await;
+    let second_mock = mount_function_call_then_done(&server, call_id, "shell", &args).await?;
 
     test.submit_turn_with_policies(
         "run a long command",
@@ -285,23 +237,7 @@ async fn shell_timeout_handles_background_grandchild_stdout() -> Result<()> {
         "timeout_ms": 200,
     });
 
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "shell", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-    let second_mock = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
-    )
-    .await;
+    let second_mock = mount_function_call_then_done(&server, call_id, "shell", &args).await?;
 
     let start = Instant::now();
     let turn = tokio::time::timeout(
@@ -376,23 +312,7 @@ async fn shell_spawn_failure_returns_bounded_exec_error() -> Result<()> {
         "timeout_ms": 1_000,
     });
 
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "shell", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-    let second_mock = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
-    )
-    .await;
+    let second_mock = mount_function_call_then_done(&server, call_id, "shell", &args).await?;
 
     test.submit_turn_with_policies(
         "spawn a missing binary",

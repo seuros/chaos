@@ -53,6 +53,21 @@ pub(crate) struct ToolRouterParams<'a> {
     pub(crate) tool_groups: Option<crate::tools::groups::ToolGroupFilter<'a>>,
 }
 
+#[cfg(test)]
+impl<'a> ToolRouterParams<'a> {
+    pub(crate) fn bare(dynamic_tools: &'a [DynamicToolSpec]) -> Self {
+        Self {
+            mcp_tools: None,
+            app_tools: None,
+            dynamic_tools,
+            catalog_tools: vec![],
+            halluacinate: None,
+            plan_mode: false,
+            tool_groups: None,
+        }
+    }
+}
+
 impl ToolRouter {
     pub fn from_config(config: &ToolsConfig, params: ToolRouterParams<'_>) -> Self {
         let ToolRouterParams {
@@ -93,6 +108,12 @@ impl ToolRouter {
 
     pub(crate) fn visible_specs(&self) -> &[ToolSpec] {
         &self.model_visible_specs
+    }
+
+    pub(crate) fn shows(&self, tool_name: &str) -> bool {
+        self.model_visible_specs
+            .iter()
+            .any(|spec| spec.name() == tool_name)
     }
 
     pub fn tool_supports_parallel(&self, tool_name: &str) -> bool {

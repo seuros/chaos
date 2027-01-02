@@ -4,19 +4,19 @@ use anyhow::Result;
 use chaos_ipc::openai_models::ModelVisibility;
 use chaos_ipc::openai_models::ModelsResponse;
 use chaos_kern::ChaosAuth;
-use chaos_kern::ModelProviderInfo;
 use chaos_kern::ProviderAuthCapabilities;
 use chaos_kern::ProviderAuthMethod;
 use chaos_kern::models_manager::manager::RefreshStrategy;
 use chaos_kern::test_support::test_remote_model;
 use chaos_model_catalog::ModelsCache;
-use chaos_model_catalog::ModelsCacheScope;
-use chaos_proc::open_runtime_db;
 use core_test_support::responses;
 use core_test_support::test_chaos::test_chaos;
 use jiff::Timestamp;
 use pretty_assertions::assert_eq;
 use wiremock::MockServer;
+
+use super::models_cache_ttl::cache_scope_for_provider;
+use super::models_cache_ttl::write_cache;
 
 const ACTIVE_MODEL: &str = "chaos-test-active";
 
@@ -78,7 +78,7 @@ async fn lists_cached_models_for_every_usable_provider() -> Result<()> {
             fetched_at,
             etag: None,
             client_version: None,
-            scope: Some(scope_for(&cached_third_party)),
+            scope: Some(cache_scope_for_provider(&cached_third_party)),
             models: vec![
                 test_remote_model("cached-fast", ModelVisibility::List, 1),
                 test_remote_model("cached-slow", ModelVisibility::List, 2),
@@ -89,7 +89,7 @@ async fn lists_cached_models_for_every_usable_provider() -> Result<()> {
 
     // Same provider name and wire, different endpoint: account sign-in and an
     // API key serve different catalogs, and only the reachable one counts.
-    let mut decoy_scope = scope_for(&cached_third_party);
+    let mut decoy_scope = cache_scope_for_provider(&cached_third_party);
     // Sorts ahead of the mock server's 127.0.0.1 URL, so a matcher that ignored
     // the endpoint would pick this row first and fail the assertions below.
     decoy_scope.base_url = "http://0.0.0.0:1/v1".to_string();
@@ -167,47 +167,5 @@ async fn lists_cached_models_for_every_usable_provider() -> Result<()> {
         second.models.iter().map(|m| &m.model).collect::<Vec<_>>()
     );
 
-    Ok(())
-}
-
-fn scope_for(provider: &ModelProviderInfo) -> ModelsCacheScope {
-    ModelsCacheScope {
-        provider_name: provider.name.clone(),
-        wire_api: provider.wire_api.to_string(),
-        base_url: provider
-            .base_url
-            .clone()
-            .unwrap_or_else(|| panic!("test provider should have base_url")),
-    }
-}
-
-async fn write_cache(storage_home: &std::path::Path, cache: &ModelsCache) -> Result<()> {
-    let scope = cache
-        .scope
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("cache scope expected"))?;
-    let pool = open_runtime_db(storage_home).await?;
-    sqlx::query(
-        "INSERT INTO model_catalog_cache \
-            (provider_name, wire_api, base_url, fetched_at, etag, client_version, models_json) \
-         VALUES (?, ?, ?, ?, ?, ?, ?) \
-         ON CONFLICT(provider_name, wire_api, base_url) DO UPDATE SET \
-            fetched_at = excluded.fetched_at, \
-            etag = excluded.etag, \
-            client_version = excluded.client_version, \
-            models_json = excluded.models_json",
-    )
-    .bind(&scope.provider_name)
-    .bind(&scope.wire_api)
-    .bind(&scope.base_url)
-    .bind(cache.fetched_at.as_second())
-    .bind(cache.etag.as_deref())
-    .bind(cache.client_version.as_deref())
-    .bind(serde_json::to_string(&serde_json::json!({
-        "format": "raw_catalog_v1",
-        "models": &cache.models,
-    }))?)
-    .execute(&pool)
-    .await?;
     Ok(())
 }

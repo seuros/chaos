@@ -1,3 +1,4 @@
+use crate::harness::attr_map;
 use crate::harness::build_metrics_with_defaults;
 use crate::harness::counter_attributes;
 use crate::harness::latest_metrics;
@@ -10,7 +11,6 @@ use chaos_snitch::TelemetryAuthMode;
 use chaos_snitch::metrics::Result;
 use chaos_test_fixtures::TEST_MODEL;
 use pretty_assertions::assert_eq;
-use std::collections::BTreeMap;
 
 // Ensures SessionTelemetry attaches metadata tags when forwarding metrics.
 #[test]
@@ -24,17 +24,14 @@ fn manager_attaches_metadata_tags_to_metrics() -> Result<()> {
     let resource_metrics = latest_metrics(&exporter);
     let attrs = counter_attributes(&resource_metrics, "chaos.session_started");
 
-    let expected = BTreeMap::from([
-        ("app.version".to_string(), CHAOS_VERSION.to_string()),
-        (
-            "auth_mode".to_string(),
-            TelemetryAuthMode::ApiKey.to_string(),
-        ),
-        ("model".to_string(), TEST_MODEL.to_string()),
-        ("originator".to_string(), "test_originator".to_string()),
-        ("service".to_string(), "chaos-cli".to_string()),
-        ("session_source".to_string(), "cli".to_string()),
-        ("source".to_string(), "tui".to_string()),
+    let expected = attr_map(&[
+        ("app.version", CHAOS_VERSION),
+        ("auth_mode", &TelemetryAuthMode::ApiKey.to_string()),
+        ("model", TEST_MODEL),
+        ("originator", "test_originator"),
+        ("service", "chaos-cli"),
+        ("session_source", "cli"),
+        ("source", "tui"),
     ]);
     assert_eq!(attrs, expected);
 
@@ -53,7 +50,7 @@ fn manager_allows_disabling_metadata_tags() -> Result<()> {
     let resource_metrics = latest_metrics(&exporter);
     let attrs = counter_attributes(&resource_metrics, "chaos.session_started");
 
-    let expected = BTreeMap::from([("source".to_string(), "tui".to_string())]);
+    let expected = attr_map(&[("source", "tui")]);
     assert_eq!(attrs, expected);
 
     Ok(())

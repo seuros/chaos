@@ -206,10 +206,7 @@ impl ChatWidget {
             let show_work_separator = self.needs_final_message_separator && self.had_work_activity;
             if show_work_separator || runtime_metrics.is_some() {
                 let elapsed_seconds = if show_work_separator {
-                    self.bottom_pane
-                        .status_widget()
-                        .map(crate::status_indicator_widget::StatusIndicatorWidget::elapsed_seconds)
-                        .map(|current| self.worked_elapsed_from(current))
+                    self.worked_elapsed_now()
                 } else {
                     None
                 };

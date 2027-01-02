@@ -3,6 +3,86 @@ use super::*;
 const REROUTE_WARNING: &str = "Upstream rerouted this request from a to b. \
     The vendor did not honor your model selection.";
 
+fn chaos_with_loop(
+    session: Session,
+    tx_sub: async_channel::Sender<crate::chaos::Submitted>,
+    rx_event: async_channel::Receiver<Event>,
+    agent_status: watch::Receiver<AgentStatus>,
+    session_loop_handle: tokio::task::JoinHandle<()>,
+) -> Arc<Chaos> {
+    Arc::new(Chaos {
+        tracks_submissions: true,
+        tx_sub,
+        rx_event,
+        agent_status,
+        session: Arc::new(session),
+        session_loop_termination: session_loop_termination_from_handle(session_loop_handle),
+    })
+}
+
+fn spawn_shutdown_waiter(chaos: &Arc<Chaos>) -> tokio::task::JoinHandle<crate::error::Result<()>> {
+    let chaos = Arc::clone(chaos);
+    tokio::spawn(async move { chaos.shutdown_and_wait().await })
+}
+
+async fn session_with_switched_model() -> (Session, TurnContext, TurnContext) {
+    let (session, previous_context) = make_session_and_context().await;
+    let next_model = if previous_context.model_info.slug == "gpt-5.1" {
+        "gpt-5"
+    } else {
+        "gpt-5.1"
+    };
+    let turn_context = previous_context
+        .with_model(next_model.to_string(), &session.services.models_manager)
+        .await;
+    (session, previous_context, turn_context)
+}
+
+async fn session_with_same_model() -> (Session, Arc<TurnContext>, TurnContext) {
+    let (session, previous_context) = make_session_and_context().await;
+    let previous_context = Arc::new(previous_context);
+    let current_context = previous_context
+        .with_model(
+            previous_context.model_info.slug.clone(),
+            &session.services.models_manager,
+        )
+        .await;
+    (session, previous_context, current_context)
+}
+
+fn persisted_turn_context(snapshot: &[RolloutItem]) -> Option<TurnContextItem> {
+    snapshot.iter().find_map(|item| match item {
+        RolloutItem::TurnContext(ctx) => Some(ctx.clone()),
+        _ => None,
+    })
+}
+
+async fn assert_rollout_persisted_turn_context(session: &Session, turn_context: &TurnContext) {
+    let snapshot = {
+        let guard = session.services.rollout.lock().await;
+        guard
+            .as_ref()
+            .expect("rollout recorder")
+            .snapshot_rollout_items()
+    };
+    let persisted_turn_context = persisted_turn_context(&snapshot);
+    assert_eq!(
+        serde_json::to_value(persisted_turn_context)
+            .expect("serialize persisted turn context item"),
+        serde_json::to_value(Some(turn_context.to_turn_context_item()))
+            .expect("serialize expected turn context item")
+    );
+}
+
+fn handle_output_ctx(session: &Arc<Session>, turn_context: &Arc<TurnContext>) -> HandleOutputCtx {
+    HandleOutputCtx {
+        sess: Arc::clone(session),
+        turn_context: Arc::clone(turn_context),
+        tool_runtime: test_tool_runtime(Arc::clone(session), Arc::clone(turn_context)),
+        cancellation_token: CancellationToken::new(),
+    }
+}
+
 #[tokio::test]
 async fn shutdown_and_wait_allows_multiple_waiters() {
     let (session, _turn_context) = make_session_and_context().await;
@@ -14,23 +94,10 @@ async fn shutdown_and_wait_allows_multiple_waiters() {
         assert_eq!(shutdown.op, Op::Shutdown);
         tokio::time::sleep(StdDuration::from_millis(50)).await;
     });
-    let chaos = Arc::new(Chaos {
-        tracks_submissions: true,
-        tx_sub,
-        rx_event,
-        agent_status,
-        session: Arc::new(session),
-        session_loop_termination: session_loop_termination_from_handle(session_loop_handle),
-    });
+    let chaos = chaos_with_loop(session, tx_sub, rx_event, agent_status, session_loop_handle);
 
-    let waiter_1 = {
-        let chaos = Arc::clone(&chaos);
-        tokio::spawn(async move { chaos.shutdown_and_wait().await })
-    };
-    let waiter_2 = {
-        let chaos = Arc::clone(&chaos);
-        tokio::spawn(async move { chaos.shutdown_and_wait().await })
-    };
+    let waiter_1 = spawn_shutdown_waiter(&chaos);
+    let waiter_2 = spawn_shutdown_waiter(&chaos);
 
     waiter_1
         .await
@@ -53,19 +120,9 @@ async fn shutdown_and_wait_waits_when_shutdown_is_already_in_progress() {
     let session_loop_handle = tokio::spawn(async move {
         let _ = shutdown_complete_rx.await;
     });
-    let chaos = Arc::new(Chaos {
-        tracks_submissions: true,
-        tx_sub,
-        rx_event,
-        agent_status,
-        session: Arc::new(session),
-        session_loop_termination: session_loop_termination_from_handle(session_loop_handle),
-    });
+    let chaos = chaos_with_loop(session, tx_sub, rx_event, agent_status, session_loop_handle);
 
-    let waiter = {
-        let chaos = Arc::clone(&chaos);
-        tokio::spawn(async move { chaos.shutdown_and_wait().await })
-    };
+    let waiter = spawn_shutdown_waiter(&chaos);
 
     tokio::time::sleep(StdDuration::from_millis(10)).await;
     assert!(!waiter.is_finished());
@@ -298,14 +355,7 @@ fn environment_update_text(update_items: &[ResponseItem]) -> &String {
 
 #[tokio::test]
 async fn build_settings_update_items_emits_environment_item_for_network_changes() {
-    let (session, previous_context) = make_session_and_context().await;
-    let previous_context = Arc::new(previous_context);
-    let mut current_context = previous_context
-        .with_model(
-            previous_context.model_info.slug.clone(),
-            &session.services.models_manager,
-        )
-        .await;
+    let (session, previous_context, mut current_context) = session_with_same_model().await;
 
     let mut config = (*current_context.config).clone();
     let mut requirements = config.config_layer_stack.requirements().clone();
@@ -344,14 +394,7 @@ async fn build_settings_update_items_emits_environment_item_for_network_changes(
 
 #[tokio::test]
 async fn build_settings_update_items_emits_environment_item_for_time_changes() {
-    let (session, previous_context) = make_session_and_context().await;
-    let previous_context = Arc::new(previous_context);
-    let mut current_context = previous_context
-        .with_model(
-            previous_context.model_info.slug.clone(),
-            &session.services.models_manager,
-        )
-        .await;
+    let (session, previous_context, mut current_context) = session_with_same_model().await;
     current_context.current_date = Some("2026-02-27".to_string());
     current_context.timezone = Some("Europe/Berlin".to_string());
 
@@ -421,12 +464,7 @@ async fn handle_output_item_done_records_image_save_history_message() {
         result: "Zm9v".to_string(),
     };
 
-    let mut ctx = HandleOutputCtx {
-        sess: Arc::clone(&session),
-        turn_context: Arc::clone(&turn_context),
-        tool_runtime: test_tool_runtime(Arc::clone(&session), Arc::clone(&turn_context)),
-        cancellation_token: CancellationToken::new(),
-    };
+    let mut ctx = handle_output_ctx(&session, &turn_context);
     handle_output_item_done(&mut ctx, item.clone(), None)
         .await
         .expect("image generation item should succeed");
@@ -461,12 +499,7 @@ async fn handle_output_item_done_skips_image_save_message_when_save_fails() {
         result: "_-8".to_string(),
     };
 
-    let mut ctx = HandleOutputCtx {
-        sess: Arc::clone(&session),
-        turn_context: Arc::clone(&turn_context),
-        tool_runtime: test_tool_runtime(Arc::clone(&session), Arc::clone(&turn_context)),
-        cancellation_token: CancellationToken::new(),
-    };
+    let mut ctx = handle_output_ctx(&session, &turn_context);
     handle_output_item_done(&mut ctx, item.clone(), None)
         .await
         .expect("image generation item should still complete");
@@ -535,15 +568,7 @@ async fn record_context_updates_and_set_reference_context_item_reinjects_full_co
 #[tokio::test]
 async fn record_context_updates_and_set_reference_context_item_persists_baseline_without_emitting_diffs()
  {
-    let (session, previous_context) = make_session_and_context().await;
-    let next_model = if previous_context.model_info.slug == "gpt-5.1" {
-        "gpt-5"
-    } else {
-        "gpt-5.1"
-    };
-    let turn_context = previous_context
-        .with_model(next_model.to_string(), &session.services.models_manager)
-        .await;
+    let (session, previous_context, turn_context) = session_with_switched_model().await;
     let previous_context_item = previous_context.to_turn_context_item();
     {
         let mut state = session.state.lock().await;
@@ -574,23 +599,7 @@ async fn record_context_updates_and_set_reference_context_item_persists_baseline
     // The in-memory snapshot is the authoritative record of what the
     // recorder accepted; a journal round-trip test belongs in journald's
     // own test suite.
-    let snapshot = {
-        let guard = session.services.rollout.lock().await;
-        guard
-            .as_ref()
-            .expect("rollout recorder")
-            .snapshot_rollout_items()
-    };
-    let persisted_turn_context = snapshot.iter().find_map(|item| match item {
-        RolloutItem::TurnContext(ctx) => Some(ctx.clone()),
-        _ => None,
-    });
-    assert_eq!(
-        serde_json::to_value(persisted_turn_context)
-            .expect("serialize persisted turn context item"),
-        serde_json::to_value(Some(turn_context.to_turn_context_item()))
-            .expect("serialize expected turn context item")
-    );
+    assert_rollout_persisted_turn_context(&session, &turn_context).await;
 }
 
 #[tokio::test]
@@ -618,15 +627,7 @@ async fn build_initial_context_prepends_model_switch_message() {
 #[tokio::test]
 async fn record_context_updates_and_set_reference_context_item_persists_full_reinjection_to_rollout()
  {
-    let (session, previous_context) = make_session_and_context().await;
-    let next_model = if previous_context.model_info.slug == "gpt-5.1" {
-        "gpt-5"
-    } else {
-        "gpt-5.1"
-    };
-    let turn_context = previous_context
-        .with_model(next_model.to_string(), &session.services.models_manager)
-        .await;
+    let (session, previous_context, turn_context) = session_with_switched_model().await;
     install_rollout_recorder(&session, ProcessId::default()).await;
 
     session
@@ -646,22 +647,5 @@ async fn record_context_updates_and_set_reference_context_item_persists_full_rei
         .record_context_updates_and_set_reference_context_item(&turn_context)
         .await;
     // Use snapshot_rollout_items to verify the TurnContext was recorded.
-    let snapshot = {
-        let guard = session.services.rollout.lock().await;
-        guard
-            .as_ref()
-            .expect("rollout recorder")
-            .snapshot_rollout_items()
-    };
-    let persisted_turn_context = snapshot.iter().find_map(|item| match item {
-        RolloutItem::TurnContext(ctx) => Some(ctx.clone()),
-        _ => None,
-    });
-
-    assert_eq!(
-        serde_json::to_value(persisted_turn_context)
-            .expect("serialize persisted turn context item"),
-        serde_json::to_value(Some(turn_context.to_turn_context_item()))
-            .expect("serialize expected turn context item")
-    );
+    assert_rollout_persisted_turn_context(&session, &turn_context).await;
 }

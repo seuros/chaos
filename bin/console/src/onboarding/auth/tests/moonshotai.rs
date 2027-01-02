@@ -18,16 +18,6 @@ const PROVIDERS: [(&str, &str, &str, &str); 2] = [
     ),
 ];
 
-fn manual_entry_widget() -> (AccountsWidget, TempDir) {
-    let (mut widget, home) = widget_with_model_providers(built_in_model_providers());
-    // Exercise manual entry without reading the developer's exported API keys.
-    // Registry-to-widget environment metadata is checked separately below.
-    for provider in &mut widget.providers {
-        provider.env_key = None;
-    }
-    (widget, home)
-}
-
 fn provider_index(widget: &AccountsWidget, id: &str) -> usize {
     widget
         .providers
@@ -80,7 +70,7 @@ fn moonshotai_accounts_render_and_open_by_number_with_key_guidance() {
         assert!(buffer_to_text(&picker, picker_area).contains(&format!("{}. {name}", index + 1)));
 
         let shortcut = char::from_digit((index + 1) as u32, 10).unwrap();
-        widget.handle_key_event(KeyEvent::new(KeyCode::Char(shortcut), KeyModifiers::NONE));
+        widget.handle_key_event(KeyCode::Char(shortcut).into());
         let SignInState::ApiKeyEntry(mut state) = widget.sign_in_state() else {
             panic!("Selecting {id} should open API-key entry");
         };
@@ -114,7 +104,7 @@ fn moonshotai_accounts_render_and_open_by_number_with_key_guidance() {
             "{text}"
         );
 
-        widget.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        widget.handle_key_event(KeyCode::Esc.into());
         std::assert_matches!(widget.sign_in_state(), SignInState::PickProvider);
     }
 }
@@ -123,18 +113,18 @@ fn moonshotai_accounts_render_and_open_by_number_with_key_guidance() {
 fn moonshotai_accounts_back_then_arrow_uses_new_provider_and_clears_draft_key() {
     let (mut widget, _home) = manual_entry_widget();
     widget.highlighted_provider = provider_index(&widget, "moonshotai");
-    widget.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    widget.handle_key_event(KeyCode::Enter.into());
     widget.handle_paste("sk-metered-draft".into());
-    widget.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    widget.handle_key_event(KeyCode::Esc.into());
 
     let coding_index = provider_index(&widget, "moonshotai-coding");
     let steps = (coding_index + widget.providers.len() - widget.highlighted_provider)
         % widget.providers.len();
     for _ in 0..steps {
-        widget.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        widget.handle_key_event(KeyCode::Down.into());
     }
     assert_eq!(widget.highlighted_provider, coding_index);
-    widget.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    widget.handle_key_event(KeyCode::Enter.into());
 
     let SignInState::ApiKeyEntry(state) = widget.sign_in_state() else {
         panic!("Selecting the coding provider should open API-key entry");
@@ -168,10 +158,10 @@ fn moonshotai_accounts_save_reload_and_disconnect_credentials_independently() {
             .unwrap()
             .transition(SignInState::PickProvider);
         widget.highlighted_provider = provider_index(&widget, id);
-        widget.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        widget.handle_key_event(KeyCode::Enter.into());
         std::assert_matches!(widget.sign_in_state(), SignInState::ApiKeyEntry(_));
         widget.handle_paste(format!("  {key}\n"));
-        widget.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        widget.handle_key_event(KeyCode::Enter.into());
         assert_eq!(
             widget.completion(),
             Some(AccountsCompletion::ConnectedProvider {

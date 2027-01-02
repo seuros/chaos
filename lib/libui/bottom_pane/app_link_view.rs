@@ -79,6 +79,12 @@ pub struct AppLinkView {
     complete: bool,
 }
 
+fn push_wrapped(lines: &mut Vec<Line<'static>>, text: &str, width: usize) {
+    for line in wrap(text, width) {
+        lines.push(Line::from(line.into_owned()));
+    }
+}
+
 impl AppLinkView {
     pub fn new(params: AppLinkViewParams, app_event_tx: AppEventSender) -> Self {
         let AppLinkViewParams {
@@ -273,9 +279,7 @@ impl AppLinkView {
         }
         let instructions = self.instructions.trim();
         if !instructions.is_empty() {
-            for line in wrap(instructions, usable_width) {
-                lines.push(Line::from(line.into_owned()));
-            }
+            push_wrapped(&mut lines, instructions, usable_width);
             lines.push(Line::from(""));
         }
 
@@ -289,18 +293,16 @@ impl AppLinkView {
         lines.push(Line::from("Finish App Setup".bold()));
         lines.push(Line::from(""));
 
-        for line in wrap(
+        push_wrapped(
+            &mut lines,
             "Complete app setup on ChatGPT in the browser window that just opened.",
             usable_width,
-        ) {
-            lines.push(Line::from(line.into_owned()));
-        }
-        for line in wrap(
+        );
+        push_wrapped(
+            &mut lines,
             "Sign in there if needed, then return here and select \"I already Installed it\".",
             usable_width,
-        ) {
-            lines.push(Line::from(line.into_owned()));
-        }
+        );
 
         lines.push(Line::from(""));
         lines.push(Line::from(vec!["Setup URL:".dim()]));

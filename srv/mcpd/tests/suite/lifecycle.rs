@@ -7,6 +7,7 @@ use chaos_cron::CronStore;
 use chaos_proc::open_runtime_db;
 use mcp_host::protocol::types::ErrorCode;
 use mcp_host::protocol::types::JsonRpcMessage;
+use mcp_host::protocol::types::JsonRpcResponse;
 use mcp_host::protocol::types::RequestId;
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -15,12 +16,31 @@ use tokio::time::timeout;
 
 use mcp_test_support::McpProcess;
 
-const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(20);
+use super::DEFAULT_READ_TIMEOUT;
+use super::request;
 
 async fn spawn_mcp_process() -> Result<(TempDir, McpProcess)> {
     let chaos_home = TempDir::new()?;
     let mcp = McpProcess::new(chaos_home.path()).await?;
     Ok((chaos_home, mcp))
+}
+
+async fn respond(
+    mcp: &mut McpProcess,
+    method: &str,
+    params: Option<serde_json::Value>,
+) -> Result<JsonRpcResponse> {
+    let request_id = mcp.send_custom_request(method, params).await?;
+    let message = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_response_or_error_message(request_id.clone()),
+    )
+    .await??;
+    let JsonRpcMessage::Response(resp) = message else {
+        anyhow::bail!("expected JSON-RPC response, got: {message:?}");
+    };
+    assert_eq!(resp.id, Some(request_id.to_value()));
+    Ok(resp)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -60,11 +80,7 @@ async fn negotiated_protocol_keeps_resources_templates_and_capability_gates() ->
             ),
         ] {
             let id = mcp.send_custom_request(method, None).await?;
-            let response = timeout(
-                DEFAULT_READ_TIMEOUT,
-                mcp.read_stream_until_response_message(id.clone()),
-            )
-            .await??;
+            let response = super::response(&mut mcp, id.clone()).await?;
             assert_eq!(response.id, Some(id.to_value()), "{requested} {method}");
             let result = response
                 .result
@@ -108,19 +124,9 @@ async fn negotiated_protocol_keeps_resources_templates_and_capability_gates() ->
 async fn tools_list_before_initialize_is_rejected() -> Result<()> {
     let (_chaos_home, mut mcp) = spawn_mcp_process().await?;
 
-    let request_id = mcp.send_custom_request("tools/list", None).await?;
-    let message = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_response_or_error_message(request_id.clone()),
-    )
-    .await??;
-
-    let JsonRpcMessage::Response(resp) = message else {
-        anyhow::bail!("expected JSON-RPC response, got: {message:?}");
-    };
+    let resp = respond(&mut mcp, "tools/list", None).await?;
     let error = resp.error.as_ref().expect("expected error response");
 
-    assert_eq!(resp.id, Some(request_id.to_value()));
     assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
     assert_eq!(
         error.data,
@@ -143,18 +149,8 @@ async fn tools_list_succeeds_after_initialize_response() -> Result<()> {
 
     timeout(DEFAULT_READ_TIMEOUT, mcp.initialize()).await??;
 
-    let request_id = mcp.send_custom_request("tools/list", None).await?;
-    let message = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_response_or_error_message(request_id.clone()),
-    )
-    .await??;
+    let resp = respond(&mut mcp, "tools/list", None).await?;
 
-    let JsonRpcMessage::Response(resp) = message else {
-        anyhow::bail!("expected JSON-RPC response, got: {message:?}");
-    };
-
-    assert_eq!(resp.id, Some(request_id.to_value()));
     assert!(resp.error.is_none(), "unexpected error: {:?}", resp.error);
     let tools = resp.result.as_ref().unwrap()["tools"]
         .as_array()
@@ -182,14 +178,7 @@ async fn tools_list_succeeds_after_initialize_response() -> Result<()> {
 }
 
 async fn read_json_resource(mcp: &mut McpProcess, uri: &str) -> Result<String> {
-    let request_id = mcp
-        .send_custom_request("resources/read", Some(json!({ "uri": uri })))
-        .await?;
-    let response = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_response_message(request_id),
-    )
-    .await??;
+    let response = request(mcp, "resources/read", Some(json!({ "uri": uri }))).await?;
     let result = response.result.with_context(|| format!("{uri} result"))?;
     let [content] = result["contents"]
         .as_array()
@@ -268,19 +257,12 @@ async fn manual_resources_can_be_read_after_initialize() -> Result<()> {
     let (_chaos_home, mut mcp) = spawn_mcp_process().await?;
     mcp.initialize().await?;
 
-    let index_request_id = mcp
-        .send_custom_request("resources/read", Some(json!({ "uri": "chaos://man" })))
-        .await?;
-    let index_message = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_response_or_error_message(index_request_id.clone()),
+    let index_response = respond(
+        &mut mcp,
+        "resources/read",
+        Some(json!({ "uri": "chaos://man" })),
     )
-    .await??;
-
-    let JsonRpcMessage::Response(index_response) = index_message else {
-        anyhow::bail!("expected JSON-RPC response, got: {index_message:?}");
-    };
-    assert_eq!(index_response.id, Some(index_request_id.to_value()));
+    .await?;
     assert!(
         index_response.error.is_none(),
         "unexpected error: {:?}",
@@ -314,19 +296,8 @@ async fn manual_resources_can_be_read_after_initialize() -> Result<()> {
     ] {
         let uri = format!("chaos://man/{id}");
         assert!(pages.contains(&uri));
-        let page_request_id = mcp
-            .send_custom_request("resources/read", Some(json!({ "uri": uri })))
-            .await?;
-        let page_message = timeout(
-            DEFAULT_READ_TIMEOUT,
-            mcp.read_stream_until_response_or_error_message(page_request_id.clone()),
-        )
-        .await??;
-
-        let JsonRpcMessage::Response(page_response) = page_message else {
-            anyhow::bail!("expected JSON-RPC response, got: {page_message:?}");
-        };
-        assert_eq!(page_response.id, Some(page_request_id.to_value()));
+        let page_response =
+            respond(&mut mcp, "resources/read", Some(json!({ "uri": uri }))).await?;
         assert!(
             page_response.error.is_none(),
             "unexpected error: {:?}",
@@ -436,17 +407,12 @@ async fn refresh_models_fetches_provider_catalog_through_mcp() -> Result<()> {
         "reading the cold catalog must not fetch models"
     );
 
-    let request_id = mcp
-        .send_custom_request(
-            "tools/call",
-            Some(json!({"name": "refresh_models", "arguments": {"provider": "fixture"}})),
-        )
-        .await?;
-    let response = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_response_message(request_id),
+    let response = request(
+        &mut mcp,
+        "tools/call",
+        Some(json!({"name": "refresh_models", "arguments": {"provider": "fixture"}})),
     )
-    .await??;
+    .await?;
     let result = response.result.context("tool result")?;
     assert_ne!(result["isError"], json!(true), "{result}");
     let refreshed = &result["structuredContent"];
@@ -555,11 +521,7 @@ async fn cron_resource_reads_only_jobs_owned_by_this_mcp_session() -> Result<()>
             ..Default::default()
         })
         .await?;
-    let response = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_response_message(RequestId::Number(call_id.into())),
-    )
-    .await??;
+    let response = super::response(&mut mcp, RequestId::Number(call_id.into())).await?;
     let result = response.result.context("owned process result")?;
     assert_ne!(result["isError"], json!(true), "{result}");
     let owner = result["structuredContent"]["processId"]
@@ -578,19 +540,12 @@ async fn cron_resource_reads_only_jobs_owned_by_this_mcp_session() -> Result<()>
         .await?;
     assert_eq!(store.list(None, None).await?.len(), 3);
 
-    let request_id = mcp
-        .send_custom_request("resources/read", Some(json!({ "uri": "chaos://crons" })))
-        .await?;
-    let message = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_response_or_error_message(request_id.clone()),
+    let resp = respond(
+        &mut mcp,
+        "resources/read",
+        Some(json!({ "uri": "chaos://crons" })),
     )
-    .await??;
-
-    let JsonRpcMessage::Response(resp) = message else {
-        anyhow::bail!("expected JSON-RPC response, got: {message:?}");
-    };
-    assert_eq!(resp.id, Some(request_id.to_value()));
+    .await?;
     assert!(resp.error.is_none(), "unexpected error: {:?}", resp.error);
 
     let text = resp.result.as_ref().unwrap()["contents"][0]["text"]
@@ -629,19 +584,12 @@ async fn spool_resource_never_exposes_global_rows_without_a_trustworthy_owner() 
 
     mcp.initialize().await?;
 
-    let request_id = mcp
-        .send_custom_request("resources/read", Some(json!({ "uri": "chaos://spool" })))
-        .await?;
-    let message = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_response_or_error_message(request_id.clone()),
+    let resp = respond(
+        &mut mcp,
+        "resources/read",
+        Some(json!({ "uri": "chaos://spool" })),
     )
-    .await??;
-
-    let JsonRpcMessage::Response(resp) = message else {
-        anyhow::bail!("expected JSON-RPC response, got: {message:?}");
-    };
-    assert_eq!(resp.id, Some(request_id.to_value()));
+    .await?;
     assert!(resp.error.is_none(), "unexpected error: {:?}", resp.error);
 
     let text = resp.result.as_ref().unwrap()["contents"][0]["text"]
@@ -683,19 +631,7 @@ async fn resource_subscribe_accepts_only_chaos_mcp() -> Result<()> {
         ("chaos://mcp", None),
     ];
     for (uri, expected_error) in cases {
-        let request_id = mcp
-            .send_custom_request("resources/subscribe", Some(json!({ "uri": uri })))
-            .await?;
-        let message = timeout(
-            DEFAULT_READ_TIMEOUT,
-            mcp.read_stream_until_response_or_error_message(request_id.clone()),
-        )
-        .await??;
-
-        let JsonRpcMessage::Response(resp) = message else {
-            anyhow::bail!("expected JSON-RPC response, got: {message:?}");
-        };
-        assert_eq!(resp.id, Some(request_id.to_value()));
+        let resp = respond(&mut mcp, "resources/subscribe", Some(json!({ "uri": uri }))).await?;
         let error = resp
             .error
             .as_ref()

@@ -1,7 +1,6 @@
 use super::*;
-use crate::test_support::{counting_body, server_state};
+use crate::test_support::{body_bytes, body_json, counting_body, server_state};
 use rama::Service;
-use rama::http::body::util::BodyExt;
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -26,10 +25,6 @@ async fn send(state: &Arc<ServerState>, request: Request) -> Response {
         .serve(request)
         .await
         .unwrap()
-}
-
-async fn json(response: Response) -> serde_json::Value {
-    serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap()
 }
 
 #[tokio::test]
@@ -98,7 +93,7 @@ async fn body_deadlines_and_ingress_capacity_do_not_start_sessions() {
     )
     .await;
     assert_eq!(value.status(), StatusCode::REQUEST_TIMEOUT);
-    let body = json(value).await;
+    let body = body_json(value).await;
     // Shared ingress must not erase the session endpoint's wire contract.
     assert_eq!(body["status"], "error");
     assert_eq!(body["error"], "request body deadline exceeded");
@@ -119,7 +114,7 @@ async fn turn_http_contract_is_retry_safe_and_controls_bypass_busy_execution_cap
     for _ in 0..2 {
         let value = send(&state, submit(r#"{"request":"hello"}"#)).await;
         assert_eq!(value.status(), StatusCode::ACCEPTED);
-        assert_eq!(json(value).await["turn"]["status"], "accepted");
+        assert_eq!(body_json(value).await["turn"]["status"], "accepted");
     }
     assert_eq!(state.semaphore.available_permits(), 0);
     assert!(
@@ -173,7 +168,7 @@ async fn turn_http_contract_is_retry_safe_and_controls_bypass_busy_execution_cap
     );
     let value = send(&state, request("GET", &path, None, Body::empty())).await;
     assert_eq!(value.headers()["cache-control"], "no-store");
-    assert_eq!(json(value).await["turn"]["status"], "interrupting");
+    assert_eq!(body_json(value).await["turn"]["status"], "interrupting");
     let value = send(
         &state,
         request("PUT", &path, Some(&manager.daemon_id), Body::empty()),
@@ -251,7 +246,7 @@ async fn event_sse_replays_a_cursor_and_closes_after_session_shutdown() {
     let value = send(&state, value).await;
     assert_eq!(value.status(), StatusCode::OK);
     assert_eq!(value.headers()["cache-control"], "no-store");
-    let body = value.into_body().collect().await.unwrap().to_bytes();
+    let body = body_bytes(value).await;
     let body = String::from_utf8(body.to_vec()).unwrap();
     assert!(body.contains("id: 2\nevent: kernel"));
     assert!(!body.contains("first"));
@@ -287,7 +282,7 @@ async fn daemon_shutdown_closes_unknown_streams_without_claiming_containment() {
         .headers_mut()
         .insert("accept", "text/event-stream".parse().unwrap());
     let value = send(&state, value).await;
-    let body = value.into_body().collect().await.unwrap().to_bytes();
+    let body = body_bytes(value).await;
     let body = String::from_utf8(body.to_vec()).unwrap();
     assert!(body.contains("\"shutting_down\":true"));
     assert!(body.contains("\"status\":\"unknown\""));
@@ -385,6 +380,6 @@ async fn notice_ids_share_one_url_safe_alphabet_on_post_and_delete() {
     )
     .await;
     assert_eq!(value.status(), StatusCode::OK);
-    assert_eq!(json(value).await["status"], "notice_not_pending");
+    assert_eq!(body_json(value).await["status"], "notice_not_pending");
     assert!(responder.await.unwrap(), "DELETE named the URL-safe id");
 }

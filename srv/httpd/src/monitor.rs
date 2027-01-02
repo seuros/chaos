@@ -186,22 +186,13 @@ fn challenge(mut response: Response) -> Response {
 /// Whether this request may watch the pane.
 pub(crate) fn admission(state: &ServerState, request: &rama::http::Request) -> Admission {
     let access = &state.monitor.access;
-    if access.loopback_bind
-        && !request
-            .headers()
-            .get(rama::http::header::HOST)
-            .and_then(|host| host.to_str().ok())
-            .is_some_and(loopback_host)
-    {
+    if access.loopback_bind && !crate::ingress::header(request, "host").is_some_and(loopback_host) {
         return Admission::WrongHost;
     }
     let Some(token) = &access.token else {
         return Admission::Open;
     };
-    let header = request
-        .headers()
-        .get("authorization")
-        .and_then(|value| value.to_str().ok());
+    let header = crate::ingress::header(request, "authorization");
     // The bearer can do everything the viewer token can.
     let admitted = crate::auth::validate_bearer(header, token).is_ok()
         || crate::auth::validate_bearer(header, &state.bearer_token).is_ok();

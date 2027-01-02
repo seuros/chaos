@@ -193,20 +193,7 @@ fn converts_runtime_db_page_without_losing_resume_metadata() {
 /// The journal resolves in the caller's home, not the process root.
 #[tokio::test]
 async fn journal_follows_the_storage_home_not_the_process_root() {
-    let root_home = tempfile::tempdir().unwrap();
-    let other_home = tempfile::tempdir().unwrap();
-    for home in [&root_home, &other_home] {
-        crate::test_support::bootstrap_sqlite(home.path()).unwrap();
-    }
-    let url = |home: &tempfile::TempDir| {
-        format!("sqlite://{}", home.path().join("chaos.sqlite").display())
-    };
-    crate::runtime_db::mount_root_for(&url(&root_home), root_home.path())
-        .await
-        .unwrap();
-    crate::runtime_db::mount_vfs_for(&url(&other_home), other_home.path())
-        .await
-        .unwrap();
+    let (root_home, other_home) = crate::test_support::mounted_root_and_other_home().await;
 
     let process_id = ProcessId::new();
     journal_client_for(other_home.path())

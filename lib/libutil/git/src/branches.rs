@@ -16,11 +16,7 @@ pub struct BranchInfo {
 pub fn collect(cwd: &Path) -> Result<BranchInfo, GitError> {
     let repo = open_repo(cwd)?;
 
-    let current = repo
-        .head_ref()
-        .ok()
-        .flatten()
-        .map(|r| r.name().shorten().to_string());
+    let current = crate::repo::head_branch(&repo);
 
     let default = crate::repo::info(cwd)
         .ok()

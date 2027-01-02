@@ -80,26 +80,33 @@ async fn authorization_server(cimd: bool, registrations: u64) -> wiremock::MockS
 
     let server = wiremock::MockServer::start().await;
     let origin = server.uri();
-    Mock::given(method("GET"))
-        .and(path("/.well-known/oauth-protected-resource/mcp"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+    let mount_metadata = async |route: &str, body: serde_json::Value| {
+        Mock::given(method("GET"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+    };
+    mount_metadata(
+        "/.well-known/oauth-protected-resource/mcp",
+        serde_json::json!({
             "resource": format!("{origin}/mcp"),
             "authorization_servers": [origin],
-        })))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/.well-known/oauth-authorization-server"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        }),
+    )
+    .await;
+    mount_metadata(
+        "/.well-known/oauth-authorization-server",
+        serde_json::json!({
             "issuer": origin,
             "authorization_endpoint": format!("{origin}/authorize"),
             "token_endpoint": format!("{origin}/token"),
             "registration_endpoint": format!("{origin}/register"),
             "code_challenge_methods_supported": ["S256"],
             "client_id_metadata_document_supported": cimd,
-        })))
-        .mount(&server)
-        .await;
+        }),
+    )
+    .await;
     Mock::given(method("POST"))
         .and(path("/register"))
         .respond_with(

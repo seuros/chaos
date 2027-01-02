@@ -56,10 +56,7 @@ impl Fixture {
             recovery_only: false,
         });
         let capacity = Arc::new(Semaphore::new(1));
-        let (manager, recovered) =
-            SessionManager::restore(8, Duration::from_secs(3600), store.clone(), &capacity)
-                .await
-                .unwrap();
+        let (manager, recovered) = restored(store.clone(), &capacity).await;
         assert!(recovered.is_empty());
         let manager = Arc::new(manager);
         let process_id = ProcessId::new();
@@ -119,6 +116,27 @@ impl Fixture {
         };
         turn
     }
+
+    async fn assert_unresolved(&self) {
+        assert!(matches!(
+            self.store
+                .call(ExecutionRequest::GetResolution {
+                    session_id: Uuid::parse_str(&self.session.id).unwrap()
+                })
+                .await
+                .unwrap(),
+            ExecutionResponse::Resolution(None)
+        ));
+    }
+}
+
+pub(in crate::sessions) async fn restored(
+    store: Arc<Store>,
+    capacity: &Arc<Semaphore>,
+) -> (SessionManager, Vec<crate::sessions::durable::Recovered>) {
+    SessionManager::restore(8, Duration::from_secs(3600), store, capacity)
+        .await
+        .unwrap()
 }
 
 async fn operation(supervisor: &mut SupervisorFixture) -> Operation {
@@ -126,6 +144,23 @@ async fn operation(supervisor: &mut SupervisorFixture) -> Operation {
         .await
         .unwrap()
         .unwrap()
+}
+
+async fn abort_once_admitting<T>(fixture: &Fixture, caller: tokio::task::JoinHandle<T>) {
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        wait_until(&fixture.session, |_| {
+            fixture.session.admission.try_lock().is_err()
+        }),
+    )
+    .await
+    .unwrap();
+    caller.abort();
+    let _ = caller.await;
+}
+
+async fn accounting(session: &Session, id: Uuid) -> chaos_journald::ExecutionAccounting {
+    session.ledger.get().unwrap().accounting(id).await.unwrap()
 }
 
 async fn status(session: &Session, expected: SessionLifecycleState) {
@@ -236,14 +271,7 @@ async fn failed_terminal_commit_stays_unknown_across_restart_and_cannot_replay()
     fixture.db.expire(&fixture.session.id).await;
 
     let capacity = Arc::new(Semaphore::new(1));
-    let (manager, recovered) = SessionManager::restore(
-        8,
-        Duration::from_secs(3600),
-        fixture.store.clone(),
-        &capacity,
-    )
-    .await
-    .unwrap();
+    let (manager, recovered) = restored(fixture.store.clone(), &capacity).await;
     assert!(
         recovered.is_empty(),
         "unknown work must not create a supervisor"
@@ -309,14 +337,7 @@ async fn orderly_handoff_restores_outcomes_and_only_dispatches_a_fresh_turn() {
     fixture.manager.wait_stopped().await;
 
     let capacity = Arc::new(Semaphore::new(1));
-    let (manager, mut recovered) = SessionManager::restore(
-        8,
-        Duration::from_secs(3600),
-        fixture.store.clone(),
-        &capacity,
-    )
-    .await
-    .unwrap();
+    let (manager, mut recovered) = restored(fixture.store.clone(), &capacity).await;
     let session = manager.get(&fixture.session.id).unwrap();
     let (_, mut commands, resume) = recovered.pop().unwrap();
     assert_eq!(
@@ -415,10 +436,7 @@ async fn restart_during_creation_or_boot_cannot_manufacture_or_resume_work() {
         }
         fixture.db.expire(&id.to_string()).await;
         let capacity = Arc::new(Semaphore::new(1));
-        let (manager, recovered) =
-            SessionManager::restore(8, Duration::from_secs(3600), store, &capacity)
-                .await
-                .unwrap();
+        let (manager, recovered) = restored(store, &capacity).await;
         assert!(
             recovered.is_empty(),
             "interrupted boot must not start another kernel"
@@ -470,16 +488,7 @@ async fn http_disconnect_cannot_cancel_the_acceptance_owner_or_free_its_ingress_
         .body(Body::from(r#"{"request":"hello"}"#))
         .unwrap();
     let caller = tokio::spawn(async move { crate::api::http_service(state).serve(request).await });
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        wait_until(&fixture.session, |_| {
-            fixture.session.admission.try_lock().is_err()
-        }),
-    )
-    .await
-    .unwrap();
-    caller.abort();
-    let _ = caller.await;
+    abort_once_admitting(&fixture, caller).await;
     assert_eq!(fixture.manager.ingress.available_permits(), 15);
     write_lock.release().await;
     assert!(

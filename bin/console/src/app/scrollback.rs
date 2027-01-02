@@ -18,11 +18,7 @@ impl App {
                 return;
             }
             let area = self.chat_scroll_area(tui);
-            let height = area.height.saturating_sub(
-                self.chat_widget
-                    .bottom_pane_renderable()
-                    .desired_height(area.width),
-            );
+            let height = self.chat_body_height(area);
             self.tile_manager.chat_scrollback.sync(
                 &self.transcript_cells,
                 area.width,
@@ -52,18 +48,25 @@ impl App {
         Rect::new(0, top, size.width, size.height.saturating_sub(top))
     }
 
+    fn chat_body_height(&self, area: Rect) -> u16 {
+        area.height.saturating_sub(
+            self.chat_widget
+                .bottom_pane_renderable()
+                .desired_height(area.width),
+        )
+    }
+
+    pub(super) fn prepare_chat_graphics(&mut self, tui: &tui::Tui) {
+        self.tile_manager.chat_scrollback.prepare_graphics(
+            &self.transcript_cells,
+            tui.frame_requester(),
+            tui.image_picker(),
+        );
+    }
+
     pub(super) fn chat_scroll_page_height(&self, tui: &tui::Tui) -> usize {
         let area = self.chat_scroll_area(tui);
-        usize::from(
-            area.height
-                .saturating_sub(
-                    self.chat_widget
-                        .bottom_pane_renderable()
-                        .desired_height(area.width),
-                )
-                .saturating_sub(1)
-                .max(1),
-        )
+        usize::from(self.chat_body_height(area).saturating_sub(1).max(1))
     }
 
     /// Keep the actual composer (including status and dialogs) pinned while

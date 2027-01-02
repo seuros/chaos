@@ -1,4 +1,5 @@
 use super::*;
+use crate::bottom_pane::tests::custom_prompt;
 use pretty_assertions::assert_eq;
 
 pub(crate) fn command_popup_suite() {
@@ -15,9 +16,25 @@ pub(crate) fn command_popup_suite() {
     plan_command_visible_when_collaboration_modes_enabled();
 }
 
-fn model_is_first_suggestion_for_mo() {
+fn default_popup_for(text: &str) -> CommandPopup {
     let mut popup = CommandPopup::new(Vec::new(), CommandPopupFlags::default());
-    popup.on_composer_text_change("/mo".to_string());
+    popup.on_composer_text_change(text.to_string());
+    popup
+}
+
+fn builtin_names(popup: &CommandPopup) -> Vec<&'static str> {
+    popup
+        .filtered_items()
+        .into_iter()
+        .filter_map(|item| match item {
+            CommandItem::Builtin(cmd) => Some(cmd.into()),
+            CommandItem::UserPrompt(_) => None,
+        })
+        .collect()
+}
+
+fn model_is_first_suggestion_for_mo() {
+    let popup = default_popup_for("/mo");
     let matches = popup.filtered_items();
     match matches.first() {
         Some(CommandItem::Builtin(cmd)) => assert_eq!(cmd.as_ref(), "model"),
@@ -29,36 +46,16 @@ fn model_is_first_suggestion_for_mo() {
 }
 
 fn filtered_commands_keep_presentation_order_for_prefix() {
-    let mut popup = CommandPopup::new(Vec::new(), CommandPopupFlags::default());
-    popup.on_composer_text_change("/m".to_string());
+    let popup = default_popup_for("/m");
 
-    let cmds: Vec<&str> = popup
-        .filtered_items()
-        .into_iter()
-        .filter_map(|item| match item {
-            CommandItem::Builtin(cmd) => Some(cmd.into()),
-            CommandItem::UserPrompt(_) => None,
-        })
-        .collect();
+    let cmds = builtin_names(&popup);
     assert_eq!(cmds, vec!["model", "mention", "mcp", "mcp-add"]);
 }
 
 fn prompt_discovery_lists_custom_prompts() {
     let prompts = vec![
-        CustomPrompt {
-            name: "foo".to_string(),
-            path: "/tmp/foo.md".to_string().into(),
-            content: "hello from foo".to_string(),
-            description: None,
-            argument_hint: None,
-        },
-        CustomPrompt {
-            name: "bar".to_string(),
-            path: "/tmp/bar.md".to_string().into(),
-            content: "hello from bar".to_string(),
-            description: None,
-            argument_hint: None,
-        },
+        custom_prompt("foo", "hello from foo"),
+        custom_prompt("bar", "hello from bar"),
     ];
     let popup = CommandPopup::new(prompts, CommandPopupFlags::default());
     let items = popup.filtered_items();
@@ -76,13 +73,7 @@ fn prompt_discovery_lists_custom_prompts() {
 fn prompt_name_collision_with_builtin_is_ignored() {
     // Create a prompt named like a builtin (e.g. "model").
     let popup = CommandPopup::new(
-        vec![CustomPrompt {
-            name: "model".to_string(),
-            path: "/tmp/model.md".to_string().into(),
-            content: "should be ignored".to_string(),
-            description: None,
-            argument_hint: None,
-        }],
+        vec![custom_prompt("model", "should be ignored")],
         CommandPopupFlags::default(),
     );
     let items = popup.filtered_items();
@@ -99,11 +90,8 @@ fn prompt_name_collision_with_builtin_is_ignored() {
 fn prompt_description_uses_frontmatter_metadata() {
     let popup = CommandPopup::new(
         vec![CustomPrompt {
-            name: "draftpr".to_string(),
-            path: "/tmp/draftpr.md".to_string().into(),
-            content: "body".to_string(),
             description: Some("Create feature branch, commit and open draft PR.".to_string()),
-            argument_hint: None,
+            ..custom_prompt("draftpr", "body")
         }],
         CommandPopupFlags::default(),
     );
@@ -117,13 +105,7 @@ fn prompt_description_uses_frontmatter_metadata() {
 
 fn prompt_description_falls_back_when_missing() {
     let popup = CommandPopup::new(
-        vec![CustomPrompt {
-            name: "foo".to_string(),
-            path: "/tmp/foo.md".to_string().into(),
-            content: "body".to_string(),
-            description: None,
-            argument_hint: None,
-        }],
+        vec![custom_prompt("foo", "body")],
         CommandPopupFlags::default(),
     );
     let rows = popup.rows_from_matches(vec![(CommandItem::UserPrompt(0), None)]);
@@ -132,17 +114,9 @@ fn prompt_description_falls_back_when_missing() {
 }
 
 fn prefix_filter_limits_matches_for_ac() {
-    let mut popup = CommandPopup::new(Vec::new(), CommandPopupFlags::default());
-    popup.on_composer_text_change("/ac".to_string());
+    let popup = default_popup_for("/ac");
 
-    let cmds: Vec<&str> = popup
-        .filtered_items()
-        .into_iter()
-        .filter_map(|item| match item {
-            CommandItem::Builtin(cmd) => Some(cmd.into()),
-            CommandItem::UserPrompt(_) => None,
-        })
-        .collect();
+    let cmds = builtin_names(&popup);
     assert!(
         !cmds.contains(&"compact"),
         "expected prefix search for '/ac' to exclude 'compact', got {cmds:?}"
@@ -150,8 +124,7 @@ fn prefix_filter_limits_matches_for_ac() {
 }
 
 fn quit_hidden_in_empty_filter_but_shown_for_prefix() {
-    let mut popup = CommandPopup::new(Vec::new(), CommandPopupFlags::default());
-    popup.on_composer_text_change("/".to_string());
+    let mut popup = default_popup_for("/");
     let items = popup.filtered_items();
     assert!(!items.contains(&CommandItem::Builtin(SlashCommand::Quit)));
 
@@ -161,17 +134,9 @@ fn quit_hidden_in_empty_filter_but_shown_for_prefix() {
 }
 
 fn collab_command_hidden_when_collaboration_modes_disabled() {
-    let mut popup = CommandPopup::new(Vec::new(), CommandPopupFlags::default());
-    popup.on_composer_text_change("/".to_string());
+    let popup = default_popup_for("/");
 
-    let cmds: Vec<&str> = popup
-        .filtered_items()
-        .into_iter()
-        .filter_map(|item| match item {
-            CommandItem::Builtin(cmd) => Some(cmd.into()),
-            CommandItem::UserPrompt(_) => None,
-        })
-        .collect();
+    let cmds = builtin_names(&popup);
     assert!(
         !cmds.contains(&"collab"),
         "expected '/collab' to be hidden when collaboration modes are disabled, got {cmds:?}"

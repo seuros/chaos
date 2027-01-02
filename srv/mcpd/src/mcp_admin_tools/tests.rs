@@ -1,9 +1,7 @@
 use super::*;
-use mcp_host::{AuthenticatedPrincipal, HTTP_BEARER_PRINCIPAL_SOURCE};
 use pretty_assertions::assert_eq;
 
-use crate::operator::OPERATOR_PRINCIPAL;
-use crate::operator::testing::{Handler, call, home, operator};
+use crate::operator::testing::{Handler, assert_refuses_non_operators, call, home, operator};
 
 fn operator_server() -> (tempfile::TempDir, Arc<McpOperator>) {
     chaos_vault::testing::isolate();
@@ -34,26 +32,7 @@ async fn every_mcp_tool_refuses_without_the_operator_principal() {
         ),
         (remove_handler, json!({"server": "docs"})),
     ];
-    let callers = [
-        None,
-        // The right subject from another source is not the operator token.
-        Some(AuthenticatedPrincipal::new("api-key", OPERATOR_PRINCIPAL)),
-        Some(AuthenticatedPrincipal::new(
-            HTTP_BEARER_PRINCIPAL_SOURCE,
-            "chaos-client",
-        )),
-    ];
-    for caller in callers {
-        for (handler, params) in &tools {
-            let error = call(&server, &caller, *handler, params.clone())
-                .await
-                .unwrap_err();
-            assert!(
-                error.contains("requires the operator token"),
-                "{caller:?}: {error}"
-            );
-        }
-    }
+    assert_refuses_non_operators(&server, "chaos-client", &tools).await;
 }
 
 #[tokio::test]

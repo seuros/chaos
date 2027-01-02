@@ -96,27 +96,33 @@ impl RequestUserInputOverlay {
         }
     }
 
+    fn move_option_selection(&mut self, options_len: usize, dir: NavDir) {
+        let moved = if let Some(answer) = self.current_answer_mut() {
+            match dir {
+                NavDir::Up => answer.options_state.move_up_wrap(options_len),
+                NavDir::Down => answer.options_state.move_down_wrap(options_len),
+            }
+            answer.answer_committed = false;
+            true
+        } else {
+            false
+        };
+        if moved {
+            self.sync_composer_placeholder();
+        }
+    }
+
     pub(super) fn apply_submission_to_draft(
         &mut self,
         text: String,
         text_elements: Vec<TextElement>,
     ) {
-        let local_image_paths = self
-            .composer
-            .local_images()
-            .into_iter()
-            .map(|img| img.path)
-            .collect::<Vec<_>>();
+        let draft = ComposerDraft::submitted(&self.composer, text, text_elements);
         if let Some(answer) = self.current_answer_mut() {
-            answer.draft = ComposerDraft {
-                text: text.clone(),
-                text_elements: text_elements.clone(),
-                local_image_paths: local_image_paths.clone(),
-                pending_pastes: Vec::new(),
-            };
+            answer.draft = draft.clone();
         }
         self.composer
-            .set_text_content(text, text_elements, local_image_paths);
+            .set_text_content(draft.text, draft.text_elements, draft.local_image_paths);
         self.composer.move_cursor_to_end();
         self.composer.set_footer_hint_override(Some(Vec::new()));
     }
@@ -125,9 +131,7 @@ impl RequestUserInputOverlay {
         if let Some(answer) = self.current_answer_mut() {
             answer.draft = draft.clone();
         }
-        self.composer
-            .set_text_content(draft.text, draft.text_elements, draft.local_image_paths);
-        self.composer.set_pending_pastes(draft.pending_pastes);
+        draft.restore_into(&mut self.composer);
         self.composer.move_cursor_to_end();
         self.composer.set_footer_hint_override(Some(Vec::new()));
     }
@@ -235,28 +239,10 @@ impl BottomPaneView for RequestUserInputOverlay {
                 // Keep selection synchronized as the user moves.
                 match key_event.code {
                     code if matches!(nav_key(code), Some(NavDir::Up)) => {
-                        let moved = if let Some(answer) = self.current_answer_mut() {
-                            answer.options_state.move_up_wrap(options_len);
-                            answer.answer_committed = false;
-                            true
-                        } else {
-                            false
-                        };
-                        if moved {
-                            self.sync_composer_placeholder();
-                        }
+                        self.move_option_selection(options_len, NavDir::Up);
                     }
                     code if matches!(nav_key(code), Some(NavDir::Down)) => {
-                        let moved = if let Some(answer) = self.current_answer_mut() {
-                            answer.options_state.move_down_wrap(options_len);
-                            answer.answer_committed = false;
-                            true
-                        } else {
-                            false
-                        };
-                        if moved {
-                            self.sync_composer_placeholder();
-                        }
+                        self.move_option_selection(options_len, NavDir::Down);
                     }
                     KeyCode::Char(' ') => {
                         self.select_current_option(/*committed*/ true);
@@ -321,28 +307,10 @@ impl BottomPaneView for RequestUserInputOverlay {
                     let options_len = self.options_len();
                     match key_event.code {
                         KeyCode::Up => {
-                            let moved = if let Some(answer) = self.current_answer_mut() {
-                                answer.options_state.move_up_wrap(options_len);
-                                answer.answer_committed = false;
-                                true
-                            } else {
-                                false
-                            };
-                            if moved {
-                                self.sync_composer_placeholder();
-                            }
+                            self.move_option_selection(options_len, NavDir::Up);
                         }
                         KeyCode::Down => {
-                            let moved = if let Some(answer) = self.current_answer_mut() {
-                                answer.options_state.move_down_wrap(options_len);
-                                answer.answer_committed = false;
-                                true
-                            } else {
-                                false
-                            };
-                            if moved {
-                                self.sync_composer_placeholder();
-                            }
+                            self.move_option_selection(options_len, NavDir::Down);
                         }
                         _ => {}
                     }

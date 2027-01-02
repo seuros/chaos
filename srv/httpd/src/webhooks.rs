@@ -160,12 +160,7 @@ impl WebhookConfig {
         mac.update(event_id.as_bytes());
         mac.update(b".");
         mac.update(delivery.body_json.as_bytes());
-        let signature: String = mac
-            .finalize()
-            .into_bytes()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let signature = crate::hex(&mac.finalize().into_bytes());
         Request::builder()
             .method("POST")
             .uri(self.url.as_str())

@@ -97,44 +97,44 @@ fn enforce_owner_access(job: &CronJob, owner: Option<&OwnerContext>) -> Result<(
     };
 
     match job.scope {
-        CronScope::Project => {
-            let job_project_path = job.project_path.as_deref().ok_or_else(|| {
-                format!(
-                    "cron job '{}' (id: {}) is missing project ownership metadata",
-                    job.name, job.id
-                )
-            })?;
-            let owner_project_path = owner
-                .project_path
-                .as_deref()
-                .ok_or_else(|| "current context is missing a project path".to_string())?;
-            if owner_project_path != job_project_path {
-                return Err(format!(
-                    "cron job '{}' (id: {}) belongs to a different project",
-                    job.name, job.id
-                ));
-            }
-        }
-        CronScope::Session | CronScope::Agent => {
-            let job_session_id = job.session_id.as_deref().ok_or_else(|| {
-                format!(
-                    "cron job '{}' (id: {}) is missing session ownership metadata",
-                    job.name, job.id
-                )
-            })?;
-            let owner_session_id = owner
-                .session_id
-                .as_deref()
-                .ok_or_else(|| "current context is missing a session id".to_string())?;
-            if owner_session_id != job_session_id {
-                return Err(format!(
-                    "cron job '{}' (id: {}) belongs to a different session",
-                    job.name, job.id
-                ));
-            }
-        }
+        CronScope::Project => ensure_same_owner(
+            job,
+            "project",
+            job.project_path.as_deref(),
+            owner.project_path.as_deref(),
+            "project path",
+        ),
+        CronScope::Session | CronScope::Agent => ensure_same_owner(
+            job,
+            "session",
+            job.session_id.as_deref(),
+            owner.session_id.as_deref(),
+            "session id",
+        ),
     }
+}
 
+fn ensure_same_owner(
+    job: &CronJob,
+    kind: &str,
+    job_owner: Option<&str>,
+    context_owner: Option<&str>,
+    context_field: &str,
+) -> Result<(), String> {
+    let job_owner = job_owner.ok_or_else(|| {
+        format!(
+            "cron job '{}' (id: {}) is missing {kind} ownership metadata",
+            job.name, job.id
+        )
+    })?;
+    let context_owner =
+        context_owner.ok_or_else(|| format!("current context is missing a {context_field}"))?;
+    if context_owner != job_owner {
+        return Err(format!(
+            "cron job '{}' (id: {}) belongs to a different {kind}",
+            job.name, job.id
+        ));
+    }
     Ok(())
 }
 

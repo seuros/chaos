@@ -19,10 +19,17 @@ use super::Question;
 use super::Questions;
 use super::SystemOneResponse;
 use crate::Judgment;
+use crate::tests::post;
 
 fn client(server: &MockServer) -> JevClient {
     JevClient::new(ChaosHttpClient::default_client(), server.uri(), "test-key")
         .with_retry(3, Duration::from_millis(1))
+}
+
+async fn evaluate_tickets(server: &MockServer) -> Result<SystemOneResponse, JevError> {
+    client(server)
+        .evaluate(json!("state"), ticket_questions())
+        .await
 }
 
 fn ticket_questions() -> Questions {
@@ -333,8 +340,7 @@ async fn evaluate_posts_bearer_auth_and_body() {
         "model": "jev-latest",
         "questions": expected.take(),
     });
-    Mock::given(method("POST"))
-        .and(path("/v1/systemone"))
+    post("/v1/systemone")
         .and(header("authorization", "Bearer test-key"))
         .and(header("content-type", "application/json"))
         .and(body_json(expected_body))
@@ -356,8 +362,7 @@ async fn evaluate_posts_bearer_auth_and_body() {
 #[tokio::test]
 async fn evaluate_honors_a_custom_decisions_path() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/alpha/decisions"))
+    post("/alpha/decisions")
         .and(wiremock::matchers::body_partial_json(
             json!({ "model": "typesafe/jev-1.13" }),
         ))
@@ -379,32 +384,26 @@ async fn evaluate_honors_a_custom_decisions_path() {
 #[tokio::test]
 async fn evaluate_does_not_retry_unauthorized() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/v1/systemone"))
+    post("/v1/systemone")
         .respond_with(ResponseTemplate::new(401).set_body_string("bad key"))
         .expect(1)
         .mount(&server)
         .await;
-    let result = client(&server)
-        .evaluate(json!("state"), ticket_questions())
-        .await;
+    let result = evaluate_tickets(&server).await;
     std::assert_matches!(result, Err(JevError::Unauthorized));
 }
 
 #[tokio::test]
 async fn evaluate_surfaces_validation_body() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/v1/systemone"))
+    post("/v1/systemone")
         .respond_with(
             ResponseTemplate::new(422).set_body_json(json!({ "field": "questions.department" })),
         )
         .expect(1)
         .mount(&server)
         .await;
-    let result = client(&server)
-        .evaluate(json!("state"), ticket_questions())
-        .await;
+    let result = evaluate_tickets(&server).await;
     std::assert_matches!(
         result,
         Err(JevError::Validation(body)) if body.contains("questions.department")
@@ -414,38 +413,30 @@ async fn evaluate_surfaces_validation_body() {
 #[tokio::test]
 async fn evaluate_retries_rate_limits_then_succeeds() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/v1/systemone"))
+    post("/v1/systemone")
         .respond_with(ResponseTemplate::new(429))
         .up_to_n_times(1)
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/v1/systemone"))
+    post("/v1/systemone")
         .respond_with(ResponseTemplate::new(200).set_body_json(ticket_answers()))
         .expect(1)
         .mount(&server)
         .await;
-    let response = client(&server)
-        .evaluate(json!("state"), ticket_questions())
-        .await
-        .expect_or_panic();
+    let response = evaluate_tickets(&server).await.expect_or_panic();
     assert_eq!(response.noul("is_urgent").ok(), Some(0.999));
 }
 
 #[tokio::test]
 async fn evaluate_gives_up_after_max_attempts() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/v1/systemone"))
+    post("/v1/systemone")
         .respond_with(ResponseTemplate::new(529))
         .expect(3)
         .mount(&server)
         .await;
-    let result = client(&server)
-        .evaluate(json!("state"), ticket_questions())
-        .await;
+    let result = evaluate_tickets(&server).await;
     std::assert_matches!(result, Err(JevError::Overloaded));
 }
 

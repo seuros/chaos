@@ -1,3 +1,4 @@
+use crate::config::NetworkMode;
 use rama::extensions::ExtensionsRef;
 use rama::http::HeaderMap;
 use rama::http::HeaderName;
@@ -9,11 +10,19 @@ use rama::net::Protocol;
 use rama::net::ProtocolInputExt;
 use rama::net::stream::SocketInfo;
 
-pub(super) fn client_addr<T: ExtensionsRef>(input: &T) -> Option<String> {
+pub(crate) fn client_addr<T: ExtensionsRef>(input: &T) -> Option<String> {
     input
         .extensions()
         .get_ref::<SocketInfo>()
         .map(|info| info.peer_addr().to_string())
+}
+
+pub(crate) fn network_mode<T: ExtensionsRef>(input: &T) -> NetworkMode {
+    input
+        .extensions()
+        .get_ref::<NetworkMode>()
+        .copied()
+        .unwrap_or(NetworkMode::Full)
 }
 
 pub(super) fn validate_absolute_form_host_header(req: &Request) -> Result<(), &'static str> {

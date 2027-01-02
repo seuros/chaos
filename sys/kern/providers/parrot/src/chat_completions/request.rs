@@ -74,9 +74,9 @@ pub(crate) fn build_request_body(
         });
     }
 
-    messages.extend(convert_input_to_messages(
-        &[request.input.as_slice(), request.ephemeral.as_slice()].concat(),
-    ));
+    messages.extend(convert_input_to_messages(&crate::common::full_input(
+        request,
+    )));
     normalize_system_messages(&mut messages);
 
     let tools = convert_tools(&request.tools);
@@ -189,11 +189,7 @@ pub(super) fn convert_content_item_to_value(c: &ContentItem) -> Option<Value> {
             "image_url": { "url": image_url }
         })),
         ContentItem::Document { name, text, .. } => {
-            let header = name
-                .as_deref()
-                .map(|n| format!("[{n}]\n"))
-                .unwrap_or_default();
-            Some(serde_json::json!({ "type": "text", "text": format!("{header}{text}") }))
+            Some(crate::common::document_text_part(name.as_deref(), text))
         }
     }
 }
@@ -293,9 +289,7 @@ pub(super) fn convert_input_to_messages(input: &[ResponseItem]) -> Vec<ChatMessa
             ResponseItem::LocalShellCall {
                 call_id, action, ..
             } => {
-                let cmd = match action {
-                    chaos_ipc::models::LocalShellAction::Exec(exec) => exec.command.join(" "),
-                };
+                let cmd = crate::common::local_shell_command(action);
                 if let Some(id) = call_id {
                     call_names.insert(id.as_str(), "shell");
                     messages.push(ChatMessage {
@@ -349,20 +343,8 @@ pub(super) fn convert_tools(tools: &[chaos_abi::ToolDef]) -> Vec<ChatTool> {
                 tool_type: "function".to_string(),
                 function: ChatToolFunction {
                     name: f.name.clone(),
-                    description: Some(format!("{}\n\nFormat: {}", f.description, f.definition)),
-                    parameters: serde_json::json!({
-                        "type": "object",
-                        "properties": {
-                            "input": {
-                                "type": "string",
-                                "description": format!(
-                                    "Input in {} format: {}",
-                                    f.format_type, f.syntax
-                                ),
-                            }
-                        },
-                        "required": ["input"],
-                    }),
+                    description: Some(crate::common::freeform_tool_description(f)),
+                    parameters: crate::common::freeform_tool_parameters(f),
                 },
             },
         })

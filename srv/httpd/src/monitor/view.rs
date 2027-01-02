@@ -84,11 +84,7 @@ pub(super) struct Stylesheet {
 pub(super) static STYLESHEET: LazyLock<Stylesheet> = LazyLock::new(|| {
     let css = STYLES.join("\n");
     let digest = Sha256::digest(css.as_bytes());
-    let version = digest
-        .iter()
-        .take(6)
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let version = crate::hex(&digest[..6]);
     Stylesheet { css, version }
 });
 

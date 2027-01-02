@@ -1015,10 +1015,141 @@ async fn journal_recovery_during_an_operation_preserves_or_cancels_waiting_turn(
     crate::chaos::submission_loop::resume_after_journal_recovery(&sess, continuation).await;
     {
         let active = sess.active_turn.lock().await;
-        let turn = active.as_ref().expect("waiting turn started after recovery");
+        let turn = active
+            .as_ref()
+            .expect("waiting turn started after recovery");
         assert!(turn.tasks.contains_key("waiting-resume"));
         assert_eq!(turn.recovery.len(), 1);
     }
 
+    sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
+}
+
+/// Holds `waiting-owner` behind an operation that has returned and is not
+/// finalized yet, as when it ends while the session loop is busy.
+async fn finished_operation_with_waiting_turn(
+    sess: &Arc<Session>,
+    tc: &Arc<TurnContext>,
+) -> crate::TurnSubmission {
+    let release = Arc::new(tokio::sync::Notify::new());
+    sess.spawn_task(
+        Arc::clone(tc),
+        Vec::new(),
+        GatedOperation(Arc::clone(&release)),
+    )
+    .await;
+    let waiting = sess
+        .new_default_turn_with_sub_id("waiting-owner".into())
+        .await;
+    assert_eq!(
+        sess.hold_owner_turn(waiting, text_input("first"))
+            .await
+            .expect("held behind the operation"),
+        None
+    );
+    let (submission, recovery) = crate::TurnSubmission::new("waiting-owner".into());
+    sess.track_recovery(&submission.id, recovery).await;
+
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while sess
+            .active_turn
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|turn| turn.tasks.values().any(|task| task.is_live()))
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the operation returns");
+    submission
+}
+
+#[tokio::test]
+async fn message_sent_as_an_operation_ends_joins_the_turn_it_releases() {
+    let (sess, tc, rx) = make_session_and_context_with_rx().await;
+    let _first = finished_operation_with_waiting_turn(&sess, &tc).await;
+    assert!(
+        sess.has_steerable_or_waiting_turn().await,
+        "a turn that needs to be new must still be refused"
+    );
+
+    let op = sess
+        .state
+        .lock()
+        .await
+        .session_configuration
+        .user_turn(text_input("second"), None);
+    let joined = crate::chaos::submission_loop::handlers::user_turn(
+        &sess,
+        "second-owner".into(),
+        op,
+        crate::TurnScope::never(),
+        None,
+    )
+    .await
+    .expect("second message accepted");
+
+    assert_eq!(joined.as_deref(), Some("waiting-owner"));
+    {
+        let active = sess.active_turn.lock().await;
+        let turn = active.as_ref().expect("the released turn is running");
+        assert!(turn.tasks.contains_key("waiting-owner"));
+    }
+    while let Ok(event) = rx.try_recv() {
+        assert!(
+            !matches!(event.msg, EventMsg::TurnAborted(_)),
+            "nothing may be replaced: {event:?}"
+        );
+    }
+    assert!(
+        sess.permission_actor
+            .snapshot("second-owner".into())
+            .await
+            .is_err(),
+        "the merged context must not leak in permission_actor"
+    );
+    sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
+}
+
+#[tokio::test]
+async fn journal_pause_as_an_operation_ends_does_not_start_its_waiting_turn() {
+    let (sess, tc, rx) = make_session_and_context_with_rx().await;
+    let mut waiting = finished_operation_with_waiting_turn(&sess, &tc).await;
+
+    let continuation = crate::chaos::submission_loop::pause_for_journal_recovery(&sess)
+        .await
+        .expect("the waiting turn is kept");
+    assert!(sess.active_turn.lock().await.is_none());
+    std::assert_matches!(
+        waiting.recovery.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty),
+        "the turn keeps its id"
+    );
+    let mut operation_completed = false;
+    while let Ok(event) = rx.try_recv() {
+        match event.msg {
+            EventMsg::TurnComplete(done) => {
+                assert_eq!(done.turn_id, tc.sub_id);
+                operation_completed = true;
+            }
+            EventMsg::TurnStarted(_) | EventMsg::TurnAborted(_) => {
+                panic!("nothing starts or aborts while paused: {}", event.id)
+            }
+            _ => {}
+        }
+    }
+    assert!(operation_completed);
+
+    crate::chaos::submission_loop::resume_after_journal_recovery(&sess, continuation).await;
+    assert!(
+        sess.active_turn
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|turn| turn.tasks.contains_key("waiting-owner"))
+    );
     sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
 }

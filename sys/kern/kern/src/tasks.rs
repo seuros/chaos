@@ -308,10 +308,14 @@ impl Session {
     /// about to push onto `completions.finished`), waits for its completion
     /// notification first so callers observe `TurnComplete` and idle state
     /// instead of replacing a finished turn with `TurnAborted(Replaced)`.
-    pub(crate) async fn finalize_finished_tasks(self: &Arc<Self>) {
+    ///
+    /// Returns whether it finalized any, which may have started a waiting turn.
+    pub(crate) async fn finalize_finished_tasks(self: &Arc<Self>) -> bool {
+        let mut finalized = false;
         loop {
             let finished = std::mem::take(&mut *self.completions.finished.lock().await);
             if !finished.is_empty() {
+                finalized = true;
                 for (context, message) in finished {
                     self.on_task_finished(context, message).await;
                 }
@@ -353,6 +357,7 @@ impl Session {
                 break;
             }
         }
+        finalized
     }
 
     pub async fn on_task_finished(

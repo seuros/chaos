@@ -309,7 +309,9 @@ impl Session {
     }
 
     pub(crate) async fn retire_unused_turn(&self, turn_context: &TurnContext) {
-        turn_context.turn_metadata_state.cancel_git_enrichment_task();
+        turn_context
+            .turn_metadata_state
+            .cancel_git_enrichment_task();
         self.permission_actor
             .remove_turn(turn_context.sub_id.clone())
             .await
@@ -357,25 +359,18 @@ impl Session {
         !active_turn.turn_state.lock().await.is_steering_closed()
     }
 
-    /// Whether user input submitted now would merge into an active or waiting turn.
+    /// Whether user input submitted now would join an active or waiting turn.
+    ///
+    /// A turn stays waiting until its operation is finalized, so it counts even
+    /// when that operation has already returned.
     pub(crate) async fn has_steerable_or_waiting_turn(&self) -> bool {
-        let active = self.active_turn.lock().await;
-        let Some(active_turn) = active.as_ref() else {
-            return false;
-        };
-        let Some((_, task)) = active_turn.tasks.first() else {
-            return false;
-        };
-        if !task.is_live() {
-            return false;
-        }
-        if task.task.holds_owner_input() {
-            return active_turn.waiting.is_some();
-        }
-        if !takes_steering(task) {
-            return false;
-        }
-        !active_turn.turn_state.lock().await.is_steering_closed()
+        let waiting = self
+            .active_turn
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|turn| turn.waiting.is_some());
+        waiting || self.has_steerable_turn().await
     }
 
     /// Atomically close steering for `sub_id` when no pending input is waiting.

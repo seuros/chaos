@@ -101,43 +101,49 @@ pub async fn user_turn(
         .map_err(|err| crate::error::ChaosErr::InvalidRequest(err.to_string()))?;
     current_context.session_telemetry.user_prompt(&items);
     sess.suspend_completion_wakes(WakePolicy::Enabled).await;
-    match sess.steer_input(items, None).await {
-        Ok(turn_id) => {
-            if turn_id != current_context.sub_id {
-                sess.retire_unused_turn(&current_context).await;
-            }
-            Ok(Some(turn_id))
-        }
-        Err(SteerInputError::NoActiveTurn(items)) => {
-            // A running turn may have closed steering while this submission was
-            // preparing its turn context. Finalize it first so it emits
-            // `TurnComplete` rather than `TurnAborted(Replaced)`.
-            sess.finalize_finished_tasks().await;
-            match sess.hold_owner_turn(current_context, items).await {
-                Ok(waiting) => Ok(waiting),
-                Err((current_context, items)) => {
-                    sess.start_owner_turn(current_context, items).await;
-                    Ok(None)
+    let mut items = items;
+    loop {
+        match sess.steer_input(items, None).await {
+            Ok(turn_id) => {
+                if turn_id != current_context.sub_id {
+                    sess.retire_unused_turn(&current_context).await;
                 }
+                return Ok(Some(turn_id));
             }
+            Err(SteerInputError::NoActiveTurn(unsent)) => items = unsent,
+            Err(SteerInputError::UnsupportedInput(message)) => {
+                sess.send_event(
+                    current_context.as_ref(),
+                    EventMsg::Error(crate::protocol::ErrorEvent {
+                        message: message.clone(),
+                        chaos_error_info: Some(chaos_ipc::protocol::ChaosErrorInfo::BadRequest),
+                    }),
+                )
+                .await;
+                sess.retire_unused_turn(&current_context).await;
+                return Err(crate::error::ChaosErr::InvalidRequest(message));
+            }
+            Err(SteerInputError::EmptyInput) => {
+                sess.retire_unused_turn(&current_context).await;
+                return Err(crate::error::ChaosErr::InvalidRequest("empty input".into()));
+            }
+            Err(SteerInputError::ExpectedTurnMismatch { .. }) => unreachable!(),
         }
-        Err(SteerInputError::UnsupportedInput(message)) => {
-            sess.send_event(
-                current_context.as_ref(),
-                EventMsg::Error(crate::protocol::ErrorEvent {
-                    message: message.clone(),
-                    chaos_error_info: Some(chaos_ipc::protocol::ChaosErrorInfo::BadRequest),
-                }),
-            )
-            .await;
-            sess.retire_unused_turn(&current_context).await;
-            Err(crate::error::ChaosErr::InvalidRequest(message))
+        match sess
+            .hold_owner_turn(Arc::clone(&current_context), items)
+            .await
+        {
+            Ok(waiting) => return Ok(waiting),
+            Err((_, unsent)) => items = unsent,
         }
-        Err(SteerInputError::EmptyInput) => {
-            sess.retire_unused_turn(&current_context).await;
-            Err(crate::error::ChaosErr::InvalidRequest("empty input".into()))
+        // The active task may have finished while this submission was preparing
+        // its turn context. Finalize it so it emits `TurnComplete` rather than
+        // `TurnAborted(Replaced)`. That can start the turn waiting behind it,
+        // which then takes this input instead of being replaced by it.
+        if !sess.finalize_finished_tasks().await {
+            sess.start_owner_turn(current_context, items).await;
+            return Ok(None);
         }
-        Err(SteerInputError::ExpectedTurnMismatch { .. }) => unreachable!(),
     }
 }
 

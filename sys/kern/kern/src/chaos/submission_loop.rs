@@ -633,18 +633,16 @@ impl JournalContinuation {
     }
 }
 
-enum PausedTurn {
-    Resumed {
-        context: Arc<TurnContext>,
-        unrecorded_input: Arc<tokio::sync::Mutex<Vec<chaos_ipc::user_input::UserInput>>>,
-        id: String,
-        recovery: Vec<tokio::sync::oneshot::Sender<crate::TurnSubmission>>,
-    },
-    Waiting(crate::state::WaitingTurn),
-}
-
 pub(crate) async fn pause_for_journal_recovery(sess: &Arc<Session>) -> Option<JournalContinuation> {
-    let paused = loop {
+    // Take a waiting turn off its operation first: finalizing an operation that
+    // has just finished would start that turn while the journal is unavailable.
+    let waiting = sess
+        .active_turn
+        .lock()
+        .await
+        .as_mut()
+        .and_then(|turn| turn.waiting.take());
+    let interrupted = loop {
         sess.finalize_finished_tasks().await;
         let mut active = sess.active_turn.lock().await;
         // A turn that closed to input has answered: it is finalized, never sampled again.
@@ -655,62 +653,53 @@ pub(crate) async fn pause_for_journal_recovery(sess: &Arc<Session>) -> Option<Jo
             continue;
         }
         break active.as_mut().and_then(|turn| {
-            if let Some(task) = turn
+            let task = turn
                 .tasks
                 .values()
-                .find(|task| task.task.resumes_after_journal_recovery() && task.is_live())
-            {
-                let id = sess.next_internal_sub_id_with_prefix("journal-recovery");
-                let mut recovery = Vec::new();
-                for sender in std::mem::take(&mut turn.recovery) {
-                    let (next, next_recovery) = crate::TurnSubmission::new(id.clone());
-                    if sender.send(next).is_ok() {
-                        recovery.push(next_recovery);
-                    }
-                }
-                return Some(PausedTurn::Resumed {
-                    context: task.turn_context.clone(),
-                    unrecorded_input: task.unrecorded_input.clone(),
-                    id,
-                    recovery,
-                });
-            }
-            turn.waiting.take().map(PausedTurn::Waiting)
+                .find(|task| task.task.resumes_after_journal_recovery() && task.is_live())?;
+            let id = sess.next_internal_sub_id_with_prefix("journal-recovery");
+            let recovery = std::mem::take(&mut turn.recovery)
+                .into_iter()
+                .filter_map(|sender| {
+                    let (next, recovery) = crate::TurnSubmission::new(id.clone());
+                    sender.send(next).ok().map(|()| recovery)
+                })
+                .collect();
+            Some((
+                task.turn_context.clone(),
+                task.unrecorded_input.clone(),
+                id,
+                recovery,
+            ))
         });
     };
     let pending = sess
         .abort_all_tasks_and_take_pending(chaos_ipc::protocol::TurnAbortReason::Replaced)
         .await;
-    match paused? {
-        PausedTurn::Resumed {
-            context,
-            unrecorded_input,
-            id,
-            recovery,
-        } => {
-            sess.services
-                .internal_task_store
-                .continuation_finished(&context.sub_id)
-                .await;
-            let input = std::mem::take(&mut *unrecorded_input.lock().await);
-            Some(JournalContinuation {
-                id,
-                recovery,
-                context,
-                input,
-                pending,
-                owner_waiting: false,
-            })
-        }
-        PausedTurn::Waiting(waiting) => Some(JournalContinuation {
+    if let Some(waiting) = waiting {
+        return Some(JournalContinuation {
             id: waiting.context.sub_id.clone(),
             recovery: waiting.recovery,
             context: waiting.context,
             input: waiting.input,
-            pending: Vec::new(),
+            pending,
             owner_waiting: true,
-        }),
+        });
     }
+    let (context, input, id, recovery) = interrupted?;
+    sess.services
+        .internal_task_store
+        .continuation_finished(&context.sub_id)
+        .await;
+    let input = std::mem::take(&mut *input.lock().await);
+    Some(JournalContinuation {
+        id,
+        recovery,
+        context,
+        input,
+        pending,
+        owner_waiting: false,
+    })
 }
 
 pub(crate) async fn resume_after_journal_recovery(

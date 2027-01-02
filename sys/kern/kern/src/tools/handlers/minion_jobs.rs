@@ -3,6 +3,7 @@ use crate::chaos::TurnContext;
 use crate::config::Config;
 use crate::error::ChaosErr;
 use crate::function_tool::FunctionCallError;
+use crate::minions::control::SpawnAgentOptions;
 use crate::minions::exceeds_process_spawn_depth_limit;
 use crate::minions::next_process_spawn_depth;
 use crate::minions::status::is_final;
@@ -642,16 +643,15 @@ async fn run_minion_job_loop(
                     text: prompt,
                     text_elements: Vec::new(),
                 }];
-                let worker = match Worker::spawn(
+                let (worker, created) = match Worker::create(
                     session.services.agent_control.clone(),
                     options.spawn_config.clone(),
-                    items,
                     SessionSource::SubAgent(SubAgentSource::Other(format!("minion_job:{job_id}"))),
                     item.item_id.clone(),
                 )
                 .await
                 {
-                    Ok(worker) => worker,
+                    Ok(created) => created,
                     Err(ChaosErr::AgentLimitReached { .. }) => {
                         db.minion_jobs()
                             .mark_item_pending(
@@ -691,6 +691,22 @@ async fn run_minion_job_loop(
                 }
                 workers.assigned(process_id);
                 progressed = true;
+                if let Err(err) = session
+                    .services
+                    .agent_control
+                    .start_agent(created, items, SpawnAgentOptions::default())
+                    .await
+                {
+                    let error_message = format!("failed to start task: {err}");
+                    db.minion_jobs()
+                        .mark_item_failed(
+                            job_id.as_str(),
+                            item.item_id.as_str(),
+                            error_message.as_str(),
+                        )
+                        .await?;
+                    workers.close(process_id).await;
+                }
             }
         }
 

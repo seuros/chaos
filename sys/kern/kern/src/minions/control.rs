@@ -63,6 +63,19 @@ pub(crate) struct SpawnedAgent {
     pub(crate) provenance: EffectiveSpawnProvenance,
 }
 
+/// An agent that exists but has not been given its first input.
+pub(crate) struct CreatedAgent {
+    spawned: SpawnedAgent,
+    session: Arc<crate::chaos::Session>,
+    notification_source: Option<SessionSource>,
+}
+
+impl CreatedAgent {
+    pub(crate) fn process_id(&self) -> ProcessId {
+        self.spawned.process_id
+    }
+}
+
 /// Apply only the caller's explicit attachment, after either fresh or forked
 /// session creation and before the initial user turn is submitted.
 async fn attach_spawn_plan(
@@ -323,10 +336,21 @@ impl AgentControl {
         session_source: Option<SessionSource>,
         options: SpawnAgentOptions,
     ) -> ChaosResult<SpawnedAgent> {
+        let created = self.create_agent(config, session_source, &options).await?;
+        self.start_agent(created, items, options).await
+    }
+
+    /// Create an agent thread without submitting anything to it, so a caller can
+    /// record who owns it before its first turn can report back.
+    pub(crate) async fn create_agent(
+        &self,
+        config: crate::config::Config,
+        session_source: Option<SessionSource>,
+        options: &SpawnAgentOptions,
+    ) -> ChaosResult<CreatedAgent> {
         let state = self.upgrade()?;
         let expected_provider = config.model_provider_id.clone();
         let expected_model = config.model.clone();
-        let final_output_json_schema = options.final_output_json_schema.clone();
         let mut reservation = self.state.reserve_spawn_slot(config.agent_max_threads)?;
         let inherited_shell_environment = self
             .inherited_shell_environment_for_source(&state, session_source.as_ref())
@@ -533,8 +557,32 @@ impl AgentControl {
         // TODO(jif) add helper for drain
         state.notify_process_created(process_id);
 
+        Ok(CreatedAgent {
+            spawned: SpawnedAgent {
+                process_id,
+                provenance,
+            },
+            session: Arc::clone(&new_process.process.chaos.session),
+            notification_source,
+        })
+    }
+
+    /// Submit the initial prompt to an agent from [`Self::create_agent`].
+    pub(crate) async fn start_agent(
+        &self,
+        created: CreatedAgent,
+        items: Vec<UserInput>,
+        mut options: SpawnAgentOptions,
+    ) -> ChaosResult<SpawnedAgent> {
+        let CreatedAgent {
+            spawned,
+            session,
+            notification_source,
+        } = created;
+        let process_id = spawned.process_id;
+        let final_output_json_schema = options.final_output_json_schema.take();
         let submitted = async {
-            attach_spawn_plan(&new_process.process.chaos.session, &options).await?;
+            attach_spawn_plan(&session, &options).await?;
             self.send_input_with_schema(process_id, items, final_output_json_schema)
                 .await
         }
@@ -561,10 +609,7 @@ impl AgentControl {
             .await;
         }
 
-        Ok(SpawnedAgent {
-            process_id,
-            provenance,
-        })
+        Ok(spawned)
     }
 
     /// Resume an existing agent thread from persisted journal history.

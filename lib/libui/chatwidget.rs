@@ -50,6 +50,7 @@ use chaos_ipc::protocol::ReviewRequest;
 use chaos_ipc::protocol::ReviewTarget;
 use chaos_ipc::protocol::TokenUsage;
 use chaos_ipc::protocol::TokenUsageInfo;
+use chaos_ipc::protocol::TurnAbortReason;
 use chaos_ipc::user_input::TextElement;
 use chaos_ipc::user_input::UserInput;
 use chaos_kern::config::ChatgptContextWindow;
@@ -346,6 +347,10 @@ pub struct ChatWidget {
     // When set, the next interrupt should resubmit all pending steers as one
     // fresh user turn instead of restoring them into the composer.
     submit_pending_steers_after_interrupt: bool,
+    // Set while the last event was an abort. A turn that was waiting behind an
+    // aborted operation is aborted right after it, without ever having started,
+    // and has nothing of its own to show.
+    last_turn_abort: Option<TurnAbortReason>,
     /// Terminal-appropriate keybinding for popping the most-recently queued
     /// message back into the composer.  Determined once at construction time via
     /// [`queued_message_edit_binding_for_terminal`] and propagated to
@@ -495,6 +500,7 @@ impl ChatWidget {
             queued_user_messages: VecDeque::new(),
             pending_steers: VecDeque::new(),
             submit_pending_steers_after_interrupt: false,
+            last_turn_abort: None,
             queued_message_edit_binding: p.queued_message_edit_binding,
             show_welcome_banner: p.show_welcome_banner,
             suppress_session_configured_redraw: p.suppress_session_configured_redraw,
@@ -788,8 +794,6 @@ use self::core::PendingSteerCompareKey;
 use self::core::remap_placeholders_for_message;
 #[cfg(any(test, feature = "testing"))]
 use chaos_ipc::protocol::ErrorEvent;
-#[cfg(any(test, feature = "testing"))]
-use chaos_ipc::protocol::TurnAbortReason;
 #[cfg(any(test, feature = "testing"))]
 use chaos_ipc::protocol::UserMessageEvent;
 #[cfg(any(test, feature = "testing"))]

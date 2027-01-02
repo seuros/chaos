@@ -53,6 +53,7 @@ impl ChatWidget {
         if !is_resume_initial_replay && !is_stream_error {
             self.restore_retry_status_header_if_present();
         }
+        let previous_abort = self.last_turn_abort.take();
 
         match msg {
             EventMsg::AgentMessageContentDelta(_)
@@ -136,9 +137,10 @@ impl ChatWidget {
             EventMsg::McpStartupUpdate(ev) => self.on_mcp_startup_update(ev),
             EventMsg::McpStartupComplete(ev) => self.on_mcp_startup_complete(ev),
             EventMsg::PermissionsUpdated(_) | EventMsg::McpServersRefreshed(_) => {}
-            EventMsg::TurnAborted(ev) => match ev.reason {
+            EventMsg::TurnAborted(ev) if previous_abort.as_ref() == Some(&ev.reason) => {}
+            EventMsg::TurnAborted(ev) => match self.last_turn_abort.insert(ev.reason).clone() {
                 TurnAbortReason::Interrupted => {
-                    self.on_interrupted_turn(ev.reason);
+                    self.on_interrupted_turn(TurnAbortReason::Interrupted);
                 }
                 TurnAbortReason::Replaced => {
                     self.submit_pending_steers_after_interrupt = false;
@@ -147,7 +149,7 @@ impl ChatWidget {
                     self.on_error("Turn aborted: replaced by a new task".to_owned())
                 }
                 TurnAbortReason::ReviewEnded => {
-                    self.on_interrupted_turn(ev.reason);
+                    self.on_interrupted_turn(TurnAbortReason::ReviewEnded);
                 }
             },
             EventMsg::PlanUpdate(update) => self.on_plan_update(update),

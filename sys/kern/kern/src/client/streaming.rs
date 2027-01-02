@@ -2060,7 +2060,7 @@ fn is_antigravity_reasoning_step(step_type: &str) -> bool {
 /// left alone for the CLI to accept or reject. `antigravity.model` in
 /// `config.toml` overrides this entirely when Google renames a model.
 fn antigravity_model_slug(model: &str, effort: Option<ReasoningEffortConfig>) -> String {
-    const TIERS: [&str; 3] = ["low", "medium", "high"];
+    const TIERS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 
     let model = model.rsplit('/').next().unwrap_or(model);
     let model = model.strip_suffix("-preview").unwrap_or(model);

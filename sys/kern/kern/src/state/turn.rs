@@ -28,6 +28,13 @@ pub(crate) struct ActiveTurn {
     pub(crate) tasks: IndexMap<String, RunningTask>,
     pub(crate) turn_state: Arc<Mutex<TurnState>>,
     pub(crate) recovery: Option<oneshot::Sender<crate::TurnSubmission>>,
+    pub(crate) waiting: Option<WaitingTurn>,
+}
+
+/// An owner turn held back until the running operation ends.
+pub(crate) struct WaitingTurn {
+    pub(crate) context: Arc<TurnContext>,
+    pub(crate) input: Vec<chaos_ipc::user_input::UserInput>,
 }
 
 impl Default for ActiveTurn {
@@ -36,6 +43,7 @@ impl Default for ActiveTurn {
             tasks: IndexMap::new(),
             turn_state: Arc::new(Mutex::new(TurnState::default())),
             recovery: None,
+            waiting: None,
         }
     }
 }

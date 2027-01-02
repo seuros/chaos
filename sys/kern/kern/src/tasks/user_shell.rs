@@ -62,6 +62,10 @@ impl UserShellCommandTask {
 }
 
 impl SessionTask for UserShellCommandTask {
+    fn holds_owner_input(&self) -> bool {
+        true
+    }
+
     fn kind(&self) -> TaskKind {
         TaskKind::Regular
     }

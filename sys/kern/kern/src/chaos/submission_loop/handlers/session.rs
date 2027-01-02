@@ -115,10 +115,13 @@ pub async fn user_turn(
             // preparing its turn context. Finalize it first so it emits
             // `TurnComplete` rather than `TurnAborted(Replaced)`.
             sess.finalize_finished_tasks().await;
-            sess.reconnect_new_logins(&current_context).await;
-            sess.spawn_task(current_context, items, crate::tasks::RegularTask::Owner)
-                .await;
-            Ok(None)
+            match sess.hold_owner_turn(current_context, items).await {
+                Ok(waiting) => Ok(waiting),
+                Err((current_context, items)) => {
+                    sess.start_owner_turn(current_context, items).await;
+                    Ok(None)
+                }
+            }
         }
         Err(SteerInputError::UnsupportedInput(message)) => {
             sess.send_event(

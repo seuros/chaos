@@ -365,6 +365,45 @@ impl Session {
         }
     }
 
+    /// Hold an owner turn behind a running operation that cannot take its input.
+    ///
+    /// Returns the id of the turn already waiting when the input joined it, or
+    /// gives the turn back when nothing holds it.
+    pub(crate) async fn hold_owner_turn(
+        &self,
+        context: Arc<TurnContext>,
+        input: Vec<chaos_ipc::user_input::UserInput>,
+    ) -> Result<Option<String>, (Arc<TurnContext>, Vec<chaos_ipc::user_input::UserInput>)> {
+        let mut active = self.active_turn.lock().await;
+        let Some(turn) = active.as_mut().filter(|turn| {
+            turn.tasks
+                .first()
+                .is_some_and(|(_, task)| task.task.holds_owner_input() && task.is_live())
+        }) else {
+            return Err((context, input));
+        };
+        match turn.waiting.as_mut() {
+            Some(waiting) => {
+                waiting.input.extend(input);
+                Ok(Some(waiting.context.sub_id.clone()))
+            }
+            None => {
+                turn.waiting = Some(crate::state::WaitingTurn { context, input });
+                Ok(None)
+            }
+        }
+    }
+
+    pub(crate) async fn start_owner_turn(
+        self: &Arc<Self>,
+        context: Arc<TurnContext>,
+        input: Vec<chaos_ipc::user_input::UserInput>,
+    ) {
+        self.reconnect_new_logins(&context).await;
+        self.spawn_task(context, input, crate::tasks::RegularTask::Owner)
+            .await;
+    }
+
     /// Inject additional user input into the currently active turn.
     pub async fn steer_input(
         &self,
@@ -558,5 +597,5 @@ impl Session {
 /// A model-free operation cannot consume conversational steering. An explicit
 /// owner turn replaces it through ordinary spawn_task.
 fn takes_steering(task: &crate::state::RunningTask) -> bool {
-    task.kind != crate::state::TaskKind::Workflow
+    task.kind != crate::state::TaskKind::Workflow && !task.task.holds_owner_input()
 }

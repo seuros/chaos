@@ -42,6 +42,10 @@ impl ReviewTask {
 }
 
 impl SessionTask for ReviewTask {
+    fn holds_owner_input(&self) -> bool {
+        true
+    }
+
     fn kind(&self) -> TaskKind {
         TaskKind::Review
     }

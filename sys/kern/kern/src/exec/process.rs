@@ -168,6 +168,11 @@ impl ExecProcess {
         self.output_task.abort();
     }
 
+    pub(super) async fn terminate_and_reap(&self) {
+        self.process_handle.terminate_and_reap().await;
+        self.terminate();
+    }
+
     async fn snapshot_output(&self) -> Vec<Vec<u8>> {
         let guard = self.output_buffer.lock().await;
         guard.snapshot_chunks()

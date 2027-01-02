@@ -193,3 +193,27 @@ fn combined_output_stays_open_until_both_streams_close() {
         );
     }
 }
+
+#[tokio::test]
+async fn terminate_and_reap_leaves_no_process_behind() {
+    let spawned = crate::pipe::spawn_process_no_stdin(
+        "/bin/sleep",
+        &["120".to_string()],
+        std::path::Path::new("/"),
+        &std::collections::HashMap::new(),
+        &None,
+    )
+    .await
+    .expect("spawn sleep");
+    let pid = spawned.session.pid().expect("pid") as libc::pid_t;
+    // SAFETY: signal 0 only probes for the process; nothing is delivered.
+    let probe = || unsafe { libc::kill(pid, 0) };
+    assert_eq!(probe(), 0);
+
+    spawned.session.terminate_and_reap().await;
+    assert_eq!(
+        probe(),
+        -1,
+        "a killed child that was not reaped still answers"
+    );
+}

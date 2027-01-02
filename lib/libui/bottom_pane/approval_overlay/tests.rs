@@ -479,7 +479,7 @@ fn additional_permissions_request(reason: Option<String>) -> ApprovalRequest {
         model_name: OS_NAME.to_string(),
         id: "test".into(),
         command: vec!["cat".into(), "/tmp/readme.txt".into()],
-        reason: reason,
+        reason,
         available_decisions: vec![ReviewDecision::Approved, ReviewDecision::Abort],
         network_approval_context: None,
         additional_permissions: Some(PermissionProfile {

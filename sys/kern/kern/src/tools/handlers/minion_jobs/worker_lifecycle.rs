@@ -1,9 +1,10 @@
 use crate::config::Config;
 use crate::error::ChaosErr;
 use crate::minions::control::AgentControl;
+use crate::minions::control::CreatedAgent;
+use crate::minions::control::SpawnAgentOptions;
 use chaos_ipc::ProcessId;
 use chaos_ipc::protocol::SessionSource;
-use chaos_ipc::user_input::UserInput;
 use state_machines::state_machine;
 use std::collections::HashMap;
 use tokio::time::Instant;
@@ -39,17 +40,19 @@ impl Worker {
         }
     }
 
-    pub async fn spawn(
+    pub async fn create(
         control: AgentControl,
         config: Config,
-        items: Vec<UserInput>,
         source: SessionSource,
         item_id: String,
-    ) -> Result<Self, ChaosErr> {
+    ) -> Result<(Self, CreatedAgent), ChaosErr> {
         tokio::spawn(
             async move {
-                let process_id = control.spawn_agent(config, items, Some(source)).await?;
-                Ok::<Self, ChaosErr>(Self::recover(control, process_id, item_id, Instant::now()))
+                let created = control
+                    .create_agent(config, Some(source), &SpawnAgentOptions::default())
+                    .await?;
+                let worker = Self::recover(control, created.process_id(), item_id, Instant::now());
+                Ok::<_, ChaosErr>((worker, created))
             }
             .in_current_span(),
         )

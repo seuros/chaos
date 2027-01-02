@@ -940,14 +940,19 @@ async fn interrupting_an_operation_aborts_waiting_turn_and_rejects_second_new_on
         }
     }
     assert_eq!(aborted_ids, vec![tc.sub_id.clone(), first.id.clone()]);
-    assert!(first.recovery.try_recv().is_err());
-    assert!(joined.recovery.try_recv().is_err());
     assert!(
         sess.permission_actor.snapshot(first.id).await.is_err(),
         "aborted waiting turn must be unregistered from permission_actor"
     );
 
     process.shutdown_and_wait().await.expect("shutdown");
+    for recovery in [&mut first.recovery, &mut joined.recovery] {
+        std::assert_matches!(
+            recovery.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed),
+            "nothing may still promise to continue the turn"
+        );
+    }
 }
 
 #[tokio::test]
@@ -997,7 +1002,10 @@ async fn journal_recovery_during_an_operation_preserves_or_cancels_waiting_turn(
         }
         other => panic!("expected TurnAborted for waiting turn, got {other:?}"),
     }
-    assert!(sub_cancel.recovery.try_recv().is_err());
+    std::assert_matches!(
+        sub_cancel.recovery.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+    );
     assert!(
         sess.permission_actor
             .snapshot("waiting-cancel".into())
@@ -1071,7 +1079,7 @@ async fn finished_operation_with_waiting_turn(
             .lock()
             .await
             .as_ref()
-            .is_some_and(|turn| turn.tasks.values().any(|task| task.is_live()))
+            .is_some_and(|turn| turn.tasks.values().any(crate::state::RunningTask::is_live))
         {
             tokio::task::yield_now().await;
         }
@@ -1224,10 +1232,15 @@ async fn ending_while_paused_aborts_the_waiting_turn(disconnect: bool) {
         .expect("held behind the operation");
 
     let next = async || {
-        tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+        let event = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
             .await
             .expect("timeout waiting for an event")
-            .expect("event")
+            .expect("event");
+        assert!(
+            !(event.id == waiting.id && matches!(event.msg, EventMsg::TurnStarted(_))),
+            "the waiting turn must not start while the journal is paused"
+        );
+        event
     };
     status.send_replace(crate::rollout::recorder::JournalWriterStatus::Recovering);
     loop {

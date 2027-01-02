@@ -308,15 +308,37 @@ impl Session {
         }
     }
 
+    pub(crate) async fn retire_unused_turn(&self, turn_context: &TurnContext) {
+        turn_context.turn_metadata_state.cancel_git_enrichment_task();
+        self.permission_actor
+            .remove_turn(turn_context.sub_id.clone())
+            .await
+            .unwrap_or_else(|_| {
+                panic!("permission actor stopped while removing an unused turn");
+            });
+    }
+
     pub(crate) async fn track_recovery(
         &self,
         id: &str,
         sender: tokio::sync::oneshot::Sender<crate::TurnSubmission>,
     ) {
-        if let Some(turn) = self.active_turn.lock().await.as_mut()
-            && turn.tasks.contains_key(id)
-        {
-            turn.recovery = Some(sender);
+        self.track_recoveries(id, std::iter::once(sender)).await;
+    }
+
+    pub(crate) async fn track_recoveries(
+        &self,
+        id: &str,
+        senders: impl IntoIterator<Item = tokio::sync::oneshot::Sender<crate::TurnSubmission>> + Send,
+    ) {
+        if let Some(turn) = self.active_turn.lock().await.as_mut() {
+            if turn.tasks.contains_key(id) {
+                turn.recovery.extend(senders);
+            } else if let Some(waiting) = turn.waiting.as_mut()
+                && waiting.context.sub_id == id
+            {
+                waiting.recovery.extend(senders);
+            }
         }
     }
 
@@ -330,6 +352,27 @@ impl Session {
             return false;
         };
         if !takes_steering(task) || !task.is_live() {
+            return false;
+        }
+        !active_turn.turn_state.lock().await.is_steering_closed()
+    }
+
+    /// Whether user input submitted now would merge into an active or waiting turn.
+    pub(crate) async fn has_steerable_or_waiting_turn(&self) -> bool {
+        let active = self.active_turn.lock().await;
+        let Some(active_turn) = active.as_ref() else {
+            return false;
+        };
+        let Some((_, task)) = active_turn.tasks.first() else {
+            return false;
+        };
+        if !task.is_live() {
+            return false;
+        }
+        if task.task.holds_owner_input() {
+            return active_turn.waiting.is_some();
+        }
+        if !takes_steering(task) {
             return false;
         }
         !active_turn.turn_state.lock().await.is_steering_closed()
@@ -371,24 +414,37 @@ impl Session {
         context: Arc<TurnContext>,
         input: Vec<chaos_ipc::user_input::UserInput>,
     ) -> Result<Option<String>, (Arc<TurnContext>, Vec<chaos_ipc::user_input::UserInput>)> {
-        let mut active = self.active_turn.lock().await;
-        let Some(turn) = active.as_mut().filter(|turn| {
-            turn.tasks
-                .first()
-                .is_some_and(|(_, task)| task.task.holds_owner_input() && task.is_live())
-        }) else {
-            return Err((context, input));
+        let existing_id = {
+            let mut active = self.active_turn.lock().await;
+            let Some(turn) = active.as_mut().filter(|turn| {
+                turn.tasks
+                    .first()
+                    .is_some_and(|(_, task)| task.task.holds_owner_input() && task.is_live())
+            }) else {
+                return Err((context, input));
+            };
+            match turn.waiting.as_mut() {
+                Some(waiting) => {
+                    waiting.input.extend(input);
+                    Some(waiting.context.sub_id.clone())
+                }
+                None => {
+                    turn.waiting = Some(crate::state::WaitingTurn {
+                        context: Arc::clone(&context),
+                        input,
+                        recovery: Vec::new(),
+                    });
+                    None
+                }
+            }
         };
-        match turn.waiting.as_mut() {
-            Some(waiting) => {
-                waiting.input.extend(input);
-                Ok(Some(waiting.context.sub_id.clone()))
-            }
-            None => {
-                turn.waiting = Some(crate::state::WaitingTurn { context, input });
-                Ok(None)
-            }
+        if existing_id
+            .as_deref()
+            .is_some_and(|id| id != context.sub_id)
+        {
+            self.retire_unused_turn(&context).await;
         }
+        Ok(existing_id)
     }
 
     pub(crate) async fn start_owner_turn(
@@ -399,6 +455,32 @@ impl Session {
         self.reconnect_new_logins(&context).await;
         self.spawn_task(context, input, crate::tasks::RegularTask::Owner)
             .await;
+    }
+
+    pub(crate) async fn start_waiting_turn(self: &Arc<Self>, waiting: crate::state::WaitingTurn) {
+        let sub_id = waiting.context.sub_id.clone();
+        self.start_owner_turn(waiting.context, waiting.input).await;
+        if !waiting.recovery.is_empty() {
+            self.track_recoveries(&sub_id, waiting.recovery).await;
+        }
+    }
+
+    pub(crate) async fn abort_waiting_turn(
+        &self,
+        waiting: crate::state::WaitingTurn,
+        reason: chaos_ipc::protocol::TurnAbortReason,
+    ) {
+        let sub_id = waiting.context.sub_id.clone();
+        self.state.lock().await.goal.end_turn(&sub_id, "cancelled");
+        self.retire_unused_turn(&waiting.context).await;
+        self.deliver_client_event(Event {
+            id: sub_id.clone(),
+            msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
+                turn_id: sub_id,
+                reason,
+            }),
+        })
+        .await;
     }
 
     /// Inject additional user input into the currently active turn.

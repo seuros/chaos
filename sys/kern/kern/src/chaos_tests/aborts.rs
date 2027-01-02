@@ -810,3 +810,215 @@ async fn messages_sent_during_an_operation_wait_and_open_the_next_turn() {
 
     process.shutdown_and_wait().await.expect("shutdown");
 }
+
+#[tokio::test]
+async fn waiting_turn_handoff_stays_non_quiescent_and_retains_recovery_links() {
+    let (sess, tc, _rx) = make_session_and_context_with_rx().await;
+    let release = Arc::new(tokio::sync::Notify::new());
+    sess.spawn_task(
+        Arc::clone(&tc),
+        Vec::new(),
+        GatedOperation(Arc::clone(&release)),
+    )
+    .await;
+
+    let waiting_tc = sess
+        .new_default_turn_with_sub_id("waiting-owner".into())
+        .await;
+    assert_eq!(
+        sess.hold_owner_turn(Arc::clone(&waiting_tc), text_input("first"))
+            .await
+            .expect("held behind operation"),
+        None
+    );
+    let merged_tc = sess
+        .new_default_turn_with_sub_id("merged-owner".into())
+        .await;
+    assert_eq!(
+        sess.hold_owner_turn(Arc::clone(&merged_tc), text_input("second"))
+            .await
+            .expect("merged into waiting turn"),
+        Some("waiting-owner".to_string())
+    );
+    assert!(
+        sess.permission_actor
+            .snapshot("merged-owner".into())
+            .await
+            .is_err(),
+        "merged submission context must not leak in permission_actor"
+    );
+    assert!(
+        sess.permission_actor
+            .snapshot("waiting-owner".into())
+            .await
+            .is_ok()
+    );
+
+    let (_sub1, recovery1) = crate::TurnSubmission::new("waiting-owner".into());
+    let (_sub2, recovery2) = crate::TurnSubmission::new("waiting-owner".into());
+    sess.track_recovery("waiting-owner", recovery1).await;
+    sess.track_recovery("waiting-owner", recovery2).await;
+
+    let mut activity = sess.services.internal_task_store.subscribe();
+    assert!(!activity.borrow_and_update().is_quiescent());
+
+    sess.on_task_finished(Arc::clone(&tc), None).await;
+
+    assert!(
+        !activity.has_changed().expect("activity watch open"),
+        "handoff to a waiting turn must not pulse active_turn=false"
+    );
+    assert!(!activity.borrow().is_quiescent());
+    {
+        let active = sess.active_turn.lock().await;
+        let turn = active.as_ref().expect("waiting turn is now active");
+        assert!(turn.tasks.contains_key("waiting-owner"));
+        assert_eq!(turn.recovery.len(), 2);
+    }
+
+    sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interrupting_an_operation_aborts_waiting_turn_and_rejects_second_new_only() {
+    let (sess, tc, rx) = make_session_and_context_with_rx().await;
+    let process = process_with_submission_loop(&sess, &tc, rx, 8).await;
+    let release = Arc::new(tokio::sync::Notify::new());
+    sess.spawn_task(
+        Arc::clone(&tc),
+        Vec::new(),
+        GatedOperation(Arc::clone(&release)),
+    )
+    .await;
+
+    let mut first = process
+        .submit_new_turn(process.user_turn(text_input("first"), None).await, None)
+        .await
+        .expect("first new_only turn waits behind operation");
+    assert_ne!(first.id, tc.sub_id);
+
+    let mut second_new = process.user_turn(text_input("second new"), None).await;
+    let Op::UserTurn { cwd, .. } = &mut second_new else {
+        unreachable!("session configuration builds a user turn");
+    };
+    let cwd_before = cwd.clone();
+    cwd.push("elsewhere");
+    std::assert_matches!(
+        process.submit_new_turn(second_new, None).await,
+        Err(crate::error::ChaosErr::InvalidRequest(message)) if message.contains("already running")
+    );
+    assert_eq!(process.config_snapshot().await.cwd, cwd_before);
+
+    let mut joined = process
+        .submit_or_steer(process.user_turn(text_input("joined"), None).await)
+        .await
+        .expect("submit_or_steer still joins the waiting turn");
+    assert_eq!(joined.id, first.id);
+
+    process.submit(Op::Interrupt).await.expect("interrupt");
+
+    let mut aborted_ids = Vec::new();
+    while aborted_ids.len() < 2 {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(5), process.next_event())
+            .await
+            .expect("timeout waiting for TurnAborted events")
+            .expect("event");
+        if let EventMsg::TurnAborted(aborted) = event.msg {
+            assert_eq!(aborted.reason, TurnAbortReason::Interrupted);
+            aborted_ids.push(aborted.turn_id);
+        }
+    }
+    assert_eq!(aborted_ids, vec![tc.sub_id.clone(), first.id.clone()]);
+    assert!(first.recovery.try_recv().is_err());
+    assert!(joined.recovery.try_recv().is_err());
+    assert!(
+        sess.permission_actor.snapshot(first.id).await.is_err(),
+        "aborted waiting turn must be unregistered from permission_actor"
+    );
+
+    process.shutdown_and_wait().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn journal_recovery_during_an_operation_preserves_or_cancels_waiting_turn() {
+    let (sess, tc, rx) = make_session_and_context_with_rx().await;
+    let release = Arc::new(tokio::sync::Notify::new());
+    sess.spawn_task(
+        Arc::clone(&tc),
+        Vec::new(),
+        GatedOperation(Arc::clone(&release)),
+    )
+    .await;
+
+    let waiting_cancel = sess
+        .new_default_turn_with_sub_id("waiting-cancel".into())
+        .await;
+    assert_eq!(
+        sess.hold_owner_turn(Arc::clone(&waiting_cancel), text_input("held"))
+            .await
+            .expect("held"),
+        None
+    );
+    let (mut sub_cancel, rec_cancel) = crate::TurnSubmission::new(waiting_cancel.sub_id.clone());
+    sess.track_recovery(&sub_cancel.id, rec_cancel).await;
+
+    let continuation = crate::chaos::submission_loop::pause_for_journal_recovery(&sess)
+        .await
+        .expect("waiting turn survives operation abort during journal pause");
+    let op_abort = rx.try_recv().expect("operation TurnAborted");
+    assert_eq!(op_abort.id, tc.sub_id);
+    assert!(rx.try_recv().is_err(), "waiting turn is held while paused");
+    assert!(
+        sess.permission_actor
+            .snapshot("waiting-cancel".into())
+            .await
+            .is_ok()
+    );
+
+    continuation
+        .cancel(&sess, TurnAbortReason::Interrupted)
+        .await;
+    let waiting_abort = rx.try_recv().expect("waiting TurnAborted on cancel");
+    match waiting_abort.msg {
+        EventMsg::TurnAborted(aborted) => {
+            assert_eq!(aborted.turn_id, "waiting-cancel");
+            assert_eq!(aborted.reason, TurnAbortReason::Interrupted);
+        }
+        other => panic!("expected TurnAborted for waiting turn, got {other:?}"),
+    }
+    assert!(sub_cancel.recovery.try_recv().is_err());
+    assert!(
+        sess.permission_actor
+            .snapshot("waiting-cancel".into())
+            .await
+            .is_err()
+    );
+
+    let op2 = sess.new_default_turn_with_sub_id("op-2".into()).await;
+    sess.spawn_task(op2, Vec::new(), GatedOperation(release))
+        .await;
+    let waiting_resume = sess
+        .new_default_turn_with_sub_id("waiting-resume".into())
+        .await;
+    assert_eq!(
+        sess.hold_owner_turn(Arc::clone(&waiting_resume), text_input("resumed"))
+            .await
+            .expect("held"),
+        None
+    );
+    let (_sub_resume, rec_resume) = crate::TurnSubmission::new(waiting_resume.sub_id.clone());
+    sess.track_recovery("waiting-resume", rec_resume).await;
+
+    let continuation = crate::chaos::submission_loop::pause_for_journal_recovery(&sess)
+        .await
+        .expect("waiting turn preserved");
+    crate::chaos::submission_loop::resume_after_journal_recovery(&sess, continuation).await;
+    {
+        let active = sess.active_turn.lock().await;
+        let turn = active.as_ref().expect("waiting turn started after recovery");
+        assert!(turn.tasks.contains_key("waiting-resume"));
+        assert_eq!(turn.recovery.len(), 1);
+    }
+
+    sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
+}

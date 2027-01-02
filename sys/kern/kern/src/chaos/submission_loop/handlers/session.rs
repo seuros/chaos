@@ -102,7 +102,12 @@ pub async fn user_turn(
     current_context.session_telemetry.user_prompt(&items);
     sess.suspend_completion_wakes(WakePolicy::Enabled).await;
     match sess.steer_input(items, None).await {
-        Ok(turn_id) => Ok(Some(turn_id)),
+        Ok(turn_id) => {
+            if turn_id != current_context.sub_id {
+                sess.retire_unused_turn(&current_context).await;
+            }
+            Ok(Some(turn_id))
+        }
         Err(SteerInputError::NoActiveTurn(items)) => {
             // A running turn may have closed steering while this submission was
             // preparing its turn context. Finalize it first so it emits
@@ -125,9 +130,11 @@ pub async fn user_turn(
                 }),
             )
             .await;
+            sess.retire_unused_turn(&current_context).await;
             Err(crate::error::ChaosErr::InvalidRequest(message))
         }
         Err(SteerInputError::EmptyInput) => {
+            sess.retire_unused_turn(&current_context).await;
             Err(crate::error::ChaosErr::InvalidRequest("empty input".into()))
         }
         Err(SteerInputError::ExpectedTurnMismatch { .. }) => unreachable!(),

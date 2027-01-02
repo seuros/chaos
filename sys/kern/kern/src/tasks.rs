@@ -276,6 +276,7 @@ impl Session {
     ) -> Vec<ResponseInputItem> {
         let mut pending = Vec::new();
         if let Some(mut active_turn) = self.take_active_turn().await {
+            let waiting = active_turn.waiting.take();
             // Before emitting `TurnAborted`, drain the process-table
             // router so any in-flight spawn / resume / fork body
             // finishes mutating state. Without this barrier, a routed
@@ -288,6 +289,9 @@ impl Session {
             }
             for task in active_turn.drain_tasks() {
                 self.handle_task_abort(task, reason.clone()).await;
+            }
+            if let Some(waiting) = waiting {
+                self.abort_waiting_turn(waiting, reason).await;
             }
             // Let interrupted tasks observe cancellation before dropping pending approvals, or an
             // in-flight approval wait can surface as a model-visible rejection before TurnAborted.
@@ -511,9 +515,10 @@ impl Session {
             tracing::warn!(%error, "turn completion checkpoint failed");
         }
         self.send_event(turn_context.as_ref(), event).await;
-        self.services.internal_task_store.set_active(false).await;
         if let Some(waiting) = waiting {
-            self.start_owner_turn(waiting.context, waiting.input).await;
+            self.start_waiting_turn(waiting).await;
+        } else {
+            self.services.internal_task_store.set_active(false).await;
         }
     }
 

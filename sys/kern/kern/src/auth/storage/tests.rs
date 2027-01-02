@@ -111,6 +111,16 @@ fn legacy_file_auth_gains_and_persists_stable_credential_subject() -> anyhow::Re
     Ok(())
 }
 
+fn api_key_record(api_key: &str) -> ProviderAuthRecord {
+    ProviderAuthRecord {
+        credential_subject: None,
+        auth_mode: Some(AuthMode::ApiKey),
+        api_key: Some(api_key.to_string()),
+        tokens: None,
+        last_refresh: None,
+    }
+}
+
 #[test]
 fn duplicate_credential_subjects_produce_the_same_opaque_identity() {
     let record = |credential_subject: &str, api_key: &str| ProviderAuthRecord {
@@ -144,20 +154,13 @@ fn replacing_provider_credentials_preserves_local_subject() {
         providers: Default::default(),
         ..Default::default()
     };
-    let record = |api_key: &str| ProviderAuthRecord {
-        credential_subject: None,
-        auth_mode: Some(AuthMode::ApiKey),
-        api_key: Some(api_key.to_string()),
-        tokens: None,
-        last_refresh: None,
-    };
 
-    auth.set_provider_record("provider", record("old-secret"));
+    auth.set_provider_record("provider", api_key_record("old-secret"));
     let before = auth
         .provider_record("provider")
         .and_then(|record| record.credential_subject)
         .expect("generated subject");
-    let mut rotated = record("rotated-secret");
+    let mut rotated = api_key_record("rotated-secret");
     rotated.credential_subject = Some("attempted-identity-reset".to_string());
     auth.set_provider_record("provider", rotated);
     let after = auth
@@ -580,13 +583,6 @@ fn provider_accounts_swap_between_active_and_standby() -> anyhow::Result<()> {
         auth.provider_record("unleashed")
             .and_then(|record| record.api_key)
     };
-    let record = |key: &str| ProviderAuthRecord {
-        credential_subject: None,
-        auth_mode: Some(AuthMode::ApiKey),
-        api_key: Some(key.to_string()),
-        tokens: None,
-        last_refresh: None,
-    };
     let summary = |label: &str, active| ProviderAccountSummary {
         label: label.to_string(),
         active,
@@ -594,9 +590,9 @@ fn provider_accounts_swap_between_active_and_standby() -> anyhow::Result<()> {
     };
 
     let mut auth = AuthDotJson::default();
-    auth.upsert_provider_account("unleashed", "personal", record("ulk_a"));
-    auth.upsert_provider_account("unleashed", "work", record("ulk_b"));
-    auth.upsert_provider_account("unleashed", "alt", record("ulk_c"));
+    auth.upsert_provider_account("unleashed", "personal", api_key_record("ulk_a"));
+    auth.upsert_provider_account("unleashed", "work", api_key_record("ulk_b"));
+    auth.upsert_provider_account("unleashed", "alt", api_key_record("ulk_c"));
     assert_eq!(key_of(&auth).as_deref(), Some("ulk_a"));
     assert_eq!(
         auth.provider_accounts("unleashed"),
@@ -609,7 +605,7 @@ fn provider_accounts_swap_between_active_and_standby() -> anyhow::Result<()> {
 
     // Re-connecting an existing label rotates its key in place.
     let work_subject = auth.standby["unleashed"]["work"].credential_subject.clone();
-    auth.upsert_provider_account("unleashed", "work", record("ulk_b2"));
+    auth.upsert_provider_account("unleashed", "work", api_key_record("ulk_b2"));
     assert_eq!(
         auth.standby["unleashed"]["work"].credential_subject,
         work_subject
@@ -646,8 +642,8 @@ fn provider_accounts_swap_between_active_and_standby() -> anyhow::Result<()> {
     let home = tempdir()?;
     let storage = FileAuthStorage::new(home.path().into());
     let mut auth = AuthDotJson::default();
-    auth.upsert_provider_account("unleashed", "a", record("ulk_a"));
-    auth.upsert_provider_account("unleashed", "b", record("ulk_b"));
+    auth.upsert_provider_account("unleashed", "a", api_key_record("ulk_a"));
+    auth.upsert_provider_account("unleashed", "b", api_key_record("ulk_b"));
     storage.save(&auth)?;
     assert_eq!(storage.load()?, Some(auth.normalized()));
     Ok(())

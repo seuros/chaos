@@ -62,6 +62,11 @@ fn key(pane: &mut InspectorPane, code: KeyCode) {
     );
 }
 
+fn set_ab_catalog(pane: &mut InspectorPane) {
+    pane.set_catalog(vec![resource("a"), resource("b")], String::new())
+        .unwrap();
+}
+
 async fn wait_for_draw(draws: &mut tokio::sync::broadcast::Receiver<()>) {
     tokio::time::timeout(std::time::Duration::from_secs(5), draws.recv())
         .await
@@ -73,8 +78,7 @@ async fn wait_for_draw(draws: &mut tokio::sync::broadcast::Receiver<()>) {
 fn inspector_tree_navigation_preserves_resource_and_json_policies() {
     let area = Rect::new(0, 0, 36, 20);
     let mut pane = InspectorPane::default();
-    pane.set_catalog(vec![resource("a"), resource("b")], String::new())
-        .unwrap();
+    set_ab_catalog(&mut pane);
     pane.render(area, &mut Buffer::empty(area), true);
     let opened = pane.tree.opened().clone();
     key(&mut pane, KeyCode::Right);
@@ -163,8 +167,7 @@ async fn inspector_resource_navigation_does_not_retain_another_sessions_content(
     assert!(!pane.content_loaded);
     assert_eq!(pane.scroll, 0);
     pane.tree.close(&["a".into()]);
-    pane.set_catalog(vec![resource("a"), resource("b")], String::new())
-        .unwrap();
+    set_ab_catalog(&mut pane);
     assert_eq!(pane.selected_resource().unwrap().server, "b");
     assert!(!pane.tree.opened().contains(&vec!["a".into()]));
 
@@ -180,8 +183,7 @@ async fn inspector_resource_navigation_does_not_retain_another_sessions_content(
     assert!(pane.content.is_empty());
     assert!(pane.pending.is_none());
     assert!(!pane.catalog_loaded);
-    pane.set_catalog(vec![resource("a"), resource("b")], String::new())
-        .unwrap();
+    set_ab_catalog(&mut pane);
     assert_eq!(pane.selected_resource().unwrap().server, "b");
     assert!(!pane.tree.opened().contains(&vec!["a".into()]));
 
@@ -247,8 +249,7 @@ async fn inspector_resource_navigation_does_not_retain_another_sessions_content(
 #[expect(clippy::disallowed_methods, reason = "Source image pixel assertions")]
 async fn inspector_mouse_targeting_and_resource_preview() {
     let mut pane = InspectorPane::default();
-    pane.set_catalog(vec![resource("a"), resource("b")], String::new())
-        .unwrap();
+    set_ab_catalog(&mut pane);
     pane.content = (0..30).map(|i| format!("line {i}\n")).collect();
     let area = Rect::new(0, 0, 36, 18);
     pane.render(area, &mut Buffer::empty(area), true);

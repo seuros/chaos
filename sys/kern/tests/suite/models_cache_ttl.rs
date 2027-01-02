@@ -12,6 +12,8 @@ use chaos_kern::ChaosAuth;
 use chaos_kern::ModelProviderInfo;
 use chaos_kern::models_manager::manager::RefreshStrategy;
 use chaos_kern::test_support::test_remote_model;
+use chaos_model_catalog::ModelsCache;
+use chaos_model_catalog::ModelsCacheScope;
 use chaos_proc::open_runtime_db;
 use chaos_test_fixtures::TEST_MODEL;
 use core_test_support::responses;
@@ -20,12 +22,11 @@ use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::sse;
 use core_test_support::responses::sse_response;
+use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
 use core_test_support::wait_for_event;
 use jiff::Timestamp;
 use pretty_assertions::assert_eq;
-use serde::Deserialize;
-use serde::Serialize;
 use sqlx::Row;
 use wiremock::MockServer;
 
@@ -131,24 +132,12 @@ async fn uses_cache_when_version_matches() -> Result<()> {
     )
     .await;
 
-    let mut builder = test_chaos().with_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing());
-    let server_uri = format!("{}/v1", server.uri());
-    builder = builder
-        .with_pre_build_hook(move |home| {
-            let cache = ModelsCache {
-                fetched_at: Timestamp::now(),
-                etag: None,
-                client_version: Some(chaos_kern::models_manager::client_version_to_whole()),
-                scope: Some(cache_scope_for_base_url(server_uri.clone())),
-                models: vec![cached_model],
-            };
-            write_cache_sync(home, &cache).expect("write cache");
-        })
-        .with_config(|config| {
-            config.model_provider.request_max_retries = Some(0);
-        });
-
-    let test = builder.build(&server).await?;
+    let test = build_with_cached_model(
+        &server,
+        cached_model,
+        Some(chaos_kern::models_manager::client_version_to_whole()),
+    )
+    .await?;
     let models_manager = test.process_table.get_models_manager();
     let models = models_manager
         .list_models(RefreshStrategy::OnlineIfUncached)
@@ -183,24 +172,7 @@ async fn refreshes_when_cache_version_missing() -> Result<()> {
     )
     .await;
 
-    let mut builder = test_chaos().with_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing());
-    let server_uri = format!("{}/v1", server.uri());
-    builder = builder
-        .with_pre_build_hook(move |home| {
-            let cache = ModelsCache {
-                fetched_at: Timestamp::now(),
-                etag: None,
-                client_version: None,
-                scope: Some(cache_scope_for_base_url(server_uri.clone())),
-                models: vec![cached_model],
-            };
-            write_cache_sync(home, &cache).expect("write cache");
-        })
-        .with_config(|config| {
-            config.model_provider.request_max_retries = Some(0);
-        });
-
-    let test = builder.build(&server).await?;
+    let test = build_with_cached_model(&server, cached_model, None).await?;
     let models_manager = test.process_table.get_models_manager();
     let models = models_manager
         .list_models(RefreshStrategy::OnlineIfUncached)
@@ -235,25 +207,13 @@ async fn refreshes_when_cache_version_differs() -> Result<()> {
         models_mocks.push(responses::mount_models_once(&server, models_response.clone()).await);
     }
 
-    let mut builder = test_chaos().with_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing());
-    let server_uri = format!("{}/v1", server.uri());
-    builder = builder
-        .with_pre_build_hook(move |home| {
-            let client_version = chaos_kern::models_manager::client_version_to_whole();
-            let cache = ModelsCache {
-                fetched_at: Timestamp::now(),
-                etag: None,
-                client_version: Some(format!("{client_version}-diff")),
-                scope: Some(cache_scope_for_base_url(server_uri.clone())),
-                models: vec![cached_model],
-            };
-            write_cache_sync(home, &cache).expect("write cache");
-        })
-        .with_config(|config| {
-            config.model_provider.request_max_retries = Some(0);
-        });
-
-    let test = builder.build(&server).await?;
+    let client_version = chaos_kern::models_manager::client_version_to_whole();
+    let test = build_with_cached_model(
+        &server,
+        cached_model,
+        Some(format!("{client_version}-diff")),
+    )
+    .await?;
     let models_manager = test.process_table.get_models_manager();
     let models = models_manager
         .list_models(RefreshStrategy::OnlineIfUncached)
@@ -272,6 +232,31 @@ async fn refreshes_when_cache_version_differs() -> Result<()> {
     );
 
     Ok(())
+}
+
+async fn build_with_cached_model(
+    server: &MockServer,
+    cached_model: ModelInfo,
+    client_version: Option<String>,
+) -> Result<TestChaos> {
+    let server_uri = format!("{}/v1", server.uri());
+    test_chaos()
+        .with_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing())
+        .with_pre_build_hook(move |home| {
+            let cache = ModelsCache {
+                fetched_at: Timestamp::now(),
+                etag: None,
+                client_version,
+                scope: Some(cache_scope_for_base_url(server_uri)),
+                models: vec![cached_model],
+            };
+            write_cache_sync(home, &cache).expect("write cache");
+        })
+        .with_config(|config| {
+            config.model_provider.request_max_retries = Some(0);
+        })
+        .build(server)
+        .await
 }
 
 async fn rewrite_cache_timestamp(
@@ -322,7 +307,7 @@ async fn read_cache(
     })
 }
 
-async fn write_cache(storage_home: &std::path::Path, cache: &ModelsCache) -> Result<()> {
+pub(super) async fn write_cache(storage_home: &std::path::Path, cache: &ModelsCache) -> Result<()> {
     let scope = cache
         .scope
         .as_ref()
@@ -360,26 +345,7 @@ fn write_cache_sync(storage_home: &std::path::Path, cache: &ModelsCache) -> Resu
     })
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct ModelsCache {
-    fetched_at: Timestamp,
-    #[serde(default)]
-    etag: Option<String>,
-    #[serde(default)]
-    client_version: Option<String>,
-    #[serde(default)]
-    scope: Option<ModelsCacheScope>,
-    models: Vec<ModelInfo>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct ModelsCacheScope {
-    provider_name: String,
-    wire_api: String,
-    base_url: String,
-}
-
-fn cache_scope_for_provider(provider: &ModelProviderInfo) -> ModelsCacheScope {
+pub(super) fn cache_scope_for_provider(provider: &ModelProviderInfo) -> ModelsCacheScope {
     ModelsCacheScope {
         provider_name: provider.name.clone(),
         wire_api: provider.wire_api.to_string(),

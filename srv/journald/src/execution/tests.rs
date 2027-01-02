@@ -3,6 +3,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::*;
+use crate::test_support::{postgres_store, sqlite_store};
 use crate::{JournalStore, SqliteJournalStore};
 use chaos_ipc::execution::InvocationLifecycleState;
 
@@ -15,10 +16,7 @@ mod replay;
 
 #[tokio::test]
 async fn heartbeat_preserves_active_session_listing() {
-    let home = tempfile::tempdir().unwrap();
-    let store = SqliteJournalStore::open(&home.path().join("journal.sqlite"))
-        .await
-        .unwrap();
+    let (_home, store) = sqlite_store().await;
     let lease = bound(&store).await;
     let turn_id = Uuid::new_v4();
     store.execution(accept(&lease, turn_id)).await.unwrap();
@@ -75,6 +73,27 @@ fn accept(lease: &ExecutionLease, turn_id: Uuid) -> ExecutionRequest {
     }
 }
 
+fn finish_request(
+    lease: &ExecutionLease,
+    turn_id: Uuid,
+    state: TurnLifecycleState,
+    outcome: Option<serde_json::Value>,
+) -> ExecutionRequest {
+    ExecutionRequest::Finish {
+        lease: lease.clone(),
+        turn_id,
+        state,
+        outcome,
+    }
+}
+
+fn bind_new_process(lease: &ExecutionLease) -> ExecutionRequest {
+    ExecutionRequest::BindProcess {
+        lease: lease.clone(),
+        process_id: ProcessId::new(),
+    }
+}
+
 async fn bound<S: JournalStore>(store: &S) -> ExecutionLease {
     let (_, lease) = claimed(
         store
@@ -82,13 +101,7 @@ async fn bound<S: JournalStore>(store: &S) -> ExecutionLease {
             .await
             .unwrap(),
     );
-    store
-        .execution(ExecutionRequest::BindProcess {
-            lease: lease.clone(),
-            process_id: ProcessId::new(),
-        })
-        .await
-        .unwrap();
+    store.execution(bind_new_process(&lease)).await.unwrap();
     lease
 }
 
@@ -159,22 +172,22 @@ async fn assert_execution_idempotency<S: JournalStore>(store: &S) {
             ..
         }
     ));
-    let finish = ExecutionRequest::Finish {
-        lease: lease.clone(),
+    let finish = finish_request(
+        &lease,
         turn_id,
-        state: TurnLifecycleState::Completed,
-        outcome: Some(json!({"result": "done"})),
-    };
+        TurnLifecycleState::Completed,
+        Some(json!({"result": "done"})),
+    );
     let finished = store.execution(finish.clone()).await.unwrap();
     assert_eq!(store.execution(finish).await.unwrap(), finished);
     assert!(matches!(
         store
-            .execution(ExecutionRequest::Finish {
-                lease: lease.clone(),
+            .execution(finish_request(
+                &lease,
                 turn_id,
-                state: TurnLifecycleState::Failed,
-                outcome: None,
-            })
+                TurnLifecycleState::Failed,
+                None
+            ))
             .await,
         Err(JournalError::ExecutionConflict(_))
     ));
@@ -212,23 +225,15 @@ async fn assert_execution_idempotency<S: JournalStore>(store: &S) {
 
 #[tokio::test]
 async fn sqlite_execution_retries_never_redispatch_or_replace_terminal_outcomes() {
-    let home = tempfile::tempdir().unwrap();
-    let store = SqliteJournalStore::open(&home.path().join("journal.sqlite"))
-        .await
-        .unwrap();
+    let (_home, store) = sqlite_store().await;
     assert_execution_idempotency(&store).await;
 }
 
 #[tokio::test]
 async fn postgres_execution_retries_never_redispatch_or_replace_terminal_outcomes() {
-    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
-        eprintln!("skipping PostgreSQL execution validation; TEST_DATABASE_URL is not set");
+    let Some(store) = postgres_store("execution").await else {
         return;
     };
-    let pool = chaos_proc::open_runtime_db_postgres_url(&url)
-        .await
-        .unwrap();
-    let store = crate::PostgresJournalStore::new(pool);
     assert_execution_idempotency(&store).await;
     assert_concurrent_ownership(&store).await;
 }
@@ -292,12 +297,7 @@ async fn restart_at_acceptance_and_dispatch_boundaries_is_unknown_not_replayed()
                 lease: lease.clone(),
                 turn_id,
             },
-            ExecutionRequest::Finish {
-                lease: lease.clone(),
-                turn_id,
-                state: TurnLifecycleState::Completed,
-                outcome: None,
-            },
+            finish_request(&lease, turn_id, TurnLifecycleState::Completed, None),
         ] {
             assert!(restarted.execution(old_write).await.is_err());
         }
@@ -327,12 +327,12 @@ async fn restart_at_acceptance_and_dispatch_boundaries_is_unknown_not_replayed()
         // Only an explicit, independently established containment outcome may
         // unblock the session. Taking over/reading/deduplicating never does.
         restarted
-            .execution(ExecutionRequest::Finish {
-                lease: successor.clone(),
+            .execution(finish_request(
+                &successor,
                 turn_id,
-                state: TurnLifecycleState::Interrupted,
-                outcome: Some(json!({"containment": "externally verified"})),
-            })
+                TurnLifecycleState::Interrupted,
+                Some(json!({"containment": "externally verified"})),
+            ))
             .await
             .unwrap();
         restarted
@@ -344,10 +344,7 @@ async fn restart_at_acceptance_and_dispatch_boundaries_is_unknown_not_replayed()
 
 #[tokio::test]
 async fn failed_acceptance_or_terminal_write_rolls_back_the_whole_transition() {
-    let home = tempfile::tempdir().unwrap();
-    let store = SqliteJournalStore::open(&home.path().join("journal.sqlite"))
-        .await
-        .unwrap();
+    let (_home, store) = sqlite_store().await;
     let lease = bound(&store).await;
     let turn_id = Uuid::new_v4();
     sqlx::raw_sql(
@@ -394,12 +391,12 @@ async fn failed_acceptance_or_terminal_write_rolls_back_the_whole_transition() {
     .execute(store.pool())
     .await
     .unwrap();
-    let finish = ExecutionRequest::Finish {
-        lease: lease.clone(),
+    let finish = finish_request(
+        &lease,
         turn_id,
-        state: TurnLifecycleState::Completed,
-        outcome: Some(json!({"result": "done"})),
-    };
+        TurnLifecycleState::Completed,
+        Some(json!({"result": "done"})),
+    );
     assert!(store.execution(finish.clone()).await.is_err());
     assert!(matches!(
         store
@@ -448,12 +445,12 @@ async fn terminal_commit_survives_restart_and_idle_process_mapping_is_retained()
         .await
         .unwrap();
     let finished = store
-        .execution(ExecutionRequest::Finish {
-            lease: lease.clone(),
+        .execution(finish_request(
+            &lease,
             turn_id,
-            state: TurnLifecycleState::Completed,
-            outcome: Some(json!({"result": "persisted"})),
-        })
+            TurnLifecycleState::Completed,
+            Some(json!({"result": "persisted"})),
+        ))
         .await
         .unwrap();
     store
@@ -487,10 +484,7 @@ async fn terminal_commit_survives_restart_and_idle_process_mapping_is_retained()
 
 #[tokio::test]
 async fn concurrent_claim_and_admission_have_one_winner() {
-    let home = tempfile::tempdir().unwrap();
-    let store = SqliteJournalStore::open(&home.path().join("journal.sqlite"))
-        .await
-        .unwrap();
+    let (_home, store) = sqlite_store().await;
     assert_concurrent_ownership(&store).await;
 }
 
@@ -509,13 +503,7 @@ async fn assert_concurrent_ownership<S: JournalStore>(store: &S) {
             .unwrap(),
     );
     assert_eq!(lease, same, "claim retry must not rotate the token");
-    store
-        .execution(ExecutionRequest::BindProcess {
-            lease: lease.clone(),
-            process_id: ProcessId::new(),
-        })
-        .await
-        .unwrap();
+    store.execution(bind_new_process(&lease)).await.unwrap();
     let (a, b) = tokio::join!(
         store.execution(accept(&lease, Uuid::new_v4())),
         store.execution(accept(&lease, Uuid::new_v4())),
@@ -547,10 +535,7 @@ async fn assert_concurrent_ownership<S: JournalStore>(store: &S) {
 
 #[tokio::test]
 async fn idle_owner_loss_and_autonomous_work_require_explicit_containment() {
-    let home = tempfile::tempdir().unwrap();
-    let store = SqliteJournalStore::open(&home.path().join("journal.sqlite"))
-        .await
-        .unwrap();
+    let (_home, store) = sqlite_store().await;
     let original = bound(&store).await;
     sqlx::query("UPDATE execution_sessions SET expires_at_ms = 1 WHERE session_id = $1")
         .bind(original.session_id.to_string())
@@ -641,12 +626,12 @@ async fn idle_owner_loss_and_autonomous_work_require_explicit_containment() {
         }
     ));
     store
-        .execution(ExecutionRequest::Finish {
-            lease: lease.clone(),
+        .execution(finish_request(
+            &lease,
             turn_id,
-            state: TurnLifecycleState::Unknown,
-            outcome: Some(json!({"partial": "uncertain"})),
-        })
+            TurnLifecycleState::Unknown,
+            Some(json!({"partial": "uncertain"})),
+        ))
         .await
         .unwrap();
     assert!(
@@ -656,12 +641,12 @@ async fn idle_owner_loss_and_autonomous_work_require_explicit_containment() {
             .is_err()
     );
     store
-        .execution(ExecutionRequest::Finish {
-            lease: lease.clone(),
+        .execution(finish_request(
+            &lease,
             turn_id,
-            state: TurnLifecycleState::Interrupted,
-            outcome: None,
-        })
+            TurnLifecycleState::Interrupted,
+            None,
+        ))
         .await
         .unwrap();
     store
@@ -689,10 +674,7 @@ async fn idle_owner_loss_and_autonomous_work_require_explicit_containment() {
 
 #[tokio::test]
 async fn scope_process_ownership_and_storage_loss_fail_closed() {
-    let home = tempfile::tempdir().unwrap();
-    let store = SqliteJournalStore::open(&home.path().join("journal.sqlite"))
-        .await
-        .unwrap();
+    let (_home, store) = sqlite_store().await;
     let lease = bound(&store).await;
     assert!(
         store
@@ -739,12 +721,12 @@ async fn scope_process_ownership_and_storage_loss_fail_closed() {
     store.execution(accept(&lease, turn_id)).await.unwrap();
     assert!(
         store
-            .execution(ExecutionRequest::Finish {
-                lease: lease.clone(),
+            .execution(finish_request(
+                &lease,
                 turn_id,
-                state: TurnLifecycleState::Completed,
-                outcome: None,
-            })
+                TurnLifecycleState::Completed,
+                None
+            ))
             .await
             .is_err()
     );
@@ -771,10 +753,7 @@ async fn scope_process_ownership_and_storage_loss_fail_closed() {
 
 #[tokio::test]
 async fn exhausted_turn_capacity_preserves_old_retry_tombstones() {
-    let home = tempfile::tempdir().unwrap();
-    let store = SqliteJournalStore::open(&home.path().join("journal.sqlite"))
-        .await
-        .unwrap();
+    let (_home, store) = sqlite_store().await;
     let first = bound(&store).await;
     let mut oldest = None;
     for _ in 0..MAX_EXECUTION_TURNS {
@@ -782,12 +761,12 @@ async fn exhausted_turn_capacity_preserves_old_retry_tombstones() {
         oldest.get_or_insert(turn_id);
         store.execution(accept(&first, turn_id)).await.unwrap();
         store
-            .execution(ExecutionRequest::Finish {
-                lease: first.clone(),
+            .execution(finish_request(
+                &first,
                 turn_id,
-                state: TurnLifecycleState::Interrupted,
-                outcome: None,
-            })
+                TurnLifecycleState::Interrupted,
+                None,
+            ))
             .await
             .unwrap();
     }
@@ -811,10 +790,7 @@ async fn exhausted_turn_capacity_preserves_old_retry_tombstones() {
 
 #[tokio::test]
 async fn every_persisted_state_string_loads() {
-    let home = tempfile::tempdir().unwrap();
-    let store = SqliteJournalStore::open(&home.path().join("journal.sqlite"))
-        .await
-        .unwrap();
+    let (_home, store) = sqlite_store().await;
     let lease = bound(&store).await;
     let turn_id = Uuid::new_v4();
     store.execution(accept(&lease, turn_id)).await.unwrap();
@@ -905,10 +881,7 @@ async fn session_state<S: JournalStore>(store: &S, session_id: Uuid) -> SessionL
 
 #[tokio::test]
 async fn ledger_refuses_illegal_transitions_without_writing() {
-    let home = tempfile::tempdir().unwrap();
-    let store = SqliteJournalStore::open(&home.path().join("journal.sqlite"))
-        .await
-        .unwrap();
+    let (_home, store) = sqlite_store().await;
     let lease = bound(&store).await;
     let conflict = |result: Result<ExecutionResponse, JournalError>| {
         assert!(
@@ -932,12 +905,12 @@ async fn ledger_refuses_illegal_transitions_without_writing() {
     store.execution(accept(&lease, turn_id)).await.unwrap();
     conflict(
         store
-            .execution(ExecutionRequest::Finish {
-                lease: lease.clone(),
+            .execution(finish_request(
+                &lease,
                 turn_id,
-                state: TurnLifecycleState::Completed,
-                outcome: None,
-            })
+                TurnLifecycleState::Completed,
+                None,
+            ))
             .await,
     );
     assert_eq!(
@@ -982,12 +955,12 @@ async fn ledger_refuses_illegal_transitions_without_writing() {
     assert_eq!(turn.state, TurnLifecycleState::Unknown);
 
     store
-        .execution(ExecutionRequest::Finish {
-            lease: lease.clone(),
+        .execution(finish_request(
+            &lease,
             turn_id,
-            state: TurnLifecycleState::Interrupted,
-            outcome: None,
-        })
+            TurnLifecycleState::Interrupted,
+            None,
+        ))
         .await
         .unwrap();
     assert_eq!(

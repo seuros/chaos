@@ -3,6 +3,18 @@ use chaos_test_support::assert_regex_match;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
+fn assert_text_output(
+    call_id: &str,
+    output: &FunctionCallOutputPayload,
+    expected_call_id: &str,
+    expected_text: &str,
+) {
+    assert_eq!(call_id, expected_call_id);
+    assert_eq!(output.content_items(), None);
+    assert_eq!(output.body.to_text().as_deref(), Some(expected_text));
+    assert_eq!(output.success, Some(true));
+}
+
 #[test]
 fn custom_tool_calls_should_roundtrip_as_custom_outputs() {
     let payload = ToolPayload::Custom {
@@ -14,12 +26,7 @@ fn custom_tool_calls_should_roundtrip_as_custom_outputs() {
     match response {
         ResponseInputItem::CustomToolCallOutput {
             call_id, output, ..
-        } => {
-            assert_eq!(call_id, "call-42");
-            assert_eq!(output.content_items(), None);
-            assert_eq!(output.body.to_text().as_deref(), Some("patched"));
-            assert_eq!(output.success, Some(true));
-        }
+        } => assert_text_output(&call_id, &output, "call-42", "patched"),
         other => panic!("expected CustomToolCallOutput, got {other:?}"),
     }
 }
@@ -35,12 +42,7 @@ fn function_payloads_remain_function_outputs() {
     match response {
         ResponseInputItem::FunctionCallOutput {
             call_id, output, ..
-        } => {
-            assert_eq!(call_id, "fn-1");
-            assert_eq!(output.content_items(), None);
-            assert_eq!(output.body.to_text().as_deref(), Some("ok"));
-            assert_eq!(output.success, Some(true));
-        }
+        } => assert_text_output(&call_id, &output, "fn-1", "ok"),
         other => panic!("expected FunctionCallOutput, got {other:?}"),
     }
 }

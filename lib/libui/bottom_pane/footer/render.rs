@@ -59,21 +59,29 @@ pub fn reset_mode_after_activity(current: FooterMode) -> FooterMode {
     }
 }
 
-pub fn footer_height(props: &FooterProps) -> u16 {
-    let show_shortcuts_hint = match props.mode {
+pub(super) fn shows_shortcuts_hint(props: &FooterProps) -> bool {
+    match props.mode {
         FooterMode::ComposerEmpty => true,
         FooterMode::ComposerHasDraft => false,
         FooterMode::QuitShortcutReminder | FooterMode::ShortcutOverlay | FooterMode::EscHint => {
             false
         }
-    };
-    let show_queue_hint = match props.mode {
+    }
+}
+
+pub fn shows_queue_hint(props: &FooterProps) -> bool {
+    match props.mode {
         FooterMode::ComposerHasDraft => props.is_task_running,
         FooterMode::QuitShortcutReminder
         | FooterMode::ComposerEmpty
         | FooterMode::ShortcutOverlay
         | FooterMode::EscHint => false,
-    };
+    }
+}
+
+pub fn footer_height(props: &FooterProps) -> u16 {
+    let show_shortcuts_hint = shows_shortcuts_hint(props);
+    let show_queue_hint = shows_queue_hint(props);
     footer_from_props_lines(
         props,
         /*collaboration_mode_indicator*/ None,

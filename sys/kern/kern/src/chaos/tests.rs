@@ -297,15 +297,7 @@ fn initial_replay_event_msgs_preserves_non_message_response_items() {
 fn test_tool_runtime(session: Arc<Session>, turn_context: Arc<TurnContext>) -> ToolCallRuntime {
     let router = Arc::new(ToolRouter::from_config(
         &turn_context.tools_config,
-        crate::tools::router::ToolRouterParams {
-            mcp_tools: None,
-            app_tools: None,
-            dynamic_tools: turn_context.dynamic_tools.as_slice(),
-            catalog_tools: vec![],
-            halluacinate: None,
-            plan_mode: false,
-            tool_groups: None,
-        },
+        crate::tools::router::ToolRouterParams::bare(turn_context.dynamic_tools.as_slice()),
     ));
     let tracker = Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new()));
     ToolCallRuntime::new(router, session, turn_context, tracker)

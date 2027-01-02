@@ -57,6 +57,16 @@ fn widget_forced_chatgpt() -> (AccountsWidget, TempDir) {
     (widget, chaos_home)
 }
 
+fn manual_entry_widget() -> (AccountsWidget, TempDir) {
+    let (mut widget, home) = widget_with_model_providers(built_in_model_providers());
+    // Exercise manual entry without reading the developer's exported API keys.
+    // Registry-to-widget environment metadata is checked separately below.
+    for provider in &mut widget.providers {
+        provider.env_key = None;
+    }
+    (widget, home)
+}
+
 fn widget_with_model_providers(
     model_providers: HashMap<String, ModelProviderInfo>,
 ) -> (AccountsWidget, TempDir) {

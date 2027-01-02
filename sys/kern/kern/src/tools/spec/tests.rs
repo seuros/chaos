@@ -1393,25 +1393,8 @@ fn assert_model_tools(
     let router = ToolRouter::from_config(
         &tools_config,
         ToolRouterParams {
-            mcp_tools: None,
-            app_tools: None,
-            dynamic_tools: &[],
-            catalog_tools: {
-                use chaos_traits::catalog::CatalogRegistration;
-                use std::collections::HashSet;
-                let mut seen = HashSet::new();
-                inventory::iter::<CatalogRegistration>
-                    .into_iter()
-                    .filter(|reg| seen.insert(reg.name))
-                    .flat_map(|reg| {
-                        let name = reg.name.to_string();
-                        (reg.tools)().into_iter().map(move |t| (name.clone(), t))
-                    })
-                    .collect()
-            },
-            halluacinate: None,
-            plan_mode: false,
-            tool_groups: None,
+            catalog_tools: super::registry::registered_catalog_tools(),
+            ..ToolRouterParams::bare(&[])
         },
     );
     let model_visible_specs = router.model_visible_specs();

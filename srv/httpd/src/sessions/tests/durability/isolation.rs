@@ -21,22 +21,19 @@ async fn changed_credentials_cwd_permissions_tools_or_clamp_cannot_take_over_ret
         Arc::new(PinnedPolicy::new(state.config.clone(), state.auth_manager.clone()).unwrap());
     let fixture = Fixture::with_policy(Some(original.clone())).await;
     let capacity = Arc::new(Semaphore::new(1));
+    let pinned = |config: chaos_kern::config::Config| {
+        Arc::new(PinnedPolicy::new(Arc::new(config), state.auth_manager.clone()).unwrap())
+    };
     let mut candidates = Vec::new();
     let mut provider = state.config.as_ref().clone();
     provider.model_provider.base_url = Some("https://changed-provider.invalid".into());
-    candidates.push(Arc::new(
-        PinnedPolicy::new(Arc::new(provider), state.auth_manager.clone()).unwrap(),
-    ));
+    candidates.push(pinned(provider));
     let mut cwd = state.config.as_ref().clone();
     cwd.cwd = cwd.cwd.join("different-tenant");
-    candidates.push(Arc::new(
-        PinnedPolicy::new(Arc::new(cwd), state.auth_manager.clone()).unwrap(),
-    ));
+    candidates.push(pinned(cwd));
     let mut permissions = state.config.as_ref().clone();
     permissions.permissions.allow_login_shell = !permissions.permissions.allow_login_shell;
-    candidates.push(Arc::new(
-        PinnedPolicy::new(Arc::new(permissions), state.auth_manager.clone()).unwrap(),
-    ));
+    candidates.push(pinned(permissions));
     let mut tools = state.config.as_ref().clone();
     let mut servers = tools.mcp_servers.get().clone();
     servers.insert(
@@ -47,14 +44,10 @@ async fn changed_credentials_cwd_permissions_tools_or_clamp_cannot_take_over_ret
         .unwrap(),
     );
     tools.mcp_servers.set(servers).unwrap();
-    candidates.push(Arc::new(
-        PinnedPolicy::new(Arc::new(tools), state.auth_manager.clone()).unwrap(),
-    ));
+    candidates.push(pinned(tools));
     let mut clamp = state.config.as_ref().clone();
     clamp.antigravity.model = Some("different-subscription-route".into());
-    candidates.push(Arc::new(
-        PinnedPolicy::new(Arc::new(clamp), state.auth_manager.clone()).unwrap(),
-    ));
+    candidates.push(pinned(clamp));
     let changed_auth = chaos_kern::test_support::auth_manager_from_auth_with_home(
         chaos_kern::ChaosAuth::from_api_key("different-test-credential"),
         state.config.chaos_home.clone(),

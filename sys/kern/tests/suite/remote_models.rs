@@ -11,7 +11,6 @@ use chaos_ipc::openai_models::ReasoningEffort;
 use chaos_ipc::openai_models::ReasoningEffortPreset;
 use chaos_ipc::openai_models::TruncationPolicyConfig;
 use chaos_ipc::protocol::ApprovalPolicy;
-use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::ExecCommandSource;
 use chaos_ipc::protocol::Op;
 use chaos_kern::ChaosAuth;
@@ -25,6 +24,7 @@ use chaos_kern::test_support::test_remote_model_with_policy;
 use chaos_kern::test_support::text_input;
 use chaos_kern::test_support::wait_for_model_available;
 use core_test_support::load_default_config_for_test;
+use core_test_support::override_model;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
@@ -38,14 +38,32 @@ use core_test_support::skip_if_sandbox;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
 use core_test_support::wait_for_completion;
-use core_test_support::wait_for_event_match;
+use core_test_support::wait_for_exec_command_begin;
 use pretty_assertions::assert_eq;
 use serde_json::json;
+use std::path::Path;
 use tempfile::TempDir;
 use wiremock::BodyPrintLimit;
 use wiremock::MockServer;
 
 const REMOTE_MODEL_SLUG: &str = "chaos-test";
+
+fn auto_summary_turn(text: &str, cwd: &Path, model: &str) -> Op {
+    Op::UserTurn {
+        items: text_input(text),
+        final_output_json_schema: None,
+        cwd: cwd.to_path_buf(),
+        approval_policy: ApprovalPolicy::Headless,
+        vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
+        socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
+        model: model.to_string(),
+        effort: None,
+        summary: Some(ReasoningSummary::Auto),
+        service_tier: None,
+        collaboration_mode: None,
+        personality: None,
+    }
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remote_models_get_model_info_uses_longest_matching_prefix() -> Result<()> {
@@ -252,19 +270,7 @@ async fn remote_models_remote_model_uses_exec() -> Result<()> {
     assert_eq!(model_info.shell_type, ConfigShellToolType::Exec);
 
     chaos
-        .submit(Op::OverrideTurnContext {
-            cwd: None,
-            approval_policy: None,
-            approvals_reviewer: None,
-            sandbox_policy: None,
-
-            model: Some(REMOTE_MODEL_SLUG.to_string()),
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(override_model(REMOTE_MODEL_SLUG, None, None))
         .await?;
 
     let call_id = "call";
@@ -287,27 +293,10 @@ async fn remote_models_remote_model_uses_exec() -> Result<()> {
     mount_sse_sequence(&server, responses).await;
 
     chaos
-        .submit(Op::UserTurn {
-            items: text_input("run call"),
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
-            model: REMOTE_MODEL_SLUG.to_string(),
-            effort: None,
-            summary: Some(ReasoningSummary::Auto),
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(auto_summary_turn("run call", cwd.path(), REMOTE_MODEL_SLUG))
         .await?;
 
-    let begin_event = wait_for_event_match(&chaos, |msg| match msg {
-        EventMsg::ExecCommandBegin(event) if event.call_id == call_id => Some(event.clone()),
-        _ => None,
-    })
-    .await;
+    let begin_event = wait_for_exec_command_begin(&chaos, call_id).await;
 
     assert_eq!(begin_event.source, ExecCommandSource::ExecStartup);
 
@@ -457,37 +446,10 @@ async fn remote_models_apply_remote_base_instructions() -> Result<()> {
     let models_manager = process_table.get_models_manager();
     wait_for_model_available(&models_manager, model).await;
 
-    chaos
-        .submit(Op::OverrideTurnContext {
-            cwd: None,
-            approval_policy: None,
-            approvals_reviewer: None,
-            sandbox_policy: None,
-
-            model: Some(model.to_string()),
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
-        .await?;
+    chaos.submit(override_model(model, None, None)).await?;
 
     chaos
-        .submit(Op::UserTurn {
-            items: text_input("hello remote"),
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
-            model: model.to_string(),
-            effort: None,
-            summary: Some(ReasoningSummary::Auto),
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(auto_summary_turn("hello remote", cwd.path(), model))
         .await?;
 
     wait_for_completion(&chaos).await;

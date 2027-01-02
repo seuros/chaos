@@ -44,17 +44,11 @@ pub async fn run(command: AgentsCommand) -> anyhow::Result<()> {
             }
         }
         AgentsAction::Show { name } => {
-            let role = runtime
-                .get_agent_role(&name)
-                .await?
-                .with_context(|| format!("no stored agent role named `{name}`"))?;
+            let role = stored_role(&runtime, &name).await?;
             println!("{}", serde_json::to_string_pretty(&role)?);
         }
         AgentsAction::Export { name } => {
-            let role = runtime
-                .get_agent_role(&name)
-                .await?
-                .with_context(|| format!("no stored agent role named `{name}`"))?;
+            let role = stored_role(&runtime, &name).await?;
             print!("{}", role.source);
         }
         AgentsAction::Import { files } => {
@@ -67,10 +61,7 @@ pub async fn run(command: AgentsCommand) -> anyhow::Result<()> {
             }
         }
         AgentsAction::Remove { name } => {
-            let role = runtime
-                .get_agent_role(&name)
-                .await?
-                .with_context(|| format!("no stored agent role named `{name}`"))?;
+            let role = stored_role(&runtime, &name).await?;
             runtime.delete_agent_role(&name, role.revision).await?;
             println!("Removed agent role `{name}`.");
         }
@@ -78,6 +69,16 @@ pub async fn run(command: AgentsCommand) -> anyhow::Result<()> {
         AgentsAction::Disable { name } => set_enabled(&runtime, &name, false).await?,
     }
     Ok(())
+}
+
+async fn stored_role(
+    runtime: &chaos_proc::RuntimeDbHandle,
+    name: &str,
+) -> anyhow::Result<chaos_proc::AgentRoleRecord> {
+    runtime
+        .get_agent_role(name)
+        .await?
+        .with_context(|| format!("no stored agent role named `{name}`"))
 }
 
 async fn import_role(
@@ -92,8 +93,7 @@ async fn import_role(
             file.display()
         ),
     };
-    let source = std::fs::read_to_string(file)
-        .with_context(|| format!("failed to read {}", file.display()))?;
+    let source = crate::documents_cmd::read_source(file)?;
     let base_dir = file
         .canonicalize()
         .ok()
@@ -127,10 +127,7 @@ async fn set_enabled(
     name: &str,
     enabled: bool,
 ) -> anyhow::Result<()> {
-    let role = runtime
-        .get_agent_role(name)
-        .await?
-        .with_context(|| format!("no stored agent role named `{name}`"))?;
+    let role = stored_role(runtime, name).await?;
     runtime
         .set_agent_role_enabled(name, role.revision, enabled)
         .await?;

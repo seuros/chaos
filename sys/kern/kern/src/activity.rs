@@ -50,6 +50,22 @@ pub fn subscribe() -> broadcast::Receiver<ActivityEvent> {
     BUS.subscribe()
 }
 
+#[cfg(test)]
+pub(crate) async fn session_activities(
+    rx: &mut broadcast::Receiver<ActivityEvent>,
+    process_id: ProcessId,
+    count: usize,
+) -> Vec<Activity> {
+    let mut seen = Vec::new();
+    while seen.len() < count {
+        let event = rx.recv().await.unwrap();
+        if event.process_id == process_id {
+            seen.push(event.activity);
+        }
+    }
+    seen
+}
+
 pub(crate) fn publish(process_id: ProcessId, msg: &EventMsg) {
     track_open(process_id, msg);
     if BUS.receiver_count() == 0 {

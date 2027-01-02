@@ -179,6 +179,13 @@ pub(crate) const PAGER_KEY_HINTS: &[(&[KeyBinding], &str)] = &[
     (&[KEY_HOME, KEY_END], "to jump"),
 ];
 
+pub(crate) fn render_hint_lines(area: Rect, buf: &mut Buffer, pairs: &[(&[KeyBinding], &str)]) {
+    let line1 = Rect::new(area.x, area.y, area.width, 1);
+    let line2 = Rect::new(area.x, area.y.saturating_add(1), area.width, 1);
+    render_key_hints(line1, buf, PAGER_KEY_HINTS);
+    render_key_hints(line2, buf, pairs);
+}
+
 // Render a single line of key hints from (key(s), description) pairs.
 pub(crate) fn render_key_hints(area: Rect, buf: &mut Buffer, pairs: &[(&[KeyBinding], &str)]) {
     let mut spans: Vec<Span<'static>> = vec![" ".into()];

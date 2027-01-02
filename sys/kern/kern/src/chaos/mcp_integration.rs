@@ -162,6 +162,20 @@ macro_rules! mcp_delegate {
     };
 }
 
+pub(crate) fn mcp_catalog_tools(
+    mcp_tools: &HashMap<String, chaos_mcp_runtime::manager::ToolInfo>,
+) -> Vec<(String, chaos_traits::catalog::CatalogTool)> {
+    mcp_tools
+        .values()
+        .map(|tool_info| {
+            (
+                tool_info.server_name.clone(),
+                chaos_mcp_runtime::catalog_conv::mcp_tool_info_to_catalog_tool(tool_info),
+            )
+        })
+        .collect()
+}
+
 impl Session {
     mcp_delegate!(
         pub fn list_resources(server, params: Option<PaginatedRequestParams>)
@@ -721,15 +735,7 @@ impl Session {
             });
         }
         let mcp_tools = refreshed_manager.list_all_tools().await;
-        let catalog_tools = mcp_tools
-            .values()
-            .map(|tool_info| {
-                (
-                    tool_info.server_name.clone(),
-                    chaos_mcp_runtime::catalog_conv::mcp_tool_info_to_catalog_tool(tool_info),
-                )
-            })
-            .collect();
+        let catalog_tools = mcp_catalog_tools(&mcp_tools);
         let diff = self
             .services
             .mcp_registry

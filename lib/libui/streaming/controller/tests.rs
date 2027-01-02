@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::loose_vs_tight_deltas;
 use crate::test_support::plain_line_strings;
 use std::path::PathBuf;
 
@@ -13,75 +14,7 @@ pub(crate) async fn controller_loose_vs_tight_with_commit_ticks_matches_full() {
     let mut lines = Vec::new();
 
     // Exact deltas from the session log (section: Loose vs. tight list items)
-    let deltas = vec![
-        "\n\n",
-        "Loose",
-        " vs",
-        ".",
-        " tight",
-        " list",
-        " items",
-        ":\n",
-        "1",
-        ".",
-        " Tight",
-        " item",
-        "\n",
-        "2",
-        ".",
-        " Another",
-        " tight",
-        " item",
-        "\n\n",
-        "1",
-        ".",
-        " Loose",
-        " item",
-        " with",
-        " its",
-        " own",
-        " paragraph",
-        ".\n\n",
-        "  ",
-        " This",
-        " paragraph",
-        " belongs",
-        " to",
-        " the",
-        " same",
-        " list",
-        " item",
-        ".\n\n",
-        "2",
-        ".",
-        " Second",
-        " loose",
-        " item",
-        " with",
-        " a",
-        " nested",
-        " list",
-        " after",
-        " a",
-        " blank",
-        " line",
-        ".\n\n",
-        "  ",
-        " -",
-        " Nested",
-        " bullet",
-        " under",
-        " a",
-        " loose",
-        " item",
-        "\n",
-        "  ",
-        " -",
-        " Another",
-        " nested",
-        " bullet",
-        "\n\n",
-    ];
+    let deltas = loose_vs_tight_deltas();
 
     // Simulate streaming with a commit tick attempt after each delta.
     for d in deltas.iter() {

@@ -1,5 +1,6 @@
 use super::*;
 use crate::app_event::AppEvent;
+use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::popup_consts::standard_popup_hint_line;
 use crate::test_support::make_app_event_sender;
 use crate::test_support::make_app_event_sender_with_rx;
@@ -386,14 +387,7 @@ fn wraps_long_option_without_overflowing_columns() {
                 ..Default::default()
             },
         ];
-    let view = ListSelectionView::new(
-        SelectionViewParams {
-            title: Some("Approval".to_string()),
-            items,
-            ..Default::default()
-        },
-        tx,
-    );
+    let view = titled_view("Approval", items, tx);
 
     let rendered = render_lines_with_width(&view, 60);
     let command_line = rendered
@@ -410,9 +404,8 @@ fn wraps_long_option_without_overflowing_columns() {
     );
 }
 
-fn width_changes_do_not_hide_rows() {
-    let tx = make_app_event_sender();
-    let items = vec![
+fn model_items() -> Vec<SelectionItem> {
+    vec![
         SelectionItem {
             name: "gpt-5.1-codex".to_string(),
             description: Some(
@@ -438,15 +431,35 @@ fn width_changes_do_not_hide_rows() {
             dismiss_on_select: true,
             ..Default::default()
         },
-    ];
-    let view = ListSelectionView::new(
+    ]
+}
+
+fn debug_items(desc: &str) -> Vec<SelectionItem> {
+    (1..=3)
+        .map(|idx| SelectionItem {
+            name: format!("Item {idx}"),
+            description: Some(desc.to_string()),
+            dismiss_on_select: true,
+            ..Default::default()
+        })
+        .collect()
+}
+
+fn titled_view(title: &str, items: Vec<SelectionItem>, tx: AppEventSender) -> ListSelectionView {
+    ListSelectionView::new(
         SelectionViewParams {
-            title: Some("Select Model and Effort".to_string()),
+            title: Some(title.to_string()),
             items,
             ..Default::default()
         },
         tx,
-    );
+    )
+}
+
+fn width_changes_do_not_hide_rows() {
+    let tx = make_app_event_sender();
+    let items = model_items();
+    let view = titled_view("Select Model and Effort", items, tx);
     let mut missing: Vec<u16> = Vec::new();
     for width in 60..=90 {
         let rendered = render_lines_with_width(&view, width);
@@ -463,22 +476,8 @@ fn width_changes_do_not_hide_rows() {
 fn narrow_width_keeps_all_rows_visible() {
     let tx = make_app_event_sender();
     let desc = "x".repeat(10);
-    let items: Vec<SelectionItem> = (1..=3)
-        .map(|idx| SelectionItem {
-            name: format!("Item {idx}"),
-            description: Some(desc.clone()),
-            dismiss_on_select: true,
-            ..Default::default()
-        })
-        .collect();
-    let view = ListSelectionView::new(
-        SelectionViewParams {
-            title: Some("Debug".to_string()),
-            items,
-            ..Default::default()
-        },
-        tx,
-    );
+    let items = debug_items(&desc);
+    let view = titled_view("Debug", items, tx);
     let rendered = render_lines_with_width(&view, 24);
     assert!(
         rendered.contains("3."),
@@ -488,41 +487,8 @@ fn narrow_width_keeps_all_rows_visible() {
 
 fn snapshot_model_picker_width_80() {
     let tx = make_app_event_sender();
-    let items = vec![
-        SelectionItem {
-            name: "gpt-5.1-codex".to_string(),
-            description: Some(
-                "Optimized for Codex. Balance of reasoning quality and coding ability.".to_string(),
-            ),
-            is_current: true,
-            dismiss_on_select: true,
-            ..Default::default()
-        },
-        SelectionItem {
-            name: "gpt-5.1-codex-mini".to_string(),
-            description: Some(
-                "Optimized for Codex. Cheaper, faster, but less capable.".to_string(),
-            ),
-            dismiss_on_select: true,
-            ..Default::default()
-        },
-        SelectionItem {
-            name: "gpt-4.1-codex".to_string(),
-            description: Some(
-                "Legacy model. Use when you need compatibility with older automations.".to_string(),
-            ),
-            dismiss_on_select: true,
-            ..Default::default()
-        },
-    ];
-    let view = ListSelectionView::new(
-        SelectionViewParams {
-            title: Some("Select Model and Effort".to_string()),
-            items,
-            ..Default::default()
-        },
-        tx,
-    );
+    let items = model_items();
+    let view = titled_view("Select Model and Effort", items, tx);
     assert_snapshot!(
         "list_selection_model_picker_width_80",
         render_lines_with_width(&view, 80)
@@ -532,22 +498,8 @@ fn snapshot_model_picker_width_80() {
 fn snapshot_narrow_width_preserves_third_option() {
     let tx = make_app_event_sender();
     let desc = "x".repeat(10);
-    let items: Vec<SelectionItem> = (1..=3)
-        .map(|idx| SelectionItem {
-            name: format!("Item {idx}"),
-            description: Some(desc.clone()),
-            dismiss_on_select: true,
-            ..Default::default()
-        })
-        .collect();
-    let view = ListSelectionView::new(
-        SelectionViewParams {
-            title: Some("Debug".to_string()),
-            items,
-            ..Default::default()
-        },
-        tx,
-    );
+    let items = debug_items(&desc);
+    let view = titled_view("Debug", items, tx);
     assert_snapshot!(
         "list_selection_narrow_width_preserves_rows",
         render_lines_with_width(&view, 24)

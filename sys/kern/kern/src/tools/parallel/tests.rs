@@ -162,15 +162,7 @@ async fn independently_built_runtimes_use_the_session_scheduler() -> TestResult 
     let turn = Arc::new(turn);
     let router = Arc::new(ToolRouter::from_config(
         &turn.tools_config,
-        crate::tools::router::ToolRouterParams {
-            mcp_tools: None,
-            app_tools: None,
-            dynamic_tools: &[],
-            catalog_tools: vec![],
-            halluacinate: None,
-            plan_mode: false,
-            tool_groups: None,
-        },
+        crate::tools::router::ToolRouterParams::bare(&[]),
     ));
     let tracker = Arc::new(tokio::sync::Mutex::new(
         crate::turn_diff_tracker::TurnDiffTracker::new(),

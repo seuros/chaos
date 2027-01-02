@@ -1,12 +1,10 @@
 use super::*;
 use std::sync::Arc;
 
-use mcp_host::{AuthenticatedPrincipal, HTTP_BEARER_PRINCIPAL_SOURCE};
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 
-use crate::operator::OPERATOR_PRINCIPAL;
-use crate::operator::testing::{Handler, call, home, operator};
+use crate::operator::testing::{Handler, assert_refuses_non_operators, call, home, operator};
 
 fn append_params(cwd: &Path, process_id: &str, start_index: u64) -> Value {
     json!({
@@ -37,14 +35,6 @@ async fn every_import_tool_refuses_without_the_operator_principal() {
     });
     let cwd = tempfile::tempdir().unwrap();
     let id = ProcessId::new().to_string();
-    let callers = [
-        None,
-        Some(AuthenticatedPrincipal::new("api-key", OPERATOR_PRINCIPAL)),
-        Some(AuthenticatedPrincipal::new(
-            HTTP_BEARER_PRINCIPAL_SOURCE,
-            "someone-else",
-        )),
-    ];
     let tools: [(Handler<ImportOperator>, Value); 4] = [
         (capabilities_handler, json!({})),
         (
@@ -60,14 +50,7 @@ async fn every_import_tool_refuses_without_the_operator_principal() {
             }),
         ),
     ];
-    for caller in callers {
-        for (handler, params) in &tools {
-            let err = call(&server, &caller, *handler, params.clone())
-                .await
-                .unwrap_err();
-            assert!(err.contains("requires the operator token"), "{err}");
-        }
-    }
+    assert_refuses_non_operators(&server, "someone-else", &tools).await;
     let status = call(
         &server,
         &operator(),

@@ -100,6 +100,14 @@ pub(crate) struct TurnContext {
 }
 
 impl TurnContext {
+    pub(crate) fn turn_started_event(&self) -> chaos_ipc::protocol::EventMsg {
+        chaos_ipc::protocol::EventMsg::TurnStarted(chaos_ipc::protocol::TurnStartedEvent {
+            turn_id: self.sub_id.clone(),
+            model_context_window: self.model_context_window(),
+            collaboration_mode_kind: self.collaboration_mode.mode,
+        })
+    }
+
     pub(crate) fn model_context_window(&self) -> Option<i64> {
         let effective_context_window_percent = self.model_info.effective_context_window_percent;
         self.model_info.context_window.map(|context_window| {

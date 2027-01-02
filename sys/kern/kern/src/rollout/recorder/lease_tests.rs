@@ -75,6 +75,19 @@ impl TestJournal {
     }
 }
 
+async fn wait_for_status(
+    observed: &mut watch::Receiver<JournalWriterStatus>,
+    status: JournalWriterStatus,
+) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while *observed.borrow_and_update() != status {
+            observed.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+}
+
 fn item(text: &str) -> RolloutItem {
     RolloutItem::Compacted(chaos_ipc::protocol::CompactedItem {
         message: text.into(),
@@ -298,13 +311,7 @@ async fn writer_actor_survives_outage_and_conflict() {
     )));
     tx.send(RolloutCmd::AddItems(vec![item("during outage")]))
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while *observed.borrow_and_update() != JournalWriterStatus::Recovering {
-            observed.changed().await.unwrap();
-        }
-    })
-    .await
-    .unwrap();
+    wait_for_status(&mut observed, JournalWriterStatus::Recovering).await;
     let (ack, done) = oneshot::channel();
     tx.send(RolloutCmd::Flush { ack }).unwrap();
     done.await.unwrap();
@@ -317,13 +324,7 @@ async fn writer_actor_survives_outage_and_conflict() {
     let (ack, done) = oneshot::channel();
     tx.send(RolloutCmd::Confirm { ack }).unwrap();
     done.await.unwrap().unwrap();
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while *observed.borrow_and_update() != JournalWriterStatus::Ready {
-            observed.changed().await.unwrap();
-        }
-    })
-    .await
-    .unwrap();
+    wait_for_status(&mut observed, JournalWriterStatus::Ready).await;
     let loaded = journal.client.load_journal(process_id).await.unwrap();
     assert_eq!(loaded.next_seq, 1);
     assert_item(&loaded.items[0].item, &item("during outage"));
@@ -336,13 +337,7 @@ async fn writer_actor_survives_outage_and_conflict() {
         .unwrap();
     tx.send(RolloutCmd::AddItems(vec![item("after takeover")]))
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while *observed.borrow_and_update() != JournalWriterStatus::Fenced {
-            observed.changed().await.unwrap();
-        }
-    })
-    .await
-    .unwrap();
+    wait_for_status(&mut observed, JournalWriterStatus::Fenced).await;
     let (ack, done) = oneshot::channel();
     tx.send(RolloutCmd::Confirm { ack }).unwrap();
     assert!(

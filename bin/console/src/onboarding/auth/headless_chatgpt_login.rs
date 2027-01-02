@@ -1,17 +1,13 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::prelude::Widget;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
-use ratatui::widgets::Paragraph;
-use ratatui::widgets::Wrap;
 
 use crate::shimmer::shimmer_spans;
 
 use super::AccountsWidget;
 use super::ContinueWithDeviceCodeState;
 use super::XaiDeviceCodeLoginState;
-use super::mark_url_hyperlink;
 
 struct DeviceCodeView<'a> {
     verification_url: &'a str,
@@ -108,12 +104,5 @@ fn render_device_code(
         None
     };
 
-    lines.push("  Press Esc to cancel".dim().into());
-    Paragraph::new(lines)
-        .wrap(Wrap { trim: false })
-        .render(area, buf);
-
-    if let Some(url) = &verification_url {
-        mark_url_hyperlink(buf, area, url);
-    }
+    super::render_cancellable_link(lines, area, buf, verification_url.as_deref());
 }

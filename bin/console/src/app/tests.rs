@@ -7,11 +7,11 @@ use crate::app_backtrack::tests::user;
 use crate::app_backtrack::user_count;
 use crate::chatwidget::tests::make_chatwidget_manual_with_sender;
 use crate::file_search::FileSearchManager;
-use crate::history_cell::AgentMessageCell;
 use crate::history_cell::HistoryCell;
 use crate::history_cell::UserHistoryCell;
 use crate::history_cell::new_session_info;
 use crate::multi_agents::AgentPickerProcessEntry;
+use crate::multi_agents::format_agent_picker_item_name;
 use chaos_ipc::ProcessId;
 use chaos_ipc::config_types::CollaborationMode;
 use chaos_ipc::config_types::CollaborationModeMask;
@@ -180,21 +180,11 @@ fn startup_waiting_gate_is_only_for_fresh_or_exit_session_selection() {
         true
     );
     assert_eq!(
-        App::should_wait_for_initial_session(&SessionSelection::Resume(
-            crate::resume_picker::SessionTarget {
-                process_id: ProcessId::new(),
-                keep_current: false,
-            }
-        )),
+        App::should_wait_for_initial_session(&SessionSelection::Resume(session_target())),
         false
     );
     assert_eq!(
-        App::should_wait_for_initial_session(&SessionSelection::Fork(
-            crate::resume_picker::SessionTarget {
-                process_id: ProcessId::new(),
-                keep_current: false,
-            }
-        )),
+        App::should_wait_for_initial_session(&SessionSelection::Fork(session_target())),
         false
     );
 }
@@ -227,22 +217,14 @@ fn startup_waiting_gate_holds_active_process_events_until_primary_process_config
 }
 
 fn startup_waiting_gate_not_applied_for_resume_or_fork_session_selection() {
-    let wait_for_resume = App::should_wait_for_initial_session(&SessionSelection::Resume(
-        crate::resume_picker::SessionTarget {
-            process_id: ProcessId::new(),
-            keep_current: false,
-        },
-    ));
+    let wait_for_resume =
+        App::should_wait_for_initial_session(&SessionSelection::Resume(session_target()));
     assert_eq!(
         App::should_handle_active_process_events(wait_for_resume, true),
         true
     );
-    let wait_for_fork = App::should_wait_for_initial_session(&SessionSelection::Fork(
-        crate::resume_picker::SessionTarget {
-            process_id: ProcessId::new(),
-            keep_current: false,
-        },
-    ));
+    let wait_for_fork =
+        App::should_wait_for_initial_session(&SessionSelection::Fork(session_target()));
     assert_eq!(
         App::should_handle_active_process_events(wait_for_fork, true),
         true
@@ -273,14 +255,8 @@ async fn enqueue_primary_event_delivers_session_configured_before_buffered_appro
         .active_process_rx
         .as_mut()
         .expect("primary thread receiver should be active");
-    let first_event = time::timeout(Duration::from_millis(50), rx.recv())
-        .await
-        .expect("timed out waiting for session configured event")
-        .expect("channel closed unexpectedly");
-    let second_event = time::timeout(Duration::from_millis(50), rx.recv())
-        .await
-        .expect("timed out waiting for buffered approval event")
-        .expect("channel closed unexpectedly");
+    let first_event = recv_event(rx, "timed out waiting for session configured event").await;
+    let second_event = recv_event(rx, "timed out waiting for buffered approval event").await;
 
     assert_matches!(first_event.msg, EventMsg::SessionConfigured(_));
     assert_matches!(second_event.msg, EventMsg::ExecApprovalRequest(_));
@@ -393,14 +369,8 @@ async fn enqueue_thread_event_does_not_block_when_channel_full() -> Result<()> {
         .take()
         .expect("missing receiver");
 
-    time::timeout(Duration::from_millis(50), rx.recv())
-        .await
-        .expect("timed out waiting for first event")
-        .expect("channel closed unexpectedly");
-    time::timeout(Duration::from_millis(50), rx.recv())
-        .await
-        .expect("timed out waiting for second event")
-        .expect("channel closed unexpectedly");
+    recv_event(&mut rx, "timed out waiting for first event").await;
+    recv_event(&mut rx, "timed out waiting for second event").await;
 
     Ok(())
 }
@@ -424,9 +394,7 @@ async fn replay_process_snapshot_restores_draft_and_queued_input() {
     );
     let snapshot = stored_input_snapshot(&mut app, process_id).await;
 
-    let (chat_widget, _app_event_tx, _rx, mut new_op_rx) =
-        make_chatwidget_manual_with_sender().await;
-    app.chat_widget = chat_widget;
+    let (_app_event_tx, _rx, mut new_op_rx) = replace_chat_widget(&mut app).await;
 
     app.replay_process_snapshot(snapshot, true);
 
@@ -436,28 +404,11 @@ async fn replay_process_snapshot_restores_draft_and_queued_input() {
 }
 
 async fn replayed_turn_complete_submits_restored_queued_follow_up() {
-    let (mut app, _app_event_rx, _op_rx) = make_test_app_with_channels().await;
-    let process_id = ProcessId::new();
-    let session_configured = session_configured_event(process_id);
-    let input_state = queue_follow_up_during_turn(&mut app, &session_configured);
-
-    let (chat_widget, _app_event_tx, _rx, mut new_op_rx) =
-        make_chatwidget_manual_with_sender().await;
-    app.chat_widget = chat_widget;
-    app.chat_widget.handle_codex_event(session_configured);
-    while new_op_rx.try_recv().is_ok() {}
-    app.replay_process_snapshot(
-        ProcessEventSnapshot {
-            session_configured: None,
-            events: vec![Event {
-                id: "turn-complete".to_string(),
-                msg: EventMsg::TurnComplete(TurnCompleteEvent {
-                    turn_id: "turn-1".to_string(),
-                    last_agent_message: None,
-                }),
-            }],
-            input_state: Some(input_state),
-        },
+    let (mut app, input_state, mut new_op_rx, _channels) = queued_follow_up_app().await;
+    replay_input_state(
+        &mut app,
+        vec![turn_complete("turn-complete", "turn-1")],
+        input_state,
         true,
     );
 
@@ -465,29 +416,12 @@ async fn replayed_turn_complete_submits_restored_queued_follow_up() {
 }
 
 async fn replay_only_thread_keeps_restored_queue_visible() {
-    let (mut app, _app_event_rx, _op_rx) = make_test_app_with_channels().await;
-    let process_id = ProcessId::new();
-    let session_configured = session_configured_event(process_id);
-    let input_state = queue_follow_up_during_turn(&mut app, &session_configured);
+    let (mut app, input_state, mut new_op_rx, _channels) = queued_follow_up_app().await;
 
-    let (chat_widget, _app_event_tx, _rx, mut new_op_rx) =
-        make_chatwidget_manual_with_sender().await;
-    app.chat_widget = chat_widget;
-    app.chat_widget.handle_codex_event(session_configured);
-    while new_op_rx.try_recv().is_ok() {}
-
-    app.replay_process_snapshot(
-        ProcessEventSnapshot {
-            session_configured: None,
-            events: vec![Event {
-                id: "turn-complete".to_string(),
-                msg: EventMsg::TurnComplete(TurnCompleteEvent {
-                    turn_id: "turn-1".to_string(),
-                    last_agent_message: None,
-                }),
-            }],
-            input_state: Some(input_state),
-        },
+    replay_input_state(
+        &mut app,
+        vec![turn_complete("turn-complete", "turn-1")],
+        input_state,
         false,
     );
 
@@ -502,25 +436,9 @@ async fn replay_only_thread_keeps_restored_queue_visible() {
 }
 
 async fn replay_process_snapshot_keeps_queue_when_running_state_only_comes_from_snapshot() {
-    let (mut app, _app_event_rx, _op_rx) = make_test_app_with_channels().await;
-    let process_id = ProcessId::new();
-    let session_configured = session_configured_event(process_id);
-    let input_state = queue_follow_up_during_turn(&mut app, &session_configured);
+    let (mut app, input_state, mut new_op_rx, _channels) = queued_follow_up_app().await;
 
-    let (chat_widget, _app_event_tx, _rx, mut new_op_rx) =
-        make_chatwidget_manual_with_sender().await;
-    app.chat_widget = chat_widget;
-    app.chat_widget.handle_codex_event(session_configured);
-    while new_op_rx.try_recv().is_ok() {}
-
-    app.replay_process_snapshot(
-        ProcessEventSnapshot {
-            session_configured: None,
-            events: vec![],
-            input_state: Some(input_state),
-        },
-        true,
-    );
+    replay_input_state(&mut app, vec![], input_state, true);
 
     assert_eq!(
         app.chat_widget.queued_user_message_texts(),
@@ -533,39 +451,15 @@ async fn replay_process_snapshot_keeps_queue_when_running_state_only_comes_from_
 }
 
 async fn replay_process_snapshot_does_not_submit_queue_before_replay_catches_up() {
-    let (mut app, _app_event_rx, _op_rx) = make_test_app_with_channels().await;
-    let process_id = ProcessId::new();
-    let session_configured = session_configured_event(process_id);
-    let input_state = queue_follow_up_during_turn(&mut app, &session_configured);
+    let (mut app, input_state, mut new_op_rx, _channels) = queued_follow_up_app().await;
 
-    let (chat_widget, _app_event_tx, _rx, mut new_op_rx) =
-        make_chatwidget_manual_with_sender().await;
-    app.chat_widget = chat_widget;
-    app.chat_widget.handle_codex_event(session_configured);
-    while new_op_rx.try_recv().is_ok() {}
-
-    app.replay_process_snapshot(
-        ProcessEventSnapshot {
-            session_configured: None,
-            events: vec![
-                Event {
-                    id: "older-turn-complete".to_string(),
-                    msg: EventMsg::TurnComplete(TurnCompleteEvent {
-                        turn_id: "turn-0".to_string(),
-                        last_agent_message: None,
-                    }),
-                },
-                Event {
-                    id: "latest-turn-started".to_string(),
-                    msg: EventMsg::TurnStarted(TurnStartedEvent {
-                        turn_id: "turn-1".to_string(),
-                        model_context_window: None,
-                        collaboration_mode_kind: Default::default(),
-                    }),
-                },
-            ],
-            input_state: Some(input_state),
-        },
+    replay_input_state(
+        &mut app,
+        vec![
+            turn_complete("older-turn-complete", "turn-0"),
+            turn_started("latest-turn-started", "turn-1", None),
+        ],
+        input_state,
         true,
     );
 
@@ -578,13 +472,8 @@ async fn replay_process_snapshot_does_not_submit_queue_before_replay_catches_up(
         vec!["queued follow-up".to_string()]
     );
 
-    app.chat_widget.handle_codex_event(Event {
-        id: "latest-turn-complete".to_string(),
-        msg: EventMsg::TurnComplete(TurnCompleteEvent {
-            turn_id: "turn-1".to_string(),
-            last_agent_message: None,
-        }),
-    });
+    app.chat_widget
+        .handle_codex_event(turn_complete("latest-turn-complete", "turn-1"));
 
     assert_queued_follow_up_submitted(&mut new_op_rx);
 }
@@ -598,26 +487,14 @@ async fn replay_process_snapshot_restores_pending_pastes_for_submit() {
     app.chat_widget.handle_paste(large.clone());
     let snapshot = stored_input_snapshot(&mut app, process_id).await;
 
-    let (chat_widget, _app_event_tx, _rx, mut new_op_rx) =
-        make_chatwidget_manual_with_sender().await;
-    app.chat_widget = chat_widget;
+    let (_app_event_tx, _rx, mut new_op_rx) = replace_chat_widget(&mut app).await;
     app.replay_process_snapshot(snapshot, true);
 
     assert_eq!(app.chat_widget.composer_text_with_pending(), large);
 
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    press_enter(&mut app);
 
-    match next_user_turn_op(&mut new_op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: large,
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected restored paste submission, got {other:?}"),
-    }
+    assert_text_submitted(&mut new_op_rx, large, "restored paste");
 }
 
 async fn replay_process_snapshot_restores_collaboration_mode_for_draft_submit() {
@@ -626,13 +503,7 @@ async fn replay_process_snapshot_restores_collaboration_mode_for_draft_submit() 
     let session_configured = session_configured_event(process_id);
     app.chat_widget
         .handle_codex_event(session_configured.clone());
-    set_mode(
-        &mut app,
-        "Plan",
-        ModeKind::Plan,
-        "gpt-restored",
-        ReasoningEffortConfig::High,
-    );
+    set_restored_plan_mode(&mut app);
     app.chat_widget
         .apply_external_edit("draft prompt".to_string());
     let input_state = app
@@ -640,29 +511,13 @@ async fn replay_process_snapshot_restores_collaboration_mode_for_draft_submit() 
         .capture_process_input_state()
         .expect("expected draft input state");
 
-    let (chat_widget, _app_event_tx, _rx, mut new_op_rx) =
-        make_chatwidget_manual_with_sender().await;
-    app.chat_widget = chat_widget;
+    let (_app_event_tx, _rx, mut new_op_rx) = replace_chat_widget(&mut app).await;
     app.chat_widget.handle_codex_event(session_configured);
-    set_mode(
-        &mut app,
-        "Default",
-        ModeKind::Default,
-        "gpt-replacement",
-        ReasoningEffortConfig::Low,
-    );
+    set_replacement_default_mode(&mut app);
     while new_op_rx.try_recv().is_ok() {}
 
-    app.replay_process_snapshot(
-        ProcessEventSnapshot {
-            session_configured: None,
-            events: vec![],
-            input_state: Some(input_state),
-        },
-        true,
-    );
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    replay_input_state(&mut app, vec![], input_state, true);
+    press_enter(&mut app);
 
     match next_user_turn_op(&mut new_op_rx) {
         Op::UserTurn {
@@ -703,37 +558,17 @@ async fn replay_process_snapshot_restores_collaboration_mode_without_input() {
     let session_configured = session_configured_event(process_id);
     app.chat_widget
         .handle_codex_event(session_configured.clone());
-    set_mode(
-        &mut app,
-        "Plan",
-        ModeKind::Plan,
-        "gpt-restored",
-        ReasoningEffortConfig::High,
-    );
+    set_restored_plan_mode(&mut app);
     let input_state = app
         .chat_widget
         .capture_process_input_state()
         .expect("expected collaboration-only input state");
 
-    let (chat_widget, _app_event_tx, _rx, _new_op_rx) = make_chatwidget_manual_with_sender().await;
-    app.chat_widget = chat_widget;
+    let (_app_event_tx, _rx, _new_op_rx) = replace_chat_widget(&mut app).await;
     app.chat_widget.handle_codex_event(session_configured);
-    set_mode(
-        &mut app,
-        "Default",
-        ModeKind::Default,
-        "gpt-replacement",
-        ReasoningEffortConfig::Low,
-    );
+    set_replacement_default_mode(&mut app);
 
-    app.replay_process_snapshot(
-        ProcessEventSnapshot {
-            session_configured: None,
-            events: vec![],
-            input_state: Some(input_state),
-        },
-        true,
-    );
+    replay_input_state(&mut app, vec![], input_state, true);
 
     assert_eq!(
         app.chat_widget.active_collaboration_mode_kind(),
@@ -747,29 +582,18 @@ async fn replay_process_snapshot_restores_collaboration_mode_without_input() {
 }
 
 async fn replayed_interrupted_turn_restores_queued_input_to_composer() {
-    let (mut app, _app_event_rx, _op_rx) = make_test_app_with_channels().await;
-    let process_id = ProcessId::new();
-    let session_configured = session_configured_event(process_id);
-    let input_state = queue_follow_up_during_turn(&mut app, &session_configured);
+    let (mut app, input_state, mut new_op_rx, _channels) = queued_follow_up_app().await;
 
-    let (chat_widget, _app_event_tx, _rx, mut new_op_rx) =
-        make_chatwidget_manual_with_sender().await;
-    app.chat_widget = chat_widget;
-    app.chat_widget.handle_codex_event(session_configured);
-    while new_op_rx.try_recv().is_ok() {}
-
-    app.replay_process_snapshot(
-        ProcessEventSnapshot {
-            session_configured: None,
-            events: vec![Event {
-                id: "turn-aborted".to_string(),
-                msg: EventMsg::TurnAborted(TurnAbortedEvent {
-                    turn_id: "turn-1".to_string(),
-                    reason: TurnAbortReason::ReviewEnded,
-                }),
-            }],
-            input_state: Some(input_state),
-        },
+    replay_input_state(
+        &mut app,
+        vec![Event {
+            id: "turn-aborted".to_string(),
+            msg: EventMsg::TurnAborted(TurnAbortedEvent {
+                turn_id: "turn-1".to_string(),
+                reason: TurnAbortReason::ReviewEnded,
+            }),
+        }],
+        input_state,
         true,
     );
 
@@ -787,14 +611,7 @@ async fn replayed_interrupted_turn_restores_queued_input_to_composer() {
 async fn live_turn_started_updates_lua_statusline_context_window() {
     let mut app = make_test_app().await;
 
-    app.handle_codex_event_now(Event {
-        id: "turn-started".to_string(),
-        msg: EventMsg::TurnStarted(TurnStartedEvent {
-            turn_id: "turn-1".to_string(),
-            model_context_window: Some(950_000),
-            collaboration_mode_kind: Default::default(),
-        }),
-    });
+    app.handle_codex_event_now(turn_started("turn-started", "turn-1", Some(950_000)));
 
     assert_eq!(
         app.chat_widget.build_statusline_ctx()["context"]["window_size"],
@@ -828,12 +645,7 @@ async fn open_agent_picker_keeps_cached_closed_processes() -> Result<()> {
     let process_id = ProcessId::new();
     app.process_event_channels
         .insert(process_id, ProcessEventChannel::new(1));
-    app.agent_navigation.upsert(
-        process_id,
-        Some("Robie".to_string()),
-        Some("scout".to_string()),
-        false,
-    );
+    add_robie_scout(&mut app, process_id);
 
     app.open_agent_picker().await;
 
@@ -869,20 +681,13 @@ async fn open_agent_picker_selects_existing_agent_process() -> Result<()> {
     );
 
     app.open_agent_picker().await;
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    press_enter(&mut app);
 
     assert_matches!(
         app_event_rx.try_recv(),
         Ok(AppEvent::SelectAgentProcess(selected_process_id)) if selected_process_id == process_id
     );
-    let other = ProcessId::new();
-    app.process_event_channels.insert(
-        other,
-        ProcessEventChannel::new_with_session_configured(1, session_configured_event(other)),
-    );
-    app.agent_navigation
-        .upsert(other, Some("Other".into()), None, true);
+    let other = add_configured_agent(&mut app, "Other", true);
     let mut tui = make_test_tui();
     app.select_agent_process(&mut tui, process_id).await?;
     app.open_tool_list();
@@ -899,10 +704,7 @@ async fn open_agent_picker_selects_existing_agent_process() -> Result<()> {
         let area = ratatui::layout::Rect::new(0, 0, 50, 10);
         let mut buf = ratatui::buffer::Buffer::empty(area);
         app.tool_list_pane.borrow().render(area, &mut buf, true);
-        buf.content
-            .iter()
-            .map(ratatui::buffer::Cell::symbol)
-            .collect::<String>()
+        crate::tests::buffer_symbols(&buf)
     };
     assert!(tools_text(&app).contains("main-only-tool"));
     app.chat_widget.apply_external_edit("tab draft".into());
@@ -956,13 +758,7 @@ async fn open_agent_picker_selects_existing_agent_process() -> Result<()> {
     assert_eq!(app.active_process_id, Some(process_id));
     assert_eq!(app.chat_widget.composer_text_with_pending(), "tab draft");
 
-    let third = ProcessId::new();
-    app.process_event_channels.insert(
-        third,
-        ProcessEventChannel::new_with_session_configured(1, session_configured_event(third)),
-    );
-    app.agent_navigation
-        .upsert(third, Some("Third".into()), None, false);
+    let third = add_configured_agent(&mut app, "Third", false);
     app.select_agent_process(&mut tui, other).await?;
     app.chat_widget.apply_external_edit("agent draft".into());
     let stale_sender = app.process_event_channels[&other].sender.clone();
@@ -1026,14 +822,7 @@ async fn open_agent_picker_selects_existing_agent_process() -> Result<()> {
         .upsert(third, Some("Third".into()), None, false);
     app.enqueue_process_event(
         third,
-        Event {
-            id: "disconnected-turn".into(),
-            msg: EventMsg::TurnStarted(TurnStartedEvent {
-                turn_id: "disconnected-turn".into(),
-                model_context_window: None,
-                collaboration_mode_kind: ModeKind::Default,
-            }),
-        },
+        turn_started("disconnected-turn", "disconnected-turn", None),
     )
     .await?;
     app.handle_event(&mut tui, AppEvent::ProcessStreamClosed(third))
@@ -1089,15 +878,10 @@ async fn open_agent_picker_selects_existing_agent_process() -> Result<()> {
 
 async fn refresh_pending_process_approvals_only_lists_inactive_processes() {
     let mut app = make_test_app().await;
-    let main_process_id =
-        ProcessId::from_string("00000000-0000-0000-0000-000000000001").expect("valid thread");
-    let agent_process_id =
-        ProcessId::from_string("00000000-0000-0000-0000-000000000002").expect("valid thread");
+    let main_process_id = fixed_process_id("00000000-0000-0000-0000-000000000001");
+    let agent_process_id = fixed_process_id("00000000-0000-0000-0000-000000000002");
 
-    app.primary_process_id = Some(main_process_id);
-    app.active_process_id = Some(main_process_id);
-    app.process_event_channels
-        .insert(main_process_id, ProcessEventChannel::new(1));
+    activate_primary(&mut app, main_process_id);
 
     let agent_channel = ProcessEventChannel::new(1);
     {
@@ -1109,12 +893,7 @@ async fn refresh_pending_process_approvals_only_lists_inactive_processes() {
     }
     app.process_event_channels
         .insert(agent_process_id, agent_channel);
-    app.agent_navigation.upsert(
-        agent_process_id,
-        Some("Robie".to_string()),
-        Some("scout".to_string()),
-        false,
-    );
+    add_robie_scout(&mut app, agent_process_id);
 
     app.refresh_pending_process_approvals().await;
     assert_eq!(
@@ -1129,15 +908,10 @@ async fn refresh_pending_process_approvals_only_lists_inactive_processes() {
 
 async fn inactive_process_approval_bubbles_into_active_view() -> Result<()> {
     let mut app = make_test_app().await;
-    let main_process_id =
-        ProcessId::from_string("00000000-0000-0000-0000-000000000011").expect("valid thread");
-    let agent_process_id =
-        ProcessId::from_string("00000000-0000-0000-0000-000000000022").expect("valid thread");
+    let main_process_id = fixed_process_id("00000000-0000-0000-0000-000000000011");
+    let agent_process_id = fixed_process_id("00000000-0000-0000-0000-000000000022");
 
-    app.primary_process_id = Some(main_process_id);
-    app.active_process_id = Some(main_process_id);
-    app.process_event_channels
-        .insert(main_process_id, ProcessEventChannel::new(1));
+    activate_primary(&mut app, main_process_id);
     app.process_event_channels.insert(
         agent_process_id,
         ProcessEventChannel::new_with_session_configured(
@@ -1145,36 +919,19 @@ async fn inactive_process_approval_bubbles_into_active_view() -> Result<()> {
             Event {
                 id: String::new(),
                 msg: EventMsg::SessionConfigured(SessionConfiguredEvent {
-                    session_id: agent_process_id,
-                    forked_from_id: None,
-                    process_name: None,
-                    model: TEST_MODEL.to_string(),
-                    model_provider_id: "test-provider".to_string(),
-                    service_tier: None,
                     approval_policy: ApprovalPolicy::Interactive,
-                    approvals_reviewer: ApprovalsReviewer::User,
                     vfs_policy: chaos_ipc::protocol::VfsPolicy::from(
                         &SandboxPolicy::new_workspace_write_policy(),
                     ),
                     socket_policy: chaos_ipc::protocol::SocketPolicy::from(
                         &SandboxPolicy::new_workspace_write_policy(),
                     ),
-                    cwd: PathBuf::from("/tmp/agent"),
-                    reasoning_effort: None,
-                    history_log_id: 0,
-                    history_entry_count: 0,
-                    initial_messages: None,
-                    network_proxy: None,
+                    ..session_configured(agent_process_id, "/tmp/agent")
                 }),
             },
         ),
     );
-    app.agent_navigation.upsert(
-        agent_process_id,
-        Some("Robie".to_string()),
-        Some("scout".to_string()),
-        false,
-    );
+    add_robie_scout(&mut app, agent_process_id);
 
     app.enqueue_process_event(
         agent_process_id,
@@ -1204,32 +961,19 @@ fn agent_picker_item_name_snapshot() {
     let process_id =
         ProcessId::from_string("00000000-0000-0000-0000-000000000123").expect("valid thread id");
     let snapshot = [
-        format!(
-            "{} | {}",
-            format_agent_picker_item_name(Some("Robie"), Some("scout"), true),
-            process_id
-        ),
-        format!(
-            "{} | {}",
-            format_agent_picker_item_name(Some("Robie"), Some("scout"), false),
-            process_id
-        ),
-        format!(
-            "{} | {}",
-            format_agent_picker_item_name(Some("Robie"), None, false),
-            process_id
-        ),
-        format!(
-            "{} | {}",
-            format_agent_picker_item_name(None, Some("scout"), false),
-            process_id
-        ),
-        format!(
-            "{} | {}",
-            format_agent_picker_item_name(None, None, false),
-            process_id
-        ),
+        (Some("Robie"), Some("scout"), true),
+        (Some("Robie"), Some("scout"), false),
+        (Some("Robie"), None, false),
+        (None, Some("scout"), false),
+        (None, None, false),
     ]
+    .map(|(nickname, role, is_primary)| {
+        format!(
+            "{} | {}",
+            format_agent_picker_item_name(nickname, role, is_primary),
+            process_id
+        )
+    })
     .join("\n");
     assert_snapshot!("agent_picker_item_name", snapshot);
 }
@@ -1265,11 +1009,7 @@ async fn active_non_primary_shutdown_target_returns_none_for_primary_thread_shut
 }
 
 async fn active_non_primary_shutdown_target_returns_ids_for_non_primary_shutdown() -> Result<()> {
-    let mut app = make_test_app().await;
-    let active_process_id = ProcessId::new();
-    let primary_process_id = ProcessId::new();
-    app.active_process_id = Some(active_process_id);
-    app.primary_process_id = Some(primary_process_id);
+    let (app, active_process_id, primary_process_id) = app_with_active_and_primary().await;
 
     assert_eq!(
         app.active_non_primary_shutdown_target(&EventMsg::ShutdownComplete),
@@ -1280,11 +1020,7 @@ async fn active_non_primary_shutdown_target_returns_ids_for_non_primary_shutdown
 
 async fn active_non_primary_shutdown_target_returns_none_when_shutdown_exit_is_pending()
 -> Result<()> {
-    let mut app = make_test_app().await;
-    let active_process_id = ProcessId::new();
-    let primary_process_id = ProcessId::new();
-    app.active_process_id = Some(active_process_id);
-    app.primary_process_id = Some(primary_process_id);
+    let (mut app, active_process_id, _primary_process_id) = app_with_active_and_primary().await;
     app.pending_shutdown_exit_process_id = Some(active_process_id);
 
     assert_eq!(
@@ -1296,11 +1032,7 @@ async fn active_non_primary_shutdown_target_returns_none_when_shutdown_exit_is_p
 
 async fn active_non_primary_shutdown_target_still_switches_for_other_pending_exit_thread()
 -> Result<()> {
-    let mut app = make_test_app().await;
-    let active_process_id = ProcessId::new();
-    let primary_process_id = ProcessId::new();
-    app.active_process_id = Some(active_process_id);
-    app.primary_process_id = Some(primary_process_id);
+    let (mut app, active_process_id, primary_process_id) = app_with_active_and_primary().await;
     app.pending_shutdown_exit_process_id = Some(ProcessId::new());
 
     assert_eq!(
@@ -1348,24 +1080,9 @@ async fn render_clear_ui_header_after_long_transcript_for_snapshot() -> String {
 
     let make_header = |is_first| -> Arc<dyn HistoryCell> {
         let event = SessionConfiguredEvent {
-            session_id: ProcessId::new(),
-            forked_from_id: None,
-            process_name: None,
             model: "gpt-test".to_string(),
-            model_provider_id: "test-provider".to_string(),
-            service_tier: None,
-            approval_policy: ApprovalPolicy::Headless,
-            approvals_reviewer: ApprovalsReviewer::User,
-            vfs_policy: VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-            socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-                &SandboxPolicy::new_read_only_policy(),
-            ),
-            cwd: PathBuf::from("/tmp/project"),
             reasoning_effort: Some(ReasoningEffortConfig::High),
-            history_log_id: 0,
-            history_entry_count: 0,
-            initial_messages: None,
-            network_proxy: None,
+            ..session_configured(ProcessId::new(), "/tmp/project")
         };
         session_header(&app, event, is_first)
     };
@@ -1427,6 +1144,15 @@ fn make_test_tui() -> crate::tui::Tui {
     tui
 }
 
+#[cfg(feature = "vt100-tests")]
+fn numbered_rows(label: &str, count: usize) -> Vec<Arc<dyn HistoryCell>> {
+    vec![Arc::new(crate::history_cell::PlainHistoryCell::new(
+        (0..count)
+            .map(|row| Line::from(format!("{label} {row}")))
+            .collect(),
+    ))]
+}
+
 fn session_configured(session_id: ProcessId, cwd: impl Into<PathBuf>) -> SessionConfiguredEvent {
     SessionConfiguredEvent {
         session_id,
@@ -1455,6 +1181,171 @@ fn session_configured_event(process_id: ProcessId) -> Event {
         id: "session-configured".to_string(),
         msg: EventMsg::SessionConfigured(session_configured(process_id, "/tmp/project")),
     }
+}
+
+fn configure_session(app: &mut App, process_id: ProcessId, cwd: impl Into<PathBuf>) {
+    app.chat_widget.handle_codex_event(Event {
+        id: String::new(),
+        msg: EventMsg::SessionConfigured(session_configured(process_id, cwd)),
+    });
+}
+
+fn replay_session_with_initial_messages(app: &mut App, initial_messages: Vec<EventMsg>) {
+    app.handle_codex_event_replay(Event {
+        id: String::new(),
+        msg: EventMsg::SessionConfigured(SessionConfiguredEvent {
+            initial_messages: Some(initial_messages),
+            ..session_configured(ProcessId::new(), "/home/user/project")
+        }),
+    });
+}
+
+fn session_target() -> crate::resume_picker::SessionTarget {
+    crate::resume_picker::SessionTarget {
+        process_id: ProcessId::new(),
+        keep_current: false,
+    }
+}
+
+fn fixed_process_id(repr: &str) -> ProcessId {
+    ProcessId::from_string(repr).expect("valid thread")
+}
+
+fn summary_inputs() -> (TokenUsage, ProcessId) {
+    let usage = TokenUsage {
+        input_tokens: 10,
+        output_tokens: 2,
+        total_tokens: 12,
+        ..Default::default()
+    };
+    let conversation = ProcessId::from_string("123e4567-e89b-12d3-a456-426614174000").unwrap();
+    (usage, conversation)
+}
+
+fn turn_started(id: &str, turn_id: &str, model_context_window: Option<i64>) -> Event {
+    Event {
+        id: id.to_string(),
+        msg: EventMsg::TurnStarted(TurnStartedEvent {
+            turn_id: turn_id.to_string(),
+            model_context_window,
+            collaboration_mode_kind: ModeKind::Default,
+        }),
+    }
+}
+
+fn turn_complete(id: &str, turn_id: &str) -> Event {
+    Event {
+        id: id.to_string(),
+        msg: EventMsg::TurnComplete(TurnCompleteEvent {
+            turn_id: turn_id.to_string(),
+            last_agent_message: None,
+        }),
+    }
+}
+
+async fn recv_event(rx: &mut mpsc::Receiver<Event>, timeout_message: &str) -> Event {
+    time::timeout(Duration::from_millis(50), rx.recv())
+        .await
+        .expect(timeout_message)
+        .expect("channel closed unexpectedly")
+}
+
+fn press_enter(app: &mut App) {
+    app.chat_widget
+        .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+}
+
+#[cfg(feature = "vt100-tests")]
+fn add_configured_agent(app: &mut App, nickname: &str, is_closed: bool) -> ProcessId {
+    let process_id = ProcessId::new();
+    app.process_event_channels.insert(
+        process_id,
+        ProcessEventChannel::new_with_session_configured(1, session_configured_event(process_id)),
+    );
+    app.agent_navigation
+        .upsert(process_id, Some(nickname.into()), None, is_closed);
+    process_id
+}
+
+fn add_robie_scout(app: &mut App, process_id: ProcessId) {
+    app.agent_navigation.upsert(
+        process_id,
+        Some("Robie".to_string()),
+        Some("scout".to_string()),
+        false,
+    );
+}
+
+fn activate_primary(app: &mut App, process_id: ProcessId) {
+    app.primary_process_id = Some(process_id);
+    app.active_process_id = Some(process_id);
+    app.process_event_channels
+        .insert(process_id, ProcessEventChannel::new(1));
+}
+
+async fn app_with_active_and_primary() -> (App, ProcessId, ProcessId) {
+    let mut app = make_test_app().await;
+    let active_process_id = ProcessId::new();
+    let primary_process_id = ProcessId::new();
+    app.active_process_id = Some(active_process_id);
+    app.primary_process_id = Some(primary_process_id);
+    (app, active_process_id, primary_process_id)
+}
+
+fn use_broken_config_home(app: &mut App) -> Result<tempfile::TempDir> {
+    let chaos_home = tempdir()?;
+    app.config.chaos_home = chaos_home.path().to_path_buf();
+    std::fs::write(chaos_home.path().join("config.toml"), "[broken")?;
+    Ok(chaos_home)
+}
+
+async fn replace_chat_widget(
+    app: &mut App,
+) -> (
+    AppEventSender,
+    tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
+    tokio::sync::mpsc::UnboundedReceiver<Op>,
+) {
+    let (chat_widget, app_event_tx, rx, op_rx) = make_chatwidget_manual_with_sender().await;
+    app.chat_widget = chat_widget;
+    (app_event_tx, rx, op_rx)
+}
+
+async fn queued_follow_up_app() -> (
+    App,
+    ProcessInputState,
+    tokio::sync::mpsc::UnboundedReceiver<Op>,
+    impl Sized,
+) {
+    let (mut app, app_event_rx, op_rx) = make_test_app_with_channels().await;
+    let session_configured = session_configured_event(ProcessId::new());
+    let input_state = queue_follow_up_during_turn(&mut app, &session_configured);
+
+    let (app_event_tx, rx, mut new_op_rx) = replace_chat_widget(&mut app).await;
+    app.chat_widget.handle_codex_event(session_configured);
+    while new_op_rx.try_recv().is_ok() {}
+    (
+        app,
+        input_state,
+        new_op_rx,
+        (app_event_rx, op_rx, app_event_tx, rx),
+    )
+}
+
+fn replay_input_state(
+    app: &mut App,
+    events: Vec<Event>,
+    input_state: ProcessInputState,
+    resume_restored_queue: bool,
+) {
+    app.replay_process_snapshot(
+        ProcessEventSnapshot {
+            session_configured: None,
+            events,
+            input_state: Some(input_state),
+        },
+        resume_restored_queue,
+    );
 }
 
 fn session_header(
@@ -1516,14 +1407,8 @@ fn exec_approval_request(
 fn queue_follow_up_during_turn(app: &mut App, session_configured: &Event) -> ProcessInputState {
     app.chat_widget
         .handle_codex_event(session_configured.clone());
-    app.chat_widget.handle_codex_event(Event {
-        id: "turn-started".to_string(),
-        msg: EventMsg::TurnStarted(TurnStartedEvent {
-            turn_id: "turn-1".to_string(),
-            model_context_window: None,
-            collaboration_mode_kind: Default::default(),
-        }),
-    });
+    app.chat_widget
+        .handle_codex_event(turn_started("turn-started", "turn-1", None));
     app.chat_widget.handle_codex_event(Event {
         id: "agent-delta".to_string(),
         msg: EventMsg::AgentMessageContentDelta(AgentMessageContentDeltaEvent {
@@ -1535,8 +1420,7 @@ fn queue_follow_up_during_turn(app: &mut App, session_configured: &Event) -> Pro
     });
     app.chat_widget
         .apply_external_edit("queued follow-up".to_string());
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    press_enter(app);
     app.chat_widget
         .capture_process_input_state()
         .expect("expected queued follow-up state")
@@ -1582,16 +1466,52 @@ fn set_mode(app: &mut App, name: &str, mode: ModeKind, model: &str, effort: Reas
         });
 }
 
+fn assert_one_turn_rollback_leaves_one_user_turn(app: &mut App) {
+    app.handle_backtrack_event(&EventMsg::ProcessRolledBack(ProcessRolledBackEvent {
+        num_turns: 1,
+    }));
+    assert!(!app.backtrack.rollback_pending());
+    assert_eq!(user_count(&app.transcript_cells), 1);
+}
+
+fn set_restored_plan_mode(app: &mut App) {
+    set_mode(
+        app,
+        "Plan",
+        ModeKind::Plan,
+        "gpt-restored",
+        ReasoningEffortConfig::High,
+    );
+}
+
+fn set_replacement_default_mode(app: &mut App) {
+    set_mode(
+        app,
+        "Default",
+        ModeKind::Default,
+        "gpt-replacement",
+        ReasoningEffortConfig::Low,
+    );
+}
+
 fn assert_queued_follow_up_submitted(op_rx: &mut tokio::sync::mpsc::UnboundedReceiver<Op>) {
+    assert_text_submitted(op_rx, "queued follow-up".to_string(), "queued follow-up");
+}
+
+fn assert_text_submitted(
+    op_rx: &mut tokio::sync::mpsc::UnboundedReceiver<Op>,
+    text: String,
+    what: &str,
+) {
     match next_user_turn_op(op_rx) {
         Op::UserTurn { items, .. } => assert_eq!(
             items,
             vec![UserInput::Text {
-                text: "queued follow-up".to_string(),
+                text,
                 text_elements: Vec::new(),
             }]
         ),
-        other => panic!("expected queued follow-up submission, got {other:?}"),
+        other => panic!("expected {what} submission, got {other:?}"),
     }
 }
 
@@ -1798,9 +1718,7 @@ async fn refresh_in_memory_config_from_disk_loads_latest_apps_state() -> Result<
 
 async fn refresh_in_memory_config_keeps_config_on_error() -> Result<()> {
     let mut app = make_test_app().await;
-    let chaos_home = tempdir()?;
-    app.config.chaos_home = chaos_home.path().to_path_buf();
-    std::fs::write(chaos_home.path().join("config.toml"), "[broken")?;
+    let _chaos_home = use_broken_config_home(&mut app)?;
     let original_config = app.config.clone();
 
     app.refresh_in_memory_config_from_disk_best_effort("starting a new thread")
@@ -1816,10 +1734,7 @@ async fn refresh_in_memory_config_from_disk_uses_active_chat_widget_cwd() -> Res
     let next_cwd_tmp = tempdir()?;
     let next_cwd = next_cwd_tmp.path().to_path_buf();
 
-    app.chat_widget.handle_codex_event(Event {
-        id: String::new(),
-        msg: EventMsg::SessionConfigured(session_configured(ProcessId::new(), next_cwd.clone())),
-    });
+    configure_session(&mut app, ProcessId::new(), next_cwd.clone());
 
     assert_eq!(app.chat_widget.config_ref().cwd, next_cwd);
     assert_eq!(app.config.cwd, original_cwd);
@@ -1833,9 +1748,7 @@ async fn refresh_in_memory_config_from_disk_uses_active_chat_widget_cwd() -> Res
 async fn rebuild_config_for_resume_or_fallback_uses_current_config_on_same_cwd_error() -> Result<()>
 {
     let mut app = make_test_app().await;
-    let chaos_home = tempdir()?;
-    app.config.chaos_home = chaos_home.path().to_path_buf();
-    std::fs::write(chaos_home.path().join("config.toml"), "[broken")?;
+    let _chaos_home = use_broken_config_home(&mut app)?;
     let current_config = app.config.clone();
     let current_cwd = current_config.cwd.clone();
 
@@ -1849,9 +1762,7 @@ async fn rebuild_config_for_resume_or_fallback_uses_current_config_on_same_cwd_e
 
 async fn rebuild_config_for_resume_or_fallback_errors_when_cwd_changes() -> Result<()> {
     let mut app = make_test_app().await;
-    let chaos_home = tempdir()?;
-    app.config.chaos_home = chaos_home.path().to_path_buf();
-    std::fs::write(chaos_home.path().join("config.toml"), "[broken")?;
+    let _chaos_home = use_broken_config_home(&mut app)?;
     let current_cwd = app.config.cwd.clone();
     let next_cwd_tmp = tempdir()?;
     let next_cwd = next_cwd_tmp.path().to_path_buf();
@@ -1917,10 +1828,7 @@ async fn backtrack_selection_with_duplicate_history_targets_unique_turn() {
     assert_eq!(user_count(&app.transcript_cells), 2);
 
     let base_id = ProcessId::new();
-    app.chat_widget.handle_codex_event(Event {
-        id: String::new(),
-        msg: EventMsg::SessionConfigured(session_configured(base_id, "/home/user/project")),
-    });
+    configure_session(&mut app, base_id, "/home/user/project");
 
     app.backtrack.base_id = Some(base_id);
     app.backtrack.prime();
@@ -1951,22 +1859,14 @@ async fn backtrack_selection_with_duplicate_history_targets_unique_turn() {
     app.backtrack.unprime();
     app.backtrack.close_preview();
     assert_eq!(user_count(&app.transcript_cells), 2);
-    app.handle_backtrack_event(&EventMsg::ProcessRolledBack(ProcessRolledBackEvent {
-        num_turns: 1,
-    }));
-    assert!(!app.backtrack.rollback_pending());
-    assert_eq!(user_count(&app.transcript_cells), 1);
+    assert_one_turn_rollback_leaves_one_user_turn(&mut app);
     let mut selection = selection;
     selection.nth_user_message = 0;
     assert!(app.backtrack.request_rollback(PendingBacktrackRollback {
         selection,
         process_id: Some(ProcessId::new()),
     }));
-    app.handle_backtrack_event(&EventMsg::ProcessRolledBack(ProcessRolledBackEvent {
-        num_turns: 1,
-    }));
-    assert!(!app.backtrack.rollback_pending());
-    assert_eq!(user_count(&app.transcript_cells), 1);
+    assert_one_turn_rollback_leaves_one_user_turn(&mut app);
 }
 
 async fn backtrack_remote_image_only_selection_clears_existing_composer_draft() {
@@ -1996,10 +1896,7 @@ async fn backtrack_resubmit_preserves_data_image_urls_in_user_turn() {
     let (mut app, _app_event_rx, mut op_rx) = make_test_app_with_channels().await;
 
     let process_id = ProcessId::new();
-    app.chat_widget.handle_codex_event(Event {
-        id: String::new(),
-        msg: EventMsg::SessionConfigured(session_configured(process_id, "/home/user/project")),
-    });
+    configure_session(&mut app, process_id, "/home/user/project");
 
     let data_image_url = "data:image/png;base64,abc123".to_string();
     app.transcript_cells = vec![Arc::new(UserHistoryCell {
@@ -2017,8 +1914,7 @@ async fn backtrack_resubmit_preserves_data_image_urls_in_user_turn() {
         remote_image_urls: vec![data_image_url.clone()],
     });
 
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    press_enter(&mut app);
 
     let mut saw_rollback = false;
     let mut submitted_items: Option<Vec<UserInput>> = None;
@@ -2043,19 +1939,15 @@ async fn backtrack_resubmit_preserves_data_image_urls_in_user_turn() {
 async fn replayed_initial_messages_apply_rollback_in_queue_order() {
     let (mut app, mut app_event_rx, _op_rx) = make_test_app_with_channels().await;
 
-    let session_id = ProcessId::new();
-    app.handle_codex_event_replay(Event {
-        id: String::new(),
-        msg: EventMsg::SessionConfigured(SessionConfiguredEvent {
-            initial_messages: Some(vec![
-                user_message("first prompt"),
-                user_message("second prompt"),
-                EventMsg::ProcessRolledBack(ProcessRolledBackEvent { num_turns: 1 }),
-                user_message("third prompt"),
-            ]),
-            ..session_configured(session_id, "/home/user/project")
-        }),
-    });
+    replay_session_with_initial_messages(
+        &mut app,
+        vec![
+            user_message("first prompt"),
+            user_message("second prompt"),
+            EventMsg::ProcessRolledBack(ProcessRolledBackEvent { num_turns: 1 }),
+            user_message("third prompt"),
+        ],
+    );
 
     let saw_rollback = apply_replayed_app_events(&mut app, &mut app_event_rx);
 
@@ -2070,17 +1962,10 @@ async fn replayed_initial_messages_apply_rollback_in_queue_order() {
 async fn live_rollback_during_replay_is_applied_in_app_event_order() {
     let (mut app, mut app_event_rx, _op_rx) = make_test_app_with_channels().await;
 
-    let session_id = ProcessId::new();
-    app.handle_codex_event_replay(Event {
-        id: String::new(),
-        msg: EventMsg::SessionConfigured(SessionConfiguredEvent {
-            initial_messages: Some(vec![
-                user_message("first prompt"),
-                user_message("second prompt"),
-            ]),
-            ..session_configured(session_id, "/home/user/project")
-        }),
-    });
+    replay_session_with_initial_messages(
+        &mut app,
+        vec![user_message("first prompt"), user_message("second prompt")],
+    );
 
     // Simulate a live rollback arriving before queued replay inserts are drained.
     app.handle_codex_event_now(Event {
@@ -2099,15 +1984,9 @@ async fn queued_rollback_syncs_overlay_and_clears_deferred_history() {
     let mut app = make_test_app().await;
     app.transcript_cells = vec![
         user("first"),
-        Arc::new(AgentMessageCell::new(
-            vec![Line::from("after first")],
-            false,
-        )) as Arc<dyn HistoryCell>,
+        agent("after first", false),
         user("second"),
-        Arc::new(AgentMessageCell::new(
-            vec![Line::from("after second")],
-            false,
-        )) as Arc<dyn HistoryCell>,
+        agent("after second", false),
     ];
     app.overlay = Some(Overlay::new_transcript(app.transcript_cells.clone()));
     app.deferred_history_lines = vec![Line::from("stale buffered line")];
@@ -2133,11 +2012,7 @@ async fn queued_rollback_syncs_overlay_and_clears_deferred_history() {
 async fn page_up_scrolls_main_view() {
     let mut app = make_test_app().await;
     let mut tui = make_test_tui();
-    app.transcript_cells = vec![Arc::new(crate::history_cell::PlainHistoryCell::new(
-        (0..100)
-            .map(|row| Line::from(format!("row {row}")))
-            .collect(),
-    ))];
+    app.transcript_cells = numbered_rows("row", 100);
 
     for modifiers in [KeyModifiers::NONE, KeyModifiers::CONTROL] {
         for (code, scrolled) in [(KeyCode::PageUp, true), (KeyCode::PageDown, false)] {
@@ -2178,12 +2053,7 @@ async fn new_session_requests_shutdown_for_previous_conversation() {
     let (mut app, mut app_event_rx, mut op_rx) = make_test_app_with_channels().await;
 
     let process_id = ProcessId::new();
-    let event = session_configured(process_id, "/home/user/project");
-
-    app.chat_widget.handle_codex_event(Event {
-        id: String::new(),
-        msg: EventMsg::SessionConfigured(event),
-    });
+    configure_session(&mut app, process_id, "/home/user/project");
 
     while app_event_rx.try_recv().is_ok() {}
     while op_rx.try_recv().is_ok() {}
@@ -2307,13 +2177,7 @@ async fn session_summary_skip_zero_usage() {
 }
 
 async fn session_summary_includes_resume_hint() {
-    let usage = TokenUsage {
-        input_tokens: 10,
-        output_tokens: 2,
-        total_tokens: 12,
-        ..Default::default()
-    };
-    let conversation = ProcessId::from_string("123e4567-e89b-12d3-a456-426614174000").unwrap();
+    let (usage, conversation) = summary_inputs();
 
     let summary = session_summary(usage, Some(conversation), None).expect("summary");
     assert_eq!(
@@ -2327,13 +2191,7 @@ async fn session_summary_includes_resume_hint() {
 }
 
 async fn session_summary_includes_name_and_id() {
-    let usage = TokenUsage {
-        input_tokens: 10,
-        output_tokens: 2,
-        total_tokens: 12,
-        ..Default::default()
-    };
-    let conversation = ProcessId::from_string("123e4567-e89b-12d3-a456-426614174000").unwrap();
+    let (usage, conversation) = summary_inputs();
 
     let summary = session_summary(usage, Some(conversation), Some("my-session".to_string()))
         .expect("summary");

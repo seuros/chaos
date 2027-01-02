@@ -13,7 +13,6 @@ use crate::exec::ExecExpiration;
 use crate::exec::ExecToolCallOutput;
 use crate::exec::SandboxType;
 use crate::exec::StdoutStream;
-use crate::exec::StreamOutput;
 use crate::exec::execute_exec_request;
 use crate::exec_env::create_env;
 use crate::parse_command::parse_command;
@@ -23,7 +22,6 @@ use crate::protocol::ExecCommandEndEvent;
 use crate::protocol::ExecCommandSource;
 use crate::protocol::ExecCommandStatus;
 use crate::protocol::SandboxPolicy;
-use crate::protocol::TurnStartedEvent;
 use crate::sandboxing::ExecRequest;
 use crate::sandboxing::SandboxPermissions;
 use crate::spawn::CHAOS_SANDBOX_NETWORK_DISABLED_ENV_VAR;
@@ -115,11 +113,7 @@ pub(crate) async fn execute_user_shell_command(
         // standalone lifecycle tasks (for example /shell, and review once it emits TurnStarted).
         // `/compact` is an intentional exception because compaction requests should not include
         // freshly reinjected context before the summary/replacement history is applied.
-        let event = EventMsg::TurnStarted(TurnStartedEvent {
-            turn_id: turn_context.sub_id.clone(),
-            model_context_window: turn_context.model_context_window(),
-            collaboration_mode_kind: turn_context.collaboration_mode.mode,
-        });
+        let event = turn_context.turn_started_event();
         session.send_event(turn_context.as_ref(), event).await;
     }
 
@@ -194,14 +188,8 @@ pub(crate) async fn execute_user_shell_command(
     match exec_result {
         Err(_) if cancellation_token.is_cancelled() => {
             let aborted_message = "command aborted by user".to_string();
-            let exec_output = ExecToolCallOutput {
-                exit_code: -1,
-                stdout: StreamOutput::new(String::new()),
-                stderr: StreamOutput::new(aborted_message.clone()),
-                aggregated_output: StreamOutput::new(aborted_message.clone()),
-                duration: Duration::ZERO,
-                timed_out: false,
-            };
+            let exec_output =
+                ExecToolCallOutput::from_stderr(-1, aborted_message.clone(), Duration::ZERO);
             persist_user_shell_output(
                 &session,
                 turn_context.as_ref(),
@@ -270,14 +258,7 @@ pub(crate) async fn execute_user_shell_command(
         Err(err) => {
             error!("user shell command failed: {err:?}");
             let message = format!("execution error: {err:?}");
-            let exec_output = ExecToolCallOutput {
-                exit_code: -1,
-                stdout: StreamOutput::new(String::new()),
-                stderr: StreamOutput::new(message.clone()),
-                aggregated_output: StreamOutput::new(message.clone()),
-                duration: Duration::ZERO,
-                timed_out: false,
-            };
+            let exec_output = ExecToolCallOutput::from_stderr(-1, message.clone(), Duration::ZERO);
             session
                 .send_event(
                     turn_context.as_ref(),

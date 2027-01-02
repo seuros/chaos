@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::plain_line_strings;
 use pretty_assertions::assert_eq;
 
 pub(crate) fn transcript_reflow_suite() {
@@ -40,18 +41,6 @@ impl HistoryCell for StubCell {
     }
 }
 
-fn texts(lines: &[Line<'static>]) -> Vec<String> {
-    lines
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>()
-        })
-        .collect()
-}
-
 /// Separators go between top-level cells and never inside a stream run; the cap keeps the
 /// newest rows and still drags in the cell that opened a truncated run.
 fn rebuilt_rows_are_spaced_and_capped_like_live_inserts() {
@@ -62,7 +51,7 @@ fn rebuilt_rows_are_spaced_and_capped_like_live_inserts() {
     ];
 
     assert_eq!(
-        texts(&reflow_transcript_lines(&cells, 40, None)),
+        plain_line_strings(&reflow_transcript_lines(&cells, 40, None)),
         vec!["a0@40", "", "b0@40", "c0@40"],
         "the first cell takes no leading blank and a continuation takes none at all"
     );
@@ -70,7 +59,7 @@ fn rebuilt_rows_are_spaced_and_capped_like_live_inserts() {
     // Two rows of budget can only hold the tail, but the run's opening cell is still rendered
     // so the continuation does not get promoted into a separated cell of its own.
     assert_eq!(
-        texts(&reflow_transcript_lines(&cells, 72, Some(2))),
+        plain_line_strings(&reflow_transcript_lines(&cells, 72, Some(2))),
         vec!["b0@72", "c0@72"]
     );
 

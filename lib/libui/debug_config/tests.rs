@@ -1,5 +1,6 @@
 use super::render_debug_config_lines;
 use super::session_all_proxy_url;
+use crate::test_support::plain_line_strings;
 use chaos_ipc::api::ConfigLayerSource;
 use chaos_ipc::config_types::WebSearchMode;
 use chaos_ipc::protocol::ApprovalPolicy;
@@ -32,16 +33,7 @@ fn absolute_path(path: &str) -> AbsolutePathBuf {
 }
 
 fn render_to_text(lines: &[Line<'static>]) -> String {
-    lines
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    plain_line_strings(lines).join("\n")
 }
 
 pub(crate) fn debug_config_suite() {

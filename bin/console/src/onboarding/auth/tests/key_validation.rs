@@ -3,11 +3,7 @@ use chaos_kern::auth::load_auth_dot_json;
 use pretty_assertions::assert_eq;
 
 fn anthropic_entry_widget() -> (AccountsWidget, TempDir) {
-    let (mut widget, home) = widget_with_model_providers(built_in_model_providers());
-    // Keep tests independent of the developer's exported credentials.
-    for provider in &mut widget.providers {
-        provider.env_key = None;
-    }
+    let (mut widget, home) = manual_entry_widget();
     let index = widget
         .providers
         .iter()

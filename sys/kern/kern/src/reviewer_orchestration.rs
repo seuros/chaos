@@ -834,34 +834,44 @@ impl SessionReviewerBoundary {
         Ok(ReviewerOrchestrator::new(db, Self::new(session, turn)))
     }
 
+    async fn subject_or_shutdown<T>(
+        &self,
+        subject: Option<T>,
+        process_id: chaos_ipc::ProcessId,
+        missing: &'static str,
+    ) -> anyhow::Result<T> {
+        match subject {
+            Some(subject) => Ok(subject),
+            None => {
+                let _ = self
+                    .session
+                    .services
+                    .agent_control
+                    .shutdown_agent(process_id)
+                    .await;
+                bail!(missing);
+            }
+        }
+    }
+
     async fn reviewer_from_spawned(
         &self,
         spawned: crate::minions::control::SpawnedAgent,
     ) -> anyhow::Result<SpawnedReviewer> {
-        let account_subject = match spawned.provenance.account_subject {
-            Some(subject) => subject,
-            None => {
-                let _ = self
-                    .session
-                    .services
-                    .agent_control
-                    .shutdown_agent(spawned.process_id)
-                    .await;
-                bail!("spawned reviewer has no effective credential subject");
-            }
-        };
-        let model_family_subject = match spawned.provenance.model_family_subject {
-            Some(subject) => subject,
-            None => {
-                let _ = self
-                    .session
-                    .services
-                    .agent_control
-                    .shutdown_agent(spawned.process_id)
-                    .await;
-                bail!("spawned reviewer has no canonical model family");
-            }
-        };
+        let account_subject = self
+            .subject_or_shutdown(
+                spawned.provenance.account_subject,
+                spawned.process_id,
+                "spawned reviewer has no effective credential subject",
+            )
+            .await?;
+        let model_family_subject = self
+            .subject_or_shutdown(
+                spawned.provenance.model_family_subject,
+                spawned.process_id,
+                "spawned reviewer has no canonical model family",
+            )
+            .await?;
         Ok(SpawnedReviewer {
             process_id: spawned.process_id.to_string(),
             effective_binding: ReviewerBinding {

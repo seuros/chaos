@@ -138,6 +138,21 @@ fn resource_link_block(
     .expect("resource link content should serialize")
 }
 
+fn web_search_cell(query: &str) -> WebSearchCell {
+    new_web_search_call(
+        "call-1".to_string(),
+        query.to_string(),
+        WebSearchAction::Search {
+            query: Some(query.to_string()),
+            queries: None,
+        },
+    )
+}
+
+fn wrapping_web_search_cell() -> WebSearchCell {
+    web_search_cell("example search query with several generic words to exercise wrapping")
+}
+
 pub(crate) async fn history_cell_suite() {
     mcp_images::run();
     exec_interaction_cell_renders_input();
@@ -757,30 +772,14 @@ fn exec_interaction_cell_height_matches_wrapped_rendering() {
 }
 
 fn web_search_history_cell_snapshot() {
-    let query = "example search query with several generic words to exercise wrapping".to_string();
-    let cell = new_web_search_call(
-        "call-1".to_string(),
-        query.clone(),
-        WebSearchAction::Search {
-            query: Some(query),
-            queries: None,
-        },
-    );
+    let cell = wrapping_web_search_cell();
     let rendered = plain_line_strings(&cell.display_lines(64)).join("\n");
 
     assert_snapshot!(rendered);
 }
 
 fn web_search_history_cell_wraps_with_indented_continuation() {
-    let query = "example search query with several generic words to exercise wrapping".to_string();
-    let cell = new_web_search_call(
-        "call-1".to_string(),
-        query.clone(),
-        WebSearchAction::Search {
-            query: Some(query),
-            queries: None,
-        },
-    );
+    let cell = wrapping_web_search_cell();
     let rendered = plain_line_strings(&cell.display_lines(64));
 
     assert_eq!(
@@ -793,30 +792,14 @@ fn web_search_history_cell_wraps_with_indented_continuation() {
 }
 
 fn web_search_history_cell_short_query_does_not_wrap() {
-    let query = "short query".to_string();
-    let cell = new_web_search_call(
-        "call-1".to_string(),
-        query.clone(),
-        WebSearchAction::Search {
-            query: Some(query),
-            queries: None,
-        },
-    );
+    let cell = web_search_cell("short query");
     let rendered = plain_line_strings(&cell.display_lines(64));
 
     assert_eq!(rendered, vec!["• Searched short query".to_string()]);
 }
 
 fn web_search_history_cell_transcript_snapshot() {
-    let query = "example search query with several generic words to exercise wrapping".to_string();
-    let cell = new_web_search_call(
-        "call-1".to_string(),
-        query.clone(),
-        WebSearchAction::Search {
-            query: Some(query),
-            queries: None,
-        },
-    );
+    let cell = wrapping_web_search_cell();
     let rendered = plain_line_strings(&cell.transcript_lines(64)).join("\n");
 
     assert_snapshot!(rendered);

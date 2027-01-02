@@ -238,12 +238,7 @@ pub fn build_exec_request(
     if let Some(network) = network.as_ref() {
         network.apply_to_env(&mut env);
     }
-    let (program, args) = command.split_first().ok_or_else(|| {
-        ChaosErr::Io(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "command args are empty",
-        ))
-    })?;
+    let (program, args) = split_program(&command)?;
 
     let spec = CommandSpec {
         program: program.clone(),
@@ -563,6 +558,39 @@ pub struct ExecToolCallOutput {
     pub timed_out: bool,
 }
 
+fn split_program(command: &[String]) -> Result<(&String, &[String])> {
+    command.split_first().ok_or_else(|| {
+        ChaosErr::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "command args are empty",
+        ))
+    })
+}
+
+impl ExecToolCallOutput {
+    pub(crate) fn from_stdout(exit_code: i32, stdout: String, duration: Duration) -> Self {
+        Self {
+            exit_code,
+            stdout: StreamOutput::new(stdout.clone()),
+            stderr: StreamOutput::new(String::new()),
+            aggregated_output: StreamOutput::new(stdout),
+            duration,
+            timed_out: false,
+        }
+    }
+
+    pub(crate) fn from_stderr(exit_code: i32, stderr: String, duration: Duration) -> Self {
+        Self {
+            exit_code,
+            stdout: StreamOutput::new(String::new()),
+            stderr: StreamOutput::new(stderr.clone()),
+            aggregated_output: StreamOutput::new(stderr),
+            duration,
+            timed_out: false,
+        }
+    }
+}
+
 impl Default for ExecToolCallOutput {
     fn default() -> Self {
         Self {
@@ -598,12 +626,7 @@ async fn exec(
         network.apply_to_env(&mut env);
     }
 
-    let (program, args) = command.split_first().ok_or_else(|| {
-        ChaosErr::Io(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "command args are empty",
-        ))
-    })?;
+    let (program, args) = split_program(&command)?;
     let arg0_ref = arg0.as_deref();
     let child = spawn_child_async(SpawnChildRequest {
         program: PathBuf::from(program),

@@ -356,6 +356,13 @@ pub(crate) fn project_mcp_json_path_for_stack(
     find_project_root_sync(cwd, &project_root_markers).join(PROJECT_MCP_JSON_FILE)
 }
 
+pub(crate) fn project_root_for_stack(config_layer_stack: &ConfigLayerStack, cwd: &Path) -> PathBuf {
+    project_mcp_json_path_for_stack(config_layer_stack, cwd)
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| cwd.to_path_buf())
+}
+
 #[derive(Debug, Deserialize, Serialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 struct ProjectMcpJson {

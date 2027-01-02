@@ -33,6 +33,21 @@ pub(super) fn is_billing_route(parts: &[&str]) -> bool {
     )
 }
 
+async fn detached_call(
+    store: Arc<super::super::durable::Store>,
+    permit: Option<OwnedSemaphorePermit>,
+    request: ExecutionRequest,
+    owner_unavailable: &'static str,
+) -> Result<ExecutionResponse, ApiError> {
+    tokio::spawn(async move {
+        // Once dispatched, a disconnect must not cancel an ambiguous evidence write.
+        let _permit = permit;
+        store.call(request).await
+    })
+    .await
+    .map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, owner_unavailable))?
+}
+
 pub(super) async fn handle(
     state: &Arc<ServerState>,
     manager: &Arc<SessionManager>,
@@ -97,19 +112,13 @@ pub(super) async fn handle(
         archive
             .validate()
             .map_err(|_| ApiError::bad_request("invalid archive evidence"))?;
-        let result = tokio::spawn(async move {
-            let _permit = permit;
-            store
-                .call(ExecutionRequest::Retention { request: archive })
-                .await
-        })
-        .await
-        .map_err(|_| {
-            ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "archive evidence owner unavailable",
-            )
-        })??;
+        let result = detached_call(
+            store,
+            permit,
+            ExecutionRequest::Retention { request: archive },
+            "archive evidence owner unavailable",
+        )
+        .await?;
         let ExecutionResponse::Retention(result) = result else {
             return Err(ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -176,20 +185,13 @@ pub(super) async fn handle(
     billing
         .validate()
         .map_err(|_| ApiError::bad_request("invalid billing evidence or price schedule"))?;
-    let result = tokio::spawn(async move {
-        // Once dispatched, a disconnect must not cancel an ambiguous evidence write.
-        let _permit = permit;
-        store
-            .call(ExecutionRequest::Billing { request: billing })
-            .await
-    })
-    .await
-    .map_err(|_| {
-        ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "billing evidence owner unavailable",
-        )
-    })??;
+    let result = detached_call(
+        store,
+        permit,
+        ExecutionRequest::Billing { request: billing },
+        "billing evidence owner unavailable",
+    )
+    .await?;
     let ExecutionResponse::Billing(result) = result else {
         return Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,

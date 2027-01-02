@@ -17,6 +17,7 @@ use crate::model::CreateProcessInput;
 use crate::model::InitializeProcessInput;
 use crate::model::JournalEntry;
 use crate::store::JournalStore;
+use crate::test_support::{bare_cli_process, cli_process, sqlite_store};
 
 mod archive;
 
@@ -145,25 +146,17 @@ fn message_texts(items: &[JournalEntry]) -> Vec<String> {
 
 #[tokio::test]
 async fn create_process_and_round_trip_journal() {
-    let temp_dir = tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));
-    let db_path = temp_dir.path().join("journal.sqlite");
-    let store = SqliteJournalStore::open(&db_path)
-        .await
-        .unwrap_or_else(|err| panic!("open: {err}"));
+    let (temp_dir, store) = sqlite_store().await;
 
     let process_id = ProcessId::new();
     let created_at = jiff::Timestamp::now();
     let process = store
-        .create_process(CreateProcessInput {
+        .create_process(cli_process(
             process_id,
-            parent: None,
-            source: SessionSource::Cli,
-            cwd: temp_dir.path().to_path_buf(),
+            temp_dir.path().to_path_buf(),
             created_at,
-            title: Some("test journal".to_string()),
-            model_provider: Some("openai".to_string()),
-            cli_version: Some("47.0.0".to_string()),
-        })
+            "test journal",
+        ))
         .await
         .unwrap_or_else(|err| panic!("create_process: {err}"));
 
@@ -213,13 +206,9 @@ async fn create_process_and_round_trip_journal() {
 
 #[tokio::test]
 async fn process_metadata_uses_latest_turn_context_cwd() {
-    let temp_dir = tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));
-    let db_path = temp_dir.path().join("journal.sqlite");
+    let (temp_dir, store) = sqlite_store().await;
     let initial_cwd = temp_dir.path().join("initial");
     let latest_cwd = temp_dir.path().join("latest");
-    let store = SqliteJournalStore::open(&db_path)
-        .await
-        .unwrap_or_else(|err| panic!("open: {err}"));
     let process_id = ProcessId::new();
 
     store
@@ -303,16 +292,12 @@ async fn initialized_journal_can_be_reopened_and_appended_after_resume() {
             .unwrap_or_else(|err| panic!("open initial store: {err}"));
         let result = store
             .initialize_process(InitializeProcessInput {
-                create: CreateProcessInput {
+                create: cli_process(
                     process_id,
-                    parent: None,
-                    source: SessionSource::Cli,
-                    cwd: temp_dir.path().to_path_buf(),
+                    temp_dir.path().to_path_buf(),
                     created_at,
-                    title: Some("resume append regression".to_string()),
-                    model_provider: Some("openai".to_string()),
-                    cli_version: Some("47.0.0".to_string()),
-                },
+                    "resume append regression",
+                ),
                 owner_id: "owner-initial".to_string(),
                 ttl_ms: 30_000,
                 items: vec![JournalEntry {
@@ -384,23 +369,14 @@ async fn initialized_journal_can_be_reopened_and_appended_after_resume() {
 
 #[tokio::test]
 async fn rejects_append_with_wrong_expected_next_seq() {
-    let temp_dir = tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));
-    let db_path = temp_dir.path().join("journal.sqlite");
-    let store = SqliteJournalStore::open(&db_path)
-        .await
-        .unwrap_or_else(|err| panic!("open: {err}"));
+    let (temp_dir, store) = sqlite_store().await;
     let process_id = ProcessId::new();
     store
-        .create_process(CreateProcessInput {
+        .create_process(bare_cli_process(
             process_id,
-            parent: None,
-            source: SessionSource::Cli,
-            cwd: temp_dir.path().to_path_buf(),
-            created_at: jiff::Timestamp::now(),
-            title: None,
-            model_provider: None,
-            cli_version: None,
-        })
+            temp_dir.path().to_path_buf(),
+            jiff::Timestamp::now(),
+        ))
         .await
         .unwrap_or_else(|err| panic!("create_process: {err}"));
     let lease = store
@@ -437,11 +413,7 @@ async fn rejects_append_with_wrong_expected_next_seq() {
 
 #[tokio::test]
 async fn initialize_process_atomically_creates_row_lease_and_entries() {
-    let temp_dir = tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));
-    let db_path = temp_dir.path().join("journal.sqlite");
-    let store = SqliteJournalStore::open(&db_path)
-        .await
-        .unwrap_or_else(|err| panic!("open: {err}"));
+    let (temp_dir, store) = sqlite_store().await;
 
     let process_id = ProcessId::new();
     let created_at = jiff::Timestamp::now();
@@ -453,16 +425,12 @@ async fn initialize_process_atomically_creates_row_lease_and_entries() {
 
     let result = store
         .initialize_process(InitializeProcessInput {
-            create: CreateProcessInput {
+            create: cli_process(
                 process_id,
-                parent: None,
-                source: SessionSource::Cli,
-                cwd: temp_dir.path().to_path_buf(),
+                temp_dir.path().to_path_buf(),
                 created_at,
-                title: Some("init-test".to_string()),
-                model_provider: Some("openai".to_string()),
-                cli_version: Some("47.0.0".to_string()),
-            },
+                "init-test",
+            ),
             owner_id: "owner-init".to_string(),
             ttl_ms: 30_000,
             items: vec![JournalEntry {
@@ -519,16 +487,7 @@ async fn initialize_process_atomically_creates_row_lease_and_entries() {
     // Calling initialize again with the same process id must surface AlreadyExists.
     let dup_err = store
         .initialize_process(InitializeProcessInput {
-            create: CreateProcessInput {
-                process_id,
-                parent: None,
-                source: SessionSource::Cli,
-                cwd: temp_dir.path().to_path_buf(),
-                created_at,
-                title: None,
-                model_provider: None,
-                cli_version: None,
-            },
+            create: bare_cli_process(process_id, temp_dir.path().to_path_buf(), created_at),
             owner_id: "owner-init".to_string(),
             ttl_ms: 30_000,
             items: vec![JournalEntry {
@@ -550,16 +509,7 @@ async fn initialize_process_atomically_creates_row_lease_and_entries() {
     // this op exists to prevent).
     let empty_err = store
         .initialize_process(InitializeProcessInput {
-            create: CreateProcessInput {
-                process_id: ProcessId::new(),
-                parent: None,
-                source: SessionSource::Cli,
-                cwd: temp_dir.path().to_path_buf(),
-                created_at,
-                title: None,
-                model_provider: None,
-                cli_version: None,
-            },
+            create: bare_cli_process(ProcessId::new(), temp_dir.path().to_path_buf(), created_at),
             owner_id: "owner-init".to_string(),
             ttl_ms: 30_000,
             items: Vec::new(),
@@ -571,24 +521,16 @@ async fn initialize_process_atomically_creates_row_lease_and_entries() {
 
 #[tokio::test]
 async fn stale_owner_cannot_heartbeat_or_release_a_reacquired_lease() {
-    let temp_dir = tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));
-    let db_path = temp_dir.path().join("journal.sqlite");
-    let store = SqliteJournalStore::open(&db_path)
-        .await
-        .unwrap_or_else(|err| panic!("open: {err}"));
+    let (temp_dir, store) = sqlite_store().await;
 
     let process_id = ProcessId::new();
     store
-        .create_process(CreateProcessInput {
+        .create_process(cli_process(
             process_id,
-            parent: None,
-            source: SessionSource::Cli,
-            cwd: temp_dir.path().to_path_buf(),
-            created_at: jiff::Timestamp::now(),
-            title: Some("lease race".to_string()),
-            model_provider: Some("openai".to_string()),
-            cli_version: Some("47.0.0".to_string()),
-        })
+            temp_dir.path().to_path_buf(),
+            jiff::Timestamp::now(),
+            "lease race",
+        ))
         .await
         .unwrap_or_else(|err| panic!("create_process: {err}"));
 

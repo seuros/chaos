@@ -182,6 +182,7 @@ pub(crate) mod tools {
     use chaos_parrot::sanitize::JsonSchema;
     use serde::Deserialize;
     use serde::Serialize;
+    use std::collections::BTreeMap;
 
     /// When serialized as JSON, this produces a valid "Tool" in the OpenAI
     /// Responses API.
@@ -219,6 +220,27 @@ pub(crate) mod tools {
     }
 
     impl ToolSpec {
+        pub(crate) fn function(
+            name: impl Into<String>,
+            description: impl Into<String>,
+            properties: BTreeMap<String, JsonSchema>,
+            required: Option<Vec<String>>,
+            output_schema: Option<serde_json::Value>,
+        ) -> Self {
+            ToolSpec::Function(ResponsesApiTool {
+                name: name.into(),
+                description: description.into(),
+                strict: false,
+                defer_loading: None,
+                parameters: JsonSchema::Object {
+                    properties,
+                    required,
+                    additional_properties: Some(false.into()),
+                },
+                output_schema,
+            })
+        }
+
         pub(crate) fn name(&self) -> &str {
             match self {
                 ToolSpec::Function(tool) => tool.name.as_str(),

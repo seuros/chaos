@@ -11,6 +11,17 @@ impl TextArea {
         self.text[bol..self.cursor_pos].width()
     }
 
+    fn preferred_or_current_col(&mut self) -> usize {
+        match self.preferred_col {
+            Some(c) => c,
+            None => {
+                let c = self.current_display_col();
+                self.preferred_col = Some(c);
+                c
+            }
+        }
+    }
+
     pub(super) fn wrapped_line_index_by_start(lines: &[Range<usize>], pos: usize) -> Option<usize> {
         // partition_point returns the index of the first element for which
         // the predicate is false, i.e. the count of elements with start <= pos.
@@ -115,14 +126,7 @@ impl TextArea {
 
         // Fallback to logical line navigation if we don't have wrapping info yet.
         if let Some(prev_nl) = self.text[..self.cursor_pos].rfind('\n') {
-            let target_col = match self.preferred_col {
-                Some(c) => c,
-                None => {
-                    let c = self.current_display_col();
-                    self.preferred_col = Some(c);
-                    c
-                }
-            };
+            let target_col = self.preferred_or_current_col();
             let prev_line_start = self.text[..prev_nl].rfind('\n').map(|i| i + 1).unwrap_or(0);
             let prev_line_end = prev_nl;
             self.move_to_display_col_on_line(prev_line_start, prev_line_end, target_col);
@@ -176,14 +180,7 @@ impl TextArea {
         }
 
         // Fallback to logical line navigation if we don't have wrapping info yet.
-        let target_col = match self.preferred_col {
-            Some(c) => c,
-            None => {
-                let c = self.current_display_col();
-                self.preferred_col = Some(c);
-                c
-            }
-        };
+        let target_col = self.preferred_or_current_col();
         if let Some(next_nl) = self.text[self.cursor_pos..]
             .find('\n')
             .map(|i| i + self.cursor_pos)

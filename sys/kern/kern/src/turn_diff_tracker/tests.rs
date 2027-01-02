@@ -35,6 +35,16 @@ fn normalize_diff_for_test(input: &str, root: &Path) -> String {
     out
 }
 
+fn move_change(src: &Path, dest: &Path) -> HashMap<PathBuf, FileChange> {
+    HashMap::from([(
+        src.to_path_buf(),
+        FileChange::Update {
+            unified_diff: "".to_owned(),
+            move_path: Some(dest.to_path_buf()),
+        },
+    )])
+}
+
 fn assert_add_then_update(name: &str, appended: &str) {
     let mut acc = TurnDiffTracker::new();
 
@@ -152,13 +162,7 @@ fn accumulates_move_and_update() {
     fs::write(&src, "line\n").unwrap();
 
     let mut acc = TurnDiffTracker::new();
-    let mv_changes = HashMap::from([(
-        src.clone(),
-        FileChange::Update {
-            unified_diff: "".to_owned(),
-            move_path: Some(dest.clone()),
-        },
-    )]);
+    let mv_changes = move_change(&src, &dest);
     acc.on_patch_begin(&mv_changes);
 
     // Simulate apply: move and update content.
@@ -192,13 +196,7 @@ fn move_without_1change_yields_no_diff() {
     fs::write(&src, "same\n").unwrap();
 
     let mut acc = TurnDiffTracker::new();
-    let mv_changes = HashMap::from([(
-        src.clone(),
-        FileChange::Update {
-            unified_diff: "".to_owned(),
-            move_path: Some(dest.clone()),
-        },
-    )]);
+    let mv_changes = move_change(&src, &dest);
     acc.on_patch_begin(&mv_changes);
 
     // Simulate apply: move only, no content change.

@@ -1012,13 +1012,14 @@ impl AuthManager {
         let mut auth_dot_json =
             AuthDotJson::from_external_tokens(&refreshed).map_err(RefreshTokenError::Transient)?;
         if self.pinned_sources.is_some() {
-            let record = auth_dot_json
-                .provider_record(&self.provider_id)
-                .ok_or_else(|| {
+            let pinned_record = |auth: &AuthDotJson| {
+                auth.provider_record(&self.provider_id).ok_or_else(|| {
                     RefreshTokenError::Transient(std::io::Error::other(
                         "external refresh omitted the pinned provider",
                     ))
-                })?;
+                })
+            };
+            let record = pinned_record(&auth_dot_json)?;
             // Refresh rotates tokens, not the local credential subject.
             if let Some(mut previous) = self
                 .auth_cached()
@@ -1027,13 +1028,7 @@ impl AuthManager {
                 previous.set_provider_record(&self.provider_id, record);
                 auth_dot_json = previous;
             }
-            let record = auth_dot_json
-                .provider_record(&self.provider_id)
-                .ok_or_else(|| {
-                    RefreshTokenError::Transient(std::io::Error::other(
-                        "external refresh omitted the pinned provider",
-                    ))
-                })?;
+            let record = pinned_record(&auth_dot_json)?;
             let candidate = ChaosAuth::from_provider_record(
                 &self.provider_id,
                 &self.chaos_home,

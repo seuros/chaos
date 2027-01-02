@@ -92,6 +92,59 @@ fn get_buffer_logs(buffer: &Mutex<Vec<u8>>) -> String {
     let bytes = buffer.lock().expect("log buffer poisoned").clone();
     String::from_utf8(bytes).expect("log buffer not utf-8")
 }
+fn log_line_matching<'a>(
+    predicate: impl Fn(&str) -> bool + 'a,
+    missing: &'a str,
+) -> impl Fn(&[&str]) -> Result<(), String> + 'a {
+    move |lines: &[&str]| {
+        lines
+            .iter()
+            .find(|line| predicate(line))
+            .map(|_| Ok(()))
+            .unwrap_or_else(|| Err(missing.to_string()))
+    }
+}
+
+async fn mount_local_shell_done(server: &MockServer) {
+    mount_sse_once(
+        server,
+        sse(vec![
+            ev_assistant_message("msg-1", "local shell done"),
+            ev_completed("done"),
+        ]),
+    )
+    .await;
+}
+
+fn unsupported_tool_result_assertion<'a>(
+    call_id: &'a str,
+    tool_name: &'a str,
+    arguments: &'a str,
+    output: &'a str,
+) -> impl Fn(&[&str]) -> Result<(), String> + 'a {
+    move |lines: &[&str]| {
+        let line = lines
+            .iter()
+            .find(|line| line.contains("chaos.tool_result") && line.contains(call_id))
+            .ok_or_else(|| "missing chaos.tool_result event".to_string())?;
+
+        if !line.contains(tool_name) {
+            return Err("missing tool_name field".to_string());
+        }
+        if !line.contains(arguments) {
+            return Err("missing arguments field".to_string());
+        }
+        if !line.contains(output) {
+            return Err("missing output field".to_string());
+        }
+        if !line.contains("success=false") {
+            return Err("missing success field".to_string());
+        }
+        assert_empty_mcp_tool_fields(line)?;
+
+        Ok(())
+    }
+}
 
 #[test]
 fn extract_log_field_handles_empty_bare_values() {
@@ -124,21 +177,15 @@ async fn responses_api_emits_api_request_event() {
 
     wait_for_completed_provider_usage(&chaos).await;
 
-    logs_assert(|lines: &[&str]| {
-        lines
-            .iter()
-            .find(|line| line.contains("chaos.api_request"))
-            .map(|_| Ok(()))
-            .unwrap_or_else(|| Err("expected chaos.api_request event".to_string()))
-    });
+    logs_assert(log_line_matching(
+        |line| line.contains("chaos.api_request"),
+        "expected chaos.api_request event",
+    ));
 
-    logs_assert(|lines: &[&str]| {
-        lines
-            .iter()
-            .find(|line| line.contains("chaos.conversation_starts"))
-            .map(|_| Ok(()))
-            .unwrap_or_else(|| Err("expected chaos.conversation_starts event".to_string()))
-    });
+    logs_assert(log_line_matching(
+        |line| line.contains("chaos.conversation_starts"),
+        "expected chaos.conversation_starts event",
+    ));
 }
 
 #[tokio::test]
@@ -156,16 +203,13 @@ async fn process_sse_emits_tracing_for_output_item() {
 
     wait_for_completion(&chaos).await;
 
-    logs_assert(|lines: &[&str]| {
-        lines
-            .iter()
-            .find(|line| {
-                line.contains("chaos.sse_event")
-                    && line.contains("event.kind=response.output_item.done")
-            })
-            .map(|_| Ok(()))
-            .unwrap_or(Err("missing response.output_item.done event".to_string()))
-    });
+    logs_assert(log_line_matching(
+        |line| {
+            line.contains("chaos.sse_event")
+                && line.contains("event.kind=response.output_item.done")
+        },
+        "missing response.output_item.done event",
+    ));
 }
 
 #[tokio::test]
@@ -179,17 +223,14 @@ async fn process_sse_emits_failed_event_on_parse_error() {
 
     wait_for_completion(&chaos).await;
 
-    logs_assert(|lines: &[&str]| {
-        lines
-            .iter()
-            .find(|line| {
-                line.contains("chaos.sse_event")
-                    && line.contains("error.message")
-                    && line.contains("expected ident at line 1 column 2")
-            })
-            .map(|_| Ok(()))
-            .unwrap_or(Err("missing chaos.sse_event".to_string()))
-    });
+    logs_assert(log_line_matching(
+        |line| {
+            line.contains("chaos.sse_event")
+                && line.contains("error.message")
+                && line.contains("expected ident at line 1 column 2")
+        },
+        "missing chaos.sse_event",
+    ));
 }
 
 #[tokio::test]
@@ -210,31 +251,21 @@ async fn process_sse_failed_event_records_response_error_message() {
         })]),
     )
     .await;
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "local shell done"),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
+    mount_local_shell_done(&server).await;
 
     submit_prompt(&chaos, "hello").await;
 
     wait_for_completed_provider_usage(&chaos).await;
 
-    logs_assert(|lines: &[&str]| {
-        lines
-            .iter()
-            .find(|line| {
-                line.contains("chaos.sse_event")
-                    && line.contains("event.kind=response.failed")
-                    && line.contains("error.message")
-                    && line.contains("boom")
-            })
-            .map(|_| Ok(()))
-            .unwrap_or(Err("missing chaos.sse_event".to_string()))
-    });
+    logs_assert(log_line_matching(
+        |line| {
+            line.contains("chaos.sse_event")
+                && line.contains("event.kind=response.failed")
+                && line.contains("error.message")
+                && line.contains("boom")
+        },
+        "missing chaos.sse_event",
+    ));
 }
 
 #[tokio::test]
@@ -252,28 +283,16 @@ async fn process_sse_failed_event_logs_parse_error() {
         })]),
     )
     .await;
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "local shell done"),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
+    mount_local_shell_done(&server).await;
 
     submit_prompt(&chaos, "hello").await;
 
     wait_for_completion(&chaos).await;
 
-    logs_assert(|lines: &[&str]| {
-        lines
-            .iter()
-            .find(|line| {
-                line.contains("chaos.sse_event") && line.contains("event.kind=response.failed")
-            })
-            .map(|_| Ok(()))
-            .unwrap_or(Err("missing chaos.sse_event".to_string()))
-    });
+    logs_assert(log_line_matching(
+        |line| line.contains("chaos.sse_event") && line.contains("event.kind=response.failed"),
+        "missing chaos.sse_event",
+    ));
 }
 
 #[tokio::test]
@@ -294,15 +313,10 @@ async fn process_sse_failed_event_logs_missing_error() {
 
     wait_for_completion(&chaos).await;
 
-    logs_assert(|lines: &[&str]| {
-        lines
-            .iter()
-            .find(|line| {
-                line.contains("chaos.sse_event") && line.contains("event.kind=response.failed")
-            })
-            .map(|_| Ok(()))
-            .unwrap_or(Err("missing chaos.sse_event".to_string()))
-    });
+    logs_assert(log_line_matching(
+        |line| line.contains("chaos.sse_event") && line.contains("event.kind=response.failed"),
+        "missing chaos.sse_event",
+    ));
 }
 
 #[tokio::test]
@@ -319,31 +333,21 @@ async fn process_sse_failed_event_logs_response_completed_parse_error() {
     )
     .await;
 
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "local shell done"),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
+    mount_local_shell_done(&server).await;
 
     submit_prompt(&chaos, "hello").await;
 
     wait_for_completion(&chaos).await;
 
-    logs_assert(|lines: &[&str]| {
-        lines
-            .iter()
-            .find(|line| {
-                line.contains("chaos.sse_event")
-                    && line.contains("event.kind=response.completed")
-                    && line.contains("error.message")
-                    && line.contains("failed to parse ResponseCompleted")
-            })
-            .map(|_| Ok(()))
-            .unwrap_or(Err("missing chaos.sse_event".to_string()))
-    });
+    logs_assert(log_line_matching(
+        |line| {
+            line.contains("chaos.sse_event")
+                && line.contains("event.kind=response.completed")
+                && line.contains("error.message")
+                && line.contains("failed to parse ResponseCompleted")
+        },
+        "missing chaos.sse_event",
+    ));
 }
 
 #[tokio::test]
@@ -373,21 +377,18 @@ async fn process_sse_emits_completed_telemetry() {
 
     wait_for_completion(&chaos).await;
 
-    logs_assert(|lines: &[&str]| {
-        lines
-            .iter()
-            .find(|line| {
-                line.contains("chaos.sse_event")
-                    && line.contains("event.kind=response.completed")
-                    && line.contains("input_token_count=3")
-                    && line.contains("output_token_count=5")
-                    && line.contains("cached_token_count=1")
-                    && line.contains("reasoning_token_count=2")
-                    && line.contains("tool_token_count=9")
-            })
-            .map(|_| Ok(()))
-            .unwrap_or(Err("missing response.completed telemetry".to_string()))
-    });
+    logs_assert(log_line_matching(
+        |line| {
+            line.contains("chaos.sse_event")
+                && line.contains("event.kind=response.completed")
+                && line.contains("input_token_count=3")
+                && line.contains("output_token_count=5")
+                && line.contains("cached_token_count=1")
+                && line.contains("reasoning_token_count=2")
+                && line.contains("tool_token_count=9")
+        },
+        "missing response.completed telemetry",
+    ));
 }
 
 #[tokio::test]
@@ -456,43 +457,18 @@ async fn handle_response_item_records_tool_result_for_custom_tool_call() {
         ]),
     )
     .await;
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "local shell done"),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
+    mount_local_shell_done(&server).await;
 
     submit_prompt(&chaos, "hello").await;
 
     wait_for_completed_provider_usage(&chaos).await;
 
-    logs_assert(|lines: &[&str]| {
-        let line = lines
-            .iter()
-            .find(|line| {
-                line.contains("chaos.tool_result") && line.contains("call_id=custom-tool-call")
-            })
-            .ok_or_else(|| "missing chaos.tool_result event".to_string())?;
-
-        if !line.contains("tool_name=unsupported_tool") {
-            return Err("missing tool_name field".to_string());
-        }
-        if !line.contains("arguments={\"key\":\"value\"}") {
-            return Err("missing arguments field".to_string());
-        }
-        if !line.contains("output=unsupported custom tool call: unsupported_tool") {
-            return Err("missing output field".to_string());
-        }
-        if !line.contains("success=false") {
-            return Err("missing success field".to_string());
-        }
-        assert_empty_mcp_tool_fields(line)?;
-
-        Ok(())
-    });
+    logs_assert(unsupported_tool_result_assertion(
+        "call_id=custom-tool-call",
+        "tool_name=unsupported_tool",
+        "arguments={\"key\":\"value\"}",
+        "output=unsupported custom tool call: unsupported_tool",
+    ));
 }
 
 #[tokio::test]
@@ -509,43 +485,18 @@ async fn handle_response_item_records_tool_result_for_function_call() {
     )
     .await;
 
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "local shell done"),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
+    mount_local_shell_done(&server).await;
 
     submit_prompt(&chaos, "hello").await;
 
     wait_for_completed_provider_usage(&chaos).await;
 
-    logs_assert(|lines: &[&str]| {
-        let line = lines
-            .iter()
-            .find(|line| {
-                line.contains("chaos.tool_result") && line.contains("call_id=function-call")
-            })
-            .ok_or_else(|| "missing chaos.tool_result event".to_string())?;
-
-        if !line.contains("tool_name=nonexistent") {
-            return Err("missing tool_name field".to_string());
-        }
-        if !line.contains("arguments={\"value\":1}") {
-            return Err("missing arguments field".to_string());
-        }
-        if !line.contains("output=unsupported call: nonexistent") {
-            return Err("missing output field".to_string());
-        }
-        if !line.contains("success=false") {
-            return Err("missing success field".to_string());
-        }
-        assert_empty_mcp_tool_fields(line)?;
-
-        Ok(())
-    });
+    logs_assert(unsupported_tool_result_assertion(
+        "call_id=function-call",
+        "tool_name=nonexistent",
+        "arguments={\"value\":1}",
+        "output=unsupported call: nonexistent",
+    ));
 }
 
 #[tokio::test]
@@ -572,14 +523,7 @@ async fn handle_response_item_records_tool_result_for_local_shell_missing_ids() 
     )
     .await;
 
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "local shell done"),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
+    mount_local_shell_done(&server).await;
 
     submit_prompt(&chaos, "hello").await;
 
@@ -619,14 +563,7 @@ async fn handle_response_item_records_tool_result_for_local_shell_call() {
     )
     .await;
 
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "local shell done"),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
+    mount_local_shell_done(&server).await;
 
     submit_prompt(&chaos, "hello").await;
 
@@ -709,14 +646,7 @@ async fn handle_container_exec_autoapprove_from_config_records_tool_decision() {
     )
     .await;
 
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "local shell done"),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
+    mount_local_shell_done(&server).await;
 
     let TestChaos {
         process: chaos,
@@ -745,27 +675,17 @@ async fn handle_container_exec_autoapprove_from_config_records_tool_decision() {
     ));
 }
 
-#[tokio::test]
-#[traced_test]
-async fn handle_container_exec_user_approved_records_tool_decision() {
+async fn run_supervised_local_shell_call(call_id: &str, prompt: &str, decision: ReviewDecision) {
     let server = start_mock_server().await;
     mount_sse_once(
         &server,
         sse(vec![
-            ev_local_shell_call("user_approved_call", "completed", vec!["/bin/date"]),
+            ev_local_shell_call(call_id, "completed", vec!["/bin/date"]),
             ev_completed("done"),
         ]),
     )
     .await;
-
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "local shell done"),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
+    mount_local_shell_done(&server).await;
 
     let TestChaos {
         process: chaos,
@@ -781,7 +701,7 @@ async fn handle_container_exec_user_approved_records_tool_decision() {
         .await
         .unwrap();
 
-    submit_prompt(&chaos, "approved").await;
+    submit_prompt(&chaos, prompt).await;
 
     let approval_event =
         wait_for_event(&chaos, |ev| matches!(ev, EventMsg::ExecApprovalRequest(_))).await;
@@ -793,12 +713,19 @@ async fn handle_container_exec_user_approved_records_tool_decision() {
         .submit(Op::ExecApproval {
             id: approval.effective_approval_id(),
             turn_id: None,
-            decision: ReviewDecision::Approved,
+            decision,
         })
         .await
         .unwrap();
 
     wait_for_completed_provider_usage(&chaos).await;
+}
+
+#[tokio::test]
+#[traced_test]
+async fn handle_container_exec_user_approved_records_tool_decision() {
+    run_supervised_local_shell_call("user_approved_call", "approved", ReviewDecision::Approved)
+        .await;
 
     logs_assert(tool_decision_assertion(
         "user_approved_call",
@@ -810,57 +737,12 @@ async fn handle_container_exec_user_approved_records_tool_decision() {
 #[tokio::test]
 #[traced_test]
 async fn handle_container_exec_user_approved_for_session_records_tool_decision() {
-    let server = start_mock_server().await;
-
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_local_shell_call("user_approved_session_call", "completed", vec!["/bin/date"]),
-            ev_completed("done"),
-        ]),
+    run_supervised_local_shell_call(
+        "user_approved_session_call",
+        "persist",
+        ReviewDecision::ApprovedForSession,
     )
     .await;
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "local shell done"),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
-
-    let TestChaos {
-        process: chaos,
-        home: _home,
-        cwd: _cwd,
-        process_table: _process_table,
-        ..
-    } = test_chaos()
-        .with_config(|config| {
-            config.permissions.approval_policy = Constrained::allow_any(ApprovalPolicy::Supervised);
-        })
-        .build(&server)
-        .await
-        .unwrap();
-
-    submit_prompt(&chaos, "persist").await;
-
-    let approval_event =
-        wait_for_event(&chaos, |ev| matches!(ev, EventMsg::ExecApprovalRequest(_))).await;
-    let EventMsg::ExecApprovalRequest(approval) = approval_event else {
-        panic!("expected ExecApprovalRequest event");
-    };
-
-    chaos
-        .submit(Op::ExecApproval {
-            id: approval.effective_approval_id(),
-            turn_id: None,
-            decision: ReviewDecision::ApprovedForSession,
-        })
-        .await
-        .unwrap();
-
-    wait_for_completed_provider_usage(&chaos).await;
 
     logs_assert(tool_decision_assertion(
         "user_approved_session_call",
@@ -872,57 +754,7 @@ async fn handle_container_exec_user_approved_for_session_records_tool_decision()
 #[tokio::test]
 #[traced_test]
 async fn handle_sandbox_error_user_approves_retry_records_tool_decision() {
-    let server = start_mock_server().await;
-
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_local_shell_call("sandbox_retry_call", "completed", vec!["/bin/date"]),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "local shell done"),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
-
-    let TestChaos {
-        process: chaos,
-        home: _home,
-        cwd: _cwd,
-        process_table: _process_table,
-        ..
-    } = test_chaos()
-        .with_config(|config| {
-            config.permissions.approval_policy = Constrained::allow_any(ApprovalPolicy::Supervised);
-        })
-        .build(&server)
-        .await
-        .unwrap();
-
-    submit_prompt(&chaos, "retry").await;
-
-    let approval_event =
-        wait_for_event(&chaos, |ev| matches!(ev, EventMsg::ExecApprovalRequest(_))).await;
-    let EventMsg::ExecApprovalRequest(approval) = approval_event else {
-        panic!("expected ExecApprovalRequest event");
-    };
-
-    chaos
-        .submit(Op::ExecApproval {
-            id: approval.effective_approval_id(),
-            turn_id: None,
-            decision: ReviewDecision::Approved,
-        })
-        .await
-        .unwrap();
-
-    wait_for_completed_provider_usage(&chaos).await;
+    run_supervised_local_shell_call("sandbox_retry_call", "retry", ReviewDecision::Approved).await;
 
     logs_assert(tool_decision_assertion(
         "sandbox_retry_call",
@@ -934,57 +766,7 @@ async fn handle_sandbox_error_user_approves_retry_records_tool_decision() {
 #[tokio::test]
 #[traced_test]
 async fn handle_container_exec_user_denies_records_tool_decision() {
-    let server = start_mock_server().await;
-
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_local_shell_call("user_denied_call", "completed", vec!["/bin/date"]),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
-
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "local shell done"),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
-    let TestChaos {
-        process: chaos,
-        home: _home,
-        cwd: _cwd,
-        process_table: _process_table,
-        ..
-    } = test_chaos()
-        .with_config(|config| {
-            config.permissions.approval_policy = Constrained::allow_any(ApprovalPolicy::Supervised);
-        })
-        .build(&server)
-        .await
-        .unwrap();
-
-    submit_prompt(&chaos, "deny").await;
-
-    let approval_event =
-        wait_for_event(&chaos, |ev| matches!(ev, EventMsg::ExecApprovalRequest(_))).await;
-    let EventMsg::ExecApprovalRequest(approval) = approval_event else {
-        panic!("expected ExecApprovalRequest event");
-    };
-
-    chaos
-        .submit(Op::ExecApproval {
-            id: approval.effective_approval_id(),
-            turn_id: None,
-            decision: ReviewDecision::Denied,
-        })
-        .await
-        .unwrap();
-
-    wait_for_completed_provider_usage(&chaos).await;
+    run_supervised_local_shell_call("user_denied_call", "deny", ReviewDecision::Denied).await;
 
     logs_assert(tool_decision_assertion(
         "user_denied_call",
@@ -996,57 +778,12 @@ async fn handle_container_exec_user_denies_records_tool_decision() {
 #[tokio::test]
 #[traced_test]
 async fn handle_sandbox_error_user_approves_for_session_records_tool_decision() {
-    let server = start_mock_server().await;
-
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_local_shell_call("sandbox_session_call", "completed", vec!["/bin/date"]),
-            ev_completed("done"),
-        ]),
+    run_supervised_local_shell_call(
+        "sandbox_session_call",
+        "persist",
+        ReviewDecision::ApprovedForSession,
     )
     .await;
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "local shell done"),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
-
-    let TestChaos {
-        process: chaos,
-        home: _home,
-        cwd: _cwd,
-        process_table: _process_table,
-        ..
-    } = test_chaos()
-        .with_config(|config| {
-            config.permissions.approval_policy = Constrained::allow_any(ApprovalPolicy::Supervised);
-        })
-        .build(&server)
-        .await
-        .unwrap();
-
-    submit_prompt(&chaos, "persist").await;
-
-    let approval_event =
-        wait_for_event(&chaos, |ev| matches!(ev, EventMsg::ExecApprovalRequest(_))).await;
-    let EventMsg::ExecApprovalRequest(approval) = approval_event else {
-        panic!("expected ExecApprovalRequest event");
-    };
-
-    chaos
-        .submit(Op::ExecApproval {
-            id: approval.effective_approval_id(),
-            turn_id: None,
-            decision: ReviewDecision::ApprovedForSession,
-        })
-        .await
-        .unwrap();
-
-    wait_for_completed_provider_usage(&chaos).await;
 
     logs_assert(tool_decision_assertion(
         "sandbox_session_call",
@@ -1058,58 +795,7 @@ async fn handle_sandbox_error_user_approves_for_session_records_tool_decision() 
 #[tokio::test]
 #[traced_test]
 async fn handle_sandbox_error_user_denies_records_tool_decision() {
-    let server = start_mock_server().await;
-
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_local_shell_call("sandbox_deny_call", "completed", vec!["/bin/date"]),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
-
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "local shell done"),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
-
-    let TestChaos {
-        process: chaos,
-        home: _home,
-        cwd: _cwd,
-        process_table: _process_table,
-        ..
-    } = test_chaos()
-        .with_config(|config| {
-            config.permissions.approval_policy = Constrained::allow_any(ApprovalPolicy::Supervised);
-        })
-        .build(&server)
-        .await
-        .unwrap();
-
-    submit_prompt(&chaos, "deny").await;
-
-    let approval_event =
-        wait_for_event(&chaos, |ev| matches!(ev, EventMsg::ExecApprovalRequest(_))).await;
-    let EventMsg::ExecApprovalRequest(approval) = approval_event else {
-        panic!("expected ExecApprovalRequest event");
-    };
-
-    chaos
-        .submit(Op::ExecApproval {
-            id: approval.effective_approval_id(),
-            turn_id: None,
-            decision: ReviewDecision::Denied,
-        })
-        .await
-        .unwrap();
-
-    wait_for_completed_provider_usage(&chaos).await;
+    run_supervised_local_shell_call("sandbox_deny_call", "deny", ReviewDecision::Denied).await;
 
     logs_assert(tool_decision_assertion(
         "sandbox_deny_call",

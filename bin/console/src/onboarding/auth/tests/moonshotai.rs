@@ -18,16 +18,6 @@ const PROVIDERS: [(&str, &str, &str, &str); 2] = [
     ),
 ];
 
-fn manual_entry_widget() -> (AccountsWidget, TempDir) {
-    let (mut widget, home) = widget_with_model_providers(built_in_model_providers());
-    // Exercise manual entry without reading the developer's exported API keys.
-    // Registry-to-widget environment metadata is checked separately below.
-    for provider in &mut widget.providers {
-        provider.env_key = None;
-    }
-    (widget, home)
-}
-
 fn provider_index(widget: &AccountsWidget, id: &str) -> usize {
     widget
         .providers

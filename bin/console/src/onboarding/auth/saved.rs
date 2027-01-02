@@ -149,11 +149,8 @@ impl AccountsWidget {
     pub(super) fn render_pick_account(&self, area: Rect, buf: &mut Buffer) {
         let AccountPicker { rows, selected } = &self.accounts;
         let error = self.error_message();
-        let reserved = if error.is_some() { 8 } else { 6 };
-        let visible = usize::from(area.height.saturating_sub(reserved) / 2).max(1);
-        let start = selected
-            .saturating_sub(visible / 2)
-            .min(rows.len().saturating_sub(visible));
+        let (visible, start) =
+            super::picker_window(area.height, error.is_some(), 2, *selected, rows.len());
         let end = (start + visible).min(rows.len());
         let mut header = vec!["  Saved accounts".bold()];
         if rows.len() > visible {

@@ -96,16 +96,7 @@ async fn an_answered_ask_is_resolved_under_the_id_it_was_raised_with() {
         decision.await.unwrap(),
         chaos_ipc::protocol::ReviewDecision::Approved
     );
-    let ours = async {
-        let mut seen = Vec::new();
-        while seen.len() < 2 {
-            let event = rx.recv().await.unwrap();
-            if event.process_id == session.conversation_id {
-                seen.push(event.activity);
-            }
-        }
-        seen
-    };
+    let ours = session_activities(&mut rx, session.conversation_id, 2);
     let seen = tokio::time::timeout(Duration::from_secs(5), ours)
         .await
         .expect("the ask and its answer never reached the bus");
@@ -136,16 +127,7 @@ async fn model_requests_end_with_their_usage_or_as_failed() {
         ..Default::default()
     }));
     drop(ModelRequest::start(process_id, 2, "model-a"));
-    let ours = async {
-        let mut seen = Vec::new();
-        while seen.len() < 4 {
-            let event = rx.recv().await.unwrap();
-            if event.process_id == process_id {
-                seen.push(event.activity);
-            }
-        }
-        seen
-    };
+    let ours = session_activities(&mut rx, process_id, 4);
     let seen = tokio::time::timeout(Duration::from_secs(5), ours)
         .await
         .expect("model requests never reached the bus");
@@ -290,19 +272,12 @@ async fn ours(
     process_id: ProcessId,
     n: usize,
 ) -> Vec<Activity> {
-    let collect = async {
-        let mut seen = Vec::new();
-        while seen.len() < n {
-            let event = rx.recv().await.unwrap();
-            if event.process_id == process_id {
-                seen.push(event.activity);
-            }
-        }
-        seen
-    };
-    tokio::time::timeout(Duration::from_secs(5), collect)
-        .await
-        .expect("activity never reached the bus")
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        session_activities(rx, process_id, n),
+    )
+    .await
+    .expect("activity never reached the bus")
 }
 
 #[tokio::test]

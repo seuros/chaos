@@ -3,7 +3,6 @@ use std::time::Duration;
 use std::time::Instant;
 
 use chaos_parrot::sanitize::JsonSchema;
-use chaos_parrot::sanitize::ResponsesApiTool;
 use serde::Deserialize;
 
 use crate::client_common::tools::ToolSpec;
@@ -103,22 +102,16 @@ pub(crate) fn tool() -> ToolSpec {
             },
         ),
     ]);
-    ToolSpec::Function(ResponsesApiTool {
-        name: TOOL_NAME.to_string(),
-        description: "Resume an owner-fenced, persisted attested review state \
-            machine. It never respawns an acknowledged attempt and retries an \
-            acknowledgement-unknown submission with byte-identical arguments, \
-            idempotency key, and protected provenance."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["run_id".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        TOOL_NAME,
+        "Resume an owner-fenced, persisted attested review state \
+         machine. It never respawns an acknowledged attempt and retries an \
+         acknowledgement-unknown submission with byte-identical arguments, \
+         idempotency key, and protected provenance.",
+        properties,
+        Some(vec!["run_id".to_string()]),
+        None,
+    )
 }
 
 fn anyhow_model_error(error: anyhow::Error) -> FunctionCallError {

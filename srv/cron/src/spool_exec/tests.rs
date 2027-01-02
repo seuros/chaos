@@ -1,5 +1,3 @@
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Mutex;
 
 use super::*;
@@ -7,13 +5,12 @@ use crate::CronScope;
 use crate::job::CronJob;
 use crate::job::JobKind;
 use crate::provider::BackendCronStorage;
+use crate::test_support::SpoolFuture;
+use crate::test_support::sqlite_provider;
 use chaos_abi::SpoolBackend;
-use chaos_abi::SpoolError;
 use chaos_abi::SpoolItem;
 use chaos_abi::SpoolStatusReport;
 use chaos_abi::TurnRequest;
-use chaos_vfs::ChaosVfs;
-use chaos_vfs::MountConfig;
 
 /// Scripted backend: each poll pops the next phase from the queue.
 struct MockBackend {
@@ -35,17 +32,11 @@ impl SpoolBackend for MockBackend {
         "mock"
     }
 
-    fn submit(
-        &self,
-        _items: Vec<(String, TurnRequest)>,
-    ) -> Pin<Box<dyn Future<Output = Result<String, SpoolError>> + Send + '_>> {
+    fn submit(&self, _items: Vec<(String, TurnRequest)>) -> SpoolFuture<'_, String> {
         Box::pin(async { Ok("mock-batch".into()) })
     }
 
-    fn poll(
-        &self,
-        _batch_id: &str,
-    ) -> Pin<Box<dyn Future<Output = Result<SpoolStatusReport, SpoolError>> + Send + '_>> {
+    fn poll(&self, _batch_id: &str) -> SpoolFuture<'_, SpoolStatusReport> {
         let next = self
             .phases
             .lock()
@@ -64,18 +55,12 @@ impl SpoolBackend for MockBackend {
         })
     }
 
-    fn fetch_results(
-        &self,
-        _batch_id: &str,
-    ) -> Pin<Box<dyn Future<Output = Result<Vec<SpoolItem>, SpoolError>> + Send + '_>> {
+    fn fetch_results(&self, _batch_id: &str) -> SpoolFuture<'_, Vec<SpoolItem>> {
         let results = self.results.clone();
         Box::pin(async move { Ok(results) })
     }
 
-    fn cancel(
-        &self,
-        _batch_id: &str,
-    ) -> Pin<Box<dyn Future<Output = Result<(), SpoolError>> + Send + '_>> {
+    fn cancel(&self, _batch_id: &str) -> SpoolFuture<'_, ()> {
         Box::pin(async { Ok(()) })
     }
 }
@@ -159,10 +144,7 @@ async fn spool_executor_drives_in_progress_then_completion() {
     use chaos_abi::TurnOutput;
     use chaos_abi::TurnResult;
 
-    let tmp = tempfile::tempdir().expect("tmp");
-    let provider = ChaosVfs::from_config(MountConfig::sqlite_home(tmp.path()))
-        .await
-        .expect("provider");
+    let (_tmp, provider) = sqlite_provider().await;
     let pool = provider.sqlite_pool().expect("sqlite pool");
     seed_row(&pool, "manifest-A").await;
     seed_cron_row(&pool, "job-1", "manifest-A").await;
@@ -211,10 +193,7 @@ async fn spool_executor_drives_in_progress_then_completion() {
 
 #[tokio::test]
 async fn spool_executor_persists_failure_and_error_message() {
-    let tmp = tempfile::tempdir().expect("tmp");
-    let provider = ChaosVfs::from_config(MountConfig::sqlite_home(tmp.path()))
-        .await
-        .expect("provider");
+    let (_tmp, provider) = sqlite_provider().await;
     let pool = provider.sqlite_pool().expect("sqlite pool");
     let store = BackendSpoolStore::from_provider(&provider);
     let cron_store = BackendCronStorage::from_provider(&provider);
@@ -246,17 +225,11 @@ impl SpoolBackend for LatePollBackend {
         "mock"
     }
 
-    fn submit(
-        &self,
-        _items: Vec<(String, TurnRequest)>,
-    ) -> Pin<Box<dyn Future<Output = Result<String, SpoolError>> + Send + '_>> {
+    fn submit(&self, _items: Vec<(String, TurnRequest)>) -> SpoolFuture<'_, String> {
         Box::pin(async { Ok("mock-batch".into()) })
     }
 
-    fn poll(
-        &self,
-        _batch_id: &str,
-    ) -> Pin<Box<dyn Future<Output = Result<SpoolStatusReport, SpoolError>> + Send + '_>> {
+    fn poll(&self, _batch_id: &str) -> SpoolFuture<'_, SpoolStatusReport> {
         Box::pin(async move {
             sqlx::query(
                 "UPDATE spool_jobs SET status = 'Completed', result_json = '[]' \
@@ -272,27 +245,18 @@ impl SpoolBackend for LatePollBackend {
         })
     }
 
-    fn fetch_results(
-        &self,
-        _batch_id: &str,
-    ) -> Pin<Box<dyn Future<Output = Result<Vec<SpoolItem>, SpoolError>> + Send + '_>> {
+    fn fetch_results(&self, _batch_id: &str) -> SpoolFuture<'_, Vec<SpoolItem>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 
-    fn cancel(
-        &self,
-        _batch_id: &str,
-    ) -> Pin<Box<dyn Future<Output = Result<(), SpoolError>> + Send + '_>> {
+    fn cancel(&self, _batch_id: &str) -> SpoolFuture<'_, ()> {
         Box::pin(async { Ok(()) })
     }
 }
 
 #[tokio::test]
 async fn late_poll_cannot_rewrite_a_completed_row() {
-    let tmp = tempfile::tempdir().expect("tmp");
-    let provider = ChaosVfs::from_config(MountConfig::sqlite_home(tmp.path()))
-        .await
-        .expect("provider");
+    let (_tmp, provider) = sqlite_provider().await;
     let pool = provider.sqlite_pool().expect("sqlite pool");
     seed_row(&pool, "manifest-late").await;
     seed_cron_row(&pool, "job-1", "manifest-late").await;

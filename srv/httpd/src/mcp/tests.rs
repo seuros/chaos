@@ -58,21 +58,60 @@ where
         .serve(post_as(token, None, initialize()))
         .await
         .unwrap();
-    let session = response.headers()["mcp-session-id"]
-        .to_str()
-        .unwrap()
-        .to_owned();
+    let session = session_id(&response);
     answer(response).await;
+    notify_initialized(service, token, &session).await;
+    session
+}
+
+async fn notify_initialized<S>(service: &S, token: &str, session: &str)
+where
+    S: Service<Request, Output = Response>,
+    S::Error: std::fmt::Debug,
+{
     let response = service
         .serve(post_as(
             token,
-            Some(&session),
+            Some(session),
             json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
         ))
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::ACCEPTED);
-    session
+}
+
+fn session_id(response: &Response) -> String {
+    response.headers()["mcp-session-id"]
+        .to_str()
+        .unwrap()
+        .to_owned()
+}
+
+async fn call_tool<S>(service: &S, token: &str, session: &str, id: u64, name: &str) -> Value
+where
+    S: Service<Request, Output = Response>,
+    S::Error: std::fmt::Debug,
+{
+    ask(
+        service,
+        token,
+        session,
+        json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+               "params":{"name":name,"arguments":{}}}),
+    )
+    .await
+}
+
+async fn ask<S>(service: &S, token: &str, session: &str, message: Value) -> Value
+where
+    S: Service<Request, Output = Response>,
+    S::Error: std::fmt::Debug,
+{
+    let response = service
+        .serve(post_as(token, Some(session), message))
+        .await
+        .unwrap();
+    answer(response).await
 }
 
 fn initialize() -> Value {
@@ -458,34 +497,23 @@ async fn authenticated_factory_lists_tools_resources_tasks_and_independent_sessi
     let mut ids = Vec::new();
     for _ in 0..2 {
         let response = service.serve(post(None, initialize())).await.unwrap();
-        let session = response.headers()["mcp-session-id"]
-            .to_str()
-            .unwrap()
-            .to_owned();
+        let session = session_id(&response);
         let initialized = answer(response).await;
         assert_eq!(initialized["result"]["protocolVersion"], "2025-11-25");
         assert!(initialized["result"]["capabilities"]["tasks"].is_object());
-        let response = service
-            .serve(post(
-                Some(&session),
-                json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-            ))
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::ACCEPTED);
+        notify_initialized(&service, "test-token", &session).await;
         for (method, key) in [
             ("tools/list", "tools"),
             ("resources/list", "resources"),
             ("tasks/list", "tasks"),
         ] {
-            let response = service
-                .serve(post(
-                    Some(&session),
-                    json!({"jsonrpc":"2.0","id":2,"method":method}),
-                ))
-                .await
-                .unwrap();
-            let result = answer(response).await;
+            let result = ask(
+                &service,
+                "test-token",
+                &session,
+                json!({"jsonrpc":"2.0","id":2,"method":method}),
+            )
+            .await;
             assert!(result.get("error").is_none(), "{result}");
             assert!(result["result"][key].is_array(), "{result}");
             if key != "tasks" {
@@ -498,14 +526,14 @@ async fn authenticated_factory_lists_tools_resources_tasks_and_independent_sessi
 
     // The operator trust and import tools are listed, but only the operator token's
     // principal reaches them through the real transport.
-    let response = service
-        .serve(post(
-            Some(&ids[0]),
-            json!({"jsonrpc":"2.0","id":4,"method":"tools/list"}),
-        ))
-        .await
-        .unwrap();
-    let tools = answer(response).await["result"]["tools"].clone();
+    let tools = ask(
+        &service,
+        "test-token",
+        &ids[0],
+        json!({"jsonrpc":"2.0","id":4,"method":"tools/list"}),
+    )
+    .await["result"]["tools"]
+        .clone();
     for name in [
         "trust_list",
         "trust_show",
@@ -536,53 +564,19 @@ async fn authenticated_factory_lists_tools_resources_tasks_and_independent_sessi
             "{name} missing from {tools}"
         );
     }
-    let response = service
-        .serve(post(
-            Some(&ids[0]),
-            json!({"jsonrpc":"2.0","id":5,"method":"tools/call",
-                   "params":{"name":"trust_list","arguments":{}}}),
-        ))
-        .await
-        .unwrap();
-    let refused = answer(response).await;
+    let refused = call_tool(&service, "test-token", &ids[0], 5, "trust_list").await;
     assert_eq!(refused["result"]["isError"], true, "{refused}");
     let operator = open_session(&service, "operator-token").await;
-    let response = service
-        .serve(post_as(
-            "operator-token",
-            Some(&operator),
-            json!({"jsonrpc":"2.0","id":5,"method":"tools/call",
-                   "params":{"name":"trust_list","arguments":{}}}),
-        ))
-        .await
-        .unwrap();
-    let listed = answer(response).await;
+    let listed = call_tool(&service, "operator-token", &operator, 5, "trust_list").await;
     assert!(listed.get("error").is_none(), "{listed}");
     assert_ne!(listed["result"]["isError"], true, "{listed}");
     assert!(
         listed["result"]["structuredContent"]["entries"].is_array(),
         "{listed}"
     );
-    let response = service
-        .serve(post(
-            Some(&ids[0]),
-            json!({"jsonrpc":"2.0","id":6,"method":"tools/call",
-                   "params":{"name":"mcp_list","arguments":{}}}),
-        ))
-        .await
-        .unwrap();
-    let refused = answer(response).await;
+    let refused = call_tool(&service, "test-token", &ids[0], 6, "mcp_list").await;
     assert_eq!(refused["result"]["isError"], true, "{refused}");
-    let response = service
-        .serve(post_as(
-            "operator-token",
-            Some(&operator),
-            json!({"jsonrpc":"2.0","id":6,"method":"tools/call",
-                   "params":{"name":"mcp_list","arguments":{}}}),
-        ))
-        .await
-        .unwrap();
-    let listed = answer(response).await;
+    let listed = call_tool(&service, "operator-token", &operator, 6, "mcp_list").await;
     assert_ne!(listed["result"]["isError"], true, "{listed}");
     assert!(
         listed["result"]["structuredContent"]["servers"].is_array(),
@@ -608,14 +602,14 @@ async fn authenticated_factory_lists_tools_resources_tasks_and_independent_sessi
         StatusCode::NO_CONTENT
     );
     assert_eq!(sessions.session_count(), 2);
-    let response = service
-        .serve(post(
-            Some(&ids[1]),
-            json!({"jsonrpc":"2.0","id":3,"method":"tasks/list"}),
-        ))
-        .await
-        .unwrap();
-    assert!(answer(response).await["result"]["tasks"].is_array());
+    let tasks = ask(
+        &service,
+        "test-token",
+        &ids[1],
+        json!({"jsonrpc":"2.0","id":3,"method":"tasks/list"}),
+    )
+    .await;
+    assert!(tasks["result"]["tasks"].is_array());
     state.shutdown_sessions().await;
     assert_eq!(sessions.session_count(), 0);
     assert_eq!(
@@ -651,10 +645,7 @@ async fn sdk_pins_principal_to_session_and_explicit_nonlocal_origin() {
     )
     .unwrap();
     let response = service.handle(post(None, initialize())).await;
-    let session = response.headers()["mcp-session-id"]
-        .to_str()
-        .unwrap()
-        .to_owned();
+    let session = session_id(&response);
     answer(response).await;
     for method in ["GET", "DELETE", "POST"] {
         let mut wrong_owner = if method == "POST" {
@@ -711,10 +702,7 @@ async fn sdk_bounds_sessions_and_streams_without_treating_disconnect_as_delete()
     )
     .unwrap();
     let response = service.handle(post(None, initialize())).await;
-    let session = response.headers()["mcp-session-id"]
-        .to_str()
-        .unwrap()
-        .to_owned();
+    let session = session_id(&response);
     answer(response).await;
     let get = || {
         let mut request = request("GET", Some("test-token"), Body::empty());
@@ -747,14 +735,14 @@ async fn operator_tools_are_absent_without_an_operator_token() {
     let (_home, state) = mount_with(&mcp_cli()).await;
     let service = crate::api::http_service(state.clone());
     let session = open_session(&service, "test-token").await;
-    let response = service
-        .serve(post(
-            Some(&session),
-            json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
-        ))
-        .await
-        .unwrap();
-    let tools = answer(response).await["result"]["tools"].clone();
+    let tools = ask(
+        &service,
+        "test-token",
+        &session,
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+    )
+    .await["result"]["tools"]
+        .clone();
     assert!(
         !tools
             .as_array()

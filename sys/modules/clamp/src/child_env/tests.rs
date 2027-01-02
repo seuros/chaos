@@ -16,6 +16,17 @@ fn env_of(cmd: &Command) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
+pub(crate) fn assert_env_removed(command: &Command, names: &[&str]) {
+    for name in names {
+        assert!(
+            command
+                .as_std()
+                .get_envs()
+                .any(|(key, value)| key == *name && value.is_none())
+        );
+    }
+}
+
 #[test]
 fn strips_parent_session_and_owns_resume_and_stream_timeout() {
     let mut cmd = Command::new("claude");

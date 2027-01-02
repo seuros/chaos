@@ -465,14 +465,9 @@ macro_rules! postgres_case {
     ($postgres:ident, $assertion:ident) => {
         #[tokio::test]
         async fn $postgres() {
-            let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
-                eprintln!("skipping PostgreSQL billing validation; TEST_DATABASE_URL is not set");
+            let Some(store) = postgres_store("billing").await else {
                 return;
             };
-            let pool = chaos_proc::open_runtime_db_postgres_url(&url)
-                .await
-                .unwrap();
-            let store = crate::PostgresJournalStore::new(pool);
             $assertion(&store).await;
         }
     };

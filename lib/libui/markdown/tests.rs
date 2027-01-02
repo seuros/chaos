@@ -44,12 +44,7 @@ fn append_markdown_preserves_full_text_line() {
         1,
         "expected a single rendered line for plain text"
     );
-    let rendered: String = out
-        .iter()
-        .flat_map(|l| l.spans.iter())
-        .map(|s| s.content.clone())
-        .collect::<Vec<_>>()
-        .join("");
+    let rendered = plain_line_strings(&out).concat();
     assert_eq!(
         rendered,
         "Hi! How can I help with FreeChaOS today? Want me to explore the repo, run tests, or work on a specific change?"

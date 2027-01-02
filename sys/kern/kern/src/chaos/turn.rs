@@ -331,11 +331,7 @@ async fn run_turn_inner(
         return None;
     }
 
-    let event = EventMsg::TurnStarted(TurnStartedEvent {
-        turn_id: turn_context.sub_id.clone(),
-        model_context_window: turn_context.model_context_window(),
-        collaboration_mode_kind: turn_context.collaboration_mode.mode,
-    });
+    let event = turn_context.turn_started_event();
     sess.send_event(&turn_context, event).await;
     let _mcp_tools = if turn_context.apps_enabled() {
         match sess

@@ -16,8 +16,8 @@ use crate::tui::{self, TuiEvent};
 
 use super::pager_view::PagerView;
 use super::{
-    KEY_CTRL_C, KEY_CTRL_T, KEY_ENTER, KEY_ESC, KEY_LEFT, KEY_Q, KEY_RIGHT, PAGER_KEY_HINTS,
-    PagerOverlay, render_key_hints, render_offset_content,
+    KEY_CTRL_C, KEY_CTRL_T, KEY_ENTER, KEY_ESC, KEY_LEFT, KEY_Q, KEY_RIGHT, PagerOverlay,
+    render_hint_lines, render_offset_content,
 };
 
 enum Content {
@@ -307,10 +307,6 @@ impl PagerOverlay for TranscriptOverlay {
     }
 
     fn render_hints(&self, area: Rect, buf: &mut Buffer) {
-        let line1 = Rect::new(area.x, area.y, area.width, 1);
-        let line2 = Rect::new(area.x, area.y.saturating_add(1), area.width, 1);
-        render_key_hints(line1, buf, PAGER_KEY_HINTS);
-
         let mut pairs: Vec<(&[KeyBinding], &str)> = vec![(&[KEY_Q], "to quit")];
         if self.highlight_cell.is_some() {
             pairs.push((&[KEY_ESC, KEY_LEFT], "to edit prev"));
@@ -319,6 +315,6 @@ impl PagerOverlay for TranscriptOverlay {
         } else {
             pairs.push((&[KEY_ESC], "to edit prev"));
         }
-        render_key_hints(line2, buf, &pairs);
+        render_hint_lines(area, buf, &pairs);
     }
 }

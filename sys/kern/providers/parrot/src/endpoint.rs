@@ -4,4 +4,4 @@ pub mod models;
 pub mod responses;
 mod session;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;

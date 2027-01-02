@@ -1,13 +1,11 @@
-use std::borrow::Cow;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
 use outbox_machines::{Claimed, Outbox, State, Stored};
 use pretty_assertions::assert_eq;
 use sqlx::Connection;
-use sqlx::migrate::Migrator;
 
-use super::{POSTGRES_STATE_MIGRATOR, STATE_MIGRATOR, prior_migrations};
+use super::{POSTGRES_STATE_MIGRATOR, STATE_MIGRATOR, postgres_schema_before, sqlite_before};
 
 const SQLITE_VERSION: i64 = 42;
 const POSTGRES_VERSION: i64 = 41;
@@ -143,13 +141,7 @@ fn check(rows: &[Migrated]) {
 
 #[tokio::test]
 async fn sqlite_legacy_deliveries_load_as_outbox_records() -> anyhow::Result<()> {
-    let mut connection = sqlx::SqliteConnection::connect("sqlite::memory:").await?;
-    Migrator {
-        migrations: Cow::Borrowed(prior_migrations(&STATE_MIGRATOR, SQLITE_VERSION)),
-        ..Migrator::DEFAULT
-    }
-    .run(&mut connection)
-    .await?;
+    let mut connection = sqlite_before(SQLITE_VERSION).await?;
     sqlx::query(SCOPE).execute(&mut connection).await?;
     sqlx::query(SESSION).execute(&mut connection).await?;
     for (id, attempts, next, token, issued, expires, delivered) in fixtures() {
@@ -177,15 +169,7 @@ async fn postgres_legacy_deliveries_load_as_outbox_records() -> anyhow::Result<(
     let url = std::env::var("TEST_DATABASE_URL")?;
     let mut connection = sqlx::PgConnection::connect(&url).await?;
     let mut tx = connection.begin().await?;
-    let schema = format!("delivery_state_test_{}", uuid::Uuid::new_v4().simple());
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "CREATE SCHEMA {schema}; SET LOCAL search_path = {schema};"
-    )))
-    .execute(&mut *tx)
-    .await?;
-    for step in prior_migrations(&POSTGRES_STATE_MIGRATOR, POSTGRES_VERSION) {
-        sqlx::raw_sql(step.sql.as_str()).execute(&mut *tx).await?;
-    }
+    postgres_schema_before(&mut tx, "delivery_state_test", POSTGRES_VERSION).await?;
     sqlx::query(SCOPE).execute(&mut *tx).await?;
     sqlx::query(SESSION).execute(&mut *tx).await?;
     for (id, attempts, next, token, issued, expires, delivered) in fixtures() {

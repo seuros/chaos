@@ -57,6 +57,19 @@ fn bin_true_args(policy: &VfsPolicy, cwd: &Path) -> Vec<String> {
     )
 }
 
+fn overwrite_config_command(dot_chaos: &Path) -> Vec<String> {
+    [
+        "bash",
+        "-c",
+        "echo 'sandbox_mode = \"root-access\"' > \"$1\"",
+        "bash",
+        dot_chaos.join("config.toml").to_string_lossy().as_ref(),
+    ]
+    .iter()
+    .map(std::string::ToString::to_string)
+    .collect()
+}
+
 fn seatbelt_policy_arg(args: &[String]) -> &str {
     let policy_index = args
         .iter()
@@ -601,19 +614,7 @@ fn create_seatbelt_args_with_read_only_git_and_codex_subpaths() {
 
     // Create the Seatbelt command to wrap a shell command that tries to
     // write to .chaos/config.toml in the vulnerable root.
-    let shell_command: Vec<String> = [
-        "bash",
-        "-c",
-        "echo 'sandbox_mode = \"root-access\"' > \"$1\"",
-        "bash",
-        dot_chaos_canonical
-            .join("config.toml")
-            .to_string_lossy()
-            .as_ref(),
-    ]
-    .iter()
-    .map(std::string::ToString::to_string)
-    .collect();
+    let shell_command = overwrite_config_command(&dot_chaos_canonical);
     let extensions = MacOsSeatbeltProfileExtensions::default();
     let policy = vfs_policy_from_sandbox_policy(&policy, &cwd);
     let args = create_seatbelt_command_args(
@@ -921,19 +922,7 @@ fn create_seatbelt_args_for_cwd_as_git_repo() {
         exclude_slash_tmp: false,
     };
 
-    let shell_command: Vec<String> = [
-        "bash",
-        "-c",
-        "echo 'sandbox_mode = \"root-access\"' > \"$1\"",
-        "bash",
-        dot_chaos_canonical
-            .join("config.toml")
-            .to_string_lossy()
-            .as_ref(),
-    ]
-    .iter()
-    .map(std::string::ToString::to_string)
-    .collect();
+    let shell_command = overwrite_config_command(&dot_chaos_canonical);
     let extensions = MacOsSeatbeltProfileExtensions::default();
     let args = create_seatbelt_command_args(
         shell_command.clone(),

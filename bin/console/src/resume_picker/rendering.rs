@@ -204,6 +204,10 @@ fn push_column_header(spans: &mut Vec<Span<'static>>, text: &str, width: usize) 
     spans.push("  ".into());
 }
 
+fn empty_column(width: usize) -> Span<'static> {
+    Span::from(format!("{empty:<width$}", empty = "-")).dim()
+}
+
 pub(super) fn render_column_headers(
     frame: &mut crate::custom_terminal::Frame,
     area: Rect,
@@ -282,45 +286,29 @@ pub(super) fn render_list(
         let branch_span = if !visibility.show_branch {
             None
         } else if branch_label.is_empty() {
-            Some(
-                Span::from(format!(
-                    "{empty:<width$}",
-                    empty = "-",
-                    width = max_branch_width
-                ))
-                .dim(),
-            )
+            Some(empty_column(max_branch_width))
         } else {
             Some(Span::from(format!("{branch_label:<max_branch_width$}")).cyan())
         };
         let cwd_span = if !visibility.show_cwd {
             None
         } else if cwd_label.is_empty() {
-            Some(
-                Span::from(format!(
-                    "{empty:<width$}",
-                    empty = "-",
-                    width = max_cwd_width
-                ))
-                .dim(),
-            )
+            Some(empty_column(max_cwd_width))
         } else {
             Some(Span::from(format!("{cwd_label:<max_cwd_width$}")).dim())
         };
 
         let mut preview_width = area.width as usize;
         preview_width = preview_width.saturating_sub(marker_width);
-        if visibility.show_created {
-            preview_width = preview_width.saturating_sub(max_created_width + 2);
-        }
-        if visibility.show_updated {
-            preview_width = preview_width.saturating_sub(max_updated_width + 2);
-        }
-        if visibility.show_branch {
-            preview_width = preview_width.saturating_sub(max_branch_width + 2);
-        }
-        if visibility.show_cwd {
-            preview_width = preview_width.saturating_sub(max_cwd_width + 2);
+        for (shown, width) in [
+            (visibility.show_created, max_created_width),
+            (visibility.show_updated, max_updated_width),
+            (visibility.show_branch, max_branch_width),
+            (visibility.show_cwd, max_cwd_width),
+        ] {
+            if shown {
+                preview_width = preview_width.saturating_sub(width + 2);
+            }
         }
         let add_leading_gap = !visibility.show_created
             && !visibility.show_updated
@@ -331,20 +319,11 @@ pub(super) fn render_list(
         }
         let preview = truncate_text(row.display_preview(), preview_width);
         let mut spans: Vec<Span> = vec![marker];
-        if let Some(created) = created_span {
-            spans.push(created);
-            spans.push("  ".into());
-        }
-        if let Some(updated) = updated_span {
-            spans.push(updated);
-            spans.push("  ".into());
-        }
-        if let Some(branch) = branch_span {
-            spans.push(branch);
-            spans.push("  ".into());
-        }
-        if let Some(cwd) = cwd_span {
-            spans.push(cwd);
+        for span in [created_span, updated_span, branch_span, cwd_span]
+            .into_iter()
+            .flatten()
+        {
+            spans.push(span);
             spans.push("  ".into());
         }
         if add_leading_gap {
@@ -359,8 +338,7 @@ pub(super) fn render_list(
     }
 
     if state.pagination.loading.is_pending() && y < area.y.saturating_add(area.height) {
-        let loading_line: Line =
-            vec!["  ".into(), "Loading older sessions…".italic().dim()].into();
+        let loading_line: Line = vec!["  ".into(), "Loading older sessions…".italic().dim()].into();
         let rect = Rect::new(area.x, y, area.width, 1);
         frame.render_widget(loading_line, rect);
     }

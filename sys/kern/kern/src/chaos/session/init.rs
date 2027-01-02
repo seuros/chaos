@@ -869,15 +869,7 @@ impl Session {
             .list_all_tools()
             .instrument(info_span!("session_init.mcp_tools"))
             .await;
-        let catalog_tools = mcp_tools
-            .values()
-            .map(|tool_info| {
-                (
-                    tool_info.server_name.clone(),
-                    chaos_mcp_runtime::catalog_conv::mcp_tool_info_to_catalog_tool(tool_info),
-                )
-            })
-            .collect();
+        let catalog_tools = crate::chaos::mcp_integration::mcp_catalog_tools(&mcp_tools);
         sess.services
             .mcp_registry
             .bootstrap(

@@ -10,7 +10,6 @@
 //! without sandboxing. Each platform will get its own alcatraz sandbox
 //! implementation selected by the `alcatraz` facade.
 use crate::exec::ExecToolCallOutput;
-use crate::exec::StreamOutput;
 use crate::tools::sandboxing::Approvable;
 use crate::tools::sandboxing::ApprovalCtx;
 use crate::tools::sandboxing::ExecApprovalRequirement;
@@ -58,25 +57,12 @@ impl ApplyPatchRuntime {
     fn run_unsandboxed(req: &ApplyPatchRequest) -> Result<ExecToolCallOutput, ToolError> {
         let start = Instant::now();
         match chaos_diff::apply_action(&req.action) {
-            Ok(summary) => Ok(ExecToolCallOutput {
-                exit_code: 0,
-                stdout: StreamOutput::new(summary.clone()),
-                stderr: StreamOutput::new(String::new()),
-                aggregated_output: StreamOutput::new(summary),
-                duration: start.elapsed(),
-                timed_out: false,
-            }),
-            Err(e) => {
-                let stderr = e.to_string();
-                Ok(ExecToolCallOutput {
-                    exit_code: 1,
-                    stdout: StreamOutput::new(String::new()),
-                    stderr: StreamOutput::new(stderr.clone()),
-                    aggregated_output: StreamOutput::new(stderr),
-                    duration: start.elapsed(),
-                    timed_out: false,
-                })
-            }
+            Ok(summary) => Ok(ExecToolCallOutput::from_stdout(0, summary, start.elapsed())),
+            Err(e) => Ok(ExecToolCallOutput::from_stderr(
+                1,
+                e.to_string(),
+                start.elapsed(),
+            )),
         }
     }
 }

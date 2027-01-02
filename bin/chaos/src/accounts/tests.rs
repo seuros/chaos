@@ -1,6 +1,6 @@
 use super::{
-    AccountUsagePayload, grpc_web_status, parse_openai_usage, parse_xai_usage, safe_format_key,
-    unix_now,
+    AccountUsagePayload, AccountUsageSnapshot, grpc_web_status, parse_openai_usage,
+    parse_xai_usage, safe_format_key, unix_now,
 };
 use serde_json::json;
 
@@ -34,6 +34,18 @@ fn parses_openai_subscription_windows() {
     assert_eq!(snapshot.windows[1].used_percent, 25.5);
 }
 
+fn parse_xai_frame(protobuf: &[u8]) -> AccountUsageSnapshot {
+    parse_xai_usage(&AccountUsagePayload::Bytes(grpc_frame(0, protobuf)))
+        .expect("usage should parse")
+}
+
+fn grpc_frame(flag: u8, payload: &[u8]) -> Vec<u8> {
+    let mut body = vec![flag];
+    body.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    body.extend_from_slice(payload);
+    body
+}
+
 #[test]
 fn parses_xai_subscription_percentage_and_reset() {
     let reset_at = unix_now() + 3_600;
@@ -42,10 +54,7 @@ fn parses_xai_subscription_percentage_and_reset() {
     protobuf.push(0x10);
     append_varint(&mut protobuf, reset_at as u64);
 
-    let mut body = vec![0];
-    body.extend_from_slice(&(protobuf.len() as u32).to_be_bytes());
-    body.extend_from_slice(&protobuf);
-    let snapshot = parse_xai_usage(&AccountUsagePayload::Bytes(body)).expect("usage should parse");
+    let snapshot = parse_xai_frame(&protobuf);
 
     assert_eq!(snapshot.provider, "xai");
     assert_eq!(snapshot.windows[0].used_percent, 100.0);
@@ -65,10 +74,7 @@ fn parses_omitted_xai_percentage_as_zero_usage() {
     ];
     protobuf.extend_from_slice(&timestamp);
 
-    let mut body = vec![0];
-    body.extend_from_slice(&(protobuf.len() as u32).to_be_bytes());
-    body.extend_from_slice(&protobuf);
-    let snapshot = parse_xai_usage(&AccountUsagePayload::Bytes(body)).expect("usage should parse");
+    let snapshot = parse_xai_frame(&protobuf);
 
     assert_eq!(snapshot.provider, "xai");
     assert_eq!(snapshot.windows[0].used_percent, 0.0);
@@ -78,9 +84,7 @@ fn parses_omitted_xai_percentage_as_zero_usage() {
 #[test]
 fn reads_grpc_status_from_trailer_frame() {
     let trailers = b"grpc-status: 16\r\ngrpc-message: unauthenticated\r\n";
-    let mut body = vec![0x80];
-    body.extend_from_slice(&(trailers.len() as u32).to_be_bytes());
-    body.extend_from_slice(trailers);
+    let body = grpc_frame(0x80, trailers);
 
     assert_eq!(grpc_web_status(&body), Some(16));
 }

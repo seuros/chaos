@@ -1,5 +1,5 @@
 use super::*;
-use rama::http::body::util::BodyExt;
+use crate::test_support::body_json;
 
 fn request(method: Method, path: &str, token: &str) -> Request {
     Request::builder()
@@ -51,8 +51,7 @@ async fn exchanging_retrying_expiring_and_revoking_are_scoped_to_a_device() {
     let issued = admin(&relay, issue).await;
     assert_eq!(issued.status(), StatusCode::OK);
     assert_eq!(issued.headers()["cache-control"], "no-store");
-    let issued: serde_json::Value =
-        serde_json::from_slice(&issued.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let issued = body_json(issued).await;
     assert!(issued["qr"].as_str().unwrap().contains("<svg"));
     let code = issued["code"]
         .as_str()
@@ -78,8 +77,7 @@ async fn exchanging_retrying_expiring_and_revoking_are_scoped_to_a_device() {
     );
     let proof = info(&lookup).await.unwrap();
     assert_eq!(proof.status(), StatusCode::OK);
-    let proof: serde_json::Value =
-        serde_json::from_slice(&proof.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let proof = body_json(proof).await;
     assert_eq!(
         proof,
         json!({"sha256":relay.pin,"proof":pairing::tag(&code,"pin",&relay.pin)})
@@ -95,8 +93,7 @@ async fn exchanging_retrying_expiring_and_revoking_are_scoped_to_a_device() {
     };
     assert_eq!(loser.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(info(&lookup).await.unwrap().status(), StatusCode::NOT_FOUND);
-    let data: serde_json::Value =
-        serde_json::from_slice(&winner.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let data = body_json(winner).await;
     let device = data["device"].as_str().unwrap();
     let id = data["id"].as_str().unwrap();
     let read = || phone(&relay, request(Method::GET, "/v1/inbox", device));

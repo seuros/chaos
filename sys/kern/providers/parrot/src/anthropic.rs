@@ -402,9 +402,11 @@ fn convert_input_to_messages(input: &[ResponseItem]) -> Vec<AnthropicMessage> {
                     .filter_map(|item| match item {
                         // A `document` block in an assistant turn is a 400; its
                         // text carries the same content.
-                        ContentItem::Document { name, text, .. } if anthropic_role == "assistant" => {
-                            let header = name.as_deref().map(|n| format!("[{n}]\n")).unwrap_or_default();
-                            Some(serde_json::json!({"type": "text", "text": format!("{header}{text}")}))
+                        ContentItem::Document { name, text, .. }
+                            if anthropic_role == "assistant" =>
+                        {
+                            let text = crate::common::document_text(name.as_deref(), text);
+                            Some(serde_json::json!({"type": "text", "text": text}))
                         }
                         _ => convert_content_item(item),
                     })
@@ -693,13 +695,7 @@ fn parse_sse_event(
                 "text" => {
                     // Kern needs OutputItemAdded before any OutputTextDelta.
                     *text_acc = Some(TextAccumulator::default());
-                    Ok(vec![TurnEvent::OutputItemAdded(ResponseItem::Message {
-                        id: None,
-                        role: "assistant".to_string(),
-                        content: vec![],
-                        phase: None,
-                        end_turn: None,
-                    })])
+                    Ok(vec![crate::common::assistant_message_added()])
                 }
                 _ => Ok(vec![]),
             }
@@ -944,11 +940,8 @@ async fn fetch_anthropic_models(
     headers: &HeaderMap,
     egress: Option<chaos_client::Egress>,
 ) -> Result<Vec<chaos_abi::AbiModelInfo>, chaos_abi::ListModelsError> {
-    use rama::Service;
-    use rama::http::Body;
     use rama::http::Request;
     use rama::http::StatusCode;
-    use rama::http::body::util::BodyExt;
     use serde::Deserialize;
 
     #[derive(Deserialize)]
@@ -1049,7 +1042,6 @@ async fn fetch_anthropic_models(
         }
     }
 
-    let client = chaos_client::default_rama_http_client_with_egress(egress);
     let mut builder = Request::builder().method("GET").uri(url);
     // Copy auth and version headers, skip content-type/accept (not needed for GET)
     for (name, value) in headers.iter() {
@@ -1059,40 +1051,14 @@ async fn fetch_anthropic_models(
             builder = builder.header(name, value);
         }
     }
-    let request = builder
-        .body(Body::empty())
-        .map_err(|e| chaos_abi::ListModelsError::Failed {
-            message: e.to_string(),
-        })?;
-
-    let response = client
-        .serve(request)
-        .await
-        .map_err(|e| chaos_abi::ListModelsError::Failed {
-            message: format!("transport: {e}"),
-        })?;
+    let response = crate::common::send_models_request(egress, builder).await?;
 
     let status = response.status();
     if status != StatusCode::OK {
-        let body = response
-            .into_body()
-            .collect()
-            .await
-            .map(|b| String::from_utf8_lossy(&b.to_bytes()).to_string())
-            .unwrap_or_default();
-        return Err(chaos_abi::ListModelsError::Failed {
-            message: format!("HTTP {status}: {body}"),
-        });
+        return Err(crate::common::models_http_error(status, response).await);
     }
 
-    let body = response
-        .into_body()
-        .collect()
-        .await
-        .map_err(|e| chaos_abi::ListModelsError::Failed {
-            message: e.to_string(),
-        })?
-        .to_bytes();
+    let body = crate::common::models_response_body(response).await?;
 
     let resp: ModelsResponse =
         serde_json::from_slice(&body).map_err(|e| chaos_abi::ListModelsError::Failed {

@@ -1,7 +1,7 @@
 use super::*;
 use crate::sessions::durable::recovery::ResolveRequest;
+use crate::test_support::body_json;
 use rama::Service;
-use rama::http::body::util::BodyExt;
 use rama::http::{Body, Request};
 use serde_json::{Value, json};
 
@@ -106,8 +106,7 @@ async fn recovery_rejects_ordinary_credentials_and_stale_or_unconfirmed_targets(
     let (_home, state) = state(&fixture).await;
     let inspection = serve(&state, "GET", &fixture.session, Body::empty(), false).await;
     assert_eq!(inspection.status(), StatusCode::OK);
-    let bytes = inspection.into_body().collect().await.unwrap().to_bytes();
-    let view: Value = serde_json::from_slice(&bytes).unwrap();
+    let view = body_json(inspection).await;
     assert_eq!(view["recovery"]["can_resolve"], true);
     assert_eq!(
         view["recovery"]["session"]["recovery_epoch"],
@@ -288,16 +287,7 @@ async fn disconnected_resolution_is_audited_retry_safe_and_never_replays_after_r
         )
         .await
     });
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        wait_until(&fixture.session, |_| {
-            fixture.session.admission.try_lock().is_err()
-        }),
-    )
-    .await
-    .unwrap();
-    caller.abort();
-    let _ = caller.await;
+    abort_once_admitting(&fixture, caller).await;
     assert_eq!(fixture.manager.ingress.available_permits(), 15);
     write_lock.release().await;
     status(&fixture.session, SessionLifecycleState::Closed).await;

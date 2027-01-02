@@ -7,6 +7,7 @@ use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::ENVIRONMENT_CONTEXT_OPEN_TAG;
 use chaos_ipc::protocol::Op;
 use chaos_ipc::protocol::SandboxPolicy;
+use chaos_kern::config::Config;
 use chaos_kern::shell::Shell;
 use chaos_kern::shell::default_user_shell;
 use chaos_kern::test_support::text_input;
@@ -115,6 +116,27 @@ fn assert_env_context(text: &str, cwd: &str, shell: &Shell) {
         text.ends_with("</environment_context>"),
         "expected closing environment_context tag: {text}"
     );
+}
+
+fn default_turn(text: &str, config: &Config, model: String) -> Op {
+    Op::UserTurn {
+        items: text_input(text),
+        cwd: config.cwd.clone(),
+        approval_policy: config.permissions.approval_policy.value(),
+        vfs_policy: config.permissions.vfs_policy.clone(),
+        socket_policy: config.permissions.socket_policy,
+        model,
+        effort: config.model_reasoning_effort,
+        summary: Some(
+            config
+                .model_reasoning_summary
+                .unwrap_or(ReasoningSummary::Auto),
+        ),
+        service_tier: None,
+        collaboration_mode: None,
+        final_output_json_schema: None,
+        personality: None,
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -464,44 +486,15 @@ async fn send_user_turn_with_no_changes_does_not_send_environment_context() -> a
         .await?;
 
     let default_cwd = config.cwd.clone();
-    let default_approval_policy = config.permissions.approval_policy.value();
     let default_model = session_configured.model;
-    let default_effort = config.model_reasoning_effort;
-    let default_summary = config.model_reasoning_summary;
 
     chaos
-        .submit(Op::UserTurn {
-            items: text_input("hello 1"),
-            cwd: default_cwd.clone(),
-            approval_policy: default_approval_policy,
-            vfs_policy: config.permissions.vfs_policy.clone(),
-            socket_policy: config.permissions.socket_policy,
-            model: default_model.clone(),
-            effort: default_effort,
-            summary: Some(default_summary.unwrap_or(ReasoningSummary::Auto)),
-            service_tier: None,
-            collaboration_mode: None,
-            final_output_json_schema: None,
-            personality: None,
-        })
+        .submit(default_turn("hello 1", &config, default_model.clone()))
         .await?;
     wait_for_completion(&chaos).await;
 
     chaos
-        .submit(Op::UserTurn {
-            items: text_input("hello 2"),
-            cwd: default_cwd.clone(),
-            approval_policy: default_approval_policy,
-            vfs_policy: config.permissions.vfs_policy.clone(),
-            socket_policy: config.permissions.socket_policy,
-            model: default_model.clone(),
-            effort: default_effort,
-            summary: Some(default_summary.unwrap_or(ReasoningSummary::Auto)),
-            service_tier: None,
-            collaboration_mode: None,
-            final_output_json_schema: None,
-            personality: None,
-        })
+        .submit(default_turn("hello 2", &config, default_model.clone()))
         .await?;
     wait_for_completion(&chaos).await;
 
@@ -579,26 +572,10 @@ async fn send_user_turn_with_changes_sends_environment_context() -> anyhow::Resu
         .await?;
 
     let default_cwd = config.cwd.clone();
-    let default_approval_policy = config.permissions.approval_policy.value();
     let default_model = session_configured.model;
-    let default_effort = config.model_reasoning_effort;
-    let default_summary = config.model_reasoning_summary;
 
     chaos
-        .submit(Op::UserTurn {
-            items: text_input("hello 1"),
-            cwd: default_cwd.clone(),
-            approval_policy: default_approval_policy,
-            vfs_policy: config.permissions.vfs_policy.clone(),
-            socket_policy: config.permissions.socket_policy,
-            model: default_model,
-            effort: default_effort,
-            summary: Some(default_summary.unwrap_or(ReasoningSummary::Auto)),
-            service_tier: None,
-            collaboration_mode: None,
-            final_output_json_schema: None,
-            personality: None,
-        })
+        .submit(default_turn("hello 1", &config, default_model))
         .await?;
     wait_for_completion(&chaos).await;
 

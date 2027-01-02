@@ -11,7 +11,6 @@ use tokio::time::sleep;
 use crate::function_tool::FunctionCallError;
 use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolInvocation;
-use crate::tools::context::ToolPayload;
 use crate::tools::handlers::parse_arguments;
 use crate::tools::registry::ToolHandler;
 use crate::tools::registry::ToolKind;
@@ -63,14 +62,8 @@ impl ToolHandler for TestSyncHandler {
     async fn handle(&self, invocation: ToolInvocation) -> Result<Self::Output, FunctionCallError> {
         let ToolInvocation { payload, .. } = invocation;
 
-        let arguments = match payload {
-            ToolPayload::Function { arguments } => arguments,
-            _ => {
-                return Err(FunctionCallError::RespondToModel(
-                    "test_sync_tool handler received unsupported payload".to_string(),
-                ));
-            }
-        };
+        let arguments =
+            crate::tools::handlers::extract_function_arguments(payload, "test_sync_tool")?;
 
         let args: TestSyncArgs = parse_arguments(&arguments)?;
 

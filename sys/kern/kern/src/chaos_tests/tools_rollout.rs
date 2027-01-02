@@ -3,6 +3,30 @@ use super::*;
 const REROUTE_WARNING: &str = "Upstream rerouted this request from a to b. \
     The vendor did not honor your model selection.";
 
+fn chaos_with_loop(
+    session: Session,
+    tx_sub: async_channel::Sender<crate::chaos::Submitted>,
+    rx_event: async_channel::Receiver<Event>,
+    agent_status: watch::Receiver<AgentStatus>,
+    session_loop_handle: tokio::task::JoinHandle<()>,
+) -> Arc<Chaos> {
+    Arc::new(Chaos {
+        tracks_submissions: true,
+        tx_sub,
+        rx_event,
+        agent_status,
+        session: Arc::new(session),
+        session_loop_termination: session_loop_termination_from_handle(session_loop_handle),
+    })
+}
+
+fn persisted_turn_context(snapshot: &[RolloutItem]) -> Option<TurnContextItem> {
+    snapshot.iter().find_map(|item| match item {
+        RolloutItem::TurnContext(ctx) => Some(ctx.clone()),
+        _ => None,
+    })
+}
+
 #[tokio::test]
 async fn shutdown_and_wait_allows_multiple_waiters() {
     let (session, _turn_context) = make_session_and_context().await;
@@ -14,14 +38,7 @@ async fn shutdown_and_wait_allows_multiple_waiters() {
         assert_eq!(shutdown.op, Op::Shutdown);
         tokio::time::sleep(StdDuration::from_millis(50)).await;
     });
-    let chaos = Arc::new(Chaos {
-        tracks_submissions: true,
-        tx_sub,
-        rx_event,
-        agent_status,
-        session: Arc::new(session),
-        session_loop_termination: session_loop_termination_from_handle(session_loop_handle),
-    });
+    let chaos = chaos_with_loop(session, tx_sub, rx_event, agent_status, session_loop_handle);
 
     let waiter_1 = {
         let chaos = Arc::clone(&chaos);
@@ -53,14 +70,7 @@ async fn shutdown_and_wait_waits_when_shutdown_is_already_in_progress() {
     let session_loop_handle = tokio::spawn(async move {
         let _ = shutdown_complete_rx.await;
     });
-    let chaos = Arc::new(Chaos {
-        tracks_submissions: true,
-        tx_sub,
-        rx_event,
-        agent_status,
-        session: Arc::new(session),
-        session_loop_termination: session_loop_termination_from_handle(session_loop_handle),
-    });
+    let chaos = chaos_with_loop(session, tx_sub, rx_event, agent_status, session_loop_handle);
 
     let waiter = {
         let chaos = Arc::clone(&chaos);
@@ -581,10 +591,7 @@ async fn record_context_updates_and_set_reference_context_item_persists_baseline
             .expect("rollout recorder")
             .snapshot_rollout_items()
     };
-    let persisted_turn_context = snapshot.iter().find_map(|item| match item {
-        RolloutItem::TurnContext(ctx) => Some(ctx.clone()),
-        _ => None,
-    });
+    let persisted_turn_context = persisted_turn_context(&snapshot);
     assert_eq!(
         serde_json::to_value(persisted_turn_context)
             .expect("serialize persisted turn context item"),
@@ -653,10 +660,7 @@ async fn record_context_updates_and_set_reference_context_item_persists_full_rei
             .expect("rollout recorder")
             .snapshot_rollout_items()
     };
-    let persisted_turn_context = snapshot.iter().find_map(|item| match item {
-        RolloutItem::TurnContext(ctx) => Some(ctx.clone()),
-        _ => None,
-    });
+    let persisted_turn_context = persisted_turn_context(&snapshot);
 
     assert_eq!(
         serde_json::to_value(persisted_turn_context)

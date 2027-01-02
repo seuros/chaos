@@ -135,6 +135,14 @@ async fn requests(server: &StreamingSseServer) -> Result<Vec<Value>> {
         .collect()
 }
 
+async fn resize_storm(console: &PtyConsole, rounds: usize) -> Result<()> {
+    for _ in 0..rounds {
+        console.resize(18, 61).await?;
+        console.resize(38, 100).await?;
+    }
+    Ok(())
+}
+
 fn last_user_text(request: &Value) -> Result<String> {
     let input = request["input"]
         .as_array()
@@ -193,10 +201,7 @@ async fn resizing_a_live_reply_preserves_unicode_draft_and_exact_submission() ->
 
         // A storm of width and height changes while the provider is deliberately
         // paused. Completion is released by the test, never by a timing sleep.
-        for _ in 0..20 {
-            console.resize(18, 61).await?;
-            console.resize(38, 100).await?;
-        }
+        resize_storm(&console, 20).await?;
         console.resize_and_wait(39, 101).await?;
         console.type_text(" after resize").await?;
         console.wait_screen("second paragraph after resize").await?;
@@ -241,10 +246,7 @@ async fn large_unicode_paste_survives_resize_and_expands_exactly_once() -> Resul
         let placeholder = format!("[Pasted Content {} chars]", draft.chars().count());
         console.paste(&draft).await?;
         console.wait_screen(&placeholder).await?;
-        for _ in 0..10 {
-            console.resize(18, 61).await?;
-            console.resize(38, 100).await?;
-        }
+        resize_storm(&console, 10).await?;
         console.resize_and_wait(39, 101).await?;
         console.type_text(" tail").await?;
         console.wait_screen(" tail").await?;

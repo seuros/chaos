@@ -137,6 +137,25 @@ pub(super) fn approval_footer_hint(request: &ApprovalRequest) -> Line<'static> {
     Line::from(spans)
 }
 
+fn process_and_reason_lines(
+    process_label: &Option<String>,
+    reason: &Option<String>,
+) -> Vec<Line<'static>> {
+    let mut header: Vec<Line<'static>> = Vec::new();
+    if let Some(process_label) = process_label {
+        header.push(Line::from(vec![
+            "Process: ".into(),
+            process_label.clone().bold(),
+        ]));
+        header.push(Line::from(""));
+    }
+    if let Some(reason) = reason {
+        header.push(Line::from(vec!["Reason: ".into(), reason.clone().italic()]));
+        header.push(Line::from(""));
+    }
+    header
+}
+
 pub(super) fn build_header(request: &ApprovalRequest) -> Box<dyn Renderable> {
     match request {
         ApprovalRequest::Exec {
@@ -147,18 +166,7 @@ pub(super) fn build_header(request: &ApprovalRequest) -> Box<dyn Renderable> {
             additional_permissions,
             ..
         } => {
-            let mut header: Vec<Line<'static>> = Vec::new();
-            if let Some(process_label) = process_label {
-                header.push(Line::from(vec![
-                    "Process: ".into(),
-                    process_label.clone().bold(),
-                ]));
-                header.push(Line::from(""));
-            }
-            if let Some(reason) = reason {
-                header.push(Line::from(vec!["Reason: ".into(), reason.clone().italic()]));
-                header.push(Line::from(""));
-            }
+            let mut header = process_and_reason_lines(process_label, reason);
             if let Some(additional_permissions) = additional_permissions
                 && let Some(rule_line) = format_additional_permissions_rule(additional_permissions)
             {
@@ -184,18 +192,7 @@ pub(super) fn build_header(request: &ApprovalRequest) -> Box<dyn Renderable> {
             permissions,
             ..
         } => {
-            let mut header: Vec<Line<'static>> = Vec::new();
-            if let Some(process_label) = process_label {
-                header.push(Line::from(vec![
-                    "Process: ".into(),
-                    process_label.clone().bold(),
-                ]));
-                header.push(Line::from(""));
-            }
-            if let Some(reason) = reason {
-                header.push(Line::from(vec!["Reason: ".into(), reason.clone().italic()]));
-                header.push(Line::from(""));
-            }
+            let mut header = process_and_reason_lines(process_label, reason);
             if let Some(rule_line) = super::format::format_requested_permissions_rule(permissions) {
                 header.push(Line::from(vec![
                     "Permission rule: ".into(),

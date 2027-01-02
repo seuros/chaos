@@ -13,12 +13,12 @@ use rama::http::Body;
 use rama::http::Request;
 use rama::http::Response;
 use rama::http::StatusCode;
-use rama::http::body::util::BodyExt;
 use serde_json::json;
 
 use super::convert::Projection;
 use super::convert::Step;
 use super::convert::turn;
+use crate::test_support::body_bytes;
 use crate::test_support::server_state;
 
 fn post(body: serde_json::Value, token: Option<&str>) -> Request {
@@ -39,7 +39,7 @@ async fn send(request: Request) -> (StatusCode, ErrorBody) {
         .await
         .unwrap();
     let status = response.status();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let bytes = body_bytes(response).await;
     let body: ErrorBody = serde_json::from_slice(&bytes)
         .unwrap_or_else(|e| panic!("protocol error body expected, got {bytes:?}: {e}"));
     (status, body)

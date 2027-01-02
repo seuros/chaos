@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use super::*;
-use chaos_vfs::MountConfig;
 use sqlx::Row;
 
 use crate::provider::BackendCronStorage;
@@ -13,18 +12,12 @@ use crate::spool_submit::saga::SettledOutcome;
 
 #[tokio::test]
 async fn restored_saga_past_submit_does_not_resubmit() {
-    let tmp = tempfile::tempdir().expect("tmp");
-    let provider = ChaosVfs::from_config(MountConfig::sqlite_home(tmp.path()))
-        .await
-        .expect("provider");
+    let (_tmp, provider) = sqlite_provider().await;
     let pool = provider.sqlite_pool().expect("sqlite pool");
     let store = BackendSpoolStore::from_provider(&provider);
     let cron = BackendCronStorage::from_provider(&provider);
 
-    let backend = Arc::new(RecordingBackend::new());
-    let recorder = backend.clone();
-    let mut registry = SpoolRegistry::new();
-    registry.register(backend);
+    let (recorder, registry) = recording_registry();
 
     store
         .insert_queued("manifest-resume", "mock", 1, "[\"item-1\"]")
@@ -92,18 +85,12 @@ async fn restored_saga_past_submit_does_not_resubmit() {
 
 #[tokio::test]
 async fn restored_saga_without_batch_id_compensates_instead_of_resubmitting() {
-    let tmp = tempfile::tempdir().expect("tmp");
-    let provider = ChaosVfs::from_config(MountConfig::sqlite_home(tmp.path()))
-        .await
-        .expect("provider");
+    let (_tmp, provider) = sqlite_provider().await;
     let pool = provider.sqlite_pool().expect("sqlite pool");
     let store = BackendSpoolStore::from_provider(&provider);
     let cron = BackendCronStorage::from_provider(&provider);
 
-    let backend = Arc::new(RecordingBackend::new());
-    let recorder = backend.clone();
-    let mut registry = SpoolRegistry::new();
-    registry.register(backend);
+    let (recorder, registry) = recording_registry();
 
     store
         .insert_queued("manifest-lost", "mock", 1, "[\"item-1\"]")

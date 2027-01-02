@@ -19,6 +19,10 @@ impl ElicitationRequestKey {
             request_id,
         }
     }
+
+    fn for_event(ev: &chaos_ipc::approvals::ElicitationRequestEvent) -> Self {
+        Self::new(ev.server_name.clone(), ev.id.clone())
+    }
 }
 
 #[derive(Debug, Default)]
@@ -88,8 +92,8 @@ impl PendingInteractiveReplayState {
                 }
             }
             Op::PatchApproval { id, .. } => {
-                self.patch_approval_call_ids.remove(id);
-                Self::remove_call_id_from_turn_map(
+                Self::resolve_call_id(
+                    &mut self.patch_approval_call_ids,
                     &mut self.patch_approval_call_ids_by_turn_id,
                     id,
                 );
@@ -106,8 +110,8 @@ impl PendingInteractiveReplayState {
                     ));
             }
             Op::RequestPermissionsResponse { id, .. } => {
-                self.request_permissions_call_ids.remove(id);
-                Self::remove_call_id_from_turn_map(
+                Self::resolve_call_id(
+                    &mut self.request_permissions_call_ids,
                     &mut self.request_permissions_call_ids_by_turn_id,
                     id,
                 );
@@ -157,8 +161,8 @@ impl PendingInteractiveReplayState {
                     .push(approval_id);
             }
             EventMsg::ExecCommandBegin(ev) => {
-                self.exec_approval_call_ids.remove(&ev.call_id);
-                Self::remove_call_id_from_turn_map(
+                Self::resolve_call_id(
+                    &mut self.exec_approval_call_ids,
                     &mut self.exec_approval_call_ids_by_turn_id,
                     &ev.call_id,
                 );
@@ -172,17 +176,15 @@ impl PendingInteractiveReplayState {
                 );
             }
             EventMsg::PatchApplyBegin(ev) => {
-                self.patch_approval_call_ids.remove(&ev.call_id);
-                Self::remove_call_id_from_turn_map(
+                Self::resolve_call_id(
+                    &mut self.patch_approval_call_ids,
                     &mut self.patch_approval_call_ids_by_turn_id,
                     &ev.call_id,
                 );
             }
             EventMsg::ElicitationRequest(ev) => {
-                self.elicitation_requests.insert(ElicitationRequestKey::new(
-                    ev.server_name.clone(),
-                    ev.id.clone(),
-                ));
+                self.elicitation_requests
+                    .insert(ElicitationRequestKey::for_event(ev));
             }
             EventMsg::RequestUserInput(ev) => {
                 Self::note_call_id(
@@ -251,10 +253,7 @@ impl PendingInteractiveReplayState {
             }
             EventMsg::ElicitationRequest(ev) => {
                 self.elicitation_requests
-                    .remove(&ElicitationRequestKey::new(
-                        ev.server_name.clone(),
-                        ev.id.clone(),
-                    ));
+                    .remove(&ElicitationRequestKey::for_event(ev));
             }
             EventMsg::RequestUserInput(ev) => {
                 Self::evict_call_id(
@@ -284,13 +283,9 @@ impl PendingInteractiveReplayState {
             EventMsg::ApplyPatchApprovalRequest(ev) => {
                 self.patch_approval_call_ids.contains(&ev.call_id)
             }
-            EventMsg::ElicitationRequest(ev) => {
-                self.elicitation_requests
-                    .contains(&ElicitationRequestKey::new(
-                        ev.server_name.clone(),
-                        ev.id.clone(),
-                    ))
-            }
+            EventMsg::ElicitationRequest(ev) => self
+                .elicitation_requests
+                .contains(&ElicitationRequestKey::for_event(ev)),
             EventMsg::RequestUserInput(ev) => {
                 self.request_user_input_call_ids.contains(&ev.call_id)
             }
@@ -329,6 +324,15 @@ impl PendingInteractiveReplayState {
     ) {
         call_ids.remove(call_id);
         Self::remove_call_id_from_turn_map_entry(call_ids_by_turn_id, turn_id, call_id);
+    }
+
+    fn resolve_call_id(
+        call_ids: &mut HashSet<String>,
+        call_ids_by_turn_id: &mut HashMap<String, Vec<String>>,
+        call_id: &str,
+    ) {
+        call_ids.remove(call_id);
+        Self::remove_call_id_from_turn_map(call_ids_by_turn_id, call_id);
     }
 
     fn clear_turn(

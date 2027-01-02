@@ -8,12 +8,25 @@ use pretty_assertions::assert_eq;
 use ratatui::Terminal;
 
 fn new_prompt() -> CwdPromptScreen {
+    prompt_for(CwdPromptAction::Resume)
+}
+
+fn prompt_for(action: CwdPromptAction) -> CwdPromptScreen {
     CwdPromptScreen::new(
         FrameRequester::test_dummy(),
-        CwdPromptAction::Resume,
+        action,
         "/Users/example/current".to_string(),
         "/Users/example/session".to_string(),
     )
+}
+
+#[cfg(feature = "vt100-tests")]
+fn drawn(screen: &CwdPromptScreen) -> Terminal<VT100Backend> {
+    let mut terminal = Terminal::new(VT100Backend::new(80, 14)).expect("terminal");
+    terminal
+        .draw(|frame| frame.render_widget(screen, frame.area()))
+        .expect("render cwd prompt");
+    terminal
 }
 
 pub(crate) fn cwd_prompt_suite() {
@@ -26,26 +39,13 @@ pub(crate) fn cwd_prompt_suite() {
 
 #[cfg(feature = "vt100-tests")]
 fn cwd_prompt_snapshot() {
-    let screen = new_prompt();
-    let mut terminal = Terminal::new(VT100Backend::new(80, 14)).expect("terminal");
-    terminal
-        .draw(|frame| frame.render_widget(&screen, frame.area()))
-        .expect("render cwd prompt");
+    let terminal = drawn(&new_prompt());
     insta::assert_snapshot!("cwd_prompt_modal", terminal.backend());
 }
 
 #[cfg(feature = "vt100-tests")]
 fn cwd_prompt_fork_snapshot() {
-    let screen = CwdPromptScreen::new(
-        FrameRequester::test_dummy(),
-        CwdPromptAction::Fork,
-        "/Users/example/current".to_string(),
-        "/Users/example/session".to_string(),
-    );
-    let mut terminal = Terminal::new(VT100Backend::new(80, 14)).expect("terminal");
-    terminal
-        .draw(|frame| frame.render_widget(&screen, frame.area()))
-        .expect("render cwd prompt");
+    let terminal = drawn(&prompt_for(CwdPromptAction::Fork));
     insta::assert_snapshot!("cwd_prompt_fork_modal", terminal.backend());
 }
 

@@ -67,25 +67,19 @@ async fn native_patch_allow_and_deny_once() {
 async fn cancellation_at_native_approval_then_fresh_turn_rejects_stale_allow() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use wiremock::{Mock, ResponseTemplate, matchers};
+    use wiremock::{Mock, matchers};
 
     let mut fixture = Fixture::new().await;
     let (file, patch) = fixture.patch("cancelled-private-fixture.txt", "forbidden");
     let first = patch_response("cancelled-patch", &patch);
     let count = Arc::new(AtomicUsize::new(0));
-    let observed = count.clone();
     Mock::given(matchers::method("POST"))
         .and(matchers::path("/v1/responses"))
-        .respond_with(move |_: &wiremock::Request| {
-            let body = if observed.fetch_add(1, Ordering::SeqCst) == 0 {
-                first.clone()
-            } else {
-                response("r-next", "fresh native response")
-            };
-            ResponseTemplate::new(200)
-                .insert_header("content-type", "text/event-stream")
-                .set_body_string(body)
-        })
+        .respond_with(first_then(
+            first,
+            response("r-next", "fresh native response"),
+            count.clone(),
+        ))
         .mount(&fixture.server)
         .await;
     fixture.supervised();

@@ -7,6 +7,22 @@ use chaos_ipc::api::AppsConfig;
 use pretty_assertions::assert_eq;
 use tempfile::tempdir;
 
+async fn write_global(
+    service: &ConfigService,
+    key_path: &str,
+    value: serde_json::Value,
+) -> std::result::Result<ConfigWriteResponse, ConfigServiceError> {
+    service
+        .write_value(ConfigValueWriteParams {
+            key_path: key_path.to_string(),
+            value,
+            merge_strategy: MergeStrategy::Replace,
+            expected_version: None,
+            scope: SettingsScope::Global,
+        })
+        .await
+}
+
 async fn seeded_home(settings: &str) -> tempfile::TempDir {
     let tmp = tempdir().expect("tempdir");
     crate::test_support::seed_user_settings_toml(tmp.path(), settings)
@@ -99,16 +115,13 @@ hide_full_access_warning = true
     let bootstrap = std::fs::read_to_string(tmp.path().join(CONFIG_TOML_FILE))?;
 
     let service = ConfigService::new_with_defaults(tmp.path().to_path_buf());
-    service
-        .write_value(ConfigValueWriteParams {
-            key_path: "notice.hide_rate_limit_model_nudge".to_string(),
-            value: serde_json::json!(true),
-            merge_strategy: MergeStrategy::Replace,
-            expected_version: None,
-            scope: SettingsScope::Global,
-        })
-        .await
-        .expect("write succeeds");
+    write_global(
+        &service,
+        "notice.hide_rate_limit_model_nudge",
+        serde_json::json!(true),
+    )
+    .await
+    .expect("write succeeds");
 
     let updated = std::fs::read_to_string(tmp.path().join(CONFIG_TOML_FILE)).expect("read config");
     assert_eq!(updated, bootstrap);
@@ -129,31 +142,25 @@ async fn write_value_supports_nested_app_paths() -> Result<()> {
     let tmp = seeded_home("").await;
 
     let service = ConfigService::new_with_defaults(tmp.path().to_path_buf());
-    service
-        .write_value(ConfigValueWriteParams {
-            key_path: "apps".to_string(),
-            value: serde_json::json!({
-                "app1": {
-                    "enabled": false,
-                },
-            }),
-            merge_strategy: MergeStrategy::Replace,
-            expected_version: None,
-            scope: SettingsScope::Global,
-        })
-        .await
-        .expect("write apps succeeds");
+    write_global(
+        &service,
+        "apps",
+        serde_json::json!({
+            "app1": {
+                "enabled": false,
+            },
+        }),
+    )
+    .await
+    .expect("write apps succeeds");
 
-    service
-        .write_value(ConfigValueWriteParams {
-            key_path: "apps.app1.default_tools_approval_mode".to_string(),
-            value: serde_json::json!("prompt"),
-            merge_strategy: MergeStrategy::Replace,
-            expected_version: None,
-            scope: SettingsScope::Global,
-        })
-        .await
-        .expect("write apps.app1.default_tools_approval_mode succeeds");
+    write_global(
+        &service,
+        "apps.app1.default_tools_approval_mode",
+        serde_json::json!("prompt"),
+    )
+    .await
+    .expect("write apps.app1.default_tools_approval_mode succeeds");
 
     let read = service
         .read(ConfigReadParams {
@@ -319,14 +326,7 @@ async fn write_value_defaults_to_database() {
     let bootstrap = std::fs::read_to_string(tmp.path().join(CONFIG_TOML_FILE)).unwrap();
 
     let service = ConfigService::new_with_defaults(tmp.path().to_path_buf());
-    service
-        .write_value(ConfigValueWriteParams {
-            key_path: "model".to_string(),
-            value: serde_json::json!("gordon"),
-            merge_strategy: MergeStrategy::Replace,
-            expected_version: None,
-            scope: SettingsScope::Global,
-        })
+    write_global(&service, "model", serde_json::json!("gordon"))
         .await
         .expect("write succeeds");
 
@@ -352,14 +352,7 @@ async fn invalid_user_value_rejected() {
 
     let service = ConfigService::new_with_defaults(tmp.path().to_path_buf());
 
-    let error = service
-        .write_value(ConfigValueWriteParams {
-            key_path: "approval_policy".to_string(),
-            value: serde_json::json!("bogus"),
-            merge_strategy: MergeStrategy::Replace,
-            expected_version: None,
-            scope: SettingsScope::Global,
-        })
+    let error = write_global(&service, "approval_policy", serde_json::json!("bogus"))
         .await
         .expect_err("should fail validation");
 
@@ -448,15 +441,7 @@ async fn writes_default_to_the_installation_and_global_can_be_overridden() -> Re
     let effective = service.load_user_saved_config().await?;
     assert_eq!(effective.model.as_deref(), Some("local"));
 
-    let response = service
-        .write_value(ConfigValueWriteParams {
-            key_path: "model".to_string(),
-            value: serde_json::json!("everyone"),
-            merge_strategy: MergeStrategy::Replace,
-            expected_version: None,
-            scope: SettingsScope::Global,
-        })
-        .await?;
+    let response = write_global(&service, "model", serde_json::json!("everyone")).await?;
     assert_eq!(response.status, WriteStatus::OkOverridden);
     assert_eq!(
         response.source,

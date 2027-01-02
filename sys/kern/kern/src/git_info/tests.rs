@@ -294,17 +294,21 @@ async fn test_get_has_changes_detects_tracked_and_untracked_changes() {
     assert_eq!(get_has_changes(&repo_path).await, Some(true));
 }
 
+async fn rev_parse_remote(repo_path: &Path, branch: &str) -> std::process::Output {
+    Command::new("git")
+        .args(["rev-parse", &format!("origin/{branch}")])
+        .current_dir(repo_path)
+        .output()
+        .await
+        .expect("Failed to rev-parse remote")
+}
+
 #[tokio::test]
 async fn test_get_git_working_tree_state_clean_repo() {
     let temp_dir = TempDir::new().expect("Failed to create temp dir");
     let (repo_path, branch) = create_test_git_repo_with_remote(&temp_dir).await;
 
-    let remote_sha = Command::new("git")
-        .args(["rev-parse", &format!("origin/{branch}")])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to rev-parse remote");
+    let remote_sha = rev_parse_remote(&repo_path, &branch).await;
     let remote_sha = String::from_utf8(remote_sha.stdout)
         .unwrap()
         .trim()
@@ -326,12 +330,7 @@ async fn test_get_git_working_tree_state_with_changes() {
     fs::write(&tracked, "modified").unwrap();
     fs::write(repo_path.join("untracked.txt"), "new").unwrap();
 
-    let remote_sha = Command::new("git")
-        .args(["rev-parse", &format!("origin/{branch}")])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to rev-parse remote");
+    let remote_sha = rev_parse_remote(&repo_path, &branch).await;
     let remote_sha = String::from_utf8(remote_sha.stdout)
         .unwrap()
         .trim()
@@ -500,12 +499,7 @@ async fn test_get_git_working_tree_state_unpushed_commit() {
     let temp_dir = TempDir::new().expect("Failed to create temp dir");
     let (repo_path, branch) = create_test_git_repo_with_remote(&temp_dir).await;
 
-    let remote_sha = Command::new("git")
-        .args(["rev-parse", &format!("origin/{branch}")])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("Failed to rev-parse remote");
+    let remote_sha = rev_parse_remote(&repo_path, &branch).await;
     let remote_sha = String::from_utf8(remote_sha.stdout)
         .unwrap()
         .trim()

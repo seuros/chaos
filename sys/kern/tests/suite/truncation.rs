@@ -6,7 +6,6 @@ use chaos_ipc::protocol::SandboxPolicy;
 use chaos_test_fixtures::TEST_MODEL;
 use core_test_support::assert_regex_match;
 use core_test_support::insert_mcp_server;
-use core_test_support::mcp_server_config;
 use core_test_support::responses;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
@@ -16,6 +15,7 @@ use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
+use core_test_support::stdio_mcp_server_config;
 use core_test_support::stdio_server_bin;
 use core_test_support::test_chaos::test_chaos;
 use serde_json::Value;
@@ -312,16 +312,7 @@ async fn mcp_tool_call_output_not_truncated_with_custom_limit() -> Result<()> {
         insert_mcp_server(
             config,
             server_name,
-            mcp_server_config(
-                chaos_kern::config::types::McpServerTransportConfig::Stdio {
-                    command: mcp_test_test_server_bin,
-                    args: Vec::new(),
-                    env: None,
-                    env_vars: Vec::new(),
-                    cwd: None,
-                },
-                std::time::Duration::from_secs(10),
-            ),
+            stdio_mcp_server_config(mcp_test_test_server_bin, None, Vec::new()),
         );
     });
     let fixture = builder.build(&server).await?;

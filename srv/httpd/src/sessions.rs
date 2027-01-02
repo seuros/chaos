@@ -185,14 +185,7 @@ impl SessionManager {
                 continue;
             }
             let mut done = session.done.subscribe();
-            let finished = tokio::time::timeout_at(deadline, async {
-                while !*done.borrow_and_update() {
-                    if done.changed().await.is_err() {
-                        break;
-                    }
-                }
-            })
-            .await;
+            let finished = tokio::time::timeout_at(deadline, raised(&mut done)).await;
             if finished.is_err() {
                 session.data.lock().unwrap().mark_unknown();
                 if let Some(owner) = session.ledger.get() {
@@ -852,6 +845,14 @@ impl SessionData {
             .is_some_and(|event| event.sequence < appended.floor())
         {
             self.events.pop_front();
+        }
+    }
+}
+
+async fn raised(flag: &mut watch::Receiver<bool>) {
+    while !*flag.borrow_and_update() {
+        if flag.changed().await.is_err() {
+            break;
         }
     }
 }

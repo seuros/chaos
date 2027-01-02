@@ -49,6 +49,37 @@ fn unified_diff_for(patch: &str, path: &Path) -> ApplyPatchFileUpdate {
     unified_diff_from_chunks(path, chunks).unwrap()
 }
 
+fn update_patch(path: &Path, hunks: &str) -> String {
+    wrap_patch(&format!("*** Update File: {}\n{hunks}", path.display()))
+}
+
+fn assert_update_applies(file: &str, original: &str, hunks: &str, expected: &str) {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join(file);
+    fs::write(&path, original).unwrap();
+    apply_patch_reporting(&update_patch(&path, hunks), "M", &path);
+    let contents = fs::read_to_string(&path).unwrap();
+    assert_eq!(contents, expected);
+}
+
+fn assert_unified_diff(
+    file: &str,
+    original: &str,
+    hunks: &str,
+    expected_diff: &str,
+    expected_content: &str,
+) {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join(file);
+    fs::write(&path, original).unwrap();
+    let diff = unified_diff_for(&update_patch(&path, hunks), &path);
+    let expected = ApplyPatchFileUpdate {
+        unified_diff: expected_diff.to_string(),
+        content: expected_content.to_string(),
+    };
+    assert_eq!(expected, diff);
+}
+
 #[test]
 fn test_add_file_hunk_creates_file_with_contents() {
     let dir = tempdir().unwrap();
@@ -77,21 +108,16 @@ fn test_delete_file_hunk_removes_file() {
 
 #[test]
 fn test_update_file_hunk_modifies_content() {
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("update.txt");
-    fs::write(&path, "foo\nbar\n").unwrap();
-    let patch = wrap_patch(&format!(
-        r#"*** Update File: {}
-@@
+    // Validate modified file contents and expected stdout/stderr.
+    assert_update_applies(
+        "update.txt",
+        "foo\nbar\n",
+        r#"@@
  foo
 -bar
 +baz"#,
-        path.display()
-    ));
-    // Validate modified file contents and expected stdout/stderr.
-    apply_patch_reporting(&patch, "M", &path);
-    let contents = fs::read_to_string(&path).unwrap();
-    assert_eq!(contents, "foo\nbaz\n");
+        "foo\nbaz\n",
+    );
 }
 
 #[test]
@@ -121,15 +147,13 @@ fn test_update_file_hunk_can_move_file() {
 #[test]
 fn test_multiple_update_chunks_apply_to_single_file() {
     // Start with a file containing four lines.
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("multi.txt");
-    fs::write(&path, "foo\nbar\nbaz\nqux\n").unwrap();
     // Construct an update patch with two separate change chunks.
     // The first chunk uses the line `foo` as context and transforms `bar` into `BAR`.
     // The second chunk uses `baz` as context and transforms `qux` into `QUX`.
-    let patch = wrap_patch(&format!(
-        r#"*** Update File: {}
-@@
+    assert_update_applies(
+        "multi.txt",
+        "foo\nbar\nbaz\nqux\n",
+        r#"@@
  foo
 -bar
 +BAR
@@ -137,11 +161,8 @@ fn test_multiple_update_chunks_apply_to_single_file() {
  baz
 -qux
 +QUX"#,
-        path.display()
-    ));
-    apply_patch_reporting(&patch, "M", &path);
-    let contents = fs::read_to_string(&path).unwrap();
-    assert_eq!(contents, "foo\nBAR\nbaz\nQUX\n");
+        "foo\nBAR\nbaz\nQUX\n",
+    );
 }
 
 /// A more involved `Update File` hunk that exercises additions, deletions and
@@ -150,19 +171,15 @@ fn test_multiple_update_chunks_apply_to_single_file() {
 /// file only once.
 #[test]
 fn test_update_file_hunk_interleaved_changes() {
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("interleaved.txt");
-
     // Original file: six numbered lines.
-    fs::write(&path, "a\nb\nc\nd\ne\nf\n").unwrap();
-
     // Patch performs:
     //  • Replace `b` → `B`
     //  • Replace `e` → `E` (using surrounding context)
     //  • Append new line `g` at the end‑of‑file
-    let patch = wrap_patch(&format!(
-        r#"*** Update File: {}
-@@
+    assert_update_applies(
+        "interleaved.txt",
+        "a\nb\nc\nd\ne\nf\n",
+        r#"@@
  a
 -b
 +B
@@ -175,13 +192,8 @@ fn test_update_file_hunk_interleaved_changes() {
  f
 +g
 *** End of File"#,
-        path.display()
-    ));
-
-    apply_patch_reporting(&patch, "M", &path);
-
-    let contents = fs::read_to_string(&path).unwrap();
-    assert_eq!(contents, "a\nB\nc\nd\nE\nf\ng\n");
+        "a\nB\nc\nd\nE\nf\ng\n",
+    );
 }
 
 #[test]
@@ -219,40 +231,29 @@ fn test_pure_addition_chunk_followed_by_removal() {
 /// the gap.
 #[test]
 fn test_update_line_with_unicode_dash() {
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("unicode.py");
-
     // Original line contains EN DASH (\u{2013}) and NON-BREAKING HYPHEN (\u{2011}).
     let original = "import asyncio  # local import \u{2013} avoids top\u{2011}level dep\n";
-    std::fs::write(&path, original).unwrap();
 
     // Patch uses plain ASCII dash / hyphen.
-    let patch = wrap_patch(&format!(
-        r#"*** Update File: {}
-@@
+    // Ensure success summary lists the file as modified. No stderr expected.
+    // File should now contain the replaced comment.
+    assert_update_applies(
+        "unicode.py",
+        original,
+        r#"@@
 -import asyncio  # local import - avoids top-level dep
 +import asyncio  # HELLO"#,
-        path.display()
-    ));
-
-    // Ensure success summary lists the file as modified. No stderr expected.
-    apply_patch_reporting(&patch, "M", &path);
-
-    // File should now contain the replaced comment.
-    let expected = "import asyncio  # HELLO\n";
-    let contents = std::fs::read_to_string(&path).unwrap();
-    assert_eq!(contents, expected);
+        "import asyncio  # HELLO\n",
+    );
 }
 
 #[test]
 fn test_unified_diff() {
     // Start with a file containing four lines.
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("multi.txt");
-    fs::write(&path, "foo\nbar\nbaz\nqux\n").unwrap();
-    let patch = wrap_patch(&format!(
-        r#"*** Update File: {}
-@@
+    assert_unified_diff(
+        "multi.txt",
+        "foo\nbar\nbaz\nqux\n",
+        r#"@@
  foo
 -bar
 +BAR
@@ -260,111 +261,75 @@ fn test_unified_diff() {
  baz
 -qux
 +QUX"#,
-        path.display()
-    ));
-    let diff = unified_diff_for(&patch, &path);
-    let expected_diff = r#"@@ -1,4 +1,4 @@
+        r#"@@ -1,4 +1,4 @@
  foo
 -bar
 +BAR
  baz
 -qux
 +QUX
-"#;
-    let expected = ApplyPatchFileUpdate {
-        unified_diff: expected_diff.to_string(),
-        content: "foo\nBAR\nbaz\nQUX\n".to_string(),
-    };
-    assert_eq!(expected, diff);
+"#,
+        "foo\nBAR\nbaz\nQUX\n",
+    );
 }
 
 #[test]
 fn test_unified_diff_first_line_replacement() {
     // Replace the very first line of the file.
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("first.txt");
-    fs::write(&path, "foo\nbar\nbaz\n").unwrap();
-
-    let patch = wrap_patch(&format!(
-        r#"*** Update File: {}
-@@
+    assert_unified_diff(
+        "first.txt",
+        "foo\nbar\nbaz\n",
+        r#"@@
 -foo
 +FOO
  bar
 "#,
-        path.display()
-    ));
-
-    let diff = unified_diff_for(&patch, &path);
-    let expected_diff = r#"@@ -1,2 +1,2 @@
+        r#"@@ -1,2 +1,2 @@
 -foo
 +FOO
  bar
-"#;
-    let expected = ApplyPatchFileUpdate {
-        unified_diff: expected_diff.to_string(),
-        content: "FOO\nbar\nbaz\n".to_string(),
-    };
-    assert_eq!(expected, diff);
+"#,
+        "FOO\nbar\nbaz\n",
+    );
 }
 
 #[test]
 fn test_unified_diff_last_line_replacement() {
     // Replace the very last line of the file.
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("last.txt");
-    fs::write(&path, "foo\nbar\nbaz\n").unwrap();
-
-    let patch = wrap_patch(&format!(
-        r#"*** Update File: {}
-@@
+    assert_unified_diff(
+        "last.txt",
+        "foo\nbar\nbaz\n",
+        r#"@@
  foo
  bar
 -baz
 +BAZ
 "#,
-        path.display()
-    ));
-
-    let diff = unified_diff_for(&patch, &path);
-    let expected_diff = r#"@@ -2,2 +2,2 @@
+        r#"@@ -2,2 +2,2 @@
  bar
 -baz
 +BAZ
-"#;
-    let expected = ApplyPatchFileUpdate {
-        unified_diff: expected_diff.to_string(),
-        content: "foo\nbar\nBAZ\n".to_string(),
-    };
-    assert_eq!(expected, diff);
+"#,
+        "foo\nbar\nBAZ\n",
+    );
 }
 
 #[test]
 fn test_unified_diff_insert_at_eof() {
     // Insert a new line at end‑of‑file.
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("insert.txt");
-    fs::write(&path, "foo\nbar\nbaz\n").unwrap();
-
-    let patch = wrap_patch(&format!(
-        r#"*** Update File: {}
-@@
+    assert_unified_diff(
+        "insert.txt",
+        "foo\nbar\nbaz\n",
+        r#"@@
 +quux
 *** End of File
 "#,
-        path.display()
-    ));
-
-    let diff = unified_diff_for(&patch, &path);
-    let expected_diff = r#"@@ -3 +3,2 @@
+        r#"@@ -3 +3,2 @@
  baz
 +quux
-"#;
-    let expected = ApplyPatchFileUpdate {
-        unified_diff: expected_diff.to_string(),
-        content: "foo\nbar\nbaz\nquux\n".to_string(),
-    };
-    assert_eq!(expected, diff);
+"#,
+        "foo\nbar\nbaz\nquux\n",
+    );
 }
 
 #[test]

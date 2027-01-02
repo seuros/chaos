@@ -65,10 +65,7 @@ impl CwdSelection {
     }
 
     fn prev(self) -> Self {
-        match self {
-            CwdSelection::Current => CwdSelection::Session,
-            CwdSelection::Session => CwdSelection::Current,
-        }
+        self.next()
     }
 }
 

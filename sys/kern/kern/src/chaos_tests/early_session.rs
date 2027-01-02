@@ -316,34 +316,17 @@ async fn resumed_history_restores_process_cumulative_usage_and_continues_accumul
         model_context_window: Some(2_000),
     };
 
-    rollout_items.push(RolloutItem::EventMsg(EventMsg::TokenCount(
-        TokenCountEvent {
-            info: Some(info1),
+    let token_count = |info| {
+        RolloutItem::EventMsg(EventMsg::TokenCount(TokenCountEvent {
+            info,
             rate_limits: None,
             provider_request_started: false,
-        },
-    )));
-    rollout_items.push(RolloutItem::EventMsg(EventMsg::TokenCount(
-        TokenCountEvent {
-            info: None,
-            rate_limits: None,
-            provider_request_started: false,
-        },
-    )));
-    rollout_items.push(RolloutItem::EventMsg(EventMsg::TokenCount(
-        TokenCountEvent {
-            info: Some(info2.clone()),
-            rate_limits: None,
-            provider_request_started: false,
-        },
-    )));
-    rollout_items.push(RolloutItem::EventMsg(EventMsg::TokenCount(
-        TokenCountEvent {
-            info: None,
-            rate_limits: None,
-            provider_request_started: false,
-        },
-    )));
+        }))
+    };
+    rollout_items.push(token_count(Some(info1)));
+    rollout_items.push(token_count(None));
+    rollout_items.push(token_count(Some(info2.clone())));
+    rollout_items.push(token_count(None));
 
     session
         .record_initial_history(InitialHistory::Resumed(ResumedHistory {

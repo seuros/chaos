@@ -250,20 +250,14 @@ impl SessionTelemetry {
     pub fn record_responses(&self, handle_responses_span: &Span, event: &ResponseEvent) {
         handle_responses_span.record("otel.name", SessionTelemetry::responses_type(event));
 
-        match event {
-            ResponseEvent::OutputItemDone(item) => {
-                handle_responses_span.record("from", "output_item_done");
-                if let ResponseItem::FunctionCall { name, .. } = item {
-                    handle_responses_span.record("tool_name", name.as_str());
-                }
-            }
-            ResponseEvent::OutputItemAdded(item) => {
-                handle_responses_span.record("from", "output_item_added");
-                if let ResponseItem::FunctionCall { name, .. } = item {
-                    handle_responses_span.record("tool_name", name.as_str());
-                }
-            }
-            _ => {}
+        let (from, item) = match event {
+            ResponseEvent::OutputItemDone(item) => ("output_item_done", item),
+            ResponseEvent::OutputItemAdded(item) => ("output_item_added", item),
+            _ => return,
+        };
+        handle_responses_span.record("from", from);
+        if let ResponseItem::FunctionCall { name, .. } = item {
+            handle_responses_span.record("tool_name", name.as_str());
         }
     }
 

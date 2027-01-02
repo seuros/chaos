@@ -13,6 +13,7 @@ use chaos_kern::config::types::Personality;
 use chaos_kern::models_manager::manager::RefreshStrategy;
 use chaos_kern::test_support::test_model_info_with_input_modalities as test_model_info;
 use chaos_kern::test_support::text_input;
+use core_test_support::override_model;
 use core_test_support::responses::ev_completed_with_tokens;
 use core_test_support::responses::ev_image_generation_call;
 use core_test_support::responses::ev_response_created;
@@ -47,6 +48,17 @@ fn read_only_turn(test: &TestChaos, items: Vec<UserInput>, model: String) -> Op 
     }
 }
 
+async fn build_chatgpt_session(server: &MockServer, model: &str) -> Result<TestChaos> {
+    let model = model.to_string();
+    test_chaos()
+        .with_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing())
+        .with_config(move |config| {
+            config.model = Some(model);
+        })
+        .build(server)
+        .await
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn model_change_appends_model_instructions_developer_message() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -72,19 +84,7 @@ async fn model_change_appends_model_instructions_developer_message() -> Result<(
     wait_for_completion(&test.process).await;
 
     test.process
-        .submit(Op::OverrideTurnContext {
-            cwd: None,
-            approval_policy: None,
-            approvals_reviewer: None,
-            sandbox_policy: None,
-
-            model: Some(next_model.to_string()),
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(override_model(next_model, None, None))
         .await?;
 
     test.process
@@ -134,19 +134,11 @@ async fn model_and_personality_change_only_appends_model_instructions() -> Resul
     wait_for_completion(&test.process).await;
 
     test.process
-        .submit(Op::OverrideTurnContext {
-            cwd: None,
-            approval_policy: None,
-            approvals_reviewer: None,
-            sandbox_policy: None,
-
-            model: Some(next_model.to_string()),
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: Some(Personality::Pragmatic),
-        })
+        .submit(override_model(
+            next_model,
+            None,
+            Some(Personality::Pragmatic),
+        ))
         .await?;
 
     test.process
@@ -253,12 +245,7 @@ async fn model_change_from_image_to_text_strips_prior_image_content() -> Result<
     )
     .await;
 
-    let mut builder = test_chaos()
-        .with_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(move |config| {
-            config.model = Some(image_model_slug.to_string());
-        });
-    let test = builder.build(&server).await?;
+    let test = build_chatgpt_session(&server, image_model_slug).await?;
     let models_manager = test.process_table.get_models_manager();
     let _ = models_manager
         .list_models(RefreshStrategy::OnlineIfUncached)
@@ -355,12 +342,7 @@ async fn generated_image_is_replayed_for_image_capable_models() -> Result<()> {
     )
     .await;
 
-    let mut builder = test_chaos()
-        .with_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(move |config| {
-            config.model = Some(image_model_slug.to_string());
-        });
-    let test = builder.build(&server).await?;
+    let test = build_chatgpt_session(&server, image_model_slug).await?;
     let models_manager = test.process_table.get_models_manager();
     let _ = models_manager
         .list_models(RefreshStrategy::OnlineIfUncached)
@@ -457,12 +439,7 @@ async fn model_change_from_generated_image_to_text_preserves_prior_generated_ima
     )
     .await;
 
-    let mut builder = test_chaos()
-        .with_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(move |config| {
-            config.model = Some(image_model_slug.to_string());
-        });
-    let test = builder.build(&server).await?;
+    let test = build_chatgpt_session(&server, image_model_slug).await?;
     let models_manager = test.process_table.get_models_manager();
     let _ = models_manager
         .list_models(RefreshStrategy::OnlineIfUncached)
@@ -561,12 +538,7 @@ async fn process_rollback_after_generated_image_drops_entire_image_turn_history(
     )
     .await;
 
-    let mut builder = test_chaos()
-        .with_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(move |config| {
-            config.model = Some(image_model_slug.to_string());
-        });
-    let test = builder.build(&server).await?;
+    let test = build_chatgpt_session(&server, image_model_slug).await?;
     let models_manager = test.process_table.get_models_manager();
     let _ = models_manager
         .list_models(RefreshStrategy::OnlineIfUncached)
@@ -731,19 +703,7 @@ async fn model_switch_to_smaller_model_updates_token_context_window() -> Result<
     wait_for_completion(&test.process).await;
 
     test.process
-        .submit(Op::OverrideTurnContext {
-            cwd: None,
-            approval_policy: None,
-            approvals_reviewer: None,
-            sandbox_policy: None,
-
-            model: Some(smaller_model_slug.to_string()),
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: None,
-            personality: None,
-        })
+        .submit(override_model(smaller_model_slug, None, None))
         .await?;
 
     test.process

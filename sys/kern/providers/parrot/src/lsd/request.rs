@@ -273,11 +273,7 @@ fn content_item(item: &ContentItem) -> Content {
         }
         ContentItem::InputImage { image_url } => Content::File(image(image_url)),
         ContentItem::Document { name, text, .. } => {
-            let header = name
-                .as_deref()
-                .map(|n| format!("[{n}]\n"))
-                .unwrap_or_default();
-            Content::text(format!("{header}{text}"))
+            Content::text(crate::common::document_text(name.as_deref(), text))
         }
     }
 }

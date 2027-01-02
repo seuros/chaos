@@ -21,11 +21,7 @@ impl ChatComposer {
         let original_input = text.clone();
         let original_text_elements = self.textarea.text_elements();
         let original_mention_bindings = self.snapshot_mention_bindings();
-        let original_local_image_paths = self
-            .attached_images
-            .iter()
-            .map(|img| img.path.clone())
-            .collect::<Vec<_>>();
+        let original_local_image_paths = self.local_image_paths();
         let original_pending_pastes = self.pending_pastes.clone();
         let mut text_elements = original_text_elements.clone();
         let input_starts_with_space = original_input.starts_with(' ');
@@ -135,11 +131,7 @@ impl ChatComposer {
                 || !self.attached_images.is_empty()
                 || !self.remote_image_urls.is_empty())
         {
-            let local_image_paths = self
-                .attached_images
-                .iter()
-                .map(|img| img.path.clone())
-                .collect();
+            let local_image_paths = self.local_image_paths();
             self.history.record_local_submission(HistoryEntry {
                 text: text.clone(),
                 text_elements: text_elements.clone(),
@@ -210,11 +202,7 @@ impl ChatComposer {
         let original_input = self.textarea.text().to_string();
         let original_text_elements = self.textarea.text_elements();
         let original_mention_bindings = self.snapshot_mention_bindings();
-        let original_local_image_paths = self
-            .attached_images
-            .iter()
-            .map(|img| img.path.clone())
-            .collect::<Vec<_>>();
+        let original_local_image_paths = self.local_image_paths();
         let original_pending_pastes = self.pending_pastes.clone();
         if let Some(result) = self.try_dispatch_slash_command_with_args() {
             return (result, true);

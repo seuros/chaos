@@ -11,6 +11,8 @@ use std::time::UNIX_EPOCH;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use chaos_kern::ChaosAuth;
+use chaos_kern::Process;
+use chaos_kern::config::types::McpServerConfig;
 use chaos_kern::config::types::McpServerTransportConfig;
 use chaos_kern::models_manager::manager::RefreshStrategy;
 use chaos_kern::test_support::EnvVarGuard;
@@ -23,20 +25,27 @@ use chaos_ipc::openai_models::ModelVisibility;
 use chaos_ipc::openai_models::ModelsResponse;
 use chaos_ipc::openai_models::ReasoningEffortPreset;
 use chaos_ipc::openai_models::TruncationPolicyConfig;
+use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::McpInvocation;
+use chaos_ipc::protocol::McpListToolsResponseEvent;
 use chaos_ipc::protocol::McpServerRefreshConfig;
 use chaos_ipc::protocol::McpToolCallBeginEvent;
+use chaos_ipc::protocol::McpToolCallEndEvent;
 use chaos_ipc::protocol::Op;
 use chaos_ipc::protocol::SandboxPolicy;
 use core_test_support::insert_mcp_server;
 use core_test_support::mcp_server_config;
 use core_test_support::responses;
+use core_test_support::responses::ResponseMock;
 use core_test_support::responses::mount_models_once;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::skip_if_no_network;
+use core_test_support::stdio_mcp_server_config;
 use core_test_support::stdio_server_bin;
+use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
+use core_test_support::wait_for_completion;
 use core_test_support::wait_for_event;
 use core_test_support::wait_for_event_with_timeout;
 use serde_json::Value;
@@ -60,6 +69,158 @@ fn assert_mcp_success(result_is_error: Option<bool>) {
         Some(true),
         "mcp_test tool result should not be marked as an error"
     );
+}
+
+fn streamable_http_server_config(url: String, startup_timeout: Duration) -> McpServerConfig {
+    mcp_server_config(
+        McpServerTransportConfig::StreamableHttp {
+            url,
+            bearer_token: None,
+            bearer_token_env_var: None,
+            http_headers: None,
+            env_http_headers: None,
+        },
+        startup_timeout,
+    )
+}
+
+async fn mount_tool_call_turn(
+    server: &wiremock::MockServer,
+    call_id: &str,
+    tool_name: &str,
+    arguments: &str,
+    final_message: &str,
+) -> ResponseMock {
+    mount_sse_once(
+        server,
+        responses::sse(vec![
+            responses::ev_response_created("resp-1"),
+            responses::ev_function_call(call_id, tool_name, arguments),
+            responses::ev_completed("resp-1"),
+        ]),
+    )
+    .await;
+    mount_sse_once(
+        server,
+        responses::sse(vec![
+            responses::ev_assistant_message("msg-1", final_message),
+            responses::ev_completed("resp-2"),
+        ]),
+    )
+    .await
+}
+
+async fn start_read_only_turn(fixture: &TestChaos, prompt: &str) -> anyhow::Result<()> {
+    fixture
+        .start_turn_with_policies(
+            prompt,
+            ApprovalPolicy::Headless,
+            SandboxPolicy::new_read_only_policy(),
+        )
+        .await
+}
+
+async fn wait_for_mcp_tool_call_begin(process: &Process) -> McpToolCallBeginEvent {
+    let begin_event =
+        wait_for_event(process, |ev| matches!(ev, EventMsg::McpToolCallBegin(_))).await;
+    let EventMsg::McpToolCallBegin(begin) = begin_event else {
+        unreachable!("event guard guarantees McpToolCallBegin");
+    };
+    begin
+}
+
+async fn wait_for_mcp_tool_call_end(process: &Process) -> McpToolCallEndEvent {
+    let end_event = wait_for_event(process, |ev| matches!(ev, EventMsg::McpToolCallEnd(_))).await;
+    let EventMsg::McpToolCallEnd(end) = end_event else {
+        unreachable!("event guard guarantees McpToolCallEnd");
+    };
+    end
+}
+
+async fn wait_for_echo_tool_call(process: &Process, server_name: &str) -> McpToolCallEndEvent {
+    let begin = wait_for_mcp_tool_call_begin(process).await;
+    assert_eq!(begin.invocation.server.as_deref(), Some(server_name));
+    assert_eq!(begin.invocation.tool, "echo");
+
+    wait_for_mcp_tool_call_end(process).await
+}
+
+async fn wait_for_mcp_tool_list(process: &Process) -> McpListToolsResponseEvent {
+    let list_event = wait_for_event_with_timeout(
+        process,
+        |ev| matches!(ev, EventMsg::McpListToolsResponse(_)),
+        Duration::from_secs(10),
+    )
+    .await;
+    let EventMsg::McpListToolsResponse(tool_list) = list_event else {
+        unreachable!("event guard guarantees McpListToolsResponse");
+    };
+    tool_list
+}
+
+async fn bearer_request_count(mcp: &wiremock::MockServer, token: &str) -> usize {
+    mcp.received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|request| {
+            request
+                .headers
+                .get("authorization")
+                .is_some_and(|value| value == format!("Bearer {token}").as_str())
+        })
+        .count()
+}
+
+async fn stdio_echo_round_trip(
+    server_name: &'static str,
+    call_id: &str,
+    env: Option<HashMap<String, String>>,
+    env_vars: Vec<String>,
+    expected_env_value: &str,
+) -> anyhow::Result<()> {
+    let server = responses::start_mock_server().await;
+
+    let tool_name = format!("mcp__{server_name}__echo");
+
+    mount_tool_call_turn(
+        &server,
+        call_id,
+        &tool_name,
+        "{\"message\":\"ping\"}",
+        "mcp_test echo tool completed successfully.",
+    )
+    .await;
+
+    let mcp_test_test_server_bin = stdio_server_bin()?;
+
+    let fixture = test_chaos()
+        .with_config(move |config| {
+            insert_mcp_server(
+                config,
+                server_name,
+                stdio_mcp_server_config(mcp_test_test_server_bin, env, env_vars),
+            );
+        })
+        .build(&server)
+        .await?;
+
+    start_read_only_turn(&fixture, "call the mcp_test echo tool").await?;
+
+    let end = wait_for_echo_tool_call(&fixture.process, server_name).await;
+
+    let result = end
+        .result
+        .as_ref()
+        .expect("mcp_test echo tool should return success");
+    assert_mcp_success(result.is_error);
+    assert_structured_echo_content(result, "ping", expected_env_value);
+
+    wait_for_completion(&fixture.process).await;
+
+    server.verify().await;
+
+    Ok(())
 }
 
 fn response_tool_names(body: &Value) -> Vec<&str> {
@@ -146,6 +307,26 @@ impl wiremock::Respond for EchoMcpResponder {
         wiremock::ResponseTemplate::new(200)
             .set_body_json(json!({"jsonrpc": "2.0", "id": id, "result": result}))
     }
+}
+
+async fn mount_authorized_echo(mcp: &wiremock::MockServer, authorization: &str) {
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::path("/mcp"))
+        .and(wiremock::matchers::header("authorization", authorization))
+        .respond_with(EchoMcpResponder)
+        .with_priority(1)
+        .mount(mcp)
+        .await;
+}
+
+async fn mount_bearer_echo(mcp: &wiremock::MockServer, authorization: &str) {
+    mount_authorized_echo(mcp, authorization).await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::path("/mcp"))
+        .respond_with(wiremock::ResponseTemplate::new(401))
+        .with_priority(10)
+        .mount(mcp)
+        .await;
 }
 
 fn write_oauth_tokens(

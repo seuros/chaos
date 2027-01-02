@@ -110,45 +110,39 @@ impl BacktrackState {
     }
 
     pub(crate) fn prime(&mut self) {
-        assert!(
-            self.workflow
-                .regions
-                .left_mut()
-                .left_mut()
-                .handle(priming::BacktrackPrimingEvent::Prime)
-                .is_ok()
-        );
+        self.handle_priming(priming::BacktrackPrimingEvent::Prime);
     }
 
     pub(crate) fn preview(&mut self) {
-        assert!(
-            self.workflow
-                .regions
-                .left_mut()
-                .right_mut()
-                .handle(preview::BacktrackPreviewEvent::Open)
-                .is_ok()
-        );
+        self.handle_preview(preview::BacktrackPreviewEvent::Open);
     }
 
     pub(crate) fn unprime(&mut self) {
+        self.handle_priming(priming::BacktrackPrimingEvent::Clear);
+    }
+
+    pub(crate) fn close_preview(&mut self) {
+        self.handle_preview(preview::BacktrackPreviewEvent::Close);
+    }
+
+    fn handle_priming(&mut self, event: priming::BacktrackPrimingEvent) {
         assert!(
             self.workflow
                 .regions
                 .left_mut()
                 .left_mut()
-                .handle(priming::BacktrackPrimingEvent::Clear)
+                .handle(event)
                 .is_ok()
         );
     }
 
-    pub(crate) fn close_preview(&mut self) {
+    fn handle_preview(&mut self, event: preview::BacktrackPreviewEvent) {
         assert!(
             self.workflow
                 .regions
                 .left_mut()
                 .right_mut()
-                .handle(preview::BacktrackPreviewEvent::Close)
+                .handle(event)
                 .is_ok()
         );
     }

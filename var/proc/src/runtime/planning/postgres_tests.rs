@@ -1,6 +1,6 @@
 //! Run with TEST_DATABASE_URL against a disposable PostgreSQL database.
 //! Each test uses its own schema and independent pool connections.
-use super::tests::{add, create, request};
+use super::tests::{add, add_task, create, request, transition_request};
 use super::*;
 
 async fn fixture() -> anyhow::Result<(
@@ -289,26 +289,8 @@ async fn postgres_concurrent_edges_revisions_and_cross_machine_resume() -> anyho
         session: "two".into(),
         installation: "two".into(),
     };
-    let first = request(
-        Some(&plan),
-        None,
-        PlanChange::Transition {
-            task: "T1".into(),
-            task_revision: 1,
-            event: TaskEvent::Start,
-            reason: "machine one".into(),
-        },
-    );
-    let next = request(
-        Some(&plan),
-        None,
-        PlanChange::Transition {
-            task: "T1".into(),
-            task_revision: 1,
-            event: TaskEvent::Cancel,
-            reason: "machine two".into(),
-        },
-    );
+    let first = transition_request(&plan, "T1", TaskEvent::Start, "machine one");
+    let next = transition_request(&plan, "T1", TaskEvent::Cancel, "machine two");
     let (a, b) = tokio::join!(
         db.planning_mutate(&actor, &first),
         second.planning_mutate(&actor2, &next)
@@ -324,16 +306,7 @@ async fn postgres_concurrent_edges_revisions_and_cross_machine_resume() -> anyho
         Some(plan.clone())
     );
     let revision = db.planning_read(&plan, 0).await?.plan.revision;
-    let mutation = request(
-        Some(&plan),
-        Some(revision),
-        PlanChange::AddTask {
-            title: "retry".into(),
-            body: String::new(),
-            parent: None,
-            position: 3,
-        },
-    );
+    let mutation = add_task(&plan, revision, "retry", None, 3);
     let (a, b) = tokio::join!(
         db.planning_mutate(&actor, &mutation),
         second.planning_mutate(&actor, &mutation)

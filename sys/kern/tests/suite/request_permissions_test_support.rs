@@ -45,14 +45,10 @@ pub(crate) fn parse_result(item: &Value) -> CommandResult {
             let structured = Regex::new(r"(?s)^Exit code:\s*(-?\d+).*?Output:\n(.*)$").unwrap();
             let regex =
                 Regex::new(r"(?s)^.*?Process exited with code (\d+)\n.*?Output:\n(.*)$").unwrap();
-            if let Some(captures) = structured.captures(output_str) {
-                let exit_code = captures.get(1).unwrap().as_str().parse::<i64>().unwrap();
-                let output = captures.get(2).unwrap().as_str();
-                CommandResult {
-                    exit_code: Some(exit_code),
-                    stdout: output.to_string(),
-                }
-            } else if let Some(captures) = regex.captures(output_str) {
+            if let Some(captures) = structured
+                .captures(output_str)
+                .or_else(|| regex.captures(output_str))
+            {
                 let exit_code = captures.get(1).unwrap().as_str().parse::<i64>().unwrap();
                 let output = captures.get(2).unwrap().as_str();
                 CommandResult {
@@ -73,6 +69,11 @@ pub(crate) fn build_add_file_patch(patch_path: impl std::fmt::Display, content: 
     format!("*** Begin Patch\n*** Add File: {patch_path}\n+{content}\n*** End Patch\n")
 }
 
+fn function_call_event(call_id: &str, name: &str, args: &Value) -> Result<Value> {
+    let args_str = serde_json::to_string(args)?;
+    Ok(ev_function_call(call_id, name, &args_str))
+}
+
 pub(crate) fn shell_event_with_request_permissions<S: serde::Serialize>(
     call_id: &str,
     command: &str,
@@ -84,8 +85,7 @@ pub(crate) fn shell_event_with_request_permissions<S: serde::Serialize>(
         "sandbox_permissions": SandboxPermissions::WithAdditionalPermissions,
         "additional_permissions": additional_permissions,
     });
-    let args_str = serde_json::to_string(&args)?;
-    Ok(ev_function_call(call_id, "shell_command", &args_str))
+    function_call_event(call_id, "shell_command", &args)
 }
 
 pub(crate) fn request_permissions_tool_event(
@@ -97,8 +97,7 @@ pub(crate) fn request_permissions_tool_event(
         "reason": reason,
         "permissions": permissions,
     });
-    let args_str = serde_json::to_string(&args)?;
-    Ok(ev_function_call(call_id, "request_permissions", &args_str))
+    function_call_event(call_id, "request_permissions", &args)
 }
 
 pub(crate) fn shell_command_event(call_id: &str, command: &str) -> Result<Value> {
@@ -106,8 +105,7 @@ pub(crate) fn shell_command_event(call_id: &str, command: &str) -> Result<Value>
         "command": command,
         "timeout_ms": 1_000_u64,
     });
-    let args_str = serde_json::to_string(&args)?;
-    Ok(ev_function_call(call_id, "shell_command", &args_str))
+    function_call_event(call_id, "shell_command", &args)
 }
 
 pub(crate) fn exec_command_event(call_id: &str, command: &str) -> Result<Value> {
@@ -115,8 +113,7 @@ pub(crate) fn exec_command_event(call_id: &str, command: &str) -> Result<Value> 
         "cmd": command,
         "yield_time_ms": 1_000_u64,
     });
-    let args_str = serde_json::to_string(&args)?;
-    Ok(ev_function_call(call_id, "exec_command", &args_str))
+    function_call_event(call_id, "exec_command", &args)
 }
 
 pub(crate) fn exec_command_event_with_request_permissions<S: serde::Serialize>(
@@ -130,8 +127,7 @@ pub(crate) fn exec_command_event_with_request_permissions<S: serde::Serialize>(
         "sandbox_permissions": SandboxPermissions::WithAdditionalPermissions,
         "additional_permissions": additional_permissions,
     });
-    let args_str = serde_json::to_string(&args)?;
-    Ok(ev_function_call(call_id, "exec_command", &args_str))
+    function_call_event(call_id, "exec_command", &args)
 }
 
 pub(crate) fn exec_command_event_with_missing_additional_permissions(
@@ -143,8 +139,7 @@ pub(crate) fn exec_command_event_with_missing_additional_permissions(
         "yield_time_ms": 1_000_u64,
         "sandbox_permissions": SandboxPermissions::WithAdditionalPermissions,
     });
-    let args_str = serde_json::to_string(&args)?;
-    Ok(ev_function_call(call_id, "exec_command", &args_str))
+    function_call_event(call_id, "exec_command", &args)
 }
 
 pub(crate) fn shell_event_with_raw_request_permissions(
@@ -160,25 +155,12 @@ pub(crate) fn shell_event_with_raw_request_permissions(
         "sandbox_permissions": SandboxPermissions::WithAdditionalPermissions,
         "additional_permissions": additional_permissions,
     });
-    let args_str = serde_json::to_string(&args)?;
-    Ok(ev_function_call(call_id, "shell_command", &args_str))
+    function_call_event(call_id, "shell_command", &args)
 }
 
 pub(crate) async fn wait_for_completion_without_exec_approval(test: &TestChaos) {
-    let event = wait_for_event(&test.process, |event| {
-        matches!(
-            event,
-            EventMsg::ExecApprovalRequest(_) | EventMsg::TurnComplete(_)
-        )
-    })
-    .await;
-
-    match event {
-        EventMsg::TurnComplete(_) => {}
-        EventMsg::ExecApprovalRequest(event) => {
-            panic!("unexpected approval request: {:?}", event.command)
-        }
-        other => panic!("unexpected event: {other:?}"),
+    if let Some(event) = wait_for_exec_approval_or_completion(test).await {
+        panic!("unexpected approval request: {:?}", event.command)
     }
 }
 
@@ -186,27 +168,16 @@ pub(crate) async fn expect_exec_approval(
     test: &TestChaos,
     expected_command: &str,
 ) -> ExecApprovalRequestEvent {
-    let event = wait_for_event(&test.process, |event| {
-        matches!(
-            event,
-            EventMsg::ExecApprovalRequest(_) | EventMsg::TurnComplete(_)
-        )
-    })
-    .await;
-
-    match event {
-        EventMsg::ExecApprovalRequest(approval) => {
-            let last_arg = approval
-                .command
-                .last()
-                .map(String::as_str)
-                .unwrap_or_default();
-            assert_eq!(last_arg, expected_command);
-            approval
-        }
-        EventMsg::TurnComplete(_) => panic!("expected approval request before completion"),
-        other => panic!("unexpected event: {other:?}"),
-    }
+    let Some(approval) = wait_for_exec_approval_or_completion(test).await else {
+        panic!("expected approval request before completion")
+    };
+    let last_arg = approval
+        .command
+        .last()
+        .map(String::as_str)
+        .unwrap_or_default();
+    assert_eq!(last_arg, expected_command);
+    approval
 }
 
 pub(crate) async fn wait_for_exec_approval_or_completion(
@@ -295,24 +266,24 @@ pub(crate) fn workspace_write_excluding_tmp() -> SandboxPolicy {
     }
 }
 
-pub(crate) fn requested_directory_write_permissions(path: &Path) -> RequestPermissionProfile {
+fn directory_write_permissions(path: AbsolutePathBuf) -> RequestPermissionProfile {
     RequestPermissionProfile {
         file_system: Some(FileSystemPermissions {
             read: Some(vec![]),
-            write: Some(vec![absolute_path(path)]),
+            write: Some(vec![path]),
         }),
         ..RequestPermissionProfile::default()
     }
 }
 
+pub(crate) fn requested_directory_write_permissions(path: &Path) -> RequestPermissionProfile {
+    directory_write_permissions(absolute_path(path))
+}
+
 pub(crate) fn normalized_directory_write_permissions(
     path: &Path,
 ) -> Result<RequestPermissionProfile> {
-    Ok(RequestPermissionProfile {
-        file_system: Some(FileSystemPermissions {
-            read: Some(vec![]),
-            write: Some(vec![AbsolutePathBuf::try_from(path.canonicalize()?)?]),
-        }),
-        ..RequestPermissionProfile::default()
-    })
+    Ok(directory_write_permissions(AbsolutePathBuf::try_from(
+        path.canonicalize()?,
+    )?))
 }

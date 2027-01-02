@@ -131,29 +131,30 @@ fn positional_args_treat_placeholder_with_spaces_as_single_token() {
     )];
 
     let args = parse_positional_args(&rest, &text_elements);
-    assert_eq!(
-        args,
-        vec![
-            PromptArg {
-                text: "alpha".to_string(),
-                text_elements: Vec::new(),
-            },
-            PromptArg {
-                text: placeholder.to_string(),
-                text_elements: vec![TextElement::new(
-                    ByteRange {
-                        start: 0,
-                        end: placeholder.len(),
-                    },
-                    Some(placeholder.to_string()),
-                )],
-            },
-            PromptArg {
-                text: "beta".to_string(),
-                text_elements: Vec::new(),
-            }
-        ]
-    );
+    assert_eq!(args, alpha_placeholder_beta_args(placeholder));
+}
+
+fn alpha_placeholder_beta_args(placeholder: &str) -> Vec<PromptArg> {
+    vec![
+        PromptArg {
+            text: "alpha".to_string(),
+            text_elements: Vec::new(),
+        },
+        PromptArg {
+            text: placeholder.to_string(),
+            text_elements: vec![TextElement::new(
+                ByteRange {
+                    start: 0,
+                    end: placeholder.len(),
+                },
+                Some(placeholder.to_string()),
+            )],
+        },
+        PromptArg {
+            text: "beta".to_string(),
+            text_elements: Vec::new(),
+        },
+    ]
 }
 
 fn extract_positional_args_shifts_element_offsets_into_args_str() {
@@ -167,29 +168,7 @@ fn extract_positional_args_shifts_element_offsets_into_args_str() {
     )];
 
     let args = extract_positional_args_for_prompt_line(&line, "my-prompt", &text_elements);
-    assert_eq!(
-        args,
-        vec![
-            PromptArg {
-                text: "alpha".to_string(),
-                text_elements: Vec::new(),
-            },
-            PromptArg {
-                text: placeholder.to_string(),
-                text_elements: vec![TextElement::new(
-                    ByteRange {
-                        start: 0,
-                        end: placeholder.len(),
-                    },
-                    Some(placeholder.to_string()),
-                )],
-            },
-            PromptArg {
-                text: "beta".to_string(),
-                text_elements: Vec::new(),
-            }
-        ]
-    );
+    assert_eq!(args, alpha_placeholder_beta_args(placeholder));
 }
 
 fn key_value_args_treat_placeholder_with_spaces_as_single_token() {

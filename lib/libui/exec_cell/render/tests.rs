@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::plain_line_strings;
 use chaos_ipc::protocol::ExecCommandSource;
 use pretty_assertions::assert_eq;
 
@@ -146,15 +147,7 @@ fn truncate_lines_middle_keeps_omitted_count_in_line_units() {
 
     let truncated =
         ExecCell::truncate_lines_middle(&lines, 2, 12, Some(4), Some(Line::from("    ".dim())));
-    let rendered: Vec<String> = truncated
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>()
-        })
-        .collect();
+    let rendered = plain_line_strings(&truncated);
 
     assert!(
         rendered.iter().any(|line| line.contains("… +6 lines")),
@@ -190,16 +183,7 @@ fn command_display_does_not_split_long_url_token() {
     };
 
     let cell = ExecCell::new(call, false);
-    let rendered: Vec<String> = cell
-        .command_display_lines(36)
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>()
-        })
-        .collect();
+    let rendered = plain_line_strings(&cell.command_display_lines(36));
 
     assert_eq!(
         rendered.iter().filter(|line| line.contains(url)).count(),
@@ -228,16 +212,7 @@ fn exploring_display_does_not_split_long_url_like_search_query() {
     };
 
     let cell = ExecCell::new(call, false);
-    let rendered: Vec<String> = cell
-        .display_lines(36)
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>()
-        })
-        .collect();
+    let rendered = plain_line_strings(&cell.display_lines(36));
 
     assert_eq!(
         rendered
@@ -271,16 +246,7 @@ fn output_display_does_not_split_long_url_like_token_without_scheme() {
     };
 
     let cell = ExecCell::new(call, false);
-    let rendered: Vec<String> = cell
-        .command_display_lines(36)
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>()
-        })
-        .collect();
+    let rendered = plain_line_strings(&cell.command_display_lines(36));
 
     assert_eq!(
         rendered.iter().filter(|line| line.contains(url)).count(),

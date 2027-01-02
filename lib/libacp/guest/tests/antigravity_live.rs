@@ -14,6 +14,10 @@ use acp_guest::protocol::v1::schema::{ErrorCode, NewSessionRequest};
 use acp_guest::{AcpConnection, ConnectionOptions, GuestError};
 use tokio::process::{Child, Command};
 
+#[path = "../examples/support/mod.rs"]
+#[allow(dead_code)]
+mod support;
+
 /// Owns the process group even if an assertion unwinds. The live runtime may
 /// launch localharness_external, which must not be left running after this test.
 struct Agent {
@@ -45,18 +49,7 @@ impl Agent {
     }
 
     fn kill_group(&mut self) -> io::Result<()> {
-        if let Some(group) = self.group {
-            // SAFETY: this is the child's dedicated group, established before
-            // spawn returns. The group is killed before its leader is reaped.
-            if unsafe { libc::killpg(group, libc::SIGKILL) } == -1 {
-                let error = io::Error::last_os_error();
-                if error.raw_os_error() != Some(libc::ESRCH) {
-                    return Err(error);
-                }
-            }
-            self.group = None;
-        }
-        Ok(())
+        support::kill_group(&mut self.group)
     }
 
     async fn stop(mut self) -> io::Result<()> {

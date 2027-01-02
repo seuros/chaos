@@ -18,6 +18,18 @@ async fn stored(home: &Path, path: &str) -> Decision {
         .map_or(Decision::None, |entry| entry.decision)
 }
 
+async fn set_trust(
+    home: &Path,
+    project: &Path,
+    decision: Decision,
+    expect: Decision,
+) -> anyhow::Result<TrustReceipt> {
+    prepare_set(home, project, decision, expect)
+        .await?
+        .commit("test-operator")
+        .await
+}
+
 async fn sqlite_home() -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     crate::test_support::bootstrap_sqlite(home.path()).unwrap();
@@ -91,14 +103,12 @@ async fn set_and_revoke_are_compare_and_set() -> anyhow::Result<()> {
     );
     assert_eq!(stored(home.path(), &path).await, Decision::None);
 
-    let receipt = prepare_set(
+    let receipt = set_trust(
         home.path(),
         project.path(),
         Decision::Trusted,
         Decision::None,
     )
-    .await?
-    .commit("test-operator")
     .await?;
     assert_eq!(receipt.format, RECEIPT_FORMAT);
     assert_eq!(receipt.actor, "test-operator");
@@ -133,14 +143,12 @@ async fn set_and_revoke_are_compare_and_set() -> anyhow::Result<()> {
     assert!(err.contains("cannot be set to none"), "{err}");
 
     // Revocation (what `chaos trust revoke` prepares) stores a denial.
-    prepare_set(
+    set_trust(
         home.path(),
         project.path(),
         Decision::Untrusted,
         Decision::Trusted,
     )
-    .await?
-    .commit("test-operator")
     .await?;
     assert_eq!(stored(home.path(), &path).await, Decision::Untrusted);
     Ok(())
@@ -152,20 +160,15 @@ async fn set_and_revoke_are_compare_and_set() -> anyhow::Result<()> {
 async fn stale_export_cannot_restore_revoked_trust() -> anyhow::Result<()> {
     let home = sqlite_home().await;
     let a = tempfile::tempdir()?;
-    prepare_set(home.path(), a.path(), Decision::Trusted, Decision::None)
-        .await?
-        .commit("test-operator")
-        .await?;
+    set_trust(home.path(), a.path(), Decision::Trusted, Decision::None).await?;
     let manifest = export(home.path()).await?;
     let json = serde_json::to_string(&manifest)?;
-    prepare_set(
+    set_trust(
         home.path(),
         a.path(),
         Decision::Untrusted,
         Decision::Trusted,
     )
-    .await?
-    .commit("test-operator")
     .await?;
     let err = prepare_apply(home.path(), &json, &manifest.digest()?)
         .await
@@ -226,10 +229,7 @@ async fn prepare_mixed_batch(
 async fn unchanged_entries_are_rechecked(home: &Path) -> anyhow::Result<()> {
     let a = tempfile::tempdir()?;
     let b = tempfile::tempdir()?;
-    prepare_set(home, a.path(), Decision::Trusted, Decision::None)
-        .await?
-        .commit("test-operator")
-        .await?;
+    set_trust(home, a.path(), Decision::Trusted, Decision::None).await?;
 
     // Mixed: `a` revoked after review; granting `b` must not go through.
     let prepared = prepare_mixed_batch(home, &a, &b).await?;
@@ -299,10 +299,7 @@ async fn postgres_unchanged_entry_is_locked_against_concurrent_change() -> anyho
     let home = postgres_home(&url, None);
     let a = tempfile::tempdir()?;
     let b = tempfile::tempdir()?;
-    prepare_set(home.path(), a.path(), Decision::Trusted, Decision::None)
-        .await?
-        .commit("test-operator")
-        .await?;
+    set_trust(home.path(), a.path(), Decision::Trusted, Decision::None).await?;
     let prepared = prepare_mixed_batch(home.path(), &a, &b).await?;
 
     let pool = sqlx::PgPool::connect(&url).await?;
@@ -387,14 +384,12 @@ async fn trust_set_through_admin_activates_project_hooks() -> anyhow::Result<()>
         reason(crate::hooks::list(home.path(), project.path()).await?).as_deref(),
         Some("project is not trusted")
     );
-    prepare_set(
+    set_trust(
         home.path(),
         project.path(),
         Decision::Trusted,
         Decision::None,
     )
-    .await?
-    .commit("test-operator")
     .await?;
     assert_eq!(
         reason(crate::hooks::list(home.path(), project.path()).await?),
@@ -466,14 +461,12 @@ async fn denials_reach_paths_grants_cannot() -> anyhow::Result<()> {
         .is_err()
     );
     // ... but the existing grant can be revoked.
-    prepare_set(
+    set_trust(
         &home_dir,
         outer.path(),
         Decision::Untrusted,
         Decision::Trusted,
     )
-    .await?
-    .commit("test-operator")
     .await?;
     assert_eq!(stored(&home_dir, &outer_key).await, Decision::Untrusted);
 
@@ -485,14 +478,12 @@ async fn denials_reach_paths_grants_cannot() -> anyhow::Result<()> {
     let gone_path = gone.path().to_path_buf();
     drop(gone);
     assert!(!gone_path.exists());
-    prepare_set(
+    set_trust(
         &home_dir,
         Path::new(&gone_key),
         Decision::Untrusted,
         Decision::Trusted,
     )
-    .await?
-    .commit("test-operator")
     .await?;
     assert_eq!(stored(&home_dir, &gone_key).await, Decision::Untrusted);
     assert!(
@@ -570,18 +561,12 @@ async fn stored_key_below_a_new_root_stays_revocable() -> anyhow::Result<()> {
     let other = parent.path().join("other");
     std::fs::create_dir_all(&old)?;
     std::fs::create_dir_all(&other)?;
-    prepare_set(home.path(), &old, Decision::Trusted, Decision::None)
-        .await?
-        .commit("test-operator")
-        .await?;
+    set_trust(home.path(), &old, Decision::Trusted, Decision::None).await?;
     std::fs::create_dir(parent.path().join(".git"))?;
     let old_key = normalize_project_path(&old)?.to_string_lossy().to_string();
     assert_ne!(trust_key(&old)?.to_string_lossy(), old_key);
 
-    let receipt = prepare_set(home.path(), &old, Decision::Untrusted, Decision::Trusted)
-        .await?
-        .commit("test-operator")
-        .await?;
+    let receipt = set_trust(home.path(), &old, Decision::Untrusted, Decision::Trusted).await?;
     assert_eq!(receipt.changes[0].project_path, old_key);
     assert_eq!(stored(home.path(), &old_key).await, Decision::Untrusted);
     let root = normalize_project_path(parent.path())?
@@ -794,10 +779,7 @@ async fn manifest_is_bound_to_digest_installation_and_current_state() -> anyhow:
 async fn export_then_apply_is_idempotent_on_same_storage() -> anyhow::Result<()> {
     let home = sqlite_home().await;
     let a = tempfile::tempdir()?;
-    prepare_set(home.path(), a.path(), Decision::Untrusted, Decision::None)
-        .await?
-        .commit("test-operator")
-        .await?;
+    set_trust(home.path(), a.path(), Decision::Untrusted, Decision::None).await?;
     let manifest = export(home.path()).await?;
     let json = serde_json::to_string(&manifest)?;
     let receipt = prepare_apply(home.path(), &json, &manifest.digest()?)
@@ -819,23 +801,19 @@ async fn sqlite_to_postgres_migration_preserves_granted_and_denied() -> anyhow::
     let source = sqlite_home().await;
     let trusted = tempfile::tempdir()?;
     let denied = tempfile::tempdir()?;
-    prepare_set(
+    set_trust(
         source.path(),
         trusted.path(),
         Decision::Trusted,
         Decision::None,
     )
-    .await?
-    .commit("test-operator")
     .await?;
-    prepare_set(
+    set_trust(
         source.path(),
         denied.path(),
         Decision::Untrusted,
         Decision::None,
     )
-    .await?
-    .commit("test-operator")
     .await?;
     let manifest = export(source.path()).await?;
     assert_eq!(manifest.entries.len(), 2);
@@ -872,14 +850,12 @@ async fn sqlite_to_postgres_migration_preserves_granted_and_denied() -> anyhow::
         .commit("test-operator")
         .await?;
     assert!(receipt.changes.is_empty());
-    prepare_set(
+    set_trust(
         destination.path(),
         denied.path(),
         Decision::Trusted,
         Decision::Untrusted,
     )
-    .await?
-    .commit("test-operator")
     .await?;
     assert!(
         prepare_apply(destination.path(), &json, &manifest.digest()?)
@@ -1042,14 +1018,12 @@ async fn stored_filesystem_root_grant_is_revocable() -> anyhow::Result<()> {
         .await
         .is_err()
     );
-    prepare_set(
+    set_trust(
         home.path(),
         project.path(),
         Decision::Trusted,
         Decision::None,
     )
-    .await?
-    .commit("test-operator")
     .await?;
     crate::user_settings::open(home.path())
         .await?
@@ -1076,14 +1050,12 @@ async fn stored_filesystem_root_grant_is_revocable() -> anyhow::Result<()> {
         .await
         .is_err()
     );
-    let receipt = prepare_set(
+    let receipt = set_trust(
         home.path(),
         Path::new("/"),
         Decision::Untrusted,
         Decision::Trusted,
     )
-    .await?
-    .commit("test-operator")
     .await?;
     assert_eq!(receipt.changes.len(), 1);
     assert_eq!(stored(home.path(), "/").await, Decision::Untrusted);
@@ -1130,30 +1102,23 @@ async fn revoking_a_root_revokes_grants_stored_below_it() -> anyhow::Result<()> 
     let parent = tempfile::tempdir()?;
     let sub = parent.path().join("sub");
     std::fs::create_dir_all(&sub)?;
-    prepare_set(home.path(), &sub, Decision::Trusted, Decision::None)
-        .await?
-        .commit("test-operator")
-        .await?;
-    prepare_set(
+    set_trust(home.path(), &sub, Decision::Trusted, Decision::None).await?;
+    set_trust(
         home.path(),
         parent.path(),
         Decision::Trusted,
         Decision::None,
     )
-    .await?
-    .commit("test-operator")
     .await?;
     let sub_key = normalize_project_path(&sub)?.to_string_lossy().to_string();
     let root_key = key(&parent);
 
-    let receipt = prepare_set(
+    let receipt = set_trust(
         home.path(),
         parent.path(),
         Decision::Untrusted,
         Decision::Trusted,
     )
-    .await?
-    .commit("test-operator")
     .await?;
     let revoked: Vec<_> = receipt
         .changes

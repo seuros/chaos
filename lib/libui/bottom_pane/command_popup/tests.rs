@@ -15,9 +15,25 @@ pub(crate) fn command_popup_suite() {
     plan_command_visible_when_collaboration_modes_enabled();
 }
 
-fn model_is_first_suggestion_for_mo() {
+fn default_popup_for(text: &str) -> CommandPopup {
     let mut popup = CommandPopup::new(Vec::new(), CommandPopupFlags::default());
-    popup.on_composer_text_change("/mo".to_string());
+    popup.on_composer_text_change(text.to_string());
+    popup
+}
+
+fn builtin_names(popup: &CommandPopup) -> Vec<&'static str> {
+    popup
+        .filtered_items()
+        .into_iter()
+        .filter_map(|item| match item {
+            CommandItem::Builtin(cmd) => Some(cmd.into()),
+            CommandItem::UserPrompt(_) => None,
+        })
+        .collect()
+}
+
+fn model_is_first_suggestion_for_mo() {
+    let popup = default_popup_for("/mo");
     let matches = popup.filtered_items();
     match matches.first() {
         Some(CommandItem::Builtin(cmd)) => assert_eq!(cmd.as_ref(), "model"),
@@ -29,17 +45,9 @@ fn model_is_first_suggestion_for_mo() {
 }
 
 fn filtered_commands_keep_presentation_order_for_prefix() {
-    let mut popup = CommandPopup::new(Vec::new(), CommandPopupFlags::default());
-    popup.on_composer_text_change("/m".to_string());
+    let popup = default_popup_for("/m");
 
-    let cmds: Vec<&str> = popup
-        .filtered_items()
-        .into_iter()
-        .filter_map(|item| match item {
-            CommandItem::Builtin(cmd) => Some(cmd.into()),
-            CommandItem::UserPrompt(_) => None,
-        })
-        .collect();
+    let cmds = builtin_names(&popup);
     assert_eq!(cmds, vec!["model", "mention", "mcp", "mcp-add"]);
 }
 
@@ -132,17 +140,9 @@ fn prompt_description_falls_back_when_missing() {
 }
 
 fn prefix_filter_limits_matches_for_ac() {
-    let mut popup = CommandPopup::new(Vec::new(), CommandPopupFlags::default());
-    popup.on_composer_text_change("/ac".to_string());
+    let popup = default_popup_for("/ac");
 
-    let cmds: Vec<&str> = popup
-        .filtered_items()
-        .into_iter()
-        .filter_map(|item| match item {
-            CommandItem::Builtin(cmd) => Some(cmd.into()),
-            CommandItem::UserPrompt(_) => None,
-        })
-        .collect();
+    let cmds = builtin_names(&popup);
     assert!(
         !cmds.contains(&"compact"),
         "expected prefix search for '/ac' to exclude 'compact', got {cmds:?}"
@@ -150,8 +150,7 @@ fn prefix_filter_limits_matches_for_ac() {
 }
 
 fn quit_hidden_in_empty_filter_but_shown_for_prefix() {
-    let mut popup = CommandPopup::new(Vec::new(), CommandPopupFlags::default());
-    popup.on_composer_text_change("/".to_string());
+    let mut popup = default_popup_for("/");
     let items = popup.filtered_items();
     assert!(!items.contains(&CommandItem::Builtin(SlashCommand::Quit)));
 
@@ -161,17 +160,9 @@ fn quit_hidden_in_empty_filter_but_shown_for_prefix() {
 }
 
 fn collab_command_hidden_when_collaboration_modes_disabled() {
-    let mut popup = CommandPopup::new(Vec::new(), CommandPopupFlags::default());
-    popup.on_composer_text_change("/".to_string());
+    let popup = default_popup_for("/");
 
-    let cmds: Vec<&str> = popup
-        .filtered_items()
-        .into_iter()
-        .filter_map(|item| match item {
-            CommandItem::Builtin(cmd) => Some(cmd.into()),
-            CommandItem::UserPrompt(_) => None,
-        })
-        .collect();
+    let cmds = builtin_names(&popup);
     assert!(
         !cmds.contains(&"collab"),
         "expected '/collab' to be hidden when collaboration modes are disabled, got {cmds:?}"

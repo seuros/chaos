@@ -6,11 +6,13 @@ use chaos_test_fixtures::TEST_MODEL;
 use core_test_support::responses;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
+use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;
+use wiremock::MockServer;
 
 #[allow(clippy::expect_used)]
 fn find_web_search_tool(body: &Value) -> &Value {
@@ -22,10 +24,20 @@ fn find_web_search_tool(body: &Value) -> &Value {
         .expect("tools should include a web_search tool")
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn web_search_mode_cached_sets_external_web_access_false() {
-    skip_if_no_network!();
+async fn build_cached_web_search(server: &MockServer) -> TestChaos {
+    let mut builder = test_chaos().with_model(TEST_MODEL).with_config(|config| {
+        config
+            .web_search_mode
+            .set(WebSearchMode::Cached)
+            .expect("test web_search_mode should satisfy constraints");
+    });
+    builder
+        .build(server)
+        .await
+        .expect("create test Chaos conversation")
+}
 
+async fn cached_turn_external_web_access(prompt: &str) -> Option<bool> {
     let server = start_mock_server().await;
     let sse = responses::sse(vec![
         responses::ev_response_created("resp-1"),
@@ -33,28 +45,23 @@ async fn web_search_mode_cached_sets_external_web_access_false() {
     ]);
     let resp_mock = responses::mount_sse_once(&server, sse).await;
 
-    let mut builder = test_chaos().with_model(TEST_MODEL).with_config(|config| {
-        config
-            .web_search_mode
-            .set(WebSearchMode::Cached)
-            .expect("test web_search_mode should satisfy constraints");
-    });
-    let test = builder
-        .build(&server)
-        .await
-        .expect("create test Chaos conversation");
+    let test = build_cached_web_search(&server).await;
 
-    test.submit_turn_with_policy(
-        "hello cached web search",
-        SandboxPolicy::new_read_only_policy(),
-    )
-    .await
-    .expect("submit turn");
+    test.submit_turn_with_policy(prompt, SandboxPolicy::new_read_only_policy())
+        .await
+        .expect("submit turn");
 
     let body = resp_mock.single_request().body_json();
     let tool = find_web_search_tool(&body);
+    tool.get("external_web_access").and_then(Value::as_bool)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_search_mode_cached_sets_external_web_access_false() {
+    skip_if_no_network!();
+
     assert_eq!(
-        tool.get("external_web_access").and_then(Value::as_bool),
+        cached_turn_external_web_access("hello cached web search").await,
         Some(false),
         "web_search cached mode should force external_web_access=false"
     );
@@ -64,35 +71,8 @@ async fn web_search_mode_cached_sets_external_web_access_false() {
 async fn web_search_mode_defaults_to_cached() {
     skip_if_no_network!();
 
-    let server = start_mock_server().await;
-    let sse = responses::sse(vec![
-        responses::ev_response_created("resp-1"),
-        responses::ev_completed("resp-1"),
-    ]);
-    let resp_mock = responses::mount_sse_once(&server, sse).await;
-
-    let mut builder = test_chaos().with_model(TEST_MODEL).with_config(|config| {
-        config
-            .web_search_mode
-            .set(WebSearchMode::Cached)
-            .expect("test web_search_mode should satisfy constraints");
-    });
-    let test = builder
-        .build(&server)
-        .await
-        .expect("create test Chaos conversation");
-
-    test.submit_turn_with_policy(
-        "hello default cached web search",
-        SandboxPolicy::new_read_only_policy(),
-    )
-    .await
-    .expect("submit turn");
-
-    let body = resp_mock.single_request().body_json();
-    let tool = find_web_search_tool(&body);
     assert_eq!(
-        tool.get("external_web_access").and_then(Value::as_bool),
+        cached_turn_external_web_access("hello default cached web search").await,
         Some(false),
         "default web_search should be cached when unset"
     );
@@ -118,16 +98,7 @@ async fn web_search_mode_updates_between_turns_with_sandbox_policy() {
     )
     .await;
 
-    let mut builder = test_chaos().with_model(TEST_MODEL).with_config(|config| {
-        config
-            .web_search_mode
-            .set(WebSearchMode::Cached)
-            .expect("test web_search_mode should satisfy constraints");
-    });
-    let test = builder
-        .build(&server)
-        .await
-        .expect("create test Chaos conversation");
+    let test = build_cached_web_search(&server).await;
 
     test.submit_turn_with_policy("hello cached", SandboxPolicy::new_read_only_policy())
         .await

@@ -62,6 +62,14 @@ pub(crate) enum AgentNavigationDirection {
     Next,
 }
 
+pub(crate) fn agent_entry_name(entry: &AgentPickerProcessEntry, is_primary: bool) -> String {
+    format_agent_picker_item_name(
+        entry.agent_nickname.as_deref(),
+        entry.agent_role.as_deref(),
+        is_primary,
+    )
+}
+
 impl AgentNavigationState {
     /// Returns the cached picker entry for a specific process id.
     ///
@@ -222,13 +230,7 @@ impl AgentNavigationState {
         Some(
             self.processes
                 .get(&process_id)
-                .map(|entry| {
-                    format_agent_picker_item_name(
-                        entry.agent_nickname.as_deref(),
-                        entry.agent_role.as_deref(),
-                        is_primary,
-                    )
-                })
+                .map(|entry| agent_entry_name(entry, is_primary))
                 .unwrap_or_else(|| {
                     format_agent_picker_item_name(
                         /*agent_nickname*/ None, /*agent_role*/ None, is_primary,

@@ -1,105 +1,23 @@
 use super::*;
-use chaos_kern::test_support::text_input;
-use core_test_support::user_turn;
-use core_test_support::wait_for_completion;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 #[serial(process_env)]
 async fn stdio_server_round_trip() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
 
-    let server = responses::start_mock_server().await;
-
-    let call_id = "call-123";
-    let server_name = "mcp_test";
-    let tool_name = format!("mcp__{server_name}__echo");
-
-    mount_sse_once(
-        &server,
-        responses::sse(vec![
-            responses::ev_response_created("resp-1"),
-            responses::ev_function_call(call_id, &tool_name, "{\"message\":\"ping\"}"),
-            responses::ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-    mount_sse_once(
-        &server,
-        responses::sse(vec![
-            responses::ev_assistant_message("msg-1", "mcp_test echo tool completed successfully."),
-            responses::ev_completed("resp-2"),
-        ]),
-    )
-    .await;
-
     let expected_env_value = "propagated-env";
-    let mcp_test_test_server_bin = stdio_server_bin()?;
 
-    let fixture = test_chaos()
-        .with_config(move |config| {
-            insert_mcp_server(
-                config,
-                server_name,
-                mcp_server_config(
-                    McpServerTransportConfig::Stdio {
-                        command: mcp_test_test_server_bin,
-                        args: Vec::new(),
-                        env: Some(HashMap::from([(
-                            "MCP_TEST_VALUE".to_string(),
-                            expected_env_value.to_string(),
-                        )])),
-                        env_vars: Vec::new(),
-                        cwd: None,
-                    },
-                    Duration::from_secs(10),
-                ),
-            );
-        })
-        .build(&server)
-        .await?;
-    let session_model = fixture.session_configured.model.clone();
-
-    fixture
-        .process
-        .submit(user_turn(
-            text_input("call the mcp_test echo tool"),
-            fixture.cwd.path(),
-            &SandboxPolicy::new_read_only_policy(),
-            session_model,
-        ))
-        .await?;
-
-    let begin_event = wait_for_event(&fixture.process, |ev| {
-        matches!(ev, EventMsg::McpToolCallBegin(_))
-    })
-    .await;
-
-    let EventMsg::McpToolCallBegin(begin) = begin_event else {
-        unreachable!("event guard guarantees McpToolCallBegin");
-    };
-    assert_eq!(begin.invocation.server.as_deref(), Some(server_name));
-    assert_eq!(begin.invocation.tool, "echo");
-
-    let end_event = wait_for_event(&fixture.process, |ev| {
-        matches!(ev, EventMsg::McpToolCallEnd(_))
-    })
-    .await;
-    let EventMsg::McpToolCallEnd(end) = end_event else {
-        unreachable!("event guard guarantees McpToolCallEnd");
-    };
-
-    let result = end
-        .result
-        .as_ref()
-        .expect("mcp_test echo tool should return success");
-    assert_mcp_success(result.is_error);
-    assert_structured_echo_content(result, "ping", expected_env_value);
-
-    wait_for_completion(&fixture.process).await;
-
-    server.verify().await;
-
-    Ok(())
+    stdio_echo_round_trip(
+        "mcp_test",
+        "call-123",
+        Some(HashMap::from([(
+            "MCP_TEST_VALUE".to_string(),
+            expected_env_value.to_string(),
+        )])),
+        Vec::new(),
+        expected_env_value,
+    )
+    .await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
@@ -145,34 +63,16 @@ async fn stdio_dynamic_tools_reach_immediate_follow_up_request() -> anyhow::Resu
             insert_mcp_server(
                 config,
                 server_name,
-                mcp_server_config(
-                    McpServerTransportConfig::Stdio {
-                        command: mcp_test_test_server_bin,
-                        args: Vec::new(),
-                        env: None,
-                        env_vars: Vec::new(),
-                        cwd: None,
-                    },
-                    Duration::from_secs(10),
-                ),
+                stdio_mcp_server_config(mcp_test_test_server_bin, None, Vec::new()),
             );
         })
         .build(&server)
         .await?;
-    let session_model = fixture.session_configured.model.clone();
 
     let tools_ready_deadline = Instant::now() + Duration::from_secs(30);
     loop {
         fixture.process.submit(Op::ListMcpTools).await?;
-        let list_event = wait_for_event_with_timeout(
-            &fixture.process,
-            |ev| matches!(ev, EventMsg::McpListToolsResponse(_)),
-            Duration::from_secs(10),
-        )
-        .await;
-        let EventMsg::McpListToolsResponse(tool_list) = list_event else {
-            unreachable!("event guard guarantees McpListToolsResponse");
-        };
+        let tool_list = wait_for_mcp_tool_list(&fixture.process).await;
         if tool_list.tools.contains_key(&select_tool_name) {
             assert!(
                 !tool_list.tools.contains_key(&project_tool_name),
@@ -186,15 +86,7 @@ async fn stdio_dynamic_tools_reach_immediate_follow_up_request() -> anyhow::Resu
         sleep(Duration::from_millis(200)).await;
     }
 
-    fixture
-        .process
-        .submit(user_turn(
-            text_input("select the project"),
-            fixture.cwd.path(),
-            &SandboxPolicy::new_read_only_policy(),
-            session_model.clone(),
-        ))
-        .await?;
+    start_read_only_turn(&fixture, "select the project").await?;
 
     wait_for_completion(&fixture.process).await;
 
@@ -210,15 +102,7 @@ async fn stdio_dynamic_tools_reach_immediate_follow_up_request() -> anyhow::Resu
         "new MCP schema missing from the follow-up request; tools: {follow_up_tools:?}"
     );
 
-    fixture
-        .process
-        .submit(user_turn(
-            text_input("use the selected project"),
-            fixture.cwd.path(),
-            &SandboxPolicy::new_read_only_policy(),
-            session_model,
-        ))
-        .await?;
+    start_read_only_turn(&fixture, "use the selected project").await?;
 
     wait_for_completion(&fixture.process).await;
 
@@ -238,94 +122,15 @@ async fn stdio_dynamic_tools_reach_immediate_follow_up_request() -> anyhow::Resu
 async fn stdio_server_propagates_whitelisted_env_vars() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
 
-    let server = responses::start_mock_server().await;
-
-    let call_id = "call-1234";
-    let server_name = "mcp_test_whitelist";
-    let tool_name = format!("mcp__{server_name}__echo");
-
-    mount_sse_once(
-        &server,
-        responses::sse(vec![
-            responses::ev_response_created("resp-1"),
-            responses::ev_function_call(call_id, &tool_name, "{\"message\":\"ping\"}"),
-            responses::ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-    mount_sse_once(
-        &server,
-        responses::sse(vec![
-            responses::ev_assistant_message("msg-1", "mcp_test echo tool completed successfully."),
-            responses::ev_completed("resp-2"),
-        ]),
-    )
-    .await;
-
     let expected_env_value = "propagated-env-from-whitelist";
     let _guard = EnvVarGuard::set("MCP_TEST_VALUE", OsStr::new(expected_env_value));
-    let mcp_test_test_server_bin = stdio_server_bin()?;
 
-    let fixture = test_chaos()
-        .with_config(move |config| {
-            insert_mcp_server(
-                config,
-                server_name,
-                mcp_server_config(
-                    McpServerTransportConfig::Stdio {
-                        command: mcp_test_test_server_bin,
-                        args: Vec::new(),
-                        env: None,
-                        env_vars: vec!["MCP_TEST_VALUE".to_string()],
-                        cwd: None,
-                    },
-                    Duration::from_secs(10),
-                ),
-            );
-        })
-        .build(&server)
-        .await?;
-    let session_model = fixture.session_configured.model.clone();
-
-    fixture
-        .process
-        .submit(user_turn(
-            text_input("call the mcp_test echo tool"),
-            fixture.cwd.path(),
-            &SandboxPolicy::new_read_only_policy(),
-            session_model,
-        ))
-        .await?;
-
-    let begin_event = wait_for_event(&fixture.process, |ev| {
-        matches!(ev, EventMsg::McpToolCallBegin(_))
-    })
-    .await;
-
-    let EventMsg::McpToolCallBegin(begin) = begin_event else {
-        unreachable!("event guard guarantees McpToolCallBegin");
-    };
-    assert_eq!(begin.invocation.server.as_deref(), Some(server_name));
-    assert_eq!(begin.invocation.tool, "echo");
-
-    let end_event = wait_for_event(&fixture.process, |ev| {
-        matches!(ev, EventMsg::McpToolCallEnd(_))
-    })
-    .await;
-    let EventMsg::McpToolCallEnd(end) = end_event else {
-        unreachable!("event guard guarantees McpToolCallEnd");
-    };
-
-    let result = end
-        .result
-        .as_ref()
-        .expect("mcp_test echo tool should return success");
-    assert_mcp_success(result.is_error);
-    assert_structured_echo_content(result, "ping", expected_env_value);
-
-    wait_for_completion(&fixture.process).await;
-
-    server.verify().await;
-
-    Ok(())
+    stdio_echo_round_trip(
+        "mcp_test_whitelist",
+        "call-1234",
+        None,
+        vec!["MCP_TEST_VALUE".to_string()],
+        expected_env_value,
+    )
+    .await
 }

@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 
 use chaos_parrot::sanitize::JsonSchema;
-use chaos_parrot::sanitize::ResponsesApiTool;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -89,21 +88,15 @@ pub(crate) fn tool() -> ToolSpec {
             )),
         ),
     ]);
-    ToolSpec::Function(ResponsesApiTool {
-        name: TOOL_NAME.to_string(),
-        description: "Cancel a nonterminal attested reviewer attempt owned by \
-            this ChaOS process. ChaOS records the cancellation before \
-            idempotently stopping the reviewer process."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["attempt_id".to_string(), "reason".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        TOOL_NAME,
+        "Cancel a nonterminal attested reviewer attempt owned by \
+         this ChaOS process. ChaOS records the cancellation before \
+         idempotently stopping the reviewer process.",
+        properties,
+        Some(vec!["attempt_id".to_string(), "reason".to_string()]),
+        None,
+    )
 }
 
 fn anyhow_model_error(error: anyhow::Error) -> FunctionCallError {

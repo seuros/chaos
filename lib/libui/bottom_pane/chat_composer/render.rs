@@ -36,6 +36,7 @@ use crate::bottom_pane::footer::render_context_right;
 use crate::bottom_pane::footer::render_footer_from_props;
 use crate::bottom_pane::footer::render_footer_hint_items;
 use crate::bottom_pane::footer::render_footer_line;
+use crate::bottom_pane::footer::shows_queue_hint;
 use crate::bottom_pane::footer::single_line_footer_layout;
 use crate::bottom_pane::footer::uses_passive_footer_status_layout;
 use chaos_ipc::models::local_image_label_text;
@@ -209,13 +210,7 @@ impl ChatComposer {
                     | FooterMode::ShortcutOverlay
                     | FooterMode::EscHint => false,
                 };
-                let show_queue_hint = match footer_props.mode {
-                    FooterMode::ComposerHasDraft => footer_props.is_task_running,
-                    FooterMode::QuitShortcutReminder
-                    | FooterMode::ComposerEmpty
-                    | FooterMode::ShortcutOverlay
-                    | FooterMode::EscHint => false,
-                };
+                let show_queue_hint = shows_queue_hint(&footer_props);
                 let custom_height = self.custom_footer_height();
                 let footer_hint_height =
                     custom_height.unwrap_or_else(|| footer_height(&footer_props));

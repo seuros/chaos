@@ -538,15 +538,7 @@ async fn container_dispatch_does_not_take_the_leaf_scheduler_permit() -> anyhow:
     let id = lease.id();
     let router = Arc::new(ToolRouter::from_config(
         &turn.tools_config,
-        crate::tools::router::ToolRouterParams {
-            mcp_tools: None,
-            app_tools: None,
-            dynamic_tools: &[],
-            catalog_tools: vec![],
-            halluacinate: None,
-            plan_mode: false,
-            tool_groups: None,
-        },
+        crate::tools::router::ToolRouterParams::bare(&[]),
     ));
     let held = session.services.tool_scheduler.acquire(false).await?;
     let call = crate::tools::router::ToolCall {

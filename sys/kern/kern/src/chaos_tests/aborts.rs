@@ -25,6 +25,15 @@ async fn process_with_submission_loop(
     )
 }
 
+async fn recv_within_2s(
+    rx: &async_channel::Receiver<Event>,
+    timeout_message: &str,
+) -> Result<Event, async_channel::RecvError> {
+    tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+        .await
+        .expect(timeout_message)
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[test_log::test]
 async fn abort_regular_task_emits_turn_aborted_only() {
@@ -35,9 +44,8 @@ async fn abort_regular_task_emits_turn_aborted_only() {
 
     // Interrupts persist a model-visible `<turn_aborted>` marker into history, but there is no
     // separate client-visible event for that marker (only `EventMsg::TurnAborted`).
-    let evt = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+    let evt = recv_within_2s(&rx, "timeout waiting for event")
         .await
-        .expect("timeout waiting for event")
         .expect("event");
     match evt.msg {
         EventMsg::TurnAborted(e) => assert_eq!(TurnAbortReason::Interrupted, e.reason),
@@ -56,9 +64,8 @@ async fn abort_gracefully_emits_turn_aborted_only() {
 
     // Even if tasks handle cancellation gracefully, interrupts still result in `TurnAborted`
     // being the only client-visible signal.
-    let evt = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+    let evt = recv_within_2s(&rx, "timeout waiting for event")
         .await
-        .expect("timeout waiting for event")
         .expect("event");
     match evt.msg {
         EventMsg::TurnAborted(e) => assert_eq!(TurnAbortReason::Interrupted, e.reason),
@@ -93,15 +100,13 @@ async fn task_finish_emits_turn_item_lifecycle_for_leftover_pending_user_input()
         "expected pending input to be persisted into history on turn completion"
     );
 
-    let first = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+    let first = recv_within_2s(&rx, "expected raw response item event")
         .await
-        .expect("expected raw response item event")
         .expect("channel open");
     std::assert_matches!(first.msg, EventMsg::RawResponseItem(_));
 
-    let second = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+    let second = recv_within_2s(&rx, "expected item started event")
         .await
-        .expect("expected item started event")
         .expect("channel open");
     std::assert_matches!(
         second.msg,
@@ -111,9 +116,8 @@ async fn task_finish_emits_turn_item_lifecycle_for_leftover_pending_user_input()
         }) if content == text_input("late pending input")
     );
 
-    let third = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+    let third = recv_within_2s(&rx, "expected item completed event")
         .await
-        .expect("expected item completed event")
         .expect("channel open");
     std::assert_matches!(
         third.msg,
@@ -123,9 +127,8 @@ async fn task_finish_emits_turn_item_lifecycle_for_leftover_pending_user_input()
         }) if content == text_input("late pending input")
     );
 
-    let fourth = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+    let fourth = recv_within_2s(&rx, "expected turn complete event")
         .await
-        .expect("expected turn complete event")
         .expect("channel open");
     std::assert_matches!(
         fourth.msg,
@@ -305,11 +308,7 @@ async fn fatal_tool_error_stops_turn_and_reports_error() {
                     .collect(),
             ),
             app_tools,
-            dynamic_tools: turn_context.dynamic_tools.as_slice(),
-            catalog_tools: vec![],
-            halluacinate: None,
-            plan_mode: false,
-            tool_groups: None,
+            ..crate::tools::router::ToolRouterParams::bare(turn_context.dynamic_tools.as_slice())
         },
     );
     let item = ResponseItem::CustomToolCall {

@@ -6,6 +6,22 @@ use tempfile::TempDir;
 
 static ENV_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
+pub(crate) async fn clamped_config(
+    home: &std::path::Path,
+) -> anyhow::Result<chaos_kern::config::Config> {
+    chaos_kern::test_support::bootstrap_sqlite(home)?;
+    let mut config = chaos_kern::config::ConfigBuilder::default()
+        .chaos_home(home.to_path_buf())
+        .harness_overrides(chaos_kern::config::ConfigOverrides {
+            cwd: Some(home.to_path_buf()),
+            ..Default::default()
+        })
+        .build()
+        .await?;
+    config.clamp = true;
+    Ok(config)
+}
+
 #[tokio::test]
 async fn lib_suite() {
     mcp_server_defaults_analytics_to_enabled();

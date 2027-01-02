@@ -15,6 +15,7 @@ use chaos_ipc::protocol::{Event, EventMsg, Op, WarningEvent};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{self, unbounded_channel};
+use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
@@ -102,6 +103,51 @@ fn ev(msg: EventMsg) -> Event {
     }
 }
 
+struct Harness {
+    events_tx: mpsc::UnboundedSender<Result<Event, String>>,
+    fake: std::sync::Arc<FakeProc>,
+    op_tx: mpsc::UnboundedSender<Op>,
+    cancel: CancellationToken,
+}
+
+impl Harness {
+    fn new() -> (Self, mpsc::UnboundedReceiver<Op>) {
+        let (events_tx, events_rx) = mpsc::unbounded_channel();
+        let fake = std::sync::Arc::new(FakeProc::new(events_rx));
+        let (op_tx, op_rx) = unbounded_channel::<Op>();
+        let cancel = CancellationToken::new();
+        let harness = Self {
+            events_tx,
+            fake,
+            op_tx,
+            cancel,
+        };
+        (harness, op_rx)
+    }
+
+    fn spawn_forward(&self) -> (JoinHandle<()>, mpsc::UnboundedReceiver<Event>) {
+        let (client_event_tx, client_event_rx) = unbounded_channel::<Event>();
+        let forward = tokio::spawn(forward_events(
+            self.fake.clone(),
+            client_event_tx,
+            self.cancel.clone(),
+        ));
+        (forward, client_event_rx)
+    }
+
+    fn spawn_drain(&self, op_rx: mpsc::UnboundedReceiver<Op>) -> JoinHandle<()> {
+        tokio::spawn(drain_ops(self.fake.clone(), op_rx, self.cancel.clone()))
+    }
+
+    fn send_warning(&self) {
+        self.events_tx
+            .send(Ok(ev(EventMsg::Warning(WarningEvent {
+                message: "test".to_string(),
+            }))))
+            .unwrap();
+    }
+}
+
 /// drain_ops in isolation:
 ///
 /// * forwards every op to the process while op_tx is alive;
@@ -110,34 +156,28 @@ fn ev(msg: EventMsg) -> Event {
 #[tokio::test]
 async fn drain_ops_forwards_then_exits_on_sender_drop_and_on_cancel() {
     // Case 1: natural shutdown — drop op_tx after submitting work.
-    let (_events_tx, events_rx) = mpsc::unbounded_channel();
-    let fake = std::sync::Arc::new(FakeProc::new(events_rx));
-    let (op_tx, op_rx) = unbounded_channel::<Op>();
-    let cancel = CancellationToken::new();
-    let handle = tokio::spawn(drain_ops(fake.clone(), op_rx, cancel.clone()));
+    let (h, op_rx) = Harness::new();
+    let handle = h.spawn_drain(op_rx);
 
-    op_tx.send(Op::Interrupt).expect("submit interrupt");
-    op_tx.send(Op::Interrupt).expect("submit interrupt 2");
-    drop(op_tx);
+    h.op_tx.send(Op::Interrupt).expect("submit interrupt");
+    h.op_tx.send(Op::Interrupt).expect("submit interrupt 2");
+    drop(h.op_tx);
 
     timeout(EXIT_TIMEOUT, handle)
         .await
         .expect("drain_ops must exit when op_tx is dropped")
         .expect("drain_ops task panicked");
-    assert_eq!(fake.submitted().len(), 2, "both ops must reach process");
+    assert_eq!(h.fake.submitted().len(), 2, "both ops must reach process");
     assert!(
-        !cancel.is_cancelled(),
+        !h.cancel.is_cancelled(),
         "natural shutdown does not fire the cancel token"
     );
 
     // Case 2: external cancel fires while drain_ops is parked on op_rx.
-    let (_events_tx2, events_rx2) = mpsc::unbounded_channel();
-    let fake2 = std::sync::Arc::new(FakeProc::new(events_rx2));
-    let (_op_tx2, op_rx2) = unbounded_channel::<Op>();
-    let cancel2 = CancellationToken::new();
-    let handle2 = tokio::spawn(drain_ops(fake2, op_rx2, cancel2.clone()));
+    let (h2, op_rx2) = Harness::new();
+    let handle2 = h2.spawn_drain(op_rx2);
 
-    cancel2.cancel();
+    h2.cancel.cancel();
     timeout(EXIT_TIMEOUT, handle2)
         .await
         .expect("drain_ops must exit when cancel fires")
@@ -150,34 +190,23 @@ async fn drain_ops_forwards_then_exits_on_sender_drop_and_on_cancel() {
 /// even though `op_tx` is still held by the test.
 #[tokio::test]
 async fn shutdown_complete_cascades_cancel_to_drain_ops() {
-    let (events_tx, events_rx) = mpsc::unbounded_channel();
-    let fake = std::sync::Arc::new(FakeProc::new(events_rx));
-    let (op_tx, op_rx) = unbounded_channel::<Op>();
-    let (client_event_tx, mut client_event_rx) = unbounded_channel::<Event>();
-    let cancel = CancellationToken::new();
-
-    let forward = tokio::spawn(forward_events(
-        fake.clone(),
-        client_event_tx,
-        cancel.clone(),
-    ));
-    let drain = tokio::spawn(drain_ops(fake.clone(), op_rx, cancel.clone()));
+    let (h, op_rx) = Harness::new();
+    let (forward, mut client_event_rx) = h.spawn_forward();
+    let drain = h.spawn_drain(op_rx);
 
     // Submit before shutdown and barrier on the submission reaching the
     // fake so we know drain_ops actually processed it before the cascade
     // fires. Without the barrier the `biased` select in drain_ops lets
     // the cancel branch steal the first iteration.
-    op_tx.send(Op::Interrupt).expect("submit interrupt");
-    timeout(EXIT_TIMEOUT, fake.wait_for_submit_count(1))
+    h.op_tx.send(Op::Interrupt).expect("submit interrupt");
+    timeout(EXIT_TIMEOUT, h.fake.wait_for_submit_count(1))
         .await
         .expect("drain_ops must forward the op before shutdown");
 
-    events_tx
-        .send(Ok(ev(EventMsg::Warning(WarningEvent {
-            message: "test".to_string(),
-        }))))
+    h.send_warning();
+    h.events_tx
+        .send(Ok(ev(EventMsg::ShutdownComplete)))
         .unwrap();
-    events_tx.send(Ok(ev(EventMsg::ShutdownComplete))).unwrap();
 
     // Both tasks must exit — forward_events on the terminal event,
     // drain_ops via the DropGuard cancel.
@@ -189,7 +218,7 @@ async fn shutdown_complete_cascades_cancel_to_drain_ops() {
         .await
         .expect("drain_ops must exit after cascade")
         .expect("drain_ops panicked");
-    assert!(cancel.is_cancelled(), "DropGuard must have fired");
+    assert!(h.cancel.is_cancelled(), "DropGuard must have fired");
 
     // Both events reached the client.
     let first = client_event_rx.recv().await.expect("first event");
@@ -202,9 +231,9 @@ async fn shutdown_complete_cascades_cancel_to_drain_ops() {
     // the cascade never reach the kernel. Whether the send errors or is
     // silently queued against a dropped receiver depends on timing; what
     // matters is that the fake sees no additional ops.
-    let _ = op_tx.send(Op::Interrupt);
+    let _ = h.op_tx.send(Op::Interrupt);
     assert_eq!(
-        fake.submitted().len(),
+        h.fake.submitted().len(),
         1,
         "no further ops reach the fake after cascade"
     );
@@ -216,26 +245,13 @@ async fn shutdown_complete_cascades_cancel_to_drain_ops() {
 #[tokio::test]
 async fn forward_events_cascade_on_event_rx_drop_and_on_next_event_error() {
     // (a) event_rx dropped — forward_events breaks on send error.
-    let (events_tx, events_rx) = mpsc::unbounded_channel();
-    let fake = std::sync::Arc::new(FakeProc::new(events_rx));
-    let (_op_tx, op_rx) = unbounded_channel::<Op>();
-    let (client_event_tx, client_event_rx) = unbounded_channel::<Event>();
-    let cancel = CancellationToken::new();
-
-    let forward = tokio::spawn(forward_events(
-        fake.clone(),
-        client_event_tx,
-        cancel.clone(),
-    ));
-    let drain = tokio::spawn(drain_ops(fake.clone(), op_rx, cancel.clone()));
+    let (h, op_rx) = Harness::new();
+    let (forward, client_event_rx) = h.spawn_forward();
+    let drain = h.spawn_drain(op_rx);
 
     // Consumer leaves before any event arrives.
     drop(client_event_rx);
-    events_tx
-        .send(Ok(ev(EventMsg::Warning(WarningEvent {
-            message: "test".to_string(),
-        }))))
-        .unwrap();
+    h.send_warning();
 
     timeout(EXIT_TIMEOUT, forward)
         .await
@@ -245,28 +261,15 @@ async fn forward_events_cascade_on_event_rx_drop_and_on_next_event_error() {
         .await
         .expect("drain_ops must exit after cascade")
         .expect("drain_ops panicked");
-    assert!(cancel.is_cancelled());
+    assert!(h.cancel.is_cancelled());
 
     // (b) drive_next_event error — models a crashed kernel.
-    let (events_tx2, events_rx2) = mpsc::unbounded_channel();
-    let fake2 = std::sync::Arc::new(FakeProc::new(events_rx2));
-    let (_op_tx2, op_rx2) = unbounded_channel::<Op>();
-    let (client_event_tx2, mut client_event_rx2) = unbounded_channel::<Event>();
-    let cancel2 = CancellationToken::new();
+    let (h2, op_rx2) = Harness::new();
+    let (forward2, mut client_event_rx2) = h2.spawn_forward();
+    let drain2 = h2.spawn_drain(op_rx2);
 
-    let forward2 = tokio::spawn(forward_events(
-        fake2.clone(),
-        client_event_tx2,
-        cancel2.clone(),
-    ));
-    let drain2 = tokio::spawn(drain_ops(fake2, op_rx2, cancel2.clone()));
-
-    events_tx2
-        .send(Ok(ev(EventMsg::Warning(WarningEvent {
-            message: "test".to_string(),
-        }))))
-        .unwrap();
-    events_tx2.send(Err("kernel died".to_string())).unwrap();
+    h2.send_warning();
+    h2.events_tx.send(Err("kernel died".to_string())).unwrap();
 
     timeout(EXIT_TIMEOUT, forward2)
         .await
@@ -276,7 +279,7 @@ async fn forward_events_cascade_on_event_rx_drop_and_on_next_event_error() {
         .await
         .expect("drain_ops must exit after cascade")
         .expect("drain_ops panicked");
-    assert!(cancel2.is_cancelled());
+    assert!(h2.cancel.is_cancelled());
 
     // The healthy event still reached the client; the error was swallowed.
     let first = client_event_rx2.recv().await.expect("first event");
@@ -296,11 +299,8 @@ async fn forward_events_cascade_on_event_rx_drop_and_on_next_event_error() {
 /// `ClientSession`, on the submit-only code path.
 #[tokio::test]
 async fn op_forwarder_drop_cancels_drain_task_despite_external_sender_clone() {
-    let (_events_tx, events_rx) = mpsc::unbounded_channel();
-    let fake = std::sync::Arc::new(FakeProc::new(events_rx));
-    let (op_tx, op_rx) = unbounded_channel::<Op>();
-    let cancel = CancellationToken::new();
-    let drain_handle = tokio::spawn(drain_ops(fake.clone(), op_rx, cancel.clone()));
+    let (h, op_rx) = Harness::new();
+    let drain_handle = h.spawn_drain(op_rx);
 
     // Build an OpForwarder by hand that mirrors spawn_op_forwarder's
     // internal wiring, then clone the sender BEFORE dropping so the
@@ -309,14 +309,14 @@ async fn op_forwarder_drop_cancels_drain_task_despite_external_sender_clone() {
     // (the pre-#18 behaviour), that external clone would strand it
     // forever — the test times out.
     let forwarder = OpForwarder {
-        op_tx: op_tx.clone(),
-        _shutdown: cancel.clone().drop_guard(),
+        op_tx: h.op_tx.clone(),
+        _shutdown: h.cancel.clone().drop_guard(),
     };
     let external_clone = forwarder.clone_sender();
-    drop(op_tx); // collapse the stray local sender
+    drop(h.op_tx); // collapse the stray local sender
 
     forwarder.send(Op::Interrupt).expect("submit via forwarder");
-    timeout(EXIT_TIMEOUT, fake.wait_for_submit_count(1))
+    timeout(EXIT_TIMEOUT, h.fake.wait_for_submit_count(1))
         .await
         .expect("drain_ops must process the pre-drop op");
 
@@ -330,7 +330,7 @@ async fn op_forwarder_drop_cancels_drain_task_despite_external_sender_clone() {
         .expect("drain_ops must exit when OpForwarder is dropped")
         .expect("drain_ops panicked");
     assert!(
-        cancel.is_cancelled(),
+        h.cancel.is_cancelled(),
         "OpForwarder::Drop must fire the cancel token"
     );
 
@@ -338,7 +338,7 @@ async fn op_forwarder_drop_cancels_drain_task_despite_external_sender_clone() {
     // external clone is still held and callable.
     let _ = external_clone.send(Op::Interrupt);
     assert_eq!(
-        fake.submitted().len(),
+        h.fake.submitted().len(),
         1,
         "no ops reach the fake after forwarder drop"
     );

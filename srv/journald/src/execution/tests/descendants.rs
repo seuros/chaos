@@ -191,12 +191,12 @@ async fn assert_lineage_and_fencing<S: JournalStore>(store: &S) {
         "pending child/root execution cannot silently close"
     );
     store
-        .execution(ExecutionRequest::Finish {
-            lease: turn.lease.clone(),
-            turn_id: turn.turn_id,
-            state: TurnLifecycleState::Interrupted,
-            outcome: None,
-        })
+        .execution(finish_request(
+            &turn.lease,
+            turn.turn_id,
+            TurnLifecycleState::Interrupted,
+            None,
+        ))
         .await
         .unwrap();
     store
@@ -290,12 +290,12 @@ async fn assert_root_binding_and_capacity<S: JournalStore>(store: &S) {
     );
     let old_turn = turn.turn_id;
     store
-        .execution(ExecutionRequest::Finish {
-            lease: turn.lease.clone(),
-            turn_id: old_turn,
-            state: TurnLifecycleState::Completed,
-            outcome: None,
-        })
+        .execution(finish_request(
+            &turn.lease,
+            old_turn,
+            TurnLifecycleState::Completed,
+            None,
+        ))
         .await
         .unwrap();
     turn.turn_id = Uuid::new_v4();
@@ -371,24 +371,16 @@ macro_rules! backend_cases {
     ($sqlite:ident, $postgres:ident, $assertion:ident) => {
         #[tokio::test]
         async fn $sqlite() {
-            let home = tempfile::tempdir().unwrap();
-            let store = SqliteJournalStore::open(&home.path().join("journal.sqlite"))
-                .await
-                .unwrap();
+            let (_home, store) = sqlite_store().await;
             $assertion(&store).await;
             assert_legacy_default(&store).await;
         }
 
         #[tokio::test]
         async fn $postgres() {
-            let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
-                eprintln!("skipping PostgreSQL lineage validation; TEST_DATABASE_URL is not set");
+            let Some(store) = postgres_store("lineage").await else {
                 return;
             };
-            let pool = chaos_proc::open_runtime_db_postgres_url(&url)
-                .await
-                .unwrap();
-            let store = crate::PostgresJournalStore::new(pool);
             $assertion(&store).await;
             assert_legacy_default_postgres(&store).await;
         }

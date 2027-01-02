@@ -30,16 +30,7 @@ async fn a_console_tool_call_reaches_the_monitor_but_not_the_console() {
         .finish(&invocation, Duration::from_millis(3), true, String::new())
         .await;
 
-    let ours = async {
-        let mut seen = Vec::new();
-        while seen.len() < 2 {
-            let event = bus.recv().await.unwrap();
-            if event.process_id == session.conversation_id {
-                seen.push(event.activity);
-            }
-        }
-        seen
-    };
+    let ours = crate::activity::session_activities(&mut bus, session.conversation_id, 2);
     let seen = tokio::time::timeout(Duration::from_secs(5), ours)
         .await
         .expect("the call never reached the bus");

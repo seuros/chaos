@@ -4,6 +4,7 @@ use crate::app_event::AppEvent;
 use crate::bottom_pane::BottomPaneView;
 use crate::render::renderable::Renderable;
 use crate::test_support::make_app_event_sender_with_rx;
+use crate::test_support::plain_line_strings;
 use crate::test_support::renderable_trim_end_string_at_desired_height;
 use chaos_ipc::ProcessId;
 use chaos_ipc::mcp::RequestId;
@@ -645,15 +646,7 @@ fn exec_history_cell_wraps_with_two_space_indent() {
         history_cell::ApprovalDecisionActor::User,
     );
     let lines = cell.display_lines(28);
-    let rendered: Vec<String> = lines
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>()
-        })
-        .collect();
+    let rendered = plain_line_strings(&lines);
     let expected = vec![
         "✔ You approved chaos to run".to_string(),
         "  git add tui/src/render/".to_string(),

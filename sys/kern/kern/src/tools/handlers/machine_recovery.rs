@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use chaos_parrot::sanitize::{JsonSchema, ResponsesApiTool};
 use serde::Deserialize;
 
 use crate::client_common::tools::ToolSpec;
@@ -11,26 +10,19 @@ use crate::tools::registry::{ToolHandler, ToolKind};
 pub(crate) const NAME: &str = "wait_for_machine_recovery";
 
 pub(crate) fn tool() -> ToolSpec {
-    ToolSpec::Function(ResponsesApiTool {
-        name: NAME.into(),
-        description:
-            "Opt into one recovery wake and park this turn. First save and verify a concise note \
-                      with save_recovery_checkpoint if available \
-                      and stop/check your heavy background processes. Call this tool ALONE in the \
-                      response. The kernel waits for all outstanding host warnings to recover with \
-                      configured headroom and a stable observation window, then wakes you to \
-                      reassess. Existing processes remain under operator control. The wait lasts \
-                      for this live session; new operator input cancels it."
-                .into(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties: BTreeMap::new(),
-            required: None,
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        NAME,
+        "Opt into one recovery wake and park this turn. First save and verify a concise note \
+         with save_recovery_checkpoint if available \
+         and stop/check your heavy background processes. Call this tool ALONE in the \
+         response. The kernel waits for all outstanding host warnings to recover with \
+         configured headroom and a stable observation window, then wakes you to \
+         reassess. Existing processes remain under operator control. The wait lasts \
+         for this live session; new operator input cancels it.",
+        BTreeMap::new(),
+        None,
+        None,
+    )
 }
 
 #[derive(Deserialize)]

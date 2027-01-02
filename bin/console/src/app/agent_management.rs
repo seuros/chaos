@@ -1,10 +1,15 @@
+use super::agent_navigation::agent_entry_name;
 use super::{
     AgentNavigationState, App, AppEvent, ChatWidget, EventMsg, ExitMode, Op, PathBuf,
     ProcessEventSnapshot, ProcessId, Result, SelectionItem, SelectionViewParams,
-    format_agent_picker_item_name, standard_popup_hint_line, tui, unbounded_channel,
+    standard_popup_hint_line, tui, unbounded_channel,
 };
 use chaos_kern::Process;
 use std::sync::Arc;
+
+fn short_process_id(process_id: ProcessId) -> String {
+    process_id.to_string().chars().take(8).collect()
+}
 
 impl App {
     pub(super) fn process_label(&self, process_id: ProcessId) -> String {
@@ -12,20 +17,12 @@ impl App {
         let fallback_label = if is_primary {
             "Main [default]".to_string()
         } else {
-            let process_id = process_id.to_string();
-            let short_id: String = process_id.chars().take(8).collect();
-            format!("Agent ({short_id})")
+            format!("Agent ({})", short_process_id(process_id))
         };
         if let Some(entry) = self.agent_navigation.get(&process_id) {
-            let label = format_agent_picker_item_name(
-                entry.agent_nickname.as_deref(),
-                entry.agent_role.as_deref(),
-                is_primary,
-            );
+            let label = agent_entry_name(entry, is_primary);
             if label == "Agent" {
-                let process_id = process_id.to_string();
-                let short_id: String = process_id.chars().take(8).collect();
-                format!("{label} ({short_id})")
+                format!("{label} ({})", short_process_id(process_id))
             } else {
                 label
             }
@@ -112,11 +109,7 @@ impl App {
                 }
                 let id = *process_id;
                 let is_primary = self.primary_process_id == Some(*process_id);
-                let name = format_agent_picker_item_name(
-                    entry.agent_nickname.as_deref(),
-                    entry.agent_role.as_deref(),
-                    is_primary,
-                );
+                let name = agent_entry_name(entry, is_primary);
                 let uuid = process_id.to_string();
                 let activity = self.activity.get(*process_id);
                 let now = std::time::Instant::now();

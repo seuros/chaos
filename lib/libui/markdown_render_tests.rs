@@ -52,6 +52,21 @@ fn linked(mut span: Span<'static>, url: &str) -> Span<'static> {
     span
 }
 
+fn non_empty_strs(lines: &[String]) -> Vec<&str> {
+    lines
+        .iter()
+        .map(std::string::String::as_str)
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn has_colored_span(text: &Text<'_>) -> bool {
+    text.lines
+        .iter()
+        .flat_map(|l| l.spans.iter())
+        .any(|sp| sp.style.fg.is_some())
+}
+
 fn render_markdown_text_for_cwd(input: &str, cwd: &Path) -> Text<'static> {
     render_markdown_text_with_width_and_cwd(input, None, Some(cwd))
 }
@@ -944,19 +959,11 @@ fn code_block_known_lang_has_syntax_colors() {
     let text = render_markdown_text("```rust\nfn main() {}\n```\n");
     let content = plain_line_strings(&text.lines);
     // Content should be preserved; ignore trailing empty line from highlighting.
-    let content: Vec<&str> = content
-        .iter()
-        .map(std::string::String::as_str)
-        .filter(|s| !s.is_empty())
-        .collect();
+    let content = non_empty_strs(&content);
     assert_eq!(content, vec!["fn main() {}"]);
 
     // At least one span should have non-default style (syntax highlighting).
-    let has_colored_span = text
-        .lines
-        .iter()
-        .flat_map(|l| l.spans.iter())
-        .any(|sp| sp.style.fg.is_some());
+    let has_colored_span = has_colored_span(&text);
     assert!(
         has_colored_span,
         "expected syntax-highlighted spans with color"
@@ -966,19 +973,11 @@ fn code_block_known_lang_has_syntax_colors() {
 fn code_block_unknown_lang_plain() {
     let text = render_markdown_text("```xyzlang\nhello world\n```\n");
     let content = plain_line_strings(&text.lines);
-    let content: Vec<&str> = content
-        .iter()
-        .map(std::string::String::as_str)
-        .filter(|s| !s.is_empty())
-        .collect();
+    let content = non_empty_strs(&content);
     assert_eq!(content, vec!["hello world"]);
 
     // No syntax coloring for unknown language — all spans have default style.
-    let has_colored_span = text
-        .lines
-        .iter()
-        .flat_map(|l| l.spans.iter())
-        .any(|sp| sp.style.fg.is_some());
+    let has_colored_span = has_colored_span(&text);
     assert!(
         !has_colored_span,
         "expected no syntax coloring for unknown lang"
@@ -988,11 +987,7 @@ fn code_block_unknown_lang_plain() {
 fn code_block_no_lang_plain() {
     let text = render_markdown_text("```\nno lang specified\n```\n");
     let content = plain_line_strings(&text.lines);
-    let content: Vec<&str> = content
-        .iter()
-        .map(std::string::String::as_str)
-        .filter(|s| !s.is_empty())
-        .collect();
+    let content = non_empty_strs(&content);
     assert_eq!(content, vec!["no lang specified"]);
 }
 
@@ -1145,16 +1140,7 @@ URL with parentheses: [link](https://example.com/path_(with)_parens).
 fn ordered_item_with_code_block_and_nested_bullet() {
     let md = "1. **item 1**\n\n2. **item 2**\n   ```\n   code\n   ```\n   - `PROCESS_START` (a `OnceLock<Instant>`) keeps the start time for the entire process.\n";
     let text = render_markdown_text(md);
-    let lines: Vec<String> = text
-        .lines
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.clone())
-                .collect::<String>()
-        })
-        .collect();
+    let lines = plain_line_strings(&text.lines);
     assert_eq!(
         lines,
         vec![
@@ -1225,16 +1211,7 @@ fn html_continuation_paragraph_in_unordered_item_indented() {
 fn unordered_item_continuation_paragraph_is_indented() {
     let md = "- Intro\n\n  Continuation paragraph line 1\n  Continuation paragraph line 2\n";
     let text = render_markdown_text(md);
-    let lines: Vec<String> = text
-        .lines
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.clone())
-                .collect::<String>()
-        })
-        .collect();
+    let lines = plain_line_strings(&text.lines);
     assert_eq!(
         lines,
         vec![
@@ -1332,12 +1309,7 @@ fn inline_math_rewrites_latex_to_unicode() {
     let text = render_markdown_text(
         "Energy: $E = mc^2$, inequality $x \\leq y$, greek $\\alpha + \\beta$, set $\\forall x \\in \\mathbb{R}$.\n",
     );
-    let rendered: String = text
-        .lines
-        .iter()
-        .flat_map(|l| l.spans.iter().map(|s| s.content.clone()))
-        .collect::<Vec<_>>()
-        .join("");
+    let rendered = plain_line_strings(&text.lines).concat();
     assert!(
         rendered.contains("E = mc²"),
         "expected superscript via math mode, got: {rendered:?}"
@@ -1417,12 +1389,7 @@ fn unknown_math_command_passes_through_unchanged() {
     // unicodeit leaves unknown commands intact rather than dropping them, so
     // math stays legible when a glyph mapping is missing.
     let text = render_markdown_text("Fraction: $\\frac{a}{b}$.\n");
-    let rendered: String = text
-        .lines
-        .iter()
-        .flat_map(|l| l.spans.iter().map(|s| s.content.clone()))
-        .collect::<Vec<_>>()
-        .join("");
+    let rendered = plain_line_strings(&text.lines).concat();
     assert!(
         rendered.contains("\\frac{a}{b}"),
         "expected \\frac passthrough, got: {rendered:?}"

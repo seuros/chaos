@@ -782,12 +782,7 @@ impl Session {
             std::future::pending::<()>().await;
             return;
         };
-        let mut lost = owner.lost.subscribe();
-        while !*lost.borrow_and_update() {
-            if lost.changed().await.is_err() {
-                break;
-            }
-        }
+        super::raised(&mut owner.lost.subscribe()).await;
     }
 
     pub(super) async fn daemon_stopping(&self) {

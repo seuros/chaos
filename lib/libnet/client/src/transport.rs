@@ -64,16 +64,10 @@ impl RamaTransport {
     /// Callers handle redirects explicitly so every hop uses the same policies.
     pub async fn stream_raw(&self, req: Request) -> Result<StreamResponse, TransportError> {
         let raw = self.send(req).await?;
-        let stream = tokio_stream::StreamExt::map(
-            raw.body.into_body().into_data_stream(),
-            |result: Result<Bytes, _>| {
-                result.map_err(|err| TransportError::Network(err.to_string()))
-            },
-        );
         Ok(StreamResponse {
             status: raw.status,
             headers: raw.headers,
-            bytes: Box::pin(stream),
+            bytes: byte_stream(raw.body),
         })
     }
 
@@ -162,6 +156,13 @@ impl RamaTransport {
     }
 }
 
+fn byte_stream(body: rama::http::Response) -> ByteStream {
+    Box::pin(tokio_stream::StreamExt::map(
+        body.into_body().into_data_stream(),
+        |result: Result<Bytes, _>| result.map_err(|err| TransportError::Network(err.to_string())),
+    ))
+}
+
 struct RawResponse {
     status: StatusCode,
     headers: HeaderMap,
@@ -246,15 +247,10 @@ impl HttpTransport for RamaTransport {
             });
         }
 
-        let body_stream = body.into_body().into_data_stream();
-        let stream = tokio_stream::StreamExt::map(body_stream, |result: Result<Bytes, _>| {
-            result.map_err(|err| TransportError::Network(err.to_string()))
-        });
-
         Ok(StreamResponse {
             status,
             headers,
-            bytes: Box::pin(stream),
+            bytes: byte_stream(body),
         })
     }
 }

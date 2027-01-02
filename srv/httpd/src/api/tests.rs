@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::{counting_body, server_state};
+use crate::test_support::{body_bytes, body_json, counting_body, server_state};
 use rama::futures::stream;
 use rama::http::Body;
 use rama::http::body::util::BodyExt;
@@ -150,16 +150,14 @@ async fn routes_authenticate_and_bound_ingress_before_starting_processes() {
         "Application/JSON; charset=utf-8".parse().unwrap(),
     );
     let response = handle(state.clone(), parameters).await;
-    let body: serde_json::Value =
-        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let body = body_json(response).await;
     assert_eq!(body["error"], "missing required field: request");
 
     tokio::time::pause();
     let stalled = Body::from_stream(stream::pending::<Result<String, Infallible>>());
     let response = handle(state.clone(), trigger(stalled)).await;
     assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
-    let body: serde_json::Value =
-        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let body = body_json(response).await;
     assert_eq!(body["status"], "timeout");
     assert_eq!(body["error"], "request body deadline exceeded");
     assert_eq!(state.semaphore.available_permits(), 1);
@@ -175,8 +173,7 @@ fn viewer(path: &str, host: &str, bearer: Option<&str>) -> Request {
 
 async fn page(state: &Arc<ServerState>, host: &str) -> String {
     let response = handle(state.clone(), viewer("/monitor", host, None)).await;
-    let body = response.into_body().collect().await.unwrap();
-    String::from_utf8(body.to_bytes().to_vec()).unwrap()
+    String::from_utf8(body_bytes(response).await.to_vec()).unwrap()
 }
 
 #[tokio::test]
@@ -201,21 +198,13 @@ async fn monitor_serves_the_stylesheet_fonts_and_their_licenses() {
             .insert("if-none-match", response.headers()["etag"].clone());
         let cached = handle(state.clone(), cached).await;
         assert_eq!(cached.status(), StatusCode::NOT_MODIFIED);
-        assert!(
-            cached
-                .into_body()
-                .collect()
-                .await
-                .unwrap()
-                .to_bytes()
-                .is_empty()
-        );
-        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert!(body_bytes(cached).await.is_empty());
+        let body = body_bytes(response).await;
         assert!(body.starts_with(b"wOF2"), "{file}");
 
         let response = get(license).await;
         assert_eq!(response.status(), StatusCode::OK, "{license}");
-        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let body = body_bytes(response).await;
         let text = str::from_utf8(&body).unwrap();
         assert!(text.contains("SIL OPEN FONT LICENSE"), "{license}");
     }
@@ -327,7 +316,7 @@ async fn monitor_instructions_are_local_and_never_include_configured_prompts() {
     let response = handle(state, request).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["cache-control"], "no-store");
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let bytes = body_bytes(response).await;
     let html = str::from_utf8(&bytes).unwrap();
     assert!(html.contains(r#"id="w-mcp-instructions""#));
     assert!(html.contains("No MCP servers have supplied instructions"));
@@ -348,7 +337,7 @@ async fn settings_show_only_resident_defaults_even_when_filtering_the_dashboard(
     let response = handle(state, request).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["cache-control"], "no-store");
-    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let body = body_bytes(response).await;
     let html = str::from_utf8(&body).unwrap();
     for expected in [
         r#"href="/monitor/settings" aria-current="page""#,
@@ -392,7 +381,7 @@ async fn settings_login_only_patches_the_content_after_admission() {
         }
         let response = handle(state.clone(), request).await;
         assert_eq!(response.headers()["cache-control"], "no-store");
-        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let body = body_bytes(response).await;
         let html = str::from_utf8(&body).unwrap();
         let admitted = token == Some("viewer-token");
         assert_eq!(html.contains("512 B"), admitted);

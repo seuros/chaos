@@ -236,19 +236,11 @@ fn parse_grep_like(main_cmd: &[String], args: &[String]) -> ParsedCommand {
             continue;
         }
         match arg.as_str() {
-            "-e" | "--regexp" => {
+            "-e" | "--regexp" | "-f" | "--file" => {
                 if let Some(pat) = iter.next()
                     && pattern.is_none()
                 {
                     pattern = Some(pat.clone());
-                }
-                continue;
-            }
-            "-f" | "--file" => {
-                if let Some(pat_file) = iter.next()
-                    && pattern.is_none()
-                {
-                    pattern = Some(pat_file.clone());
                 }
                 continue;
             }

@@ -111,37 +111,10 @@ impl SqliteJournalStore {
         &self,
         process_id: &ProcessId,
     ) -> Result<Option<ProcessRecord>, JournalError> {
-        let row = sqlx::query(
-            "SELECT
-                p.id,
-                p.parent_process_id,
-                p.fork_at_seq,
-                p.source_json,
-                COALESCE(
-                    (
-                        SELECT json_extract(j.payload_json, '$.payload.cwd')
-                        FROM journal_entries AS j
-                        WHERE j.process_id = p.id
-                          AND j.item_type = 'turn_context'
-                        ORDER BY j.seq DESC
-                        LIMIT 1
-                    ),
-                    p.cwd
-                ) AS cwd,
-                p.created_at,
-                p.updated_at,
-                p.archived_at,
-                p.title,
-                p.model_provider,
-                p.cli_version,
-                p.agent_nickname,
-                p.agent_role
-             FROM processes AS p
-             WHERE p.id = ?",
-        )
-        .bind(process_id.to_string())
-        .fetch_optional(&self.pool)
-        .await?;
+        let row = sqlx::query(process_select_sql!("WHERE p.id = ?"))
+            .bind(process_id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
 
         row.as_ref().map(process_row_to_record).transpose()
     }
@@ -150,103 +123,12 @@ impl SqliteJournalStore {
         &self,
         archived: Option<bool>,
     ) -> Result<Vec<ProcessRecord>, JournalError> {
-        let rows = match archived {
-            Some(true) => {
-                sqlx::query(
-                    "SELECT
-                        p.id,
-                        p.parent_process_id,
-                        p.fork_at_seq,
-                        p.source_json,
-                        COALESCE(
-                            (
-                                SELECT json_extract(j.payload_json, '$.payload.cwd')
-                                FROM journal_entries AS j
-                                WHERE j.process_id = p.id
-                                  AND j.item_type = 'turn_context'
-                                ORDER BY j.seq DESC
-                                LIMIT 1
-                            ),
-                            p.cwd
-                        ) AS cwd,
-                        p.created_at,
-                        p.updated_at,
-                        p.archived_at,
-                        p.title,
-                        p.model_provider,
-                        p.cli_version,
-                        p.agent_nickname,
-                        p.agent_role
-                     FROM processes AS p
-                     WHERE p.archived_at IS NOT NULL",
-                )
-                .fetch_all(&self.pool)
-                .await?
-            }
-            Some(false) => {
-                sqlx::query(
-                    "SELECT
-                        p.id,
-                        p.parent_process_id,
-                        p.fork_at_seq,
-                        p.source_json,
-                        COALESCE(
-                            (
-                                SELECT json_extract(j.payload_json, '$.payload.cwd')
-                                FROM journal_entries AS j
-                                WHERE j.process_id = p.id
-                                  AND j.item_type = 'turn_context'
-                                ORDER BY j.seq DESC
-                                LIMIT 1
-                            ),
-                            p.cwd
-                        ) AS cwd,
-                        p.created_at,
-                        p.updated_at,
-                        p.archived_at,
-                        p.title,
-                        p.model_provider,
-                        p.cli_version,
-                        p.agent_nickname,
-                        p.agent_role
-                     FROM processes AS p
-                     WHERE p.archived_at IS NULL",
-                )
-                .fetch_all(&self.pool)
-                .await?
-            }
-            None => {
-                sqlx::query(
-                    "SELECT
-                        p.id,
-                        p.parent_process_id,
-                        p.fork_at_seq,
-                        p.source_json,
-                        COALESCE(
-                            (
-                                SELECT json_extract(j.payload_json, '$.payload.cwd')
-                                FROM journal_entries AS j
-                                WHERE j.process_id = p.id
-                                  AND j.item_type = 'turn_context'
-                                ORDER BY j.seq DESC
-                                LIMIT 1
-                            ),
-                            p.cwd
-                        ) AS cwd,
-                        p.created_at,
-                        p.updated_at,
-                        p.archived_at,
-                        p.title,
-                        p.model_provider,
-                        p.cli_version,
-                        p.agent_nickname,
-                        p.agent_role
-                     FROM processes AS p",
-                )
-                .fetch_all(&self.pool)
-                .await?
-            }
+        let sql = match archived {
+            Some(true) => process_select_sql!("WHERE p.archived_at IS NOT NULL"),
+            Some(false) => process_select_sql!("WHERE p.archived_at IS NULL"),
+            None => process_select_sql!(""),
         };
+        let rows = sqlx::query(sql).fetch_all(&self.pool).await?;
 
         rows.iter().map(process_row_to_record).collect()
     }

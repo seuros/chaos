@@ -333,16 +333,20 @@ impl ProviderInvocationSink for LineageSink {
     }
 }
 
+fn process_table_for(context: &crate::chaos::TurnContext) -> crate::ProcessTable {
+    crate::ProcessTable::with_models_provider_and_home_for_tests(
+        crate::ChaosAuth::from_api_key("unused"),
+        context.config.model_provider.clone(),
+        context.config.chaos_home.clone(),
+    )
+}
+
 #[tokio::test]
 async fn review_delegate_cannot_start_unmetered_or_claim_its_parent_process_identity() {
     for reject in [true, false] {
         let (mut parent, mut context) = crate::chaos::make_session_and_context().await;
         context.sub_id = uuid::Uuid::new_v4().to_string();
-        let manager = crate::ProcessTable::with_models_provider_and_home_for_tests(
-            crate::ChaosAuth::from_api_key("unused"),
-            context.config.model_provider.clone(),
-            context.config.chaos_home.clone(),
-        );
+        let manager = process_table_for(&context);
         parent.services.agent_control = manager.agent_control();
         let sink = Arc::new(LineageSink::new(parent.conversation_id, reject));
         parent
@@ -470,11 +474,7 @@ async fn native_minions_require_live_lineage_and_cannot_adopt_persisted_child_hi
 
     let (mut session, mut context) = crate::chaos::make_session_and_context().await;
     context.sub_id = uuid::Uuid::new_v4().to_string();
-    let manager = crate::ProcessTable::with_models_provider_and_home_for_tests(
-        crate::ChaosAuth::from_api_key("unused"),
-        context.config.model_provider.clone(),
-        context.config.chaos_home.clone(),
-    );
+    let manager = process_table_for(&context);
     session.services.agent_control = manager.agent_control();
     let sink = Arc::new(LineageSink::new(session.conversation_id, false));
     session
@@ -643,11 +643,7 @@ async fn unregistered_descendant_never_dispatches_and_dropped_activation_discard
 #[tokio::test]
 async fn authority_lookup_is_not_an_untracked_gap_before_pending_boot_registration() {
     let (mut session, context) = crate::chaos::make_session_and_context().await;
-    let manager = crate::ProcessTable::with_models_provider_and_home_for_tests(
-        crate::ChaosAuth::from_api_key("unused"),
-        context.config.model_provider.clone(),
-        context.config.chaos_home.clone(),
-    );
+    let manager = process_table_for(&context);
     session.services.agent_control = manager.agent_control();
     let sink = Arc::new(LineageSink::new(session.conversation_id, true));
     session

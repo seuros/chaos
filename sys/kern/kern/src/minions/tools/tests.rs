@@ -77,6 +77,17 @@ fn invocation(
     }
 }
 
+fn first_allowed_sandbox_policy(
+    constraint: &crate::config::Constrained<SandboxPolicy>,
+    base: SandboxPolicy,
+    candidates: [SandboxPolicy; 3],
+) -> SandboxPolicy {
+    candidates
+        .into_iter()
+        .find(|candidate| *candidate != base && constraint.can_set(candidate).is_ok())
+        .unwrap_or(base)
+}
+
 fn function_payload(args: serde_json::Value) -> ToolPayload {
     ToolPayload::Function {
         arguments: args.to_string(),
@@ -395,20 +406,17 @@ async fn spawn_agent_errors_when_manager_dropped() {
 
 #[tokio::test]
 async fn spawn_agent_reapplies_runtime_sandbox_after_role_config() {
-    fn pick_allowed_sandbox_policy(
-        constraint: &crate::config::Constrained<SandboxPolicy>,
-        base: SandboxPolicy,
-    ) -> SandboxPolicy {
-        let candidates = [
-            SandboxPolicy::RootAccess,
-            SandboxPolicy::new_workspace_write_policy(),
-            SandboxPolicy::new_read_only_policy(),
-        ];
-        candidates
-            .into_iter()
-            .find(|candidate| *candidate != base && constraint.can_set(candidate).is_ok())
-            .unwrap_or(base)
-    }
+    let pick_allowed_sandbox_policy = |constraint, base| {
+        first_allowed_sandbox_policy(
+            constraint,
+            base,
+            [
+                SandboxPolicy::RootAccess,
+                SandboxPolicy::new_workspace_write_policy(),
+                SandboxPolicy::new_read_only_policy(),
+            ],
+        )
+    };
 
     let (session, mut turn) = make_session_and_context().await;
     let expected_sandbox = pick_allowed_sandbox_policy(
@@ -1205,20 +1213,17 @@ async fn close_agent_submits_shutdown_and_returns_status() {
 
 #[tokio::test]
 async fn build_agent_spawn_config_uses_turn_context_values() {
-    fn pick_allowed_sandbox_policy(
-        constraint: &crate::config::Constrained<SandboxPolicy>,
-        base: SandboxPolicy,
-    ) -> SandboxPolicy {
-        let candidates = [
-            SandboxPolicy::new_read_only_policy(),
-            SandboxPolicy::new_workspace_write_policy(),
-            SandboxPolicy::RootAccess,
-        ];
-        candidates
-            .into_iter()
-            .find(|candidate| *candidate != base && constraint.can_set(candidate).is_ok())
-            .unwrap_or(base)
-    }
+    let pick_allowed_sandbox_policy = |constraint, base| {
+        first_allowed_sandbox_policy(
+            constraint,
+            base,
+            [
+                SandboxPolicy::new_read_only_policy(),
+                SandboxPolicy::new_workspace_write_policy(),
+                SandboxPolicy::RootAccess,
+            ],
+        )
+    };
 
     let (_session, mut turn) = make_session_and_context().await;
     let base_instructions = BaseInstructions {

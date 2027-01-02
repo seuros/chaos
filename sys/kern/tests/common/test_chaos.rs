@@ -368,6 +368,7 @@ impl TestChaos {
                 &sandbox_policy,
                 self.session_configured.model.clone(),
                 service_tier,
+                /*collaboration_mode*/ None,
             ))
             .await?;
         Ok(())

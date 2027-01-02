@@ -28,9 +28,7 @@ fn streamable_http_with_oauth_round_trip() -> anyhow::Result<()> {
 
 #[expect(clippy::expect_used, reason = "test body run on a large-stack thread")]
 async fn streamable_http_with_oauth_round_trip_impl() -> anyhow::Result<()> {
-    use wiremock::matchers::header;
     use wiremock::matchers::method;
-    use wiremock::matchers::path;
 
     let server = responses::start_mock_server().await;
     let server_name = "mcp_test_http_oauth";
@@ -38,16 +36,7 @@ async fn streamable_http_with_oauth_round_trip_impl() -> anyhow::Result<()> {
     let access_token = "stored-access-token";
 
     let mcp = wiremock::MockServer::start().await;
-    wiremock::Mock::given(method("POST"))
-        .and(path("/mcp"))
-        .and(header(
-            "authorization",
-            format!("Bearer {access_token}").as_str(),
-        ))
-        .respond_with(EchoMcpResponder)
-        .with_priority(1)
-        .mount(&mcp)
-        .await;
+    mount_authorized_echo(&mcp, format!("Bearer {access_token}").as_str()).await;
     wiremock::Mock::given(method("POST"))
         .respond_with(
             wiremock::ResponseTemplate::new(401)
@@ -76,16 +65,7 @@ async fn streamable_http_with_oauth_round_trip_impl() -> anyhow::Result<()> {
             insert_mcp_server(
                 config,
                 server_name,
-                mcp_server_config(
-                    McpServerTransportConfig::StreamableHttp {
-                        url: server_url,
-                        bearer_token: None,
-                        bearer_token_env_var: None,
-                        http_headers: None,
-                        env_http_headers: None,
-                    },
-                    Duration::from_secs(10),
-                ),
+                streamable_http_server_config(server_url, Duration::from_secs(10)),
             );
         })
         .build(&server)
@@ -94,15 +74,7 @@ async fn streamable_http_with_oauth_round_trip_impl() -> anyhow::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         fixture.process.submit(Op::ListMcpTools).await?;
-        let EventMsg::McpListToolsResponse(tool_list) = wait_for_event_with_timeout(
-            &fixture.process,
-            |ev| matches!(ev, EventMsg::McpListToolsResponse(_)),
-            Duration::from_secs(10),
-        )
-        .await
-        else {
-            unreachable!("event guard guarantees McpListToolsResponse");
-        };
+        let tool_list = wait_for_mcp_tool_list(&fixture.process).await;
         if tool_list.tools.contains_key(&tool_name) {
             break;
         }
@@ -114,18 +86,7 @@ async fn streamable_http_with_oauth_round_trip_impl() -> anyhow::Result<()> {
         sleep(Duration::from_millis(200)).await;
     }
 
-    let authorized = mcp
-        .received_requests()
-        .await
-        .unwrap_or_default()
-        .iter()
-        .filter(|request| {
-            request
-                .headers
-                .get("authorization")
-                .is_some_and(|value| value == format!("Bearer {access_token}").as_str())
-        })
-        .count();
+    let authorized = bearer_request_count(&mcp, access_token).await;
     assert!(authorized >= 2, "initialize and tools/list carry the token");
     Ok(())
 }
@@ -153,21 +114,12 @@ async fn tool_listed(fixture: &core_test_support::test_chaos::TestChaos, tool: &
     let Ok(()) = fixture.process.submit(Op::ListMcpTools).await.map(|_| ()) else {
         return false;
     };
-    let EventMsg::McpListToolsResponse(list) = wait_for_event_with_timeout(
-        &fixture.process,
-        |ev| matches!(ev, EventMsg::McpListToolsResponse(_)),
-        Duration::from_secs(10),
-    )
-    .await
-    else {
-        unreachable!("event guard guarantees McpListToolsResponse");
-    };
+    let list = wait_for_mcp_tool_list(&fixture.process).await;
     list.tools.contains_key(tool)
 }
 
 #[expect(clippy::expect_used, reason = "test body run on a large-stack thread")]
 async fn operator_login_reaches_a_running_session_impl() -> anyhow::Result<()> {
-    use wiremock::matchers::header;
     use wiremock::matchers::method;
     use wiremock::matchers::path;
 
@@ -214,45 +166,17 @@ async fn operator_login_reaches_a_running_session_impl() -> anyhow::Result<()> {
     )
     .mount(&mcp)
     .await;
-    wiremock::Mock::given(method("POST"))
-        .and(path("/mcp"))
-        .and(header("authorization", "Bearer access-1"))
-        .respond_with(EchoMcpResponder)
-        .with_priority(1)
-        .mount(&mcp)
-        .await;
-    wiremock::Mock::given(method("POST"))
-        .and(path("/mcp"))
-        .respond_with(wiremock::ResponseTemplate::new(401))
-        .with_priority(10)
-        .mount(&mcp)
-        .await;
+    mount_bearer_echo(&mcp, "Bearer access-1").await;
 
     let home = Arc::new(tempdir()?);
     let _chaos_home_guard = EnvVarGuard::set("CHAOS_HOME", home.path().as_os_str());
     chaos_vault::testing::isolate();
     chaos_kern::test_support::bootstrap_sqlite(home.path())?;
-    let config = mcp_server_config(
-        McpServerTransportConfig::StreamableHttp {
-            url: server_url.clone(),
-            bearer_token: None,
-            bearer_token_env_var: None,
-            http_headers: None,
-            env_http_headers: None,
-        },
-        Duration::from_secs(5),
-    );
+    let config = streamable_http_server_config(server_url.clone(), Duration::from_secs(5));
     chaos_kern::config::upsert_global_mcp_server(home.path(), server_name, &config).await?;
     let fixture = test_chaos()
         .with_home(home.clone())
-        .with_config(move |session| {
-            let mut servers = session.mcp_servers.get().clone();
-            servers.insert(server_name.to_string(), config);
-            session
-                .mcp_servers
-                .set(servers)
-                .expect("test mcp servers should accept any configuration");
-        })
+        .with_config(move |session| insert_mcp_server(session, server_name, config))
         .build(&server)
         .await?;
     assert!(

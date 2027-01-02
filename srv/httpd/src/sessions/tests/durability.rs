@@ -128,6 +128,19 @@ async fn operation(supervisor: &mut SupervisorFixture) -> Operation {
         .unwrap()
 }
 
+async fn abort_once_admitting<T>(fixture: &Fixture, caller: tokio::task::JoinHandle<T>) {
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        wait_until(&fixture.session, |_| {
+            fixture.session.admission.try_lock().is_err()
+        }),
+    )
+    .await
+    .unwrap();
+    caller.abort();
+    let _ = caller.await;
+}
+
 async fn status(session: &Session, expected: SessionLifecycleState) {
     tokio::time::timeout(
         Duration::from_secs(5),
@@ -470,16 +483,7 @@ async fn http_disconnect_cannot_cancel_the_acceptance_owner_or_free_its_ingress_
         .body(Body::from(r#"{"request":"hello"}"#))
         .unwrap();
     let caller = tokio::spawn(async move { crate::api::http_service(state).serve(request).await });
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        wait_until(&fixture.session, |_| {
-            fixture.session.admission.try_lock().is_err()
-        }),
-    )
-    .await
-    .unwrap();
-    caller.abort();
-    let _ = caller.await;
+    abort_once_admitting(&fixture, caller).await;
     assert_eq!(fixture.manager.ingress.available_permits(), 15);
     write_lock.release().await;
     assert!(

@@ -15,7 +15,7 @@ use crate::tui::{self, TuiEvent};
 use super::pager_view::PagerView;
 use super::settings_overlay::render_settings_panel;
 use super::transcript_overlay::CachedRenderable;
-use super::{KEY_CTRL_C, KEY_Q, PAGER_KEY_HINTS, PagerOverlay, render_key_hints};
+use super::{KEY_CTRL_C, KEY_Q, PagerOverlay, render_hint_lines};
 
 pub(crate) struct StaticOverlay {
     pub(super) view: PagerView,
@@ -69,11 +69,8 @@ impl PagerOverlay for StaticOverlay {
     }
 
     fn render_hints(&self, area: Rect, buf: &mut Buffer) {
-        let line1 = Rect::new(area.x, area.y, area.width, 1);
-        let line2 = Rect::new(area.x, area.y.saturating_add(1), area.width, 1);
-        render_key_hints(line1, buf, PAGER_KEY_HINTS);
         let pairs: Vec<(&[KeyBinding], &str)> = vec![(&[KEY_Q], "to quit")];
-        render_key_hints(line2, buf, &pairs);
+        render_hint_lines(area, buf, &pairs);
     }
 }
 

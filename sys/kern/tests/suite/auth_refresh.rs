@@ -30,6 +30,20 @@ use core_test_support::auth_test_fixtures::build_tokens;
 use core_test_support::auth_test_fixtures::openai_auth;
 use core_test_support::auth_test_fixtures::openai_record;
 
+async fn mount_token_response(
+    server: &MockServer,
+    status: u16,
+    body: serde_json::Value,
+    expected_calls: u64,
+) {
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .respond_with(ResponseTemplate::new(status).set_body_json(body))
+        .expect(expected_calls)
+        .mount(server)
+        .await;
+}
+
 const INITIAL_ACCESS_TOKEN: &str = "initial-access-token";
 const INITIAL_REFRESH_TOKEN: &str = "initial-refresh-token";
 
@@ -39,15 +53,16 @@ async fn refresh_token_succeeds_updates_storage() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    mount_token_response(
+        &server,
+        200,
+        json!({
             "access_token": "new-access-token",
             "refresh_token": "new-refresh-token"
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
+        }),
+        1,
+    )
+    .await;
 
     let ctx = RefreshTokenTestContext::new(&server)?;
     let initial_last_refresh = timestamp_hours_ago(24)?;
@@ -159,16 +174,17 @@ async fn stale_refresh_reloads_rotated_tokens_before_using_cached_refresh_token(
     skip_if_no_network!(Ok(()));
 
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+    mount_token_response(
+        &server,
+        401,
+        json!({
             "error": {
                 "code": "refresh_token_reused"
             }
-        })))
-        .expect(0)
-        .mount(&server)
-        .await;
+        }),
+        0,
+    )
+    .await;
 
     let ctx = RefreshTokenTestContext::new(&server)?;
     let stale_refresh = timestamp_hours_ago(216)?;
@@ -223,15 +239,16 @@ async fn refresh_token_errors_on_account_mismatch() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    mount_token_response(
+        &server,
+        200,
+        json!({
             "access_token": "recovered-access-token",
             "refresh_token": "recovered-refresh-token"
-        })))
-        .expect(0)
-        .mount(&server)
-        .await;
+        }),
+        0,
+    )
+    .await;
 
     let ctx = RefreshTokenTestContext::new(&server)?;
     let initial_last_refresh = timestamp_hours_ago(24)?;
@@ -336,15 +353,16 @@ async fn refreshes_token_when_last_refresh_is_stale() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    mount_token_response(
+        &server,
+        200,
+        json!({
             "access_token": "new-access-token",
             "refresh_token": "new-refresh-token"
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
+        }),
+        1,
+    )
+    .await;
 
     let ctx = RefreshTokenTestContext::new(&server)?;
     let stale_refresh = timestamp_hours_ago(216)?;
@@ -397,16 +415,17 @@ async fn refresh_token_returns_permanent_error_for_expired_refresh_token() -> Re
     skip_if_no_network!(Ok(()));
 
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+    mount_token_response(
+        &server,
+        401,
+        json!({
             "error": {
                 "code": "refresh_token_expired"
             }
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
+        }),
+        1,
+    )
+    .await;
 
     let ctx = RefreshTokenTestContext::new(&server)?;
     let initial_last_refresh = timestamp_hours_ago(24)?;
@@ -449,16 +468,17 @@ async fn reused_refresh_token_clears_stored_auth() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+    mount_token_response(
+        &server,
+        401,
+        json!({
             "error": {
                 "code": "refresh_token_reused"
             }
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
+        }),
+        1,
+    )
+    .await;
 
     let ctx = RefreshTokenTestContext::new(&server)?;
     let initial_last_refresh = timestamp_hours_ago(24)?;
@@ -499,14 +519,15 @@ async fn refresh_token_returns_transient_error_on_server_failure() -> Result<()>
     skip_if_no_network!(Ok(()));
 
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .respond_with(ResponseTemplate::new(500).set_body_json(json!({
+    mount_token_response(
+        &server,
+        500,
+        json!({
             "error": "temporary-failure"
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
+        }),
+        1,
+    )
+    .await;
 
     let ctx = RefreshTokenTestContext::new(&server)?;
     let initial_last_refresh = timestamp_hours_ago(24)?;
@@ -675,15 +696,16 @@ async fn unauthorized_recovery_errors_on_account_mismatch() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    mount_token_response(
+        &server,
+        200,
+        json!({
             "access_token": "recovered-access-token",
             "refresh_token": "recovered-refresh-token"
-        })))
-        .expect(0)
-        .mount(&server)
-        .await;
+        }),
+        0,
+    )
+    .await;
 
     let ctx = RefreshTokenTestContext::new(&server)?;
     let initial_last_refresh = timestamp_hours_ago(24)?;

@@ -274,17 +274,11 @@ pub async fn wait_for_model_available(manager: &Arc<ModelsManager>, slug: &str) 
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut forced_online_refresh = false;
     loop {
-        if let Some(model) = {
-            let models = manager.list_models(RefreshStrategy::OnlineIfUncached).await;
-            models.iter().find(|model| model.model == slug).cloned()
-        } {
+        if let Some(model) = find_model(manager, slug, RefreshStrategy::OnlineIfUncached).await {
             return model;
         }
         if !forced_online_refresh {
-            if let Some(model) = {
-                let models = manager.list_models(RefreshStrategy::Online).await;
-                models.iter().find(|model| model.model == slug).cloned()
-            } {
+            if let Some(model) = find_model(manager, slug, RefreshStrategy::Online).await {
                 return model;
             }
             forced_online_refresh = true;
@@ -294,6 +288,15 @@ pub async fn wait_for_model_available(manager: &Arc<ModelsManager>, slug: &str) 
         }
         sleep(Duration::from_millis(25)).await;
     }
+}
+
+async fn find_model(
+    manager: &ModelsManager,
+    slug: &str,
+    strategy: RefreshStrategy,
+) -> Option<ModelPreset> {
+    let models = manager.list_models(strategy).await;
+    models.iter().find(|model| model.model == slug).cloned()
 }
 
 /// RAII guard that sets an environment variable and restores it on drop.

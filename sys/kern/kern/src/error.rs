@@ -255,6 +255,13 @@ impl std::fmt::Display for ConnectionFailedError {
     }
 }
 
+fn request_id_suffix(request_id: &Option<String>) -> String {
+    request_id
+        .as_ref()
+        .map(|id| format!(", request id: {id}"))
+        .unwrap_or_default()
+}
+
 #[derive(Debug)]
 pub struct ResponseStreamFailed {
     pub source: Box<dyn std::error::Error + Send + Sync>,
@@ -267,10 +274,7 @@ impl std::fmt::Display for ResponseStreamFailed {
             f,
             "Error while reading the server response: {}{}",
             self.source,
-            self.request_id
-                .as_ref()
-                .map(|id| format!(", request id: {id}"))
-                .unwrap_or_default()
+            request_id_suffix(&self.request_id)
         )
     }
 }
@@ -429,10 +433,7 @@ impl std::fmt::Display for RetryLimitReachedError {
             f,
             "exceeded retry limit, last status: {}{}",
             self.status,
-            self.request_id
-                .as_ref()
-                .map(|id| format!(", request id: {id}"))
-                .unwrap_or_default()
+            request_id_suffix(&self.request_id)
         )
     }
 }

@@ -1,13 +1,10 @@
-use std::borrow::Cow;
-
 use chaos_ipc::protocol::{EventMsg, RolloutItem};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::migrate::Migrator;
 use sqlx::types::Json;
 use sqlx::{Connection, Row};
 
-use super::{POSTGRES_STATE_MIGRATOR, STATE_MIGRATOR, prior_migrations};
+use super::{POSTGRES_STATE_MIGRATOR, STATE_MIGRATOR, postgres_schema_before, sqlite_before};
 
 const PROCESS_ID: &str = "01a07d43-796f-7881-a045-fdfe8dbdb79b";
 const SQLITE_VERSION: i64 = 40;
@@ -104,13 +101,7 @@ const GUARD: &str = "UPDATE journal_entries SET recorded_at = 999";
 
 #[tokio::test]
 async fn sqlite_journal_payloads_upgrade_without_losing_recorded_values() -> anyhow::Result<()> {
-    let mut connection = sqlx::SqliteConnection::connect("sqlite::memory:").await?;
-    Migrator {
-        migrations: Cow::Borrowed(prior_migrations(&STATE_MIGRATOR, SQLITE_VERSION)),
-        ..Migrator::DEFAULT
-    }
-    .run(&mut connection)
-    .await?;
+    let mut connection = sqlite_before(SQLITE_VERSION).await?;
     sqlx::query(SEED_PROCESS)
         .bind(PROCESS_ID)
         .execute(&mut connection)
@@ -144,15 +135,7 @@ async fn postgres_journal_payloads_upgrade_without_losing_recorded_values() -> a
     let url = std::env::var("TEST_DATABASE_URL")?;
     let mut connection = sqlx::PgConnection::connect(&url).await?;
     let mut tx = connection.begin().await?;
-    let schema = format!("journal_payload_test_{}", uuid::Uuid::new_v4().simple());
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "CREATE SCHEMA {schema}; SET LOCAL search_path = {schema};"
-    )))
-    .execute(&mut *tx)
-    .await?;
-    for step in prior_migrations(&POSTGRES_STATE_MIGRATOR, POSTGRES_VERSION) {
-        sqlx::raw_sql(step.sql.as_str()).execute(&mut *tx).await?;
-    }
+    postgres_schema_before(&mut tx, "journal_payload_test", POSTGRES_VERSION).await?;
     sqlx::query(SEED_PROCESS)
         .bind(PROCESS_ID)
         .execute(&mut *tx)

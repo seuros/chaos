@@ -22,6 +22,8 @@ mod resume;
 mod server;
 mod sqlite;
 mod store;
+#[cfg(test)]
+mod test_support;
 
 pub use backend_client::JournalClient;
 pub use bootstrap::BootstrapPaths;

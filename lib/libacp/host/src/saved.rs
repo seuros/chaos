@@ -57,12 +57,11 @@ pub(crate) async fn open(
     };
     let (_, guard, info) = state.open(native, permit, Some(&id)).await?;
     let context = guard.context(&state, &id, connection);
-    if let Err(error) = crate::operations::publish_commands(&info, &context).await {
-        guard.slot.invalidate();
-        state.shutdown_slot(&guard.slot).await?;
-        return Err(error);
+    let mut opened = crate::operations::publish_commands(&info, &context).await;
+    if opened.is_ok() && replay {
+        opened = guard.slot.native.replay(context).await;
     }
-    if replay && let Err(error) = guard.slot.native.replay(context).await {
+    if let Err(error) = opened {
         guard.slot.invalidate();
         state.shutdown_slot(&guard.slot).await?;
         return Err(error);

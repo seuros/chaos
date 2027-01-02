@@ -80,6 +80,27 @@ fn event(id: &str, msg: EventMsg) -> Event {
     }
 }
 
+fn turn_started(id: &str, turn_id: &str) -> Event {
+    event(
+        id,
+        EventMsg::TurnStarted(chaos_ipc::protocol::TurnStartedEvent {
+            turn_id: turn_id.to_string(),
+            model_context_window: None,
+            collaboration_mode_kind: Default::default(),
+        }),
+    )
+}
+
+fn turn_complete(id: &str, turn_id: &str) -> Event {
+    event(
+        id,
+        EventMsg::TurnComplete(chaos_ipc::protocol::TurnCompleteEvent {
+            turn_id: turn_id.to_string(),
+            last_agent_message: None,
+        }),
+    )
+}
+
 fn assert_single_item_started(
     events: Vec<ProcessEvent>,
     expected_id: Option<&str>,
@@ -364,13 +385,7 @@ fn plan_update_preserves_database_identity_and_does_not_complete_with_the_turn()
     assert_eq!(out_second, vec![ProcessEvent::PlanUpdated(update)]);
 
     // No synthetic plan completion when the chat turn ends.
-    let complete = event(
-        "p3",
-        EventMsg::TurnComplete(chaos_ipc::protocol::TurnCompleteEvent {
-            turn_id: "turn-1".to_string(),
-            last_agent_message: None,
-        }),
-    );
+    let complete = turn_complete("p3", "turn-1");
     let out_complete = ep.collect_process_events(&complete);
     assert_eq!(
         out_complete,
@@ -752,13 +767,7 @@ fn plan_update_after_a_turn_retains_the_same_database_identity() {
     let update = plan_snapshot();
     let start = event("t1", EventMsg::PlanUpdate(update.clone()));
     let _ = ep.collect_process_events(&start);
-    let complete = event(
-        "t2",
-        EventMsg::TurnComplete(chaos_ipc::protocol::TurnCompleteEvent {
-            turn_id: "turn-1".to_string(),
-            last_agent_message: None,
-        }),
-    );
+    let complete = turn_complete("t2", "turn-1");
     let _ = ep.collect_process_events(&complete);
 
     let start_again = event("t3", EventMsg::PlanUpdate(update.clone()));
@@ -1000,13 +1009,7 @@ fn error_followed_by_task_complete_produces_turn_failed() {
         })]
     );
 
-    let complete_event = event(
-        "e2",
-        EventMsg::TurnComplete(chaos_ipc::protocol::TurnCompleteEvent {
-            turn_id: "turn-1".to_string(),
-            last_agent_message: None,
-        }),
-    );
+    let complete_event = turn_complete("e2", "turn-1");
     assert_eq!(
         ep.collect_process_events(&complete_event),
         vec![ProcessEvent::TurnFailed(TurnFailedEvent {
@@ -1350,14 +1353,7 @@ fn patch_apply_failure_produces_item_completed_patchapply_failed() {
 #[test]
 fn task_complete_produces_turn_completed_with_usage() {
     let mut ep = EventProcessorWithJsonOutput::new(None);
-    let _ = ep.collect_process_events(&event(
-        "started",
-        EventMsg::TurnStarted(chaos_ipc::protocol::TurnStartedEvent {
-            turn_id: "turn-1".to_string(),
-            model_context_window: None,
-            collaboration_mode_kind: Default::default(),
-        }),
-    ));
+    let _ = ep.collect_process_events(&turn_started("started", "turn-1"));
 
     let _ = ep.collect_process_events(&event(
         "provider-started",
@@ -1440,14 +1436,7 @@ fn task_complete_produces_turn_completed_with_usage() {
 #[test]
 fn resumed_exec_reports_invocation_delta_and_process_cumulative_usage() {
     let mut ep = EventProcessorWithJsonOutput::new(None);
-    let _ = ep.collect_process_events(&event(
-        "started",
-        EventMsg::TurnStarted(chaos_ipc::protocol::TurnStartedEvent {
-            turn_id: "resumed-turn".to_string(),
-            model_context_window: None,
-            collaboration_mode_kind: Default::default(),
-        }),
-    ));
+    let _ = ep.collect_process_events(&turn_started("started", "resumed-turn"));
 
     let baseline = chaos_ipc::protocol::TokenUsage {
         input_tokens: 49_500,
@@ -1500,13 +1489,7 @@ fn resumed_exec_reports_invocation_delta_and_process_cumulative_usage() {
             provider_request_started: false,
         }),
     ));
-    let completed = ep.collect_process_events(&event(
-        "done",
-        EventMsg::TurnComplete(chaos_ipc::protocol::TurnCompleteEvent {
-            turn_id: "resumed-turn".to_string(),
-            last_agent_message: None,
-        }),
-    ));
+    let completed = ep.collect_process_events(&turn_complete("done", "resumed-turn"));
     let ProcessEvent::TurnCompleted(completed) = &completed[0] else {
         panic!("expected turn.completed");
     };
@@ -1556,13 +1539,7 @@ fn usage_without_provider_start_marker_preserves_cumulative_counters_as_incomple
         }),
     ));
 
-    let completed = ep.collect_process_events(&event(
-        "done",
-        EventMsg::TurnComplete(chaos_ipc::protocol::TurnCompleteEvent {
-            turn_id: "legacy-turn".to_string(),
-            last_agent_message: None,
-        }),
-    ));
+    let completed = ep.collect_process_events(&turn_complete("done", "legacy-turn"));
     let ProcessEvent::TurnCompleted(completed) = &completed[0] else {
         panic!("expected turn.completed");
     };

@@ -116,6 +116,23 @@ async fn serve(config: Config) -> (DuplexStream, JoinHandle<Result<(), acp_host:
     (a, task)
 }
 
+fn first_then(
+    first: String,
+    rest: String,
+    count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) -> impl Fn(&wiremock::Request) -> wiremock::ResponseTemplate + Send + Sync + 'static {
+    move |_: &wiremock::Request| {
+        let body = if count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            first.clone()
+        } else {
+            rest.clone()
+        };
+        wiremock::ResponseTemplate::new(200)
+            .insert_header("content-type", "text/event-stream")
+            .set_body_string(body)
+    }
+}
+
 fn response(id: &str, text: &str) -> String {
     sse(vec![
         ev_response_created(id),

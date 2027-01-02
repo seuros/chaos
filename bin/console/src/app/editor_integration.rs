@@ -15,10 +15,7 @@ impl App {
                 return;
             }
             Err(err) => {
-                self.chat_widget
-                    .add_to_history(history_cell::new_error_event(format!(
-                        "Failed to open editor: {err}",
-                    )));
+                self.add_editor_error(err);
                 self.reset_external_editor_state(tui);
                 return;
             }
@@ -39,10 +36,7 @@ impl App {
                 self.chat_widget.apply_external_edit(cleaned);
             }
             Err(err) => {
-                self.chat_widget
-                    .add_to_history(history_cell::new_error_event(format!(
-                        "Failed to open editor: {err}",
-                    )));
+                self.add_editor_error(err);
             }
         }
         tui.frame_requester().schedule_frame();
@@ -57,6 +51,13 @@ impl App {
             String::new(),
         )]));
         tui.frame_requester().schedule_frame();
+    }
+
+    fn add_editor_error(&mut self, err: impl std::fmt::Display) {
+        self.chat_widget
+            .add_to_history(history_cell::new_error_event(format!(
+                "Failed to open editor: {err}",
+            )));
     }
 
     pub(super) fn reset_external_editor_state(&mut self, tui: &mut tui::Tui) {

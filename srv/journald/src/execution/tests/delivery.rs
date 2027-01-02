@@ -11,10 +11,7 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
-        let home = tempfile::tempdir().unwrap();
-        let store = SqliteJournalStore::open(&home.path().join("journal.sqlite"))
-            .await
-            .unwrap();
+        let (home, store) = sqlite_store().await;
         let session_id = Uuid::new_v4().to_string();
         sqlx::query("INSERT INTO execution_scopes (scope) VALUES ($1)")
             .bind(SCOPE)

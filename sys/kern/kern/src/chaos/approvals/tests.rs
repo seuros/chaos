@@ -26,11 +26,15 @@ fn interactive_policy_requires_a_client_response() {
     );
 }
 
+fn turn_state() -> std::sync::Arc<tokio::sync::Mutex<crate::state::turn::TurnState>> {
+    std::sync::Arc::new(tokio::sync::Mutex::new(
+        crate::state::turn::TurnState::default(),
+    ))
+}
+
 #[tokio::test]
 async fn dropped_input_releases_mailbox_slot() {
-    let state = std::sync::Arc::new(tokio::sync::Mutex::new(
-        crate::state::turn::TurnState::default(),
-    ));
+    let state = turn_state();
     let (sender, receiver) = oneshot::channel();
     assert!(matches!(
         state
@@ -55,9 +59,7 @@ async fn dropped_input_releases_mailbox_slot() {
 
 #[tokio::test]
 async fn delayed_input_cleanup_preserves_live_replacement() {
-    let state = std::sync::Arc::new(tokio::sync::Mutex::new(
-        crate::state::turn::TurnState::default(),
-    ));
+    let state = turn_state();
     let (sender, receiver) = oneshot::channel();
     let mut locked = state.lock().await;
     assert!(matches!(
@@ -93,9 +95,7 @@ async fn delayed_input_cleanup_preserves_live_replacement() {
 
 #[test]
 fn input_cleanup_can_drop_outside_runtime_with_contended_state() {
-    let state = std::sync::Arc::new(tokio::sync::Mutex::new(
-        crate::state::turn::TurnState::default(),
-    ));
+    let state = turn_state();
     let (sender, receiver) = oneshot::channel();
     let mut locked = state.try_lock().unwrap();
     assert!(matches!(

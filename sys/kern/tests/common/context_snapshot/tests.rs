@@ -4,19 +4,24 @@ use super::format_response_items_snapshot;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
-#[test]
-fn full_text_mode_normalizes_crlf_line_endings() {
+fn render_text_message(role: &str, text: &str, options: &ContextSnapshotOptions) -> String {
     let items = vec![json!({
         "type": "message",
-        "role": "user",
+        "role": role,
         "content": [{
             "type": "input_text",
-            "text": "line one\r\n\r\nline two"
+            "text": text
         }]
     })];
 
-    let rendered = format_response_items_snapshot(
-        &items,
+    format_response_items_snapshot(&items, options)
+}
+
+#[test]
+fn full_text_mode_normalizes_crlf_line_endings() {
+    let rendered = render_text_message(
+        "user",
+        "line one\r\n\r\nline two",
         &ContextSnapshotOptions::default().render_mode(ContextSnapshotRenderMode::FullText),
     );
 
@@ -96,17 +101,9 @@ fn redacted_text_mode_normalizes_environment_context_with_subagents() {
 
 #[test]
 fn kind_with_text_prefix_mode_normalizes_crlf_line_endings() {
-    let items = vec![json!({
-        "type": "message",
-        "role": "developer",
-        "content": [{
-            "type": "input_text",
-            "text": "<realtime_conversation>\r\nRealtime conversation started.\r\n\r\nYou are..."
-        }]
-    })];
-
-    let rendered = format_response_items_snapshot(
-        &items,
+    let rendered = render_text_message(
+        "developer",
+        "<realtime_conversation>\r\nRealtime conversation started.\r\n\r\nYou are...",
         &ContextSnapshotOptions::default()
             .render_mode(ContextSnapshotRenderMode::KindWithTextPrefix { max_chars: 64 }),
     );

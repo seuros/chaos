@@ -2,7 +2,7 @@
 //! database. One command shape per kind.
 use anyhow::{Context, bail};
 use chaos_kern::user_documents::{self, DocumentKind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, usage_rs::Args)]
 pub struct DocumentsCommand {
@@ -60,15 +60,11 @@ pub async fn run(kind: DocumentKind, command: DocumentsCommand) -> anyhow::Resul
             }
         }
         DocumentsAction::Show { name } => {
-            let document = user_documents::get(&home, kind, &name)
-                .await?
-                .with_context(|| format!("no stored {label} named `{name}`"))?;
+            let document = stored_document(&home, kind, &name).await?;
             println!("{}", serde_json::to_string_pretty(&document)?);
         }
         DocumentsAction::Export { name } => {
-            let document = user_documents::get(&home, kind, &name)
-                .await?
-                .with_context(|| format!("no stored {label} named `{name}`"))?;
+            let document = stored_document(&home, kind, &name).await?;
             print!("{}", document.source);
         }
         DocumentsAction::Import { files, name } => {
@@ -79,16 +75,12 @@ pub async fn run(kind: DocumentKind, command: DocumentsCommand) -> anyhow::Resul
                 bail!("--name applies to a single file");
             }
             for file in files {
-                let stem = file
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .map(str::to_owned);
+                let stem = file_stem(&file);
                 let name = name
                     .clone()
                     .or(stem)
                     .with_context(|| format!("{}: cannot derive a name", file.display()))?;
-                let source = std::fs::read_to_string(&file)
-                    .with_context(|| format!("failed to read {}", file.display()))?;
+                let source = read_source(&file)?;
                 let revision = user_documents::import(&home, kind, &name, &source).await?;
                 println!("Stored {label} `{name}` (revision {revision}); new sessions see it.");
             }
@@ -107,4 +99,24 @@ pub async fn run(kind: DocumentKind, command: DocumentsCommand) -> anyhow::Resul
         }
     }
     Ok(())
+}
+
+async fn stored_document(
+    home: &Path,
+    kind: DocumentKind,
+    name: &str,
+) -> anyhow::Result<user_documents::StoredDocument> {
+    user_documents::get(home, kind, name)
+        .await?
+        .with_context(|| format!("no stored {} named `{name}`", kind.as_str()))
+}
+
+pub(crate) fn file_stem(file: &Path) -> Option<String> {
+    file.file_stem()
+        .and_then(|stem| stem.to_str())
+        .map(str::to_owned)
+}
+
+pub(crate) fn read_source(file: &Path) -> anyhow::Result<String> {
+    std::fs::read_to_string(file).with_context(|| format!("failed to read {}", file.display()))
 }

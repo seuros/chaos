@@ -8,10 +8,13 @@ fn rendered(overlay: &SettingsOverlay, width: u16, height: u16) -> String {
     let area = Rect::new(0, 0, width, height);
     let mut buf = Buffer::empty(area);
     overlay.render(area, &mut buf);
-    buf.content
-        .iter()
-        .map(ratatui::buffer::Cell::symbol)
-        .collect()
+    crate::tests::buffer_symbols(&buf)
+}
+
+fn press_times(overlay: &mut SettingsOverlay, code: KeyCode, times: usize) {
+    for _ in 0..times {
+        overlay.handle_key_event(KeyEvent::from(code));
+    }
 }
 
 #[test]
@@ -24,11 +27,7 @@ fn accounts_and_settings_share_centered_frame_geometry() {
         assert_eq!(buf[(16, 8)].symbol(), "╭");
         assert_eq!(buf[(103, 31)].symbol(), "╯");
         assert_eq!(buf[(0, 0)].symbol(), " ");
-        let text: String = buf
-            .content
-            .iter()
-            .map(ratatui::buffer::Cell::symbol)
-            .collect();
+        let text: String = crate::tests::buffer_symbols(&buf);
         assert!(text.contains(&format!("/ {title}")));
     }
     for area in [
@@ -92,9 +91,7 @@ async fn reflex_dialog_masks_keys_and_returns_to_picker_on_cancel() {
             KeyEventKind::Repeat,
         ));
         assert!(rendered(&overlay, 120, 40).contains("> Backend name"));
-        for _ in 0..6 {
-            overlay.handle_key_event(KeyEvent::from(KeyCode::Tab));
-        }
+        press_times(&mut overlay, KeyCode::Tab, 6);
         overlay.handle_paste("private-dialog-test-key".into());
         for (width, height) in [(120, 40), (80, 22), (40, 10), (3, 2), (1, 1), (0, 0)] {
             let text = rendered(&overlay, width, height);
@@ -134,18 +131,14 @@ async fn reflex_dialog_closes_after_submitting_local_settings() {
     while rx.try_recv().is_ok() {}
     while ops.try_recv().is_ok() {}
     let mut overlay = SettingsOverlay::new("reflex", chat.reflex_picker_view());
-    for _ in 0..2 {
-        overlay.handle_key_event(KeyEvent::from(KeyCode::Down));
-    }
+    press_times(&mut overlay, KeyCode::Down, 2);
     overlay.handle_key_event(KeyEvent::from(KeyCode::Enter));
     let AppEvent::OpenReflexSetup { name, settings } = rx.try_recv().unwrap() else {
         panic!("expected a form selection");
     };
     assert_eq!(settings.kind, ReflexKind::Minicheck);
     overlay.open_form(chat.reflex_setup_view(name, settings));
-    for _ in 0..7 {
-        overlay.handle_key_event(KeyEvent::from(KeyCode::Enter));
-    }
+    press_times(&mut overlay, KeyCode::Enter, 7);
     assert!(
         overlay.is_done(),
         "save must close rather than return to the picker"

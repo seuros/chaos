@@ -129,6 +129,23 @@ pub(crate) struct HandleOutputCtx {
     pub cancellation_token: CancellationToken,
 }
 
+async fn record_direct_response(ctx: &HandleOutputCtx, item: &ResponseItem, message: String) {
+    let response = ResponseInputItem::FunctionCallOutput {
+        call_id: String::new(),
+        output: FunctionCallOutputPayload {
+            body: FunctionCallOutputBody::Text(message),
+            ..Default::default()
+        },
+        tool_name: None,
+    };
+    record_completed_response_item(ctx.sess.as_ref(), ctx.turn_context.as_ref(), item).await;
+    if let Some(response_item) = response_input_to_response_item(&response) {
+        ctx.sess
+            .record_conversation_items(&ctx.turn_context, std::slice::from_ref(&response_item))
+            .await;
+    }
+}
+
 #[instrument(level = "trace", skip_all)]
 pub(crate) async fn handle_output_item_done(
     ctx: &mut HandleOutputCtx,
@@ -218,47 +235,13 @@ pub(crate) async fn handle_output_item_done(
                 .log_tool_failed("local_shell", msg);
             tracing::error!(msg);
 
-            let response = ResponseInputItem::FunctionCallOutput {
-                call_id: String::new(),
-                output: FunctionCallOutputPayload {
-                    body: FunctionCallOutputBody::Text(msg.to_string()),
-                    ..Default::default()
-                },
-                tool_name: None,
-            };
-            record_completed_response_item(ctx.sess.as_ref(), ctx.turn_context.as_ref(), &item)
-                .await;
-            if let Some(response_item) = response_input_to_response_item(&response) {
-                ctx.sess
-                    .record_conversation_items(
-                        &ctx.turn_context,
-                        std::slice::from_ref(&response_item),
-                    )
-                    .await;
-            }
+            record_direct_response(ctx, &item, msg.to_string()).await;
 
             output.needs_follow_up = true;
         }
         // The tool request should be answered directly (or was denied); push that response into the transcript.
         Err(FunctionCallError::RespondToModel(message)) => {
-            let response = ResponseInputItem::FunctionCallOutput {
-                call_id: String::new(),
-                output: FunctionCallOutputPayload {
-                    body: FunctionCallOutputBody::Text(message),
-                    ..Default::default()
-                },
-                tool_name: None,
-            };
-            record_completed_response_item(ctx.sess.as_ref(), ctx.turn_context.as_ref(), &item)
-                .await;
-            if let Some(response_item) = response_input_to_response_item(&response) {
-                ctx.sess
-                    .record_conversation_items(
-                        &ctx.turn_context,
-                        std::slice::from_ref(&response_item),
-                    )
-                    .await;
-            }
+            record_direct_response(ctx, &item, message).await;
 
             output.needs_follow_up = true;
         }

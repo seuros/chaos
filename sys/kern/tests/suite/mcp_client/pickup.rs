@@ -21,42 +21,15 @@ fn a_login_from_elsewhere_is_picked_up_on_the_next_turn() -> anyhow::Result<()> 
 
 #[expect(clippy::expect_used, reason = "test body run on a large-stack thread")]
 async fn a_login_from_elsewhere_is_picked_up_on_the_next_turn_impl() -> anyhow::Result<()> {
-    use wiremock::matchers::header;
-    use wiremock::matchers::method;
-    use wiremock::matchers::path;
 
     let server = responses::start_mock_server().await;
     let server_name = "play";
     let tool_name = format!("mcp__{server_name}__echo");
 
     let mcp = wiremock::MockServer::start().await;
-    wiremock::Mock::given(method("POST"))
-        .and(path("/mcp"))
-        .and(header("authorization", "Bearer access-good"))
-        .respond_with(EchoMcpResponder)
-        .with_priority(1)
-        .mount(&mcp)
-        .await;
-    wiremock::Mock::given(method("POST"))
-        .and(path("/mcp"))
-        .respond_with(wiremock::ResponseTemplate::new(401))
-        .with_priority(10)
-        .mount(&mcp)
-        .await;
+    mount_bearer_echo(&mcp, "Bearer access-good").await;
     let server_url = format!("{}/mcp", mcp.uri());
-    let presented = async |token: &str| {
-        mcp.received_requests()
-            .await
-            .unwrap_or_default()
-            .iter()
-            .filter(|request| {
-                request
-                    .headers
-                    .get("authorization")
-                    .is_some_and(|value| value == format!("Bearer {token}").as_str())
-            })
-            .count()
-    };
+    let presented = async |token: &str| bearer_request_count(&mcp, token).await;
 
     let home = Arc::new(tempdir()?);
     let _chaos_home_guard = EnvVarGuard::set("CHAOS_HOME", home.path().as_os_str());
@@ -68,16 +41,7 @@ async fn a_login_from_elsewhere_is_picked_up_on_the_next_turn_impl() -> anyhow::
             insert_mcp_server(
                 config,
                 server_name,
-                mcp_server_config(
-                    McpServerTransportConfig::StreamableHttp {
-                        url,
-                        bearer_token: None,
-                        bearer_token_env_var: None,
-                        http_headers: None,
-                        env_http_headers: None,
-                    },
-                    Duration::from_secs(5),
-                ),
+                streamable_http_server_config(url, Duration::from_secs(5)),
             );
         })
         .build(&server)
@@ -86,15 +50,7 @@ async fn a_login_from_elsewhere_is_picked_up_on_the_next_turn_impl() -> anyhow::
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         fixture.process.submit(Op::ListMcpTools).await?;
-        let EventMsg::McpListToolsResponse(list) = wait_for_event_with_timeout(
-            &fixture.process,
-            |ev| matches!(ev, EventMsg::McpListToolsResponse(_)),
-            Duration::from_secs(10),
-        )
-        .await
-        else {
-            unreachable!("event guard guarantees McpListToolsResponse");
-        };
+        let list = wait_for_mcp_tool_list(&fixture.process).await;
         if matches!(
             list.server_statuses.get(server_name),
             Some(chaos_ipc::protocol::McpStartupStatus::Failed { .. })

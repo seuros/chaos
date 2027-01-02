@@ -32,11 +32,13 @@ use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::LocalImageAttachment;
 use crate::bottom_pane::MentionBinding;
 use crate::history_cell::UserHistoryCell;
+use crate::render::line_utils::line_plain_text;
 use crate::render::renderable::Renderable;
 #[cfg(feature = "vt100-tests")]
 use crate::test_backend::VT100Backend;
 use crate::test_support::make_app_event_sender;
 use crate::test_support::make_app_event_sender_with_rx;
+use crate::test_support::plain_line_strings;
 use crate::tui::FrameRequester;
 use chaos_ipc::ProcessId;
 use chaos_ipc::account::PlanType;
@@ -513,24 +515,9 @@ async fn resumed_initial_messages_render_history() {
     let (mut chat, mut rx, _ops) = make_chatwidget_manual(None).await;
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: Some(vec![
+    let configured = session_configured(
+        conversation_id,
+        Some(vec![
             EventMsg::UserMessage(UserMessageEvent {
                 message: "hello from user".to_string(),
                 images: None,
@@ -542,23 +529,14 @@ async fn resumed_initial_messages_render_history() {
                 phase: None,
             }),
         ]),
-        network_proxy: None,
-    };
+    );
 
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    configure_session(&mut chat, "initial", configured);
 
     let cells = drain_insert_history(&mut rx);
     let mut merged_lines = Vec::new();
     for lines in cells {
-        let text = lines
-            .iter()
-            .flat_map(|line| line.spans.iter())
-            .map(|span| span.content.clone())
-            .collect::<String>();
-        merged_lines.push(text);
+        merged_lines.push(plain_line_strings(&lines).concat());
     }
 
     let text_blob = merged_lines.join("\n");
@@ -644,24 +622,9 @@ async fn replayed_item_completed_user_message_renders_history_cell() {
     let text_elements = vec![TextElement::new((0..5).into(), Some("hello".to_string()))];
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: Some(vec![EventMsg::ItemCompleted(ItemCompletedEvent {
+    let configured = session_configured(
+        conversation_id,
+        Some(vec![EventMsg::ItemCompleted(ItemCompletedEvent {
             process_id: conversation_id,
             turn_id: "turn-1".to_string(),
             item: TurnItem::UserMessage(UserMessageItem {
@@ -677,13 +640,9 @@ async fn replayed_item_completed_user_message_renders_history_cell() {
                 ],
             }),
         })]),
-        network_proxy: None,
-    };
+    );
 
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    configure_session(&mut chat, "initial", configured);
 
     let user_cell = first_user_cell(&mut rx, |cell| {
         (
@@ -713,45 +672,19 @@ async fn replayed_user_message_preserves_text_elements_and_local_images() {
     let local_images = vec![PathBuf::from("/tmp/replay.png")];
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: Some(vec![EventMsg::UserMessage(UserMessageEvent {
+    let configured = session_configured(
+        conversation_id,
+        Some(vec![EventMsg::UserMessage(UserMessageEvent {
             message: message.clone(),
             images: None,
             text_elements: text_elements.clone(),
             local_images: local_images.clone(),
         })]),
-        network_proxy: None,
-    };
+    );
 
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    configure_session(&mut chat, "initial", configured);
 
-    let user_cell = first_user_cell(&mut rx, |cell| {
-        (
-            cell.message.clone(),
-            cell.text_elements.clone(),
-            cell.local_image_paths.clone(),
-            cell.remote_image_urls.clone(),
-        )
-    });
+    let user_cell = first_user_cell_parts(&mut rx);
 
     let (stored_message, stored_elements, stored_images, stored_remote_image_urls) =
         user_cell.expect("expected a replayed user history cell");
@@ -769,36 +702,17 @@ async fn replayed_user_message_preserves_remote_image_urls() {
     let remote_image_urls = vec!["https://example.com/image.png".to_string()];
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: Some(vec![EventMsg::UserMessage(UserMessageEvent {
+    let configured = session_configured(
+        conversation_id,
+        Some(vec![EventMsg::UserMessage(UserMessageEvent {
             message: message.clone(),
             images: Some(remote_image_urls.clone()),
             text_elements: Vec::new(),
             local_images: Vec::new(),
         })]),
-        network_proxy: None,
-    };
+    );
 
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    configure_session(&mut chat, "initial", configured);
 
     let user_cell = first_user_cell(&mut rx, |cell| {
         (
@@ -852,10 +766,7 @@ async fn session_configured_syncs_widget_config_permissions_and_cwd() {
         network_proxy: None,
     };
 
-    chat.handle_codex_event(Event {
-        id: "session-configured".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    configure_session(&mut chat, "session-configured", configured);
 
     assert_eq!(
         chat.config_ref().permissions.approval_policy.value(),
@@ -875,36 +786,17 @@ async fn replayed_user_message_with_only_remote_images_renders_history_cell() {
     let remote_image_urls = vec!["https://example.com/remote-only.png".to_string()];
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: Some(vec![EventMsg::UserMessage(UserMessageEvent {
+    let configured = session_configured(
+        conversation_id,
+        Some(vec![EventMsg::UserMessage(UserMessageEvent {
             message: String::new(),
             images: Some(remote_image_urls.clone()),
             text_elements: Vec::new(),
             local_images: Vec::new(),
         })]),
-        network_proxy: None,
-    };
+    );
 
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    configure_session(&mut chat, "initial", configured);
 
     let user_cell = first_user_cell(&mut rx, |cell| {
         (cell.message.clone(), cell.remote_image_urls.clone())
@@ -923,36 +815,17 @@ async fn replayed_user_message_with_only_local_images_does_not_render_history_ce
     let local_images = vec![PathBuf::from("/tmp/replay-local-only.png")];
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: Some(vec![EventMsg::UserMessage(UserMessageEvent {
+    let configured = session_configured(
+        conversation_id,
+        Some(vec![EventMsg::UserMessage(UserMessageEvent {
             message: String::new(),
             images: None,
             text_elements: Vec::new(),
             local_images,
         })]),
-        network_proxy: None,
-    };
+    );
 
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    configure_session(&mut chat, "initial", configured);
 
     let mut found_user_history_cell = false;
     while let Ok(ev) = rx.try_recv() {
@@ -1001,30 +874,8 @@ async fn submission_preserves_text_elements_and_local_images() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(None).await;
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: None,
-        network_proxy: None,
-    };
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    let configured = session_configured(conversation_id, None);
+    configure_session(&mut chat, "initial", configured);
     drain_insert_history(&mut rx);
 
     let placeholder = "[Image #1]";
@@ -1039,10 +890,7 @@ async fn submission_preserves_text_elements_and_local_images() {
         .set_composer_text(text.clone(), text_elements.clone(), local_images.clone());
     chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
-    let items = match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => items,
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    };
+    let items = next_user_turn_items(&mut op_rx);
     assert_eq!(items.len(), 2);
     assert_eq!(
         items[0],
@@ -1058,14 +906,7 @@ async fn submission_preserves_text_elements_and_local_images() {
         }
     );
 
-    let user_cell = first_user_cell(&mut rx, |cell| {
-        (
-            cell.message.clone(),
-            cell.text_elements.clone(),
-            cell.local_image_paths.clone(),
-            cell.remote_image_urls.clone(),
-        )
-    });
+    let user_cell = first_user_cell_parts(&mut rx);
 
     let (stored_message, stored_elements, stored_images, stored_remote_image_urls) =
         user_cell.expect("expected submitted user history cell");
@@ -1080,30 +921,8 @@ async fn submission_with_remote_and_local_images_keeps_local_placeholder_numberi
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(None).await;
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: None,
-        network_proxy: None,
-    };
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    let configured = session_configured(conversation_id, None);
+    configure_session(&mut chat, "initial", configured);
     drain_insert_history(&mut rx);
 
     let remote_url = "https://example.com/remote.png".to_string();
@@ -1122,10 +941,7 @@ async fn submission_with_remote_and_local_images_keeps_local_placeholder_numberi
     assert_eq!(chat.bottom_pane.composer_text(), "[Image #2] submit mixed");
     chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
-    let items = match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => items,
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    };
+    let items = next_user_turn_items(&mut op_rx);
     assert_eq!(items.len(), 3);
     assert_eq!(
         items[0],
@@ -1148,14 +964,7 @@ async fn submission_with_remote_and_local_images_keeps_local_placeholder_numberi
     );
     assert_eq!(text_elements[0].placeholder(&text), Some("[Image #2]"));
 
-    let user_cell = first_user_cell(&mut rx, |cell| {
-        (
-            cell.message.clone(),
-            cell.text_elements.clone(),
-            cell.local_image_paths.clone(),
-            cell.remote_image_urls.clone(),
-        )
-    });
+    let user_cell = first_user_cell_parts(&mut rx);
 
     let (stored_message, stored_elements, stored_images, stored_remote_image_urls) =
         user_cell.expect("expected submitted user history cell");
@@ -1170,30 +979,8 @@ async fn enter_with_only_remote_images_submits_user_turn() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(None).await;
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: None,
-        network_proxy: None,
-    };
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    let configured = session_configured(conversation_id, None);
+    configure_session(&mut chat, "initial", configured);
     drain_insert_history(&mut rx);
 
     let remote_url = "https://example.com/remote-only.png".to_string();
@@ -1230,30 +1017,8 @@ async fn shift_enter_with_only_remote_images_does_not_submit_user_turn() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(None).await;
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: None,
-        network_proxy: None,
-    };
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    let configured = session_configured(conversation_id, None);
+    configure_session(&mut chat, "initial", configured);
     drain_insert_history(&mut rx);
 
     let remote_url = "https://example.com/remote-only.png".to_string();
@@ -1271,30 +1036,8 @@ async fn enter_with_only_remote_images_does_not_submit_when_modal_is_active() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(None).await;
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: None,
-        network_proxy: None,
-    };
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    let configured = session_configured(conversation_id, None);
+    configure_session(&mut chat, "initial", configured);
     drain_insert_history(&mut rx);
 
     let remote_url = "https://example.com/remote-only.png".to_string();
@@ -1312,30 +1055,8 @@ async fn enter_with_only_remote_images_does_not_submit_when_input_disabled() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(None).await;
 
     let conversation_id = ProcessId::new();
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: conversation_id,
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: None,
-        network_proxy: None,
-    };
-    chat.handle_codex_event(Event {
-        id: "initial".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    let configured = session_configured(conversation_id, None);
+    configure_session(&mut chat, "initial", configured);
     drain_insert_history(&mut rx);
 
     let remote_url = "https://example.com/remote-only.png".to_string();
@@ -1587,13 +1308,7 @@ async fn interrupted_turn_restores_queued_messages_with_images_and_elements() {
 
     // When interrupted, queued messages are merged into the composer; image placeholders
     // must be renumbered to match the combined local image list.
-    chat.handle_codex_event(Event {
-        id: "interrupt".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "interrupt", TurnAbortReason::Interrupted);
 
     let first = "[Image #1] first".to_string();
     let second = "[Image #2] second".to_string();
@@ -1651,13 +1366,7 @@ async fn interrupted_turn_restore_keeps_active_mode_for_resubmission() {
     });
     chat.refresh_pending_input_preview();
 
-    chat.handle_codex_event(Event {
-        id: "interrupt".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "interrupt", TurnAbortReason::Interrupted);
 
     assert_eq!(chat.bottom_pane.composer_text(), "Implement the plan.");
     assert!(chat.queued_user_messages.is_empty());
@@ -2020,12 +1729,7 @@ async fn turn_started_uses_runtime_context_window_before_first_token_count() {
         .last()
         .expect("status output inserted")
         .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>()
-        })
+        .map(line_plain_text)
         .find(|line| line.contains("Context window"))
         .expect("context window line");
 
@@ -2377,6 +2081,42 @@ pub async fn make_chatwidget_manual_with_sender() -> (
     (widget, app_event_tx, rx, op_rx)
 }
 
+fn session_configured(
+    session_id: ProcessId,
+    initial_messages: Option<Vec<EventMsg>>,
+) -> chaos_ipc::protocol::SessionConfiguredEvent {
+    chaos_ipc::protocol::SessionConfiguredEvent {
+        session_id,
+        forked_from_id: None,
+        process_name: None,
+        model: "test-model".to_string(),
+        model_provider_id: "test-provider".to_string(),
+        service_tier: None,
+        approval_policy: ApprovalPolicy::Headless,
+        approvals_reviewer: ApprovalsReviewer::User,
+        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
+        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
+            &SandboxPolicy::new_read_only_policy(),
+        ),
+        cwd: PathBuf::from("/home/user/project"),
+        reasoning_effort: Some(ReasoningEffortConfig::default()),
+        history_log_id: 0,
+        history_entry_count: 0,
+        initial_messages,
+        network_proxy: None,
+    }
+}
+
+fn abort_turn(chat: &mut ChatWidget, id: &str, reason: TurnAbortReason) {
+    chat.handle_codex_event(Event {
+        id: id.into(),
+        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
+            turn_id: "turn-1".to_string(),
+            reason,
+        }),
+    });
+}
+
 fn first_user_cell<T>(
     rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
     read: impl FnOnce(&UserHistoryCell) -> T,
@@ -2430,11 +2170,93 @@ fn lines_to_single_string(lines: &[ratatui::text::Line<'static>]) -> String {
     s
 }
 
-fn line_to_single_string(line: &ratatui::text::Line<'static>) -> String {
-    line.spans
+fn next_user_turn_items(op_rx: &mut tokio::sync::mpsc::UnboundedReceiver<Op>) -> Vec<UserInput> {
+    match next_submit_op(op_rx) {
+        Op::UserTurn { items, .. } => items,
+        other => panic!("expected Op::UserTurn, got {other:?}"),
+    }
+}
+
+fn assert_user_turn_text(op_rx: &mut tokio::sync::mpsc::UnboundedReceiver<Op>, text: &str) {
+    assert_eq!(
+        next_user_turn_items(op_rx),
+        vec![UserInput::Text {
+            text: text.to_string(),
+            text_elements: Vec::new(),
+        }]
+    );
+}
+
+fn configure_session(
+    chat: &mut ChatWidget,
+    id: &str,
+    configured: chaos_ipc::protocol::SessionConfiguredEvent,
+) {
+    chat.handle_codex_event(Event {
+        id: id.into(),
+        msg: EventMsg::SessionConfigured(configured),
+    });
+}
+
+fn first_user_cell_parts(
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
+) -> Option<(String, Vec<TextElement>, Vec<PathBuf>, Vec<String>)> {
+    first_user_cell(rx, |cell| {
+        (
+            cell.message.clone(),
+            cell.text_elements.clone(),
+            cell.local_image_paths.clone(),
+            cell.remote_image_urls.clone(),
+        )
+    })
+}
+
+fn websocket_timing_log(rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>) -> String {
+    drain_insert_history(rx)
         .iter()
-        .map(|span| span.content.as_ref())
+        .map(|lines| lines_to_single_string(lines))
+        .find(|line| line.contains("WebSocket timing:"))
+        .expect("expected websocket timing log")
+}
+
+fn rate_window(used_percent: f64, window_minutes: i64, resets_at: i64) -> Option<RateLimitWindow> {
+    Some(RateLimitWindow {
+        used_percent,
+        window_minutes: Some(window_minutes),
+        resets_at: Some(resets_at),
+    })
+}
+
+fn submit_composer_text(chat: &mut ChatWidget, text: &str) {
+    chat.bottom_pane
+        .set_composer_text(text.to_string(), Vec::new(), Vec::new());
+    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+}
+
+fn added_file_change(path: &str, content: &str) -> HashMap<PathBuf, FileChange> {
+    let mut changes = HashMap::new();
+    changes.insert(
+        PathBuf::from(path),
+        FileChange::Add {
+            content: content.to_string(),
+        },
+    );
+    changes
+}
+
+fn cells_to_single_string(cells: &[Vec<ratatui::text::Line<'static>>]) -> String {
+    cells
+        .iter()
+        .map(|lines| lines_to_single_string(lines))
         .collect()
+}
+
+fn cells_joined_by_newline(cells: &[Vec<ratatui::text::Line<'static>>]) -> String {
+    cells
+        .iter()
+        .map(|lines| lines_to_single_string(lines))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]
@@ -2471,11 +2293,7 @@ async fn collab_spawn_end_shows_requested_model_and_effort() {
     });
 
     let cells = drain_insert_history(&mut rx);
-    let rendered = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let rendered = cells_joined_by_newline(&cells);
 
     assert!(
         rendered.contains("Spawned Robie [scout] (gpt-5 high)"),
@@ -2571,11 +2389,7 @@ async fn rate_limit_snapshot_keeps_prior_credits_when_missing_from_headers() {
     chat.on_rate_limit_snapshot(Some(RateLimitSnapshot {
         limit_id: None,
         limit_name: None,
-        primary: Some(RateLimitWindow {
-            used_percent: 80.0,
-            window_minutes: Some(60),
-            resets_at: Some(123),
-        }),
+        primary: rate_window(80.0, 60, 123),
         secondary: None,
         credits: None,
         plan_type: None,
@@ -2623,16 +2437,8 @@ async fn rate_limit_snapshot_updates_and_retains_plan_type() {
     chat.on_rate_limit_snapshot(Some(RateLimitSnapshot {
         limit_id: None,
         limit_name: None,
-        primary: Some(RateLimitWindow {
-            used_percent: 25.0,
-            window_minutes: Some(30),
-            resets_at: Some(123),
-        }),
-        secondary: Some(RateLimitWindow {
-            used_percent: 15.0,
-            window_minutes: Some(300),
-            resets_at: Some(234),
-        }),
+        primary: rate_window(25.0, 30, 123),
+        secondary: rate_window(15.0, 300, 234),
         credits: None,
         plan_type: Some(PlanType::Pro),
     }));
@@ -2641,16 +2447,8 @@ async fn rate_limit_snapshot_updates_and_retains_plan_type() {
     chat.on_rate_limit_snapshot(Some(RateLimitSnapshot {
         limit_id: None,
         limit_name: None,
-        primary: Some(RateLimitWindow {
-            used_percent: 30.0,
-            window_minutes: Some(60),
-            resets_at: Some(456),
-        }),
-        secondary: Some(RateLimitWindow {
-            used_percent: 18.0,
-            window_minutes: Some(300),
-            resets_at: Some(567),
-        }),
+        primary: rate_window(30.0, 60, 456),
+        secondary: rate_window(18.0, 300, 567),
         credits: None,
         plan_type: None,
     }));
@@ -2664,16 +2462,8 @@ async fn statusline_ctx_exposes_weekly_rate_limit_window() {
     chat.on_rate_limit_snapshot(Some(RateLimitSnapshot {
         limit_id: Some("chaos".to_string()),
         limit_name: Some("chaos".to_string()),
-        primary: Some(RateLimitWindow {
-            used_percent: 8.0,
-            window_minutes: Some(300),
-            resets_at: Some(1_778_843_500),
-        }),
-        secondary: Some(RateLimitWindow {
-            used_percent: 12.0,
-            window_minutes: Some(10_080),
-            resets_at: Some(1_779_182_173),
-        }),
+        primary: rate_window(8.0, 300, 1_778_843_500),
+        secondary: rate_window(12.0, 10_080, 1_779_182_173),
         credits: None,
         plan_type: Some(PlanType::Pro),
     }));
@@ -2701,11 +2491,7 @@ async fn rate_limit_snapshots_keep_separate_entries_per_limit_id() {
     chat.on_rate_limit_snapshot(Some(RateLimitSnapshot {
         limit_id: Some("chaos".to_string()),
         limit_name: Some("chaos".to_string()),
-        primary: Some(RateLimitWindow {
-            used_percent: 20.0,
-            window_minutes: Some(300),
-            resets_at: Some(100),
-        }),
+        primary: rate_window(20.0, 300, 100),
         secondary: None,
         credits: Some(CreditsSnapshot {
             has_credits: true,
@@ -2718,11 +2504,7 @@ async fn rate_limit_snapshots_keep_separate_entries_per_limit_id() {
     chat.on_rate_limit_snapshot(Some(RateLimitSnapshot {
         limit_id: Some("chaos_other".to_string()),
         limit_name: Some("chaos_other".to_string()),
-        primary: Some(RateLimitWindow {
-            used_percent: 90.0,
-            window_minutes: Some(60),
-            resets_at: Some(200),
-        }),
+        primary: rate_window(90.0, 60, 200),
         secondary: None,
         credits: None,
         plan_type: Some(PlanType::Pro),
@@ -3191,11 +2973,7 @@ async fn submit_user_message_with_mode_errors_when_mode_changes_during_running_t
     assert_eq!(chat.active_collaboration_mode_kind(), ModeKind::Plan);
     assert!(chat.queued_user_messages.is_empty());
     assert_matches!(op_rx.try_recv(), Err(TryRecvError::Empty));
-    let rendered = drain_insert_history(&mut rx)
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let rendered = cells_joined_by_newline(&drain_insert_history(&mut rx));
     assert!(
         rendered.contains("Cannot switch collaboration mode while a turn is running."),
         "expected running-turn error message, got: {rendered:?}"
@@ -3442,20 +3220,9 @@ async fn plan_implementation_popup_skips_when_steer_follows_proposed_plan() {
 "
         .to_string(),
     );
-    chat.bottom_pane
-        .set_composer_text("Please continue.".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "Please continue.");
 
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "Please continue.".to_string(),
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    assert_user_turn_text(&mut op_rx, "Please continue.");
 
     complete_user_message(&mut chat, "user-1", "Please continue.");
     chat.on_task_complete(None, false);
@@ -3482,20 +3249,9 @@ async fn plan_implementation_popup_shows_after_new_plan_follows_steer() {
 "
         .to_string(),
     );
-    chat.bottom_pane
-        .set_composer_text("Please revise.".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "Please revise.");
 
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "Please revise.".to_string(),
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    assert_user_turn_text(&mut op_rx, "Please revise.");
 
     complete_user_message(&mut chat, "user-1", "Please revise.");
     chat.on_plan_item_completed(
@@ -4162,9 +3918,7 @@ async fn enqueueing_history_prompt_multiple_times_is_stable() {
     chat.process_id = Some(ProcessId::new());
 
     // Submit an initial prompt to seed history.
-    chat.bottom_pane
-        .set_composer_text("repeat me".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "repeat me");
 
     // Simulate an active task so further submissions are queued.
     chat.bottom_pane.set_task_running(true);
@@ -4243,10 +3997,7 @@ async fn buffered_markdown_keeps_status_visible_until_completion() {
         Some(MessagePhase::Commentary),
     );
     let cells = drain_insert_history(&mut rx);
-    let rendered = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let rendered = cells_to_single_string(&cells);
     assert!(rendered.contains("Term"));
     assert!(rendered.contains(": Description"));
     assert!(chat.bottom_pane.status_indicator_visible());
@@ -4400,9 +4151,7 @@ async fn steer_enter_queues_while_plan_stream_is_active() {
     chat.on_plan_delta("- Step 1".to_string());
     let _ = drain_insert_history(&mut rx);
 
-    chat.bottom_pane
-        .set_composer_text("queued submission".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "queued submission");
 
     assert_eq!(chat.active_collaboration_mode_kind(), ModeKind::Plan);
     assert_eq!(chat.queued_user_messages.len(), 1);
@@ -4421,9 +4170,7 @@ async fn steer_enter_uses_pending_steers_while_turn_is_running_without_streaming
     chat.process_id = Some(ProcessId::new());
     chat.on_task_started();
 
-    chat.bottom_pane
-        .set_composer_text("queued while running".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "queued while running");
 
     assert!(chat.queued_user_messages.is_empty());
     assert_eq!(chat.pending_steers.len(), 1);
@@ -4431,10 +4178,7 @@ async fn steer_enter_uses_pending_steers_while_turn_is_running_without_streaming
         chat.pending_steers.front().unwrap().user_message.text,
         "queued while running"
     );
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { .. } => {}
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    next_user_turn_items(&mut op_rx);
     assert!(drain_insert_history(&mut rx).is_empty());
 
     complete_user_message(&mut chat, "user-1", "queued while running");
@@ -4454,12 +4198,7 @@ async fn steer_enter_uses_pending_steers_while_final_answer_stream_is_active() {
     // user presses Enter while the final answer is still streaming.
     chat.on_agent_message_delta("Final answer line\n".to_string());
 
-    chat.bottom_pane.set_composer_text(
-        "queued while streaming".to_string(),
-        Vec::new(),
-        Vec::new(),
-    );
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "queued while streaming");
 
     assert!(chat.queued_user_messages.is_empty());
     assert_eq!(chat.pending_steers.len(), 1);
@@ -4467,10 +4206,7 @@ async fn steer_enter_uses_pending_steers_while_final_answer_stream_is_active() {
         chat.pending_steers.front().unwrap().user_message.text,
         "queued while streaming"
     );
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { .. } => {}
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    next_user_turn_items(&mut op_rx);
     assert!(drain_insert_history(&mut rx).is_empty());
 
     complete_user_message(&mut chat, "user-1", "queued while streaming");
@@ -4488,12 +4224,7 @@ async fn failed_pending_steer_submit_does_not_add_pending_preview() {
     chat.on_task_started();
     drop(op_rx);
 
-    chat.bottom_pane.set_composer_text(
-        "queued while streaming".to_string(),
-        Vec::new(),
-        Vec::new(),
-    );
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "queued while streaming");
 
     assert!(chat.pending_steers.is_empty());
     assert!(chat.queued_user_messages.is_empty());
@@ -4621,10 +4352,7 @@ async fn item_completed_pops_pending_steer_with_local_image_and_text_elements() 
         mention_bindings: Vec::new(),
     });
 
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { .. } => {}
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    next_user_turn_items(&mut op_rx);
 
     assert_eq!(chat.pending_steers.len(), 1);
     let pending = chat.pending_steers.front().unwrap();
@@ -4649,14 +4377,7 @@ async fn item_completed_pops_pending_steer_with_local_image_and_text_elements() 
 
     assert!(chat.pending_steers.is_empty());
 
-    let user_cell = first_user_cell(&mut rx, |cell| {
-        (
-            cell.message.clone(),
-            cell.text_elements.clone(),
-            cell.local_image_paths.clone(),
-            cell.remote_image_urls.clone(),
-        )
-    });
+    let user_cell = first_user_cell_parts(&mut rx);
 
     let (stored_message, stored_elements, stored_images, stored_remote_image_urls) =
         user_cell.expect("expected pending steer user history cell");
@@ -4679,12 +4400,8 @@ async fn steer_enter_during_final_stream_preserves_follow_up_prompts_in_order() 
     // user submits multiple follow-up prompts.
     chat.on_agent_message_delta("Final answer line\n".to_string());
 
-    chat.bottom_pane
-        .set_composer_text("first follow-up".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    chat.bottom_pane
-        .set_composer_text("second follow-up".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "first follow-up");
+    submit_composer_text(&mut chat, "second follow-up");
 
     assert!(chat.queued_user_messages.is_empty());
     assert_eq!(chat.pending_steers.len(), 2);
@@ -4751,24 +4468,10 @@ async fn manual_interrupt_restores_pending_steers_to_composer() {
         .to_string(),
     );
 
-    chat.bottom_pane.set_composer_text(
-        "queued while streaming".to_string(),
-        Vec::new(),
-        Vec::new(),
-    );
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "queued while streaming");
 
     assert_eq!(chat.pending_steers.len(), 1);
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "queued while streaming".to_string(),
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    assert_user_turn_text(&mut op_rx, "queued while streaming");
     assert!(drain_insert_history(&mut rx).is_empty());
 
     chat.on_interrupted_turn(TurnAbortReason::Interrupted);
@@ -4792,34 +4495,12 @@ async fn esc_interrupt_sends_all_pending_steers_immediately_and_keeps_existing_d
     chat.on_task_started();
     chat.on_agent_message_delta("Final answer line\n".to_string());
 
-    chat.bottom_pane
-        .set_composer_text("first pending steer".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "first pending steer".to_string(),
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    submit_composer_text(&mut chat, "first pending steer");
+    assert_user_turn_text(&mut op_rx, "first pending steer");
 
-    chat.bottom_pane
-        .set_composer_text("second pending steer".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "second pending steer");
 
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "second pending steer".to_string(),
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    assert_user_turn_text(&mut op_rx, "second pending steer");
 
     chat.queued_user_messages
         .push_back(UserMessage::from("queued draft".to_string()));
@@ -4870,13 +4551,8 @@ async fn esc_with_pending_steers_overrides_agent_command_interrupt_behavior() {
     chat.process_id = Some(ProcessId::new());
     chat.on_task_started();
 
-    chat.bottom_pane
-        .set_composer_text("pending steer".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { .. } => {}
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    submit_composer_text(&mut chat, "pending steer");
+    next_user_turn_items(&mut op_rx);
 
     chat.bottom_pane
         .set_composer_text("/agent ".to_string(), Vec::new(), Vec::new());
@@ -4940,23 +4616,12 @@ async fn manual_interrupt_restores_pending_steers_before_queued_messages() {
         .to_string(),
     );
 
-    chat.bottom_pane
-        .set_composer_text("pending steer".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "pending steer");
     chat.queued_user_messages
         .push_back(UserMessage::from("queued draft".to_string()));
     chat.refresh_pending_input_preview();
 
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "pending steer".to_string(),
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    assert_user_turn_text(&mut op_rx, "pending steer");
     assert!(drain_insert_history(&mut rx).is_empty());
 
     chat.on_interrupted_turn(TurnAbortReason::Interrupted);
@@ -4982,32 +4647,15 @@ async fn replaced_turn_clears_pending_steers_but_keeps_queued_drafts() {
         .to_string(),
     );
 
-    chat.bottom_pane
-        .set_composer_text("pending steer".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "pending steer");
     chat.queued_user_messages
         .push_back(UserMessage::from("queued draft".to_string()));
     chat.refresh_pending_input_preview();
 
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => assert_eq!(
-            items,
-            vec![UserInput::Text {
-                text: "pending steer".to_string(),
-                text_elements: Vec::new(),
-            }]
-        ),
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    }
+    assert_user_turn_text(&mut op_rx, "pending steer");
     assert!(drain_insert_history(&mut rx).is_empty());
 
-    chat.handle_codex_event(Event {
-        id: "replaced".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Replaced,
-        }),
-    });
+    abort_turn(&mut chat, "replaced", TurnAbortReason::Replaced);
 
     assert!(chat.pending_steers.is_empty());
     assert!(chat.queued_user_messages.is_empty());
@@ -5341,10 +4989,7 @@ async fn exec_unknown_end_with_active_exploring_cell_snapshot() {
     end_exec(&mut chat, orphan, "repro-marker\n", "", 0);
 
     let cells = drain_insert_history(&mut rx);
-    let history = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let history = cells_to_single_string(&cells);
     let active = active_blob(&chat);
     let snapshot = format!("History:\n{history}\nActive:\n{active}");
     assert_snapshot!("exec_unknown_end_with_active_exploring_cell", snapshot);
@@ -5407,10 +5052,7 @@ async fn exec_wait_after_final_agent_message_snapshot() {
     complete_turn(&mut chat, "turn-1", Some("Final response.".into()));
 
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let combined = cells_to_single_string(&cells);
     assert_snapshot!("exec_wait_after_final_agent_message", combined);
 }
 
@@ -5431,10 +5073,7 @@ async fn exec_wait_before_streamed_agent_message_snapshot() {
     complete_turn(&mut chat, "turn-1", None);
 
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let combined = cells_to_single_string(&cells);
     assert_snapshot!("exec_wait_before_streamed_agent_message", combined);
 }
 
@@ -5490,10 +5129,7 @@ async fn exec_waiting_multiple_empty_snapshots() {
     complete_turn(&mut chat, "turn-wait-1", None);
 
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let combined = cells_to_single_string(&cells);
     assert_snapshot!("exec_waiting_multiple_empty_after", combined);
 }
 
@@ -5527,10 +5163,7 @@ async fn exec_empty_then_non_empty_snapshot() {
     terminal_interaction(&mut chat, "call-wait-2b", "proc-2", "ls\n");
 
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let combined = cells_to_single_string(&cells);
     assert_snapshot!("exec_empty_then_non_empty_after", combined);
 }
 
@@ -5553,23 +5186,14 @@ async fn exec_non_empty_then_empty_snapshots() {
     assert_eq!(status.header(), "Waiting for background terminal");
     assert_eq!(status.details(), Some("just fix"));
     let pre_cells = drain_insert_history(&mut rx);
-    let active_combined = pre_cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let active_combined = cells_to_single_string(&pre_cells);
     assert_snapshot!("exec_non_empty_then_empty_active", active_combined);
 
     complete_turn(&mut chat, "turn-wait-3", None);
 
     let post_cells = drain_insert_history(&mut rx);
-    let mut combined = pre_cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
-    let post = post_cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let mut combined = cells_to_single_string(&pre_cells);
+    let post = cells_to_single_string(&post_cells);
     if !combined.is_empty() && !post.is_empty() {
         combined.push('\n');
     }
@@ -5686,39 +5310,14 @@ async fn plan_slash_command_switches_to_plan_mode() {
 async fn plan_slash_command_with_args_submits_prompt_in_plan_mode() {
     let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(None).await;
 
-    let configured = chaos_ipc::protocol::SessionConfiguredEvent {
-        session_id: ProcessId::new(),
-        forked_from_id: None,
-        process_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: ApprovalPolicy::Headless,
-        approvals_reviewer: ApprovalsReviewer::User,
-        vfs_policy: chaos_ipc::protocol::VfsPolicy::from(&SandboxPolicy::new_read_only_policy()),
-        socket_policy: chaos_ipc::protocol::SocketPolicy::from(
-            &SandboxPolicy::new_read_only_policy(),
-        ),
-        cwd: PathBuf::from("/home/user/project"),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        history_log_id: 0,
-        history_entry_count: 0,
-        initial_messages: None,
-        network_proxy: None,
-    };
-    chat.handle_codex_event(Event {
-        id: "configured".into(),
-        msg: EventMsg::SessionConfigured(configured),
-    });
+    let configured = session_configured(ProcessId::new(), None);
+    configure_session(&mut chat, "configured", configured);
 
     chat.bottom_pane
         .set_composer_text("/plan build the plan".to_string(), Vec::new(), Vec::new());
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
 
-    let items = match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => items,
-        other => panic!("expected Op::UserTurn, got {other:?}"),
-    };
+    let items = next_user_turn_items(&mut op_rx);
     assert_eq!(items.len(), 1);
     assert_eq!(
         items[0],
@@ -5902,7 +5501,7 @@ async fn backtab_mode_switch_refreshes_wpn_statusline_effort() {
     .await
     .expect("expected statusline render after mode switch");
 
-    let rendered = line_to_single_string(&rendered_line);
+    let rendered = line_plain_text(&rendered_line);
     assert!(
         rendered.contains("WPN gpt-5.4 medium"),
         "expected WPN label to use Plan effort after mode switch, got: {rendered}"
@@ -6366,13 +5965,7 @@ async fn interrupt_exec_marks_failed_snapshot() {
 
     // Simulate the task being aborted (as if ESC was pressed), which should
     // cause the active exec cell to be finalized as failed and flushed.
-    chat.handle_codex_event(Event {
-        id: "call-int".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "call-int", TurnAbortReason::Interrupted);
 
     let cells = drain_insert_history(&mut rx);
     assert!(
@@ -6395,13 +5988,7 @@ async fn interrupted_turn_error_message_snapshot() {
     start_turn(&mut chat, "task-1");
 
     // Abort the turn (like pressing Esc) and drain inserted history.
-    chat.handle_codex_event(Event {
-        id: "task-1".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "task-1", TurnAbortReason::Interrupted);
 
     let cells = drain_insert_history(&mut rx);
     assert!(
@@ -6424,13 +6011,7 @@ async fn interrupted_turn_pending_steers_message_snapshot() {
 
     start_turn(&mut chat, "task-1");
 
-    chat.handle_codex_event(Event {
-        id: "task-1".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "task-1", TurnAbortReason::Interrupted);
 
     let cells = drain_insert_history(&mut rx);
     let info = cells
@@ -7399,13 +6980,7 @@ async fn interrupt_restores_queued_messages_into_composer() {
     chat.refresh_pending_input_preview();
 
     // Deliver a TurnAborted event with Interrupted reason (as if Esc was pressed).
-    chat.handle_codex_event(Event {
-        id: "turn-1".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "turn-1", TurnAbortReason::Interrupted);
 
     // Composer should now contain the queued messages joined by newlines, in order.
     assert_eq!(
@@ -7438,13 +7013,7 @@ async fn interrupt_prepends_queued_messages_before_existing_composer_text() {
         .push_back(UserMessage::from("second queued".to_string()));
     chat.refresh_pending_input_preview();
 
-    chat.handle_codex_event(Event {
-        id: "turn-1".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "turn-1", TurnAbortReason::Interrupted);
 
     assert_eq!(
         chat.bottom_pane.composer_text(),
@@ -7467,13 +7036,7 @@ async fn interrupt_keeps_exec_processes() {
     begin_exec_startup(&mut chat, "call-2", "process-2", "sleep 6");
     assert_eq!(chat.exec_processes.len(), 2);
 
-    chat.handle_codex_event(Event {
-        id: "turn-1".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "turn-1", TurnAbortReason::Interrupted);
 
     assert_eq!(chat.exec_processes.len(), 2);
 
@@ -7488,23 +7051,13 @@ async fn review_ended_keeps_exec_processes() {
     begin_exec_startup(&mut chat, "call-2", "process-2", "sleep 6");
     assert_eq!(chat.exec_processes.len(), 2);
 
-    chat.handle_codex_event(Event {
-        id: "turn-1".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::ReviewEnded,
-        }),
-    });
+    abort_turn(&mut chat, "turn-1", TurnAbortReason::ReviewEnded);
 
     assert_eq!(chat.exec_processes.len(), 2);
 
     chat.add_ps_output();
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let combined = cells_joined_by_newline(&cells);
     assert!(
         combined.contains("Background terminals"),
         "expected /ps to remain available after review-ended abort; got {combined:?}"
@@ -7526,21 +7079,11 @@ async fn interrupt_preserves_exec_wait_streak_snapshot() {
     let begin = begin_exec_startup(&mut chat, "call-1", "process-1", "just fix");
     terminal_interaction(&mut chat, "call-1a", "process-1", "");
 
-    chat.handle_codex_event(Event {
-        id: "turn-1".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "turn-1", TurnAbortReason::Interrupted);
 
     end_exec(&mut chat, begin, "", "", 0);
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let combined = cells_joined_by_newline(&cells);
     let snapshot = format!("cells={}\n{combined}", cells.len());
     assert_snapshot!("interrupt_preserves_exec_wait_streak", snapshot);
 }
@@ -7559,11 +7102,7 @@ async fn turn_complete_keeps_exec_processes() {
 
     chat.add_ps_output();
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let combined = cells_joined_by_newline(&cells);
     assert!(
         combined.contains("Background terminals"),
         "expected /ps to remain available after turn complete; got {combined:?}"
@@ -7668,13 +7207,7 @@ async fn apply_patch_events_emit_history_cells() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(None).await;
 
     // 1) Approval request -> proposed patch summary cell
-    let mut changes = HashMap::new();
-    changes.insert(
-        PathBuf::from("foo.txt"),
-        FileChange::Add {
-            content: "hello\n".to_string(),
-        },
-    );
+    let changes = added_file_change("foo.txt", "hello\n");
     let ev = ApplyPatchApprovalRequestEvent {
         call_id: "c1".into(),
         turn_id: "turn-c1".into(),
@@ -7701,13 +7234,7 @@ async fn apply_patch_events_emit_history_cells() {
     assert!(saw_summary, "expected approval modal to show diff summary");
 
     // 2) Begin apply -> per-file apply block cell (no global header)
-    let mut changes2 = HashMap::new();
-    changes2.insert(
-        PathBuf::from("foo.txt"),
-        FileChange::Add {
-            content: "hello\n".to_string(),
-        },
-    );
+    let changes2 = added_file_change("foo.txt", "hello\n");
     let begin = PatchApplyBeginEvent {
         call_id: "c1".into(),
         turn_id: "turn-c1".into(),
@@ -7727,13 +7254,7 @@ async fn apply_patch_events_emit_history_cells() {
     );
 
     // 3) End apply success -> success cell
-    let mut end_changes = HashMap::new();
-    end_changes.insert(
-        PathBuf::from("foo.txt"),
-        FileChange::Add {
-            content: "hello\n".to_string(),
-        },
-    );
+    let end_changes = added_file_change("foo.txt", "hello\n");
     let end = PatchApplyEndEvent {
         call_id: "c1".into(),
         turn_id: "turn-c1".into(),
@@ -7758,23 +7279,11 @@ async fn apply_patch_events_emit_history_cells() {
 async fn apply_patch_manual_approval_adjusts_header() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(None).await;
 
-    let mut proposed_changes = HashMap::new();
-    proposed_changes.insert(
-        PathBuf::from("foo.txt"),
-        FileChange::Add {
-            content: "hello\n".to_string(),
-        },
-    );
+    let proposed_changes = added_file_change("foo.txt", "hello\n");
     request_patch_approval(&mut chat, "s1", "c1", "turn-c1", proposed_changes, None);
     drain_insert_history(&mut rx);
 
-    let mut apply_changes = HashMap::new();
-    apply_changes.insert(
-        PathBuf::from("foo.txt"),
-        FileChange::Add {
-            content: "hello\n".to_string(),
-        },
-    );
+    let apply_changes = added_file_change("foo.txt", "hello\n");
     chat.handle_codex_event(Event {
         id: "s1".into(),
         msg: EventMsg::PatchApplyBegin(PatchApplyBeginEvent {
@@ -7798,13 +7307,7 @@ async fn apply_patch_manual_approval_adjusts_header() {
 async fn apply_patch_manual_flow_snapshot() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(None).await;
 
-    let mut proposed_changes = HashMap::new();
-    proposed_changes.insert(
-        PathBuf::from("foo.txt"),
-        FileChange::Add {
-            content: "hello\n".to_string(),
-        },
-    );
+    let proposed_changes = added_file_change("foo.txt", "hello\n");
     request_patch_approval(
         &mut chat,
         "s1",
@@ -7819,13 +7322,7 @@ async fn apply_patch_manual_flow_snapshot() {
         "expected approval modal to defer history emission"
     );
 
-    let mut apply_changes = HashMap::new();
-    apply_changes.insert(
-        PathBuf::from("foo.txt"),
-        FileChange::Add {
-            content: "hello\n".to_string(),
-        },
-    );
+    let apply_changes = added_file_change("foo.txt", "hello\n");
     chat.handle_codex_event(Event {
         id: "s1".into(),
         msg: EventMsg::PatchApplyBegin(PatchApplyBeginEvent {
@@ -8545,13 +8042,7 @@ async fn status_line_branch_refreshes_after_interrupt() {
     chat.status_line_branch_lookup_complete = true;
     chat.status_line_branch_pending = false;
 
-    chat.handle_codex_event(Event {
-        id: "turn-1".into(),
-        msg: EventMsg::TurnAborted(chaos_ipc::protocol::TurnAbortedEvent {
-            turn_id: "turn-1".to_string(),
-            reason: TurnAbortReason::Interrupted,
-        }),
-    });
+    abort_turn(&mut chat, "turn-1", TurnAbortReason::Interrupted);
 
     assert!(chat.status_line_branch_pending);
 }
@@ -8585,11 +8076,7 @@ async fn runtime_metrics_websocket_timing_logs_and_final_separator_sums_totals()
         ..RuntimeMetricsSummary::default()
     });
 
-    let first_log = drain_insert_history(&mut rx)
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .find(|line| line.contains("WebSocket timing:"))
-        .expect("expected websocket timing log");
+    let first_log = websocket_timing_log(&mut rx);
     assert!(first_log.contains("TTFT: 120ms (iapi)"));
     assert!(first_log.contains("TBT: 50ms (service)"));
 
@@ -8598,11 +8085,7 @@ async fn runtime_metrics_websocket_timing_logs_and_final_separator_sums_totals()
         ..RuntimeMetricsSummary::default()
     });
 
-    let second_log = drain_insert_history(&mut rx)
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .find(|line| line.contains("WebSocket timing:"))
-        .expect("expected websocket timing log");
+    let second_log = websocket_timing_log(&mut rx);
     assert!(second_log.contains("TTFT: 80ms (iapi)"));
 
     chat.on_task_complete(None, false);
@@ -8634,10 +8117,7 @@ async fn multiple_agent_messages_in_single_turn_emit_multiple_headers() {
     complete_turn(&mut chat, "s1", None);
 
     let cells = drain_insert_history(&mut rx);
-    let combined: String = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect();
+    let combined = cells_to_single_string(&cells);
     assert!(
         combined.contains("First message"),
         "missing first message: {combined}"
@@ -8719,10 +8199,7 @@ async fn final_reasoning_then_message_without_deltas_are_rendered() {
 
     // Drain history and snapshot the combined visible content.
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let combined = cells_to_single_string(&cells);
     assert_snapshot!(combined);
 }
 
@@ -8756,10 +8233,7 @@ async fn deltas_then_same_final_message_are_rendered_snapshot() {
     // Snapshot the combined visible content to ensure we render as expected
     // when deltas are followed by the identical final message.
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let combined = cells_to_single_string(&cells);
     assert_snapshot!(combined);
 }
 
@@ -8821,10 +8295,7 @@ async fn hook_events_render_snapshot() {
     });
 
     let cells = drain_insert_history(&mut rx);
-    let combined = cells
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<String>();
+    let combined = cells_to_single_string(&cells);
     assert_snapshot!("hook_events_render_snapshot", combined);
 }
 
@@ -9037,12 +8508,7 @@ async fn enter_queues_user_messages_while_review_is_running() {
     );
     let _ = drain_insert_history(&mut rx);
 
-    chat.bottom_pane.set_composer_text(
-        "Queued while /review is running.".to_string(),
-        Vec::new(),
-        Vec::new(),
-    );
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    submit_composer_text(&mut chat, "Queued while /review is running.");
 
     assert_eq!(chat.queued_user_messages.len(), 1);
     assert_eq!(

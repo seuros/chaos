@@ -50,14 +50,7 @@ impl ExecutionReplayRequest {
     pub(crate) fn validate(&self) -> Result<(), JournalError> {
         let after = match self {
             Self::Append { after, event, .. } => {
-                if serde_json::to_vec(event)
-                    .map_err(|source| JournalError::Serialize {
-                        field: "replay event",
-                        source,
-                    })?
-                    .len()
-                    > MAX_EVENT_BYTES
-                {
+                if serialized_len(event, "replay event")? > MAX_EVENT_BYTES {
                     return Err(invalid("replay event exceeds bound"));
                 }
                 *after

@@ -1,5 +1,6 @@
 use super::*;
 use crate::history_cell::{AgentMessageCell, HistoryCell};
+use crate::test_support::loose_vs_tight_deltas;
 use crate::test_support::plain_line_strings;
 
 async fn no_commit_until_newline() {
@@ -213,16 +214,7 @@ async fn heading_starts_on_new_line_when_following_paragraph() {
     let mut c = super::MarkdownStreamCollector::new(None, &super::test_cwd());
     c.push_delta("Hello.\n");
     let out1 = c.commit_complete_lines();
-    let s1: Vec<String> = out1
-        .iter()
-        .map(|l| {
-            l.spans
-                .iter()
-                .map(|s| s.content.clone())
-                .collect::<Vec<_>>()
-                .join("")
-        })
-        .collect();
+    let s1 = plain_line_strings(&out1);
     assert!(
         out1.is_empty(),
         "trailing paragraph remains mutable: {s1:?}"
@@ -230,16 +222,7 @@ async fn heading_starts_on_new_line_when_following_paragraph() {
 
     c.push_delta("## Heading\n");
     let out2 = c.commit_complete_lines();
-    let s2: Vec<String> = out2
-        .iter()
-        .map(|l| {
-            l.spans
-                .iter()
-                .map(|s| s.content.clone())
-                .collect::<Vec<_>>()
-                .join("")
-        })
-        .collect();
+    let s2 = plain_line_strings(&out2);
     assert_eq!(
         s2,
         vec!["Hello.", "", "## Heading"],
@@ -271,16 +254,7 @@ async fn heading_not_inlined_when_split_across_chunks() {
     // Introduce the newline that completes the paragraph and the start of the heading.
     c.push_delta("\n## Adding Bird subcommand");
     let out1 = c.commit_complete_lines();
-    let s1: Vec<String> = out1
-        .iter()
-        .map(|l| {
-            l.spans
-                .iter()
-                .map(|s| s.content.clone())
-                .collect::<Vec<_>>()
-                .join("")
-        })
-        .collect();
+    let s1 = plain_line_strings(&out1);
     assert_eq!(
         s1,
         Vec::<String>::new(),
@@ -290,16 +264,7 @@ async fn heading_not_inlined_when_split_across_chunks() {
     // Now finish the heading line with the trailing newline.
     c.push_delta("\n");
     let out2 = c.commit_complete_lines();
-    let s2: Vec<String> = out2
-        .iter()
-        .map(|l| {
-            l.spans
-                .iter()
-                .map(|s| s.content.clone())
-                .collect::<Vec<_>>()
-                .join("")
-        })
-        .collect();
+    let s2 = plain_line_strings(&out2);
     assert_eq!(
         s2,
         vec!["Sounds good!", "", "## Adding Bird subcommand"],
@@ -310,16 +275,7 @@ async fn heading_not_inlined_when_split_across_chunks() {
     let mut rendered: Vec<ratatui::text::Line<'static>> = Vec::new();
     let test_cwd = super::test_cwd();
     crate::markdown::append_markdown("Hello.\n", None, Some(test_cwd.as_path()), &mut rendered);
-    let rendered_strings: Vec<String> = rendered
-        .iter()
-        .map(|l| {
-            l.spans
-                .iter()
-                .map(|s| s.content.clone())
-                .collect::<Vec<_>>()
-                .join("")
-        })
-        .collect();
+    let rendered_strings = plain_line_strings(&rendered);
     assert_eq!(
         rendered_strings,
         vec!["Hello."],
@@ -537,75 +493,7 @@ async fn loose_list_with_split_dashes_matches_full_render() {
 #[cfg(test)]
 async fn loose_vs_tight_list_items_streaming_matches_full() {
     // Deltas extracted from the session log around 2025-08-27T00:33:18.216Z
-    let deltas = vec![
-        "\n\n",
-        "Loose",
-        " vs",
-        ".",
-        " tight",
-        " list",
-        " items",
-        ":\n",
-        "1",
-        ".",
-        " Tight",
-        " item",
-        "\n",
-        "2",
-        ".",
-        " Another",
-        " tight",
-        " item",
-        "\n\n",
-        "1",
-        ".",
-        " Loose",
-        " item",
-        " with",
-        " its",
-        " own",
-        " paragraph",
-        ".\n\n",
-        "  ",
-        " This",
-        " paragraph",
-        " belongs",
-        " to",
-        " the",
-        " same",
-        " list",
-        " item",
-        ".\n\n",
-        "2",
-        ".",
-        " Second",
-        " loose",
-        " item",
-        " with",
-        " a",
-        " nested",
-        " list",
-        " after",
-        " a",
-        " blank",
-        " line",
-        ".\n\n",
-        "  ",
-        " -",
-        " Nested",
-        " bullet",
-        " under",
-        " a",
-        " loose",
-        " item",
-        "\n",
-        "  ",
-        " -",
-        " Another",
-        " nested",
-        " bullet",
-        "\n\n",
-    ];
+    let deltas = loose_vs_tight_deltas();
 
     let streamed = simulate_stream_markdown_for_tests(&deltas, true);
     let streamed_strs = plain_line_strings(&streamed);

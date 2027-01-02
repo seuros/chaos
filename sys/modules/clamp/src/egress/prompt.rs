@@ -636,6 +636,24 @@ fn gunzip_limited(bytes: &[u8], limit: usize) -> Result<Vec<u8>, BoxError> {
     Ok(decoded)
 }
 
+fn is_authorized_agentic_request(
+    request: &serde_json::Map<String, Value>,
+    request_model: Option<&str>,
+    authorized_model: &str,
+) -> bool {
+    if request_model != Some(authorized_model) {
+        return false;
+    }
+    // Main clamped agentic turns carry Chaos MCP tool declarations; auxiliary
+    // calls (for example title or summary generation) do not. Even if an
+    // auxiliary call runs on the same model and copies user text including its
+    // nonce, never attach user audio to it.
+    request
+        .get("tools")
+        .and_then(Value::as_array)
+        .is_some_and(|tools| !tools.is_empty())
+}
+
 /// Splice authorized turn audio into the unique matching `role: "user"` content
 /// entry of a main agentic generation request.
 ///
@@ -648,18 +666,7 @@ fn splice_authorized_audio(
     request_model: Option<&str>,
     turn: &ActiveAudioTurn,
 ) -> Result<bool, BoxError> {
-    if request_model != Some(turn.authorized_model.as_str()) {
-        return Ok(false);
-    }
-    // Main clamped agentic turns carry Chaos MCP tool declarations; auxiliary
-    // calls (for example title or summary generation) do not. Even if an
-    // auxiliary call runs on the same model and copies user text including its
-    // nonce, never attach user audio to it.
-    let has_tools = request
-        .get("tools")
-        .and_then(Value::as_array)
-        .is_some_and(|tools| !tools.is_empty());
-    if !has_tools {
+    if !is_authorized_agentic_request(request, request_model, &turn.authorized_model) {
         return Ok(false);
     }
 
@@ -752,14 +759,7 @@ fn splice_authorized_tool_images(
     request_model: Option<&str>,
     turn: &ActiveToolImageTurn,
 ) -> Result<Vec<SplicedToolImagePart>, BoxError> {
-    if request_model != Some(turn.authorized_model.as_str()) {
-        return Ok(Vec::new());
-    }
-    let has_tools = request
-        .get("tools")
-        .and_then(Value::as_array)
-        .is_some_and(|tools| !tools.is_empty());
-    if !has_tools {
+    if !is_authorized_agentic_request(request, request_model, &turn.authorized_model) {
         return Ok(Vec::new());
     }
 

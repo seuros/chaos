@@ -26,20 +26,7 @@ impl ExternalInteractions {
             permit = session.tool_scheduler().acquire(false) =>
                 permit.map_err(|error| error.to_string())?,
         };
-        let turn = session
-            .try_effective_turn_context(&self.caller.invocation.turn)
-            .await
-            .map_err(|error| error.to_string())?;
-        let router = crate::chaos::built_tools(session, &turn, &[], cancellation)
-            .await
-            .map_err(|error| error.to_string())?;
-        if !router
-            .visible_specs()
-            .iter()
-            .any(|spec| spec.name() == "run_workflow")
-        {
-            return Err("workflows are no longer enabled for this caller".into());
-        }
+        super::workflow_turn(&self.caller).await?;
         let state = session.state.lock().await;
         if state.machine_recovery.parked() || state.machine_recovery.requested_turn().is_some() {
             return Err("machine recovery prevents workflow interaction".into());

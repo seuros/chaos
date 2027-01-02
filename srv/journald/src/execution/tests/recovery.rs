@@ -183,22 +183,14 @@ async fn assert_operator_resolution<S: JournalStore>(store: &S) {
 
 #[tokio::test]
 async fn sqlite_operator_resolution_is_fenced_atomic_and_audit_bound() {
-    let home = tempfile::tempdir().unwrap();
-    let store = SqliteJournalStore::open(&home.path().join("journal.sqlite"))
-        .await
-        .unwrap();
+    let (_home, store) = sqlite_store().await;
     assert_operator_resolution(&store).await;
 }
 
 #[tokio::test]
 async fn postgres_operator_resolution_is_fenced_atomic_and_audit_bound() {
-    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
-        eprintln!("skipping PostgreSQL resolution validation; TEST_DATABASE_URL is not set");
+    let Some(store) = postgres_store("resolution").await else {
         return;
     };
-    let pool = chaos_proc::open_runtime_db_postgres_url(&url)
-        .await
-        .unwrap();
-    let store = crate::PostgresJournalStore::new(pool);
     assert_operator_resolution(&store).await;
 }

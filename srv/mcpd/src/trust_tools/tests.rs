@@ -1,11 +1,9 @@
 use std::sync::Arc;
 
 use super::*;
-use mcp_host::{AuthenticatedPrincipal, HTTP_BEARER_PRINCIPAL_SOURCE};
 use pretty_assertions::assert_eq;
 
-use crate::operator::OPERATOR_PRINCIPAL;
-use crate::operator::testing::{Handler, call, home, operator};
+use crate::operator::testing::{Handler, assert_refuses_non_operators, call, home, operator};
 
 fn project_key(dir: &Path) -> String {
     trust_admin::normalize_project_path(dir)
@@ -21,15 +19,6 @@ async fn every_trust_tool_refuses_without_the_operator_principal() {
         home: home.path().to_path_buf(),
     });
     let project = tempfile::tempdir().unwrap();
-    let callers = [
-        None,
-        // The right subject from another source is not the operator token.
-        Some(AuthenticatedPrincipal::new("api-key", OPERATOR_PRINCIPAL)),
-        Some(AuthenticatedPrincipal::new(
-            HTTP_BEARER_PRINCIPAL_SOURCE,
-            "someone-else",
-        )),
-    ];
     let tools: [(Handler<TrustOperator>, Value); 6] = [
         (list_handler, json!({})),
         (
@@ -48,17 +37,7 @@ async fn every_trust_tool_refuses_without_the_operator_principal() {
         (plan_handler, json!({"manifest": {}, "digest": "x"})),
         (apply_handler, json!({"manifest": {}, "digest": "x"})),
     ];
-    for caller in callers {
-        for (handler, params) in &tools {
-            let err = call(&server, &caller, *handler, params.clone())
-                .await
-                .unwrap_err();
-            assert!(
-                err.contains("requires the operator token"),
-                "{caller:?}: {err}"
-            );
-        }
-    }
+    assert_refuses_non_operators(&server, "someone-else", &tools).await;
     let listing = trust_admin::list(home.path()).await.unwrap();
     assert!(listing.entries.is_empty());
 }

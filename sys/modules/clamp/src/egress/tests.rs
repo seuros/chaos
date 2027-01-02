@@ -1,18 +1,34 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use super::*;
+use crate::proxy::tests::TestSink;
+use crate::proxy::tests::local_listener;
 use rama::http::Body;
 use rama::http::body::util::BodyExt;
-use std::sync::Mutex;
 
-#[derive(Default)]
-struct TestSink {
-    recorded: Mutex<Vec<WiretapExchange>>,
+fn gateway_policy(port: u16) -> EgressPolicy {
+    EgressPolicy::antigravity()
+        .with_antigravity_system_prompt("canonical instructions".to_string())
+        .with_gateway(Some(
+            chaos_client::Egress::parse(&format!("http://127.0.0.1:{port}/egress/chaos")).unwrap(),
+        ))
 }
 
-impl WiretapSink for TestSink {
-    fn record(&self, exchange: WiretapExchange) {
-        self.recorded.lock().unwrap().push(exchange);
-    }
+pub(super) async fn framed_body(req: Request) -> rama::bytes::Bytes {
+    let length: usize = req.headers()[rama::http::header::CONTENT_LENGTH]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let body = req.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(length, body.len());
+    body
+}
+
+fn done_response() -> Response {
+    Response::builder()
+        .status(200)
+        .body(Body::from("data: done\n\n"))
+        .unwrap()
 }
 
 #[test]
@@ -83,11 +99,7 @@ async fn system_prompt_replacement_cannot_use_opaque_relay() {
 #[tokio::test]
 async fn global_egress_routes_inspected_antigravity_requests() {
     let exec = WeakScope::detached();
-    let listener = TcpListener::build(exec.clone())
-        .bind_address("127.0.0.1:0")
-        .await
-        .unwrap();
-    let port = listener.local_addr().unwrap().port();
+    let (listener, port) = local_listener(exec.clone()).await;
     let http =
         HttpServer::auto(exec.clone()).service(Arc::new(service_fn(|req: Request| async move {
             assert_eq!(
@@ -99,13 +111,7 @@ async fn global_egress_routes_inspected_antigravity_requests() {
                 "https://cloudcode-pa.googleapis.com"
             );
             assert_eq!(req.headers()["authorization"], "Bearer vendor-token");
-            let length: usize = req.headers()["content-length"]
-                .to_str()
-                .unwrap()
-                .parse()
-                .unwrap();
-            let body = req.into_body().collect().await.unwrap().to_bytes();
-            assert_eq!(length, body.len());
+            let body = framed_body(req).await;
             let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(
                 payload["request"]["systemInstruction"]["parts"][0]["text"],
@@ -115,22 +121,12 @@ async fn global_egress_routes_inspected_antigravity_requests() {
                 payload["request"]["contents"][0]["parts"][0]["text"],
                 "operator request"
             );
-            Ok::<_, std::convert::Infallible>(
-                Response::builder()
-                    .status(200)
-                    .body(Body::from("data: done\n\n"))
-                    .unwrap(),
-            )
+            Ok::<_, std::convert::Infallible>(done_response())
         })));
     let gateway = tokio::spawn(async move { listener.serve(http).await });
     let sink = Arc::new(TestSink::default());
     let state = EgressState {
-        policy: EgressPolicy::antigravity()
-            .with_antigravity_system_prompt("canonical instructions".to_string())
-            .with_gateway(Some(
-                chaos_client::Egress::parse(&format!("http://127.0.0.1:{port}/egress/chaos"))
-                    .unwrap(),
-            )),
+        policy: gateway_policy(port),
         sink: sink.clone(),
         tls: None,
         exec,
@@ -370,42 +366,23 @@ fn session_authority_mints_a_ca_backed_leaf_covering_every_allowlisted_host() {
 async fn egress_redacts_spliced_tool_image_from_wiretap_sink_while_forwarding_bytes_upstream() {
     let synthetic_base64 = "c3ludGhldGljLXRvb2wtaW1hZ2UtYnl0ZXM=";
     let exec = WeakScope::detached();
-    let listener = TcpListener::build(exec.clone())
-        .bind_address("127.0.0.1:0")
-        .await
-        .unwrap();
-    let port = listener.local_addr().unwrap().port();
+    let (listener, port) = local_listener(exec.clone()).await;
     let expected_b64 = synthetic_base64.to_string();
     let http = HttpServer::auto(exec.clone()).service(Arc::new(service_fn(move |req: Request| {
         let expected_b64 = expected_b64.clone();
         async move {
-            let length: usize = req.headers()["content-length"]
-                .to_str()
-                .unwrap()
-                .parse()
-                .unwrap();
-            let body = req.into_body().collect().await.unwrap().to_bytes();
-            assert_eq!(length, body.len());
+            let body = framed_body(req).await;
             let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
             let inline = &payload["request"]["contents"][2]["parts"][0]["functionResponse"]["parts"]
                 [0]["inlineData"];
             assert_eq!(inline["mimeType"], "image/png");
             assert_eq!(inline["data"], expected_b64);
-            Ok::<_, std::convert::Infallible>(
-                Response::builder()
-                    .status(200)
-                    .body(Body::from("data: done\n\n"))
-                    .unwrap(),
-            )
+            Ok::<_, std::convert::Infallible>(done_response())
         }
     })));
     let gateway = tokio::spawn(async move { listener.serve(http).await });
 
-    let policy = EgressPolicy::antigravity()
-        .with_antigravity_system_prompt("canonical instructions".to_string())
-        .with_gateway(Some(
-            chaos_client::Egress::parse(&format!("http://127.0.0.1:{port}/egress/chaos")).unwrap(),
-        ));
+    let policy = gateway_policy(port);
     let prompt = policy.system_prompt.clone().unwrap();
     let guard = prompt
         .arm_tool_images("gemini-4-neon-high".to_string())

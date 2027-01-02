@@ -18,6 +18,16 @@ impl SessionConfiguration {
 }
 
 impl Session {
+    async fn warn_machine_recovery(&self, message: &str) {
+        self.send_event_raw(Event {
+            id: "machine-recovery".into(),
+            msg: EventMsg::Warning(WarningEvent {
+                message: message.into(),
+            }),
+        })
+        .await;
+    }
+
     pub(crate) async fn cancel_machine_recovery_wait(&self) {
         let id = self.state.lock().await.machine_recovery.cancel_wait();
         if let Some(id) = id {
@@ -25,13 +35,8 @@ impl Session {
                 .internal_task_store
                 .cancel_machine_wake(&id)
                 .await;
-            self.send_event_raw(Event {
-                id: "machine-recovery".into(),
-                msg: EventMsg::Warning(WarningEvent {
-                    message: "Machine recovery wait cancelled.".into(),
-                }),
-            })
-            .await;
+            self.warn_machine_recovery("Machine recovery wait cancelled.")
+                .await;
         }
     }
 
@@ -144,14 +149,9 @@ impl Session {
                     previous != phase
                 };
                 if changed {
-                    self.send_event_raw(Event {
-                        id: "machine-recovery".into(),
-                        msg: EventMsg::Warning(WarningEvent {
-                            message:
-                                "Machine recovery monitoring unavailable; stability window reset."
-                                    .into(),
-                        }),
-                    })
+                    self.warn_machine_recovery(
+                        "Machine recovery monitoring unavailable; stability window reset.",
+                    )
                     .await;
                 }
                 Err(error)
@@ -384,15 +384,11 @@ impl Session {
                 })
                 .await;
             drop(state);
-            self.send_event_raw(Event {
-                id: "machine-recovery".into(),
-                msg: EventMsg::Warning(WarningEvent {
-                    message: "Recovery wake registered. Model work is parked; \
+            self.warn_machine_recovery(
+                "Recovery wake registered. Model work is parked; \
                               existing processes remain under operator control. \
-                              Operator input cancels this live-session wait."
-                        .into(),
-                }),
-            })
+                              Operator input cancels this live-session wait.",
+            )
             .await;
         }
     }

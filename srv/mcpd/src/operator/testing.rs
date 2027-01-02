@@ -40,3 +40,31 @@ pub(crate) async fn call<S>(
         .map(ToolOutput::into_payload)
         .map_err(|err| err.to_string())
 }
+
+/// Assert every tool refuses a caller who is not the operator token's principal.
+pub(crate) async fn assert_refuses_non_operators<S>(
+    server: &Arc<S>,
+    other_subject: &str,
+    tools: &[(Handler<S>, Value)],
+) {
+    let callers = [
+        None,
+        // The right subject from another source is not the operator token.
+        Some(AuthenticatedPrincipal::new("api-key", OPERATOR_PRINCIPAL)),
+        Some(AuthenticatedPrincipal::new(
+            HTTP_BEARER_PRINCIPAL_SOURCE,
+            other_subject,
+        )),
+    ];
+    for caller in callers {
+        for (handler, params) in tools {
+            let error = call(server, &caller, *handler, params.clone())
+                .await
+                .unwrap_err();
+            assert!(
+                error.contains("requires the operator token"),
+                "{caller:?}: {error}"
+            );
+        }
+    }
+}

@@ -1,6 +1,6 @@
 //! Commit barriers, eviction, takeover and reconnect, on both storage engines.
 use super::*;
-use rama::http::body::util::BodyExt;
+use crate::test_support::body_bytes;
 
 #[tokio::test]
 async fn durable_reads_skip_decoding_acknowledged_events() {
@@ -271,7 +271,7 @@ async fn bounded_replay_survives_takeover_and_sse_cannot_fall_back_to_memory() {
         before.next_cursor - 1,
         rx,
     );
-    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let body = body_bytes(response).await;
     let text = std::str::from_utf8(&body).unwrap();
     assert!(text.contains(&format!("id: {}", before.next_cursor)));
     assert!(text.contains("daemon_restart_unobserved_events_possible"));
@@ -288,7 +288,7 @@ async fn bounded_replay_survives_takeover_and_sse_cannot_fall_back_to_memory() {
         before.next_cursor - 1,
         rx,
     );
-    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let body = body_bytes(response).await;
     let text = std::str::from_utf8(&body).unwrap();
     assert!(text.contains("event: replay_unavailable"));
     assert!(

@@ -83,6 +83,22 @@ pub(crate) struct ServerState {
 }
 
 impl ServerState {
+    fn pinned_config_and_auth(&self) -> (Config, Arc<AuthManager>) {
+        let config = self
+            .sessions
+            .as_ref()
+            .and_then(|manager| manager.pinned_config())
+            .unwrap_or_else(|| self.config.clone())
+            .as_ref()
+            .clone();
+        let auth = self
+            .sessions
+            .as_ref()
+            .and_then(|manager| manager.pinned_auth())
+            .unwrap_or_else(|| self.auth_manager.clone());
+        (config, auth)
+    }
+
     async fn shutdown_sessions(&self) {
         #[cfg(feature = "mcpd")]
         if let Some(mcp) = &self.mcp {

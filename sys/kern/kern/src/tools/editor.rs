@@ -8,11 +8,22 @@ use chaos_ipc::permissions::VfsPolicy;
 
 use crate::EditorFileAccess;
 use crate::chaos::{Session, TurnContext};
-use crate::exec::{ExecToolCallOutput, StreamOutput};
+use crate::exec::ExecToolCallOutput;
 use crate::sandboxing::effective_vfs_policy;
 use crate::tools::sandboxing::ToolError;
 
 pub(crate) const TEXT_BYTES: usize = 256 * 1024;
+
+pub(crate) fn for_turn(
+    session: &Session,
+    turn: &TurnContext,
+) -> Result<Option<Arc<dyn EditorFileAccess>>, crate::function_tool::FunctionCallError> {
+    session
+        .services
+        .editor_files
+        .for_turn(&turn.sub_id)
+        .map_err(|error| crate::function_tool::FunctionCallError::RespondToModel(error.to_string()))
+}
 
 struct FileStamp {
     requested: PathBuf,
@@ -269,13 +280,6 @@ impl PreparedPatch {
         )
         .map_err(rejected)?;
         let summary = String::from_utf8_lossy(&summary).into_owned();
-        Ok(ExecToolCallOutput {
-            exit_code: 0,
-            stdout: StreamOutput::new(summary.clone()),
-            stderr: StreamOutput::new(String::new()),
-            aggregated_output: StreamOutput::new(summary),
-            duration: start.elapsed(),
-            timed_out: false,
-        })
+        Ok(ExecToolCallOutput::from_stdout(0, summary, start.elapsed()))
     }
 }

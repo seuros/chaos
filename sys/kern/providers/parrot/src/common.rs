@@ -342,3 +342,74 @@ impl Stream for ResponseStream {
         self.rx_event.poll_recv(cx)
     }
 }
+
+/// The text a document travels as where a provider has no document block.
+pub(crate) fn document_text(name: Option<&str>, text: &str) -> String {
+    let header = name.map(|n| format!("[{n}]\n")).unwrap_or_default();
+    format!("{header}{text}")
+}
+
+/// The event that opens an assistant message before its first text delta.
+pub(crate) fn assistant_message_added() -> chaos_abi::TurnEvent {
+    chaos_abi::TurnEvent::OutputItemAdded(ResponseItem::Message {
+        id: None,
+        role: "assistant".to_string(),
+        content: vec![],
+        phase: None,
+        end_turn: None,
+    })
+}
+
+/// Sends a model-discovery request that carries no body.
+pub(crate) async fn send_models_request(
+    egress: Option<chaos_client::Egress>,
+    builder: rama::http::request::Builder,
+) -> Result<rama::http::Response, chaos_abi::ListModelsError> {
+    use rama::Service;
+
+    let request = builder.body(rama::http::Body::empty()).map_err(|e| {
+        chaos_abi::ListModelsError::Failed {
+            message: e.to_string(),
+        }
+    })?;
+
+    chaos_client::default_rama_http_client_with_egress(egress)
+        .serve(request)
+        .await
+        .map_err(|e| chaos_abi::ListModelsError::Failed {
+            message: format!("transport: {e}"),
+        })
+}
+
+/// The failure a model-discovery response with an error `status` stands for.
+pub(crate) async fn models_http_error(
+    status: rama::http::StatusCode,
+    response: rama::http::Response,
+) -> chaos_abi::ListModelsError {
+    use rama::http::body::util::BodyExt;
+
+    let body = response
+        .into_body()
+        .collect()
+        .await
+        .map(|b| String::from_utf8_lossy(&b.to_bytes()).to_string())
+        .unwrap_or_default();
+    chaos_abi::ListModelsError::Failed {
+        message: format!("HTTP {status}: {body}"),
+    }
+}
+
+pub(crate) async fn models_response_body(
+    response: rama::http::Response,
+) -> Result<rama::bytes::Bytes, chaos_abi::ListModelsError> {
+    use rama::http::body::util::BodyExt;
+
+    Ok(response
+        .into_body()
+        .collect()
+        .await
+        .map_err(|e| chaos_abi::ListModelsError::Failed {
+            message: e.to_string(),
+        })?
+        .to_bytes())
+}

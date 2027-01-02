@@ -87,20 +87,7 @@ pub(super) async fn sample(
     };
     let original = &caller.invocation;
     let session = &original.session;
-    let turn = session
-        .try_effective_turn_context(&original.turn)
-        .await
-        .map_err(|error| error.to_string())?;
-    let router = crate::chaos::built_tools(session, &turn, &[], cancellation)
-        .await
-        .map_err(|error| error.to_string())?;
-    if !router
-        .visible_specs()
-        .iter()
-        .any(|spec| spec.name() == "run_workflow")
-    {
-        return Err("workflows are no longer enabled for this caller".into());
-    }
+    let turn = super::workflow_turn(caller).await?;
     {
         let state = session.state.lock().await;
         if state.machine_recovery.parked() || state.machine_recovery.requested_turn().is_some() {

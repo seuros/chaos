@@ -85,6 +85,12 @@ fn assert_second_prompt_only_in_second_request(requests: &[Vec<u8>]) {
     assert!(second_texts.iter().any(|text| text == "second prompt"));
 }
 
+pub(super) fn compatible_provider_near_compaction(config: &mut chaos_kern::config::Config) {
+    config.model_provider.name = "compatible".into();
+    config.model_context_window = Some(262_144);
+    config.model_auto_compact_token_limit = Some(200_000);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "TODO(aibrahim): flaky"]
 async fn injected_user_input_triggers_follow_up_request_with_deltas() {
@@ -269,11 +275,7 @@ async fn user_input_submitted_during_post_sampling_finishing_is_answered_exactly
 async fn user_input_submitted_during_finishing_over_the_limit_is_answered_after_compaction() {
     let server = responses::start_mock_server().await;
     let test = test_chaos()
-        .with_config(|config| {
-            config.model_provider.name = "compatible".into();
-            config.model_context_window = Some(262_144);
-            config.model_auto_compact_token_limit = Some(200_000);
-        })
+        .with_config(compatible_provider_near_compaction)
         .build(&server)
         .await
         .expect("build");

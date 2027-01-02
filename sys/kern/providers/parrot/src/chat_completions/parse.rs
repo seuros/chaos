@@ -72,6 +72,12 @@ pub(super) fn completed_event_from_usage(response_id: &str, usage: &Value) -> Tu
     }
 }
 
+fn push_usage_completion(events: &mut Vec<TurnEvent>, response_id: &str, json: &Value) {
+    if let Some(usage) = json.get("usage").filter(|usage| usage.is_object()) {
+        events.push(completed_event_from_usage(response_id, usage));
+    }
+}
+
 pub(crate) fn parse_chunk(
     json: &Value,
     tool_acc: &mut BTreeMap<usize, ToolCallAccumulator>,
@@ -99,9 +105,7 @@ pub(crate) fn parse_chunk(
         Some(c) if !c.is_empty() => c,
         _ => {
             // Usage-only trailing chunk.
-            if let Some(usage) = json.get("usage").filter(|usage| usage.is_object()) {
-                events.push(completed_event_from_usage(response_id, usage));
-            }
+            push_usage_completion(&mut events, response_id, &json);
             return Ok(events);
         }
     };
@@ -118,13 +122,7 @@ pub(crate) fn parse_chunk(
             && !content.is_empty()
         {
             if text_acc.is_none() {
-                events.push(TurnEvent::OutputItemAdded(ResponseItem::Message {
-                    id: None,
-                    role: "assistant".to_string(),
-                    content: vec![],
-                    phase: None,
-                    end_turn: None,
-                }));
+                events.push(crate::common::assistant_message_added());
                 *text_acc = Some(TextAccumulator::default());
             }
             if let Some(acc) = text_acc.as_mut() {
@@ -197,9 +195,7 @@ pub(crate) fn parse_chunk(
             // If `include_usage=true` a separate usage chunk follows; we skip
             // the completion here and let the usage chunk emit it instead.
             // However if `usage` is co-located in this chunk, emit now.
-            if let Some(usage) = json.get("usage").filter(|usage| usage.is_object()) {
-                events.push(completed_event_from_usage(response_id, usage));
-            }
+            push_usage_completion(&mut events, response_id, &json);
         }
     }
 

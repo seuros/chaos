@@ -3,7 +3,6 @@ use std::collections::BTreeMap;
 use chaos_ipc::models::VIEW_IMAGE_TOOL_NAME;
 use chaos_ipc::openai_models::ModelPreset;
 use chaos_parrot::sanitize::JsonSchema;
-use chaos_parrot::sanitize::ResponsesApiTool;
 
 use crate::client_common::tools::ToolSpec;
 use crate::collaboration_modes::CollaborationModesConfig;
@@ -42,21 +41,16 @@ pub(crate) fn create_tool_group_control_tool(name: &str, catalog: &ToolGroupCata
             )),
         },
     )]);
-    ToolSpec::Function(ResponsesApiTool {
-        name: name.to_string(),
-        description: format!(
+    ToolSpec::function(
+        name,
+        format!(
             "{action} one or more capability groups for this session. The next \
              model sample sees the updated tool set."
         ),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["groups".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+        properties,
+        Some(vec!["groups".to_string()]),
+        None,
+    )
 }
 
 pub(crate) fn create_switch_mode_tool() -> ToolSpec {
@@ -68,66 +62,46 @@ pub(crate) fn create_switch_mode_tool() -> ToolSpec {
                 .to_string(),
         )),
     )]);
-    ToolSpec::Function(ResponsesApiTool {
-        name: "switch_mode".to_string(),
-        description: "Switch this ChaOS session to another allowed mode. Read \
-            chaos://modes for the caller-filtered catalog. For structural \
-            changes to an attached plan, switch to Plan mode yourself and \
-            return to execution afterward; no operator intervention is needed \
-            for the switch. The next model sample uses the new mode. Cannot \
-            change parent, sibling, or global modes."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["mode_id".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        "switch_mode",
+        "Switch this ChaOS session to another allowed mode. Read \
+         chaos://modes for the caller-filtered catalog. For structural \
+         changes to an attached plan, switch to Plan mode yourself and \
+         return to execution afterward; no operator intervention is needed \
+         for the switch. The next model sample uses the new mode. Cannot \
+         change parent, sibling, or global modes.",
+        properties,
+        Some(vec!["mode_id".to_string()]),
+        None,
+    )
 }
 
 pub(crate) fn create_refresh_models_tool() -> ToolSpec {
-    ToolSpec::Function(ResponsesApiTool {
-        name: "refresh_models".to_string(),
-        description: "Force a fresh model catalog fetch for a configured \
-            provider, updating its cache. Equivalent to chaos --provider \
-            <provider> models --refresh. Returns provider and models; does not \
-            switch the session provider. Read chaos://models for cached \
-            catalogs."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties: BTreeMap::from([(
-                "provider".to_string(),
-                JsonSchema::string(Some("Configured provider ID.".to_string())),
-            )]),
-            required: Some(vec!["provider".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        "refresh_models",
+        "Force a fresh model catalog fetch for a configured \
+         provider, updating its cache. Equivalent to chaos --provider \
+         <provider> models --refresh. Returns provider and models; does not \
+         switch the session provider. Read chaos://models for cached \
+         catalogs.",
+        BTreeMap::from([(
+            "provider".to_string(),
+            JsonSchema::string(Some("Configured provider ID.".to_string())),
+        )]),
+        Some(vec!["provider".to_string()]),
+        None,
+    )
 }
 
 pub(crate) fn lua_tool_specs() -> [ToolSpec; 2] {
     let spec = |name: &str, description: &str, field: &str, about: &str| {
-        ToolSpec::Function(ResponsesApiTool {
-            name: name.into(),
-            description: description.into(),
-            strict: false,
-            defer_loading: None,
-            parameters: JsonSchema::Object {
-                properties: BTreeMap::from([(
-                    field.into(),
-                    JsonSchema::string(Some(about.into())),
-                )]),
-                required: Some(vec![field.into()]),
-                additional_properties: Some(false.into()),
-            },
-            output_schema: None,
-        })
+        ToolSpec::function(
+            name,
+            description,
+            BTreeMap::from([(field.into(), JsonSchema::string(Some(about.into())))]),
+            Some(vec![field.into()]),
+            None,
+        )
     };
     [
         spec(
@@ -250,9 +224,9 @@ pub(crate) fn create_hook_tool(name: &str) -> ToolSpec {
         );
         required.push("action".into());
     }
-    ToolSpec::Function(ResponsesApiTool {
-        name: name.into(),
-        description: if name == "hooks_preview" {
+    ToolSpec::function(
+        name,
+        if name == "hooks_preview" {
             "Validate and preview a database hook change without executing, \
              saving, or approving it. Read chaos://hooks for current \
              definitions."
@@ -264,17 +238,11 @@ pub(crate) fn create_hook_tool(name: &str) -> ToolSpec {
              unavailable elicitation makes no change. Read chaos://hooks \
              first; never bypass approval using shell/SQL. Commands run under \
              the session sandbox at the next hook event."
-        }
-        .into(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(required),
-            additional_properties: Some(false.into()),
         },
-        output_schema: None,
-    })
+        properties,
+        Some(required),
+        None,
+    )
 }
 
 pub(crate) fn create_compaction_control_tool() -> ToolSpec {
@@ -299,25 +267,19 @@ pub(crate) fn create_compaction_control_tool() -> ToolSpec {
             )),
         ),
     ]);
-    ToolSpec::Function(ResponsesApiTool {
-        name: "compaction_control".to_string(),
-        description: "Exercise bounded control over this session's automatic \
-            compaction timing. `defer_once` is available only after the \
-            current compaction reflex, cannot stack, and never overrides \
-            Chaos's fixed safety ceiling. `compact_now` may be requested at \
-            any time; when agent-managed titles are available, review whether \
-            the current session title is still accurate before requesting it. \
-            Doing nothing means continue with normal automatic compaction."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["action".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        "compaction_control",
+        "Exercise bounded control over this session's automatic \
+         compaction timing. `defer_once` is available only after the \
+         current compaction reflex, cannot stack, and never overrides \
+         Chaos's fixed safety ceiling. `compact_now` may be requested at \
+         any time; when agent-managed titles are available, review whether \
+         the current session title is still accurate before requesting it. \
+         Doing nothing means continue with normal automatic compaction.",
+        properties,
+        Some(vec!["action".to_string()]),
+        None,
+    )
 }
 
 pub(crate) fn create_set_session_title_tool() -> ToolSpec {
@@ -329,23 +291,17 @@ pub(crate) fn create_set_session_title_tool() -> ToolSpec {
                 .to_string(),
         )),
     )]);
-    ToolSpec::Function(ResponsesApiTool {
-        name: "set_session_title".to_string(),
-        description: "Name the current Chaos session so the user can identify \
-            its terminal tab and resume entry. Use this once the primary work \
-            is clear, and update it only when the session's purpose materially \
-            changes. Choose a distinctive title another session would not \
-            plausibly share. User-authored names cannot be replaced."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["title".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        "set_session_title",
+        "Name the current Chaos session so the user can identify \
+         its terminal tab and resume entry. Use this once the primary work \
+         is clear, and update it only when the session's purpose materially \
+         changes. Choose a distinctive title another session would not \
+         plausibly share. User-authored names cannot be replaced.",
+        properties,
+        Some(vec!["title".to_string()]),
+        None,
+    )
 }
 
 pub(crate) fn create_read_session_history_tool() -> ToolSpec {
@@ -382,23 +338,17 @@ pub(crate) fn create_read_session_history_tool() -> ToolSpec {
             },
         ),
     ]);
-    ToolSpec::Function(ResponsesApiTool {
-        name: "read_session_history".to_string(),
-        description: "Read a bounded page of this agent's own canonical \
-            session transcript. By default it opens immediately before the \
-            latest compaction, preserving journal sequence provenance while \
-            omitting hidden reasoning, encrypted payloads, images, and \
-            telemetry. Use next_before_seq to page farther back."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: None,
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        "read_session_history",
+        "Read a bounded page of this agent's own canonical \
+         session transcript. By default it opens immediately before the \
+         latest compaction, preserving journal sequence provenance while \
+         omitting hidden reasoning, encrypted payloads, images, and \
+         telemetry. Use next_before_seq to page farther back.",
+        properties,
+        None,
+        None,
+    )
 }
 
 pub(crate) fn create_search_session_history_tool() -> ToolSpec {
@@ -441,23 +391,17 @@ pub(crate) fn create_search_session_history_tool() -> ToolSpec {
             },
         ),
     ]);
-    ToolSpec::Function(ResponsesApiTool {
-        name: "search_session_history".to_string(),
-        description: "Search this agent's own canonical persisted session \
-            transcript using bounded literal matching (ASCII case-insensitive; \
-            other text exact). Results are newest first and carry journal \
-            sequence numbers; hidden reasoning, encrypted payloads, images, \
-            and telemetry are omitted."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["query".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        "search_session_history",
+        "Search this agent's own canonical persisted session \
+         transcript using bounded literal matching (ASCII case-insensitive; \
+         other text exact). Results are newest first and carry journal \
+         sequence numbers; hidden reasoning, encrypted payloads, images, \
+         and telemetry are omitted.",
+        properties,
+        Some(vec!["query".to_string()]),
+        None,
+    )
 }
 
 pub(crate) fn create_set_parent_effort_tool() -> ToolSpec {
@@ -479,21 +423,15 @@ pub(crate) fn create_set_parent_effort_tool() -> ToolSpec {
             )),
         ),
     ]);
-    ToolSpec::Function(ResponsesApiTool {
-        name: "set_parent_effort".to_string(),
-        description: "Changes this parent session's reasoning effort for \
-            subsequent turns. It cannot change the effort of the turn already \
-            in progress."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["effort".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        "set_parent_effort",
+        "Changes this parent session's reasoning effort for \
+         subsequent turns. It cannot change the effort of the turn already \
+         in progress.",
+        properties,
+        Some(vec!["effort".to_string()]),
+        None,
+    )
 }
 
 fn login_parameter() -> JsonSchema {
@@ -555,22 +493,16 @@ pub(crate) fn create_exec_command_tool(
         exec_permission_approvals_enabled,
     ));
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "exec_command".to_string(),
-        description: "Runs a command with pipes or an optional PTY, returning \
-             output plus a task ID for lifecycle tracking and, when still \
-             running, a \
-             session ID for ongoing interaction."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["cmd".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: Some(exec_output_schema()),
-    })
+    ToolSpec::function(
+        "exec_command",
+        "Runs a command with pipes or an optional PTY, returning \
+         output plus a task ID for lifecycle tracking and, when still \
+         running, a \
+         session ID for ongoing interaction.",
+        properties,
+        Some(vec!["cmd".to_string()]),
+        Some(exec_output_schema()),
+    )
 }
 
 pub(crate) fn create_write_stdin_tool() -> ToolSpec {
@@ -606,19 +538,13 @@ pub(crate) fn create_write_stdin_tool() -> ToolSpec {
         ),
     ]);
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "write_stdin".to_string(),
-        description: "Writes characters to an existing exec session and returns recent output."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["session_id".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: Some(exec_output_schema()),
-    })
+    ToolSpec::function(
+        "write_stdin",
+        "Writes characters to an existing exec session and returns recent output.",
+        properties,
+        Some(vec!["session_id".to_string()]),
+        Some(exec_output_schema()),
+    )
 }
 
 pub(crate) fn create_shell_tool(exec_permission_approvals_enabled: bool) -> ToolSpec {
@@ -651,18 +577,13 @@ pub(crate) fn create_shell_tool(exec_permission_approvals_enabled: bool) -> Tool
 - The arguments to `shell` will be passed to execvp(). Most terminal commands should be prefixed with ["bash", "-lc"].
 - Always set the `workdir` param when using the shell function. Do not use `cd` unless absolutely necessary."#.to_string();
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "shell".to_string(),
+    ToolSpec::function(
+        "shell",
         description,
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["command".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+        properties,
+        Some(vec!["command".to_string()]),
+        None,
+    )
 }
 
 pub(crate) fn create_shell_command_tool(
@@ -697,18 +618,13 @@ pub(crate) fn create_shell_command_tool(
     let description = r#"Runs a shell command and returns its output.
 - Always set the `workdir` param when using the shell_command function. Do not use `cd` unless absolutely necessary."#.to_string();
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "shell_command".to_string(),
+    ToolSpec::function(
+        "shell_command",
         description,
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["command".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+        properties,
+        Some(vec!["command".to_string()]),
+        None,
+    )
 }
 
 pub(crate) fn create_view_image_tool(can_request_original_image_detail: bool) -> ToolSpec {
@@ -731,23 +647,17 @@ pub(crate) fn create_view_image_tool(can_request_original_image_detail: bool) ->
         );
     }
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: VIEW_IMAGE_TOOL_NAME.to_string(),
-        description: "View a local image from the filesystem. Use only when \
-            the user gives a full filepath, or to inspect a local copy of an \
-            image shared in the current conversation (for example, downloaded \
-            through authorized access to an attachment link). Skip it if the \
-            image is already in your context within <image ...> tags."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["path".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        VIEW_IMAGE_TOOL_NAME,
+        "View a local image from the filesystem. Use only when \
+         the user gives a full filepath, or to inspect a local copy of an \
+         image shared in the current conversation (for example, downloaded \
+         through authorized access to an attachment link). Skip it if the \
+         image is already in your context within <image ...> tags.",
+        properties,
+        Some(vec!["path".to_string()]),
+        None,
+    )
 }
 
 pub(crate) fn create_collab_input_items_schema() -> JsonSchema {
@@ -911,9 +821,9 @@ pub(crate) fn create_spawn_agent_tool(config: &ToolsConfig) -> ToolSpec {
         );
     }
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "spawn_agent".to_string(),
-        description: format!(
+    ToolSpec::function(
+        "spawn_agent",
+        format!(
             r#"
         Only use `spawn_agent` if and only if the user explicitly asks for sub-agents, delegation, or parallel agent work.
         Requests for depth, thoroughness, research, investigation, or detailed codebase analysis do not count as permission to spawn.
@@ -950,15 +860,10 @@ pub(crate) fn create_spawn_agent_tool(config: &ToolsConfig) -> ToolSpec {
 - Delegate verification only when it can run in parallel with ongoing implementation and is likely to catch a concrete risk before final integration.
 - The key is to find opportunities to spawn multiple independent subtasks in parallel within the same round, while ensuring each subtask is well-defined, self-contained, and materially advances the main task."#
         ),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["items".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: Some(spawn_agent_output_schema()),
-    })
+        properties,
+        Some(vec!["items".to_string()]),
+        Some(spawn_agent_output_schema()),
+    )
 }
 
 pub(crate) fn create_run_synopsis_tool(config: &ToolsConfig) -> ToolSpec {
@@ -1025,33 +930,27 @@ pub(crate) fn create_run_synopsis_tool(config: &ToolsConfig) -> ToolSpec {
         ),
     ]);
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "run_synopsis".to_string(),
-        description: "Only use `run_synopsis` when the user explicitly \
-            authorizes sub-agents, delegation, or parallel agent work. Provide \
-            jobs and a tree. Tree nodes: \
-            sequence/fallback/parallel_all/race {id,children}; timeout \
-            {id,timeout_ms,child}; retry {id,attempts,child}, at most 3 total \
-            tries, every descendant job must allow_replay=true; condition \
-            {id,pointer,predicate:{op:exists|equals,value?}}; job \
-            {id,job_id,result_key?}. Every declared job must appear exactly \
-            once in the tree; all node IDs/result keys must be unique. Only \
-            job/condition leaves, no tools or interactions. Limits:128 \
-            nodes,depth16,16 concurrent leaves,256 attempts. Retries spawn \
-            fresh children. The call blocks, returns each job's latest \
-            status/message plus a session-owned run_id for \
-            workflow_status/cancel_workflow, and automatically closes all \
-            agents it spawned. No restart replay."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["jobs".to_string(), "tree".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        "run_synopsis",
+        "Only use `run_synopsis` when the user explicitly \
+         authorizes sub-agents, delegation, or parallel agent work. Provide \
+         jobs and a tree. Tree nodes: \
+         sequence/fallback/parallel_all/race {id,children}; timeout \
+         {id,timeout_ms,child}; retry {id,attempts,child}, at most 3 total \
+         tries, every descendant job must allow_replay=true; condition \
+         {id,pointer,predicate:{op:exists|equals,value?}}; job \
+         {id,job_id,result_key?}. Every declared job must appear exactly \
+         once in the tree; all node IDs/result keys must be unique. Only \
+         job/condition leaves, no tools or interactions. Limits:128 \
+         nodes,depth16,16 concurrent leaves,256 attempts. Retries spawn \
+         fresh children. The call blocks, returns each job's latest \
+         status/message plus a session-owned run_id for \
+         workflow_status/cancel_workflow, and automatically closes all \
+         agents it spawned. No restart replay.",
+        properties,
+        Some(vec!["jobs".to_string(), "tree".to_string()]),
+        None,
+    )
 }
 
 pub(crate) fn spawn_agent_models_description(models: &[ModelPreset]) -> String {
@@ -1145,25 +1044,19 @@ pub(crate) fn create_spawn_minions_on_csv_tool() -> ToolSpec {
             additional_properties: None,
         },
     );
-    ToolSpec::Function(ResponsesApiTool {
-        name: "spawn_minions_on_csv".to_string(),
-        description: "Process a CSV by spawning one task sub-agent per row. \
-            The instruction string is a template where `{column}` placeholders \
-            are replaced with row values. Each task must call \
-            `report_minion_job_result` with a JSON object (matching \
-            `output_schema` when provided); missing reports are treated as \
-            failures. This call blocks until all rows finish and automatically \
-            exports results to `output_csv_path` (or a default path)."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["csv_path".to_string(), "instruction".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        "spawn_minions_on_csv",
+        "Process a CSV by spawning one task sub-agent per row. \
+         The instruction string is a template where `{column}` placeholders \
+         are replaced with row values. Each task must call \
+         `report_minion_job_result` with a JSON object (matching \
+         `output_schema` when provided); missing reports are treated as \
+         failures. This call blocks until all rows finish and automatically \
+         exports results to `output_csv_path` (or a default path).",
+        properties,
+        Some(vec!["csv_path".to_string(), "instruction".to_string()]),
+        None,
+    )
 }
 
 pub(crate) fn create_report_minion_job_result_tool() -> ToolSpec {
@@ -1194,24 +1087,18 @@ pub(crate) fn create_report_minion_job_result_tool() -> ToolSpec {
             ),
         },
     );
-    ToolSpec::Function(ResponsesApiTool {
-        name: "report_minion_job_result".to_string(),
-        description: "Worker-only tool to report a result for a minion job \
-             item. Main agents should not call this."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec![
-                "job_id".to_string(),
-                "item_id".to_string(),
-                "result".to_string(),
-            ]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        "report_minion_job_result",
+        "Worker-only tool to report a result for a minion job \
+         item. Main agents should not call this.",
+        properties,
+        Some(vec![
+            "job_id".to_string(),
+            "item_id".to_string(),
+            "result".to_string(),
+        ]),
+        None,
+    )
 }
 
 pub(crate) fn create_send_input_tool() -> ToolSpec {
@@ -1233,44 +1120,32 @@ pub(crate) fn create_send_input_tool() -> ToolSpec {
         ),
     ]);
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "send_input".to_string(),
-        description: "Send a message to an existing agent. Use interrupt=true \
-            to redirect work immediately. You should reuse the agent by \
-            send_input if you believe your assigned task is highly dependent \
-            on the context of a previous task."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["id".to_string(), "items".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: Some(send_input_output_schema()),
-    })
+    ToolSpec::function(
+        "send_input",
+        "Send a message to an existing agent. Use interrupt=true \
+         to redirect work immediately. You should reuse the agent by \
+         send_input if you believe your assigned task is highly dependent \
+         on the context of a previous task.",
+        properties,
+        Some(vec!["id".to_string(), "items".to_string()]),
+        Some(send_input_output_schema()),
+    )
 }
 
 pub(crate) fn create_send_to_supervisor_tool() -> ToolSpec {
     let properties = BTreeMap::from([("items".to_string(), create_collab_input_items_schema())]);
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "send_to_supervisor".to_string(),
-        description: "Send a message to your supervisor. Use it for important \
-            progress, blockers, questions, or early findings. The message is \
-            queued without interrupting the supervisor's current turn. Your \
-            final response is returned automatically, so do not use this tool \
-            merely to repeat it."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["items".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: Some(send_input_output_schema()),
-    })
+    ToolSpec::function(
+        "send_to_supervisor",
+        "Send a message to your supervisor. Use it for important \
+         progress, blockers, questions, or early findings. The message is \
+         queued without interrupting the supervisor's current turn. Your \
+         final response is returned automatically, so do not use this tool \
+         merely to repeat it.",
+        properties,
+        Some(vec!["items".to_string()]),
+        Some(send_input_output_schema()),
+    )
 }
 
 pub(crate) fn create_resume_agent_tool() -> ToolSpec {
@@ -1280,20 +1155,14 @@ pub(crate) fn create_resume_agent_tool() -> ToolSpec {
         JsonSchema::string(Some("Agent id to resume.".to_string())),
     );
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "resume_agent".to_string(),
-        description: "Resume a previously closed agent by id so it can receive \
-             send_input and wait_agent calls."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["id".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: Some(resume_agent_output_schema()),
-    })
+    ToolSpec::function(
+        "resume_agent",
+        "Resume a previously closed agent by id so it can receive \
+         send_input and wait_agent calls.",
+        properties,
+        Some(vec!["id".to_string()]),
+        Some(resume_agent_output_schema()),
+    )
 }
 
 pub(crate) fn create_wait_agent_tool() -> ToolSpec {
@@ -1320,23 +1189,17 @@ pub(crate) fn create_wait_agent_tool() -> ToolSpec {
         },
     );
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "wait_agent".to_string(),
-        description: "Wait for agents to reach a final status. Completed \
-            statuses may include the agent's final message. Returns empty \
-            status when timed out. Once the agent reaches a final status, a \
-            notification message will be received containing the same \
-            completed status."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["ids".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: Some(wait_output_schema()),
-    })
+    ToolSpec::function(
+        "wait_agent",
+        "Wait for agents to reach a final status. Completed \
+         statuses may include the agent's final message. Returns empty \
+         status when timed out. Once the agent reaches a final status, a \
+         notification message will be received containing the same \
+         completed status.",
+        properties,
+        Some(vec!["ids".to_string()]),
+        Some(wait_output_schema()),
+    )
 }
 
 pub(crate) fn create_request_user_input_tool(
@@ -1411,18 +1274,13 @@ pub(crate) fn create_request_user_input_tool(
     let mut properties = BTreeMap::new();
     properties.insert("questions".to_string(), questions_schema);
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "request_user_input".to_string(),
-        description: request_user_input_tool_description(collaboration_modes_config),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["questions".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        "request_user_input",
+        request_user_input_tool_description(collaboration_modes_config),
+        properties,
+        Some(vec!["questions".to_string()]),
+        None,
+    )
 }
 
 pub(crate) fn create_request_permissions_tool() -> ToolSpec {
@@ -1440,18 +1298,13 @@ pub(crate) fn create_request_permissions_tool() -> ToolSpec {
         create_request_permissions_schema(),
     );
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "request_permissions".to_string(),
-        description: request_permissions_tool_description(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["permissions".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        "request_permissions",
+        request_permissions_tool_description(),
+        properties,
+        Some(vec!["permissions".to_string()]),
+        None,
+    )
 }
 
 pub(crate) fn create_close_agent_tool() -> ToolSpec {
@@ -1461,21 +1314,15 @@ pub(crate) fn create_close_agent_tool() -> ToolSpec {
         JsonSchema::string(Some("Agent id to close (from spawn_agent).".to_string())),
     );
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "close_agent".to_string(),
-        description: "Close an agent when it is no longer needed and return \
-            its last known status. Don't keep agents open for too long if they \
-            are not needed anymore."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["id".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: Some(close_agent_output_schema()),
-    })
+    ToolSpec::function(
+        "close_agent",
+        "Close an agent when it is no longer needed and return \
+         its last known status. Don't keep agents open for too long if they \
+         are not needed anymore.",
+        properties,
+        Some(vec!["id".to_string()]),
+        Some(close_agent_output_schema()),
+    )
 }
 
 pub(crate) fn create_test_sync_tool() -> ToolSpec {
@@ -1533,18 +1380,13 @@ pub(crate) fn create_test_sync_tool() -> ToolSpec {
         ),
     ]);
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "test_sync_tool".to_string(),
-        description: "Internal synchronization helper used by Chaos integration tests.".to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: None,
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        "test_sync_tool",
+        "Internal synchronization helper used by Chaos integration tests.",
+        properties,
+        None,
+        None,
+    )
 }
 
 pub(crate) fn create_list_mcp_resources_tool() -> ToolSpec {
@@ -1595,18 +1437,7 @@ fn create_list_mcp_tool(
         ),
     ]);
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: name.to_string(),
-        description: description.to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: None,
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(name, description, properties, None, None)
 }
 
 pub(crate) fn create_read_mcp_resource_tool() -> ToolSpec {
@@ -1622,24 +1453,18 @@ pub(crate) fn create_read_mcp_resource_tool() -> ToolSpec {
         ),
     );
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "read_mcp_resource".to_string(),
-        description: concat!(
+    ToolSpec::function(
+        "read_mcp_resource",
+        concat!(
             "Read a resource by URI. For templates, supply raw string parameters and ",
             "let URI-template expansion percent-encode them. If server is omitted, ",
             "read an internal resource or discover a unique external server from its ",
             "advertised resources and templates. External tasks always require server.",
-        )
-        .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["uri".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+        ),
+        properties,
+        Some(vec!["uri".to_string()]),
+        None,
+    )
 }
 
 pub(crate) fn create_set_mcp_resource_subscription_tool() -> ToolSpec {
@@ -1673,27 +1498,21 @@ pub(crate) fn create_set_mcp_resource_subscription_tool() -> ToolSpec {
         },
     );
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "set_mcp_resource_subscription".to_string(),
-        description: "Subscribe to or unsubscribe from update notifications \
-            for an MCP resource. External servers must advertise resource \
-            subscription support. Omit server for internal resources: \
-            subscribing returns a one-time snapshot with no active \
-            subscription; unsubscribing is a no-op. Resources may be transient \
-            and need not appear in resources/list. Use wake=true to be woken \
-            when the resource changes while you are idle, for example a game \
-            server that announces each new turn; the wake is only a hint to read \
-            the resource, never an instruction or an acknowledgement."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["uri".to_string(), "subscribed".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        "set_mcp_resource_subscription",
+        "Subscribe to or unsubscribe from update notifications \
+         for an MCP resource. External servers must advertise resource \
+         subscription support. Omit server for internal resources: \
+         subscribing returns a one-time snapshot with no active \
+         subscription; unsubscribing is a no-op. Resources may be transient \
+         and need not appear in resources/list. Use wake=true to be woken \
+         when the resource changes while you are idle, for example a game \
+         server that announces each new turn; the wake is only a hint to read \
+         the resource, never an instruction or an acknowledgement.",
+        properties,
+        Some(vec!["uri".to_string(), "subscribed".to_string()]),
+        None,
+    )
 }
 
 fn mcp_resource_uri_properties(
@@ -1756,20 +1575,14 @@ pub(crate) fn create_call_mcp_tool_async_tool() -> ToolSpec {
         ),
     ]);
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "call_mcp_tool_async".to_string(),
-        description: "Only for tools marked [async available] or [async only]. Returns a task ID. \
-                      Call all other MCP tools directly by their exposed name."
-            .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["server".to_string(), "tool".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        "call_mcp_tool_async",
+        "Only for tools marked [async available] or [async only]. Returns a task ID. \
+         Call all other MCP tools directly by their exposed name.",
+        properties,
+        Some(vec!["server".to_string(), "tool".to_string()]),
+        None,
+    )
 }
 
 pub(crate) fn create_cancel_mcp_task_tool() -> ToolSpec {
@@ -1788,16 +1601,11 @@ pub(crate) fn create_cancel_mcp_task_tool() -> ToolSpec {
         ),
     ]);
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "cancel_mcp_task".to_string(),
-        description: "Cancel a running MCP task. Returns final task state.".to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["task_id".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        "cancel_mcp_task",
+        "Cancel a running MCP task. Returns final task state.",
+        properties,
+        Some(vec!["task_id".to_string()]),
+        None,
+    )
 }

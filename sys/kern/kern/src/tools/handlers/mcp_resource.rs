@@ -32,7 +32,6 @@ use crate::protocol::McpToolCallBeginEvent;
 use crate::protocol::McpToolCallEndEvent;
 use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolInvocation;
-use crate::tools::context::ToolPayload;
 use crate::tools::groups::ToolGroupFilter;
 use crate::tools::registry::ToolHandler;
 use crate::tools::registry::ToolKind;
@@ -138,23 +137,28 @@ impl ListResourcesPayload {
     }
 
     fn from_all_servers(resources_by_server: HashMap<String, Vec<ResourceInfo>>) -> Self {
-        let mut entries: Vec<(String, Vec<ResourceInfo>)> =
-            resources_by_server.into_iter().collect();
-        entries.sort_by(|a, b| a.0.cmp(&b.0));
-
-        let mut resources = Vec::new();
-        for (server, server_resources) in entries {
-            for resource in server_resources {
-                resources.push(ResourceWithServer::new(server.clone(), resource));
-            }
-        }
-
         Self {
             server: None,
-            resources,
+            resources: sorted_by_server(resources_by_server, ResourceWithServer::new),
             next_cursor: None,
         }
     }
+}
+
+fn sorted_by_server<T, W>(
+    by_server: HashMap<String, Vec<T>>,
+    wrap: impl Fn(String, T) -> W,
+) -> Vec<W> {
+    let mut entries: Vec<(String, Vec<T>)> = by_server.into_iter().collect();
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut wrapped = Vec::new();
+    for (server, items) in entries {
+        for item in items {
+            wrapped.push(wrap(server.clone(), item));
+        }
+    }
+    wrapped
 }
 
 #[derive(Debug, Serialize)]
@@ -182,20 +186,12 @@ impl ListResourceTemplatesPayload {
     }
 
     fn from_all_servers(templates_by_server: HashMap<String, Vec<ResourceTemplateInfo>>) -> Self {
-        let mut entries: Vec<(String, Vec<ResourceTemplateInfo>)> =
-            templates_by_server.into_iter().collect();
-        entries.sort_by(|a, b| a.0.cmp(&b.0));
-
-        let mut resource_templates = Vec::new();
-        for (server, server_templates) in entries {
-            for template in server_templates {
-                resource_templates.push(ResourceTemplateWithServer::new(server.clone(), template));
-            }
-        }
-
         Self {
             server: None,
-            resource_templates,
+            resource_templates: sorted_by_server(
+                templates_by_server,
+                ResourceTemplateWithServer::new,
+            ),
             next_cursor: None,
         }
     }
@@ -512,13 +508,8 @@ async fn read_static_resource(
     }
 
     let config = session.get_config().await;
-    let project_root = crate::config_loader::project_mcp_json_path_for_stack(
-        &config.config_layer_stack,
-        &turn.cwd,
-    )
-    .parent()
-    .map(std::path::Path::to_path_buf)
-    .unwrap_or_else(|| turn.cwd.clone());
+    let project_root =
+        crate::config_loader::project_root_for_stack(&config.config_layer_stack, &turn.cwd);
     let result = driver
         .read_resource(CatalogResourceRequest {
             uri: uri.to_string(),
@@ -587,14 +578,8 @@ impl ToolHandler for McpResourceHandler {
             ..
         } = invocation;
 
-        let arguments = match payload {
-            ToolPayload::Function { arguments } => arguments,
-            _ => {
-                return Err(FunctionCallError::RespondToModel(
-                    "mcp_resource handler received unsupported payload".to_string(),
-                ));
-            }
-        };
+        let arguments =
+            crate::tools::handlers::extract_function_arguments(payload, "mcp_resource")?;
 
         let arguments_value = parse_arguments(arguments.as_str())?;
 
@@ -1165,35 +1150,21 @@ async fn finish_resource_call<T: Serialize>(
     start: Instant,
     payload_result: Result<T, FunctionCallError>,
 ) -> Result<FunctionToolOutput, FunctionCallError> {
-    match payload_result {
-        Ok(payload) => match serialize_function_output(payload) {
-            Ok(output) => {
-                let content =
-                    function_call_output_content_items_to_text(&output.body).unwrap_or_default();
-                emit_tool_call_end(
-                    session,
-                    turn,
-                    call_id,
-                    invocation,
-                    start.elapsed(),
-                    Ok(call_tool_result_from_content(&content, output.success)),
-                )
-                .await;
-                Ok(output)
-            }
-            Err(err) => {
-                emit_tool_call_end(
-                    session,
-                    turn,
-                    call_id,
-                    invocation,
-                    start.elapsed(),
-                    Err(err.to_string()),
-                )
-                .await;
-                Err(err)
-            }
-        },
+    match payload_result.and_then(serialize_function_output) {
+        Ok(output) => {
+            let content =
+                function_call_output_content_items_to_text(&output.body).unwrap_or_default();
+            emit_tool_call_end(
+                session,
+                turn,
+                call_id,
+                invocation,
+                start.elapsed(),
+                Ok(call_tool_result_from_content(&content, output.success)),
+            )
+            .await;
+            Ok(output)
+        }
         Err(err) => {
             emit_tool_call_end(
                 session,

@@ -1,10 +1,9 @@
 use super::{
-    App, AppEvent, AppRunControl, ApprovalRequest, COMMIT_ANIMATION_TICK, ChatWidget, ConfigEdit,
+    App, AppEvent, AppRunControl, ApprovalRequest, COMMIT_ANIMATION_TICK, ConfigEdit,
     ConfigEditsBuilder, CwdPromptAction, DiffSummary, Event, EventMsg, ExitMode, ExitReason,
     ExternalEditorState, HistoryCell, Line, Op, Ordering, Overlay, PaneId, Paragraph,
     ProcessEventStore, Renderable, Result, SessionSelection, Stylize, TuiEvent, Wrap,
-    ansi_escape_line, highlight_code_to_lines, session_summary, strip_bash_lc_and_escape, thread,
-    tui,
+    ansi_escape_line, highlight_code_to_lines, strip_bash_lc_and_escape, thread, tui,
 };
 use crate::onboarding::auth::AccountsWidget;
 use crate::tile_manager::Scroll;
@@ -22,11 +21,7 @@ impl App {
             self.tile_manager.runtime.close_palette();
         }
         if matches!(event, TuiEvent::Draw) {
-            self.tile_manager.chat_scrollback.prepare_graphics(
-                &self.transcript_cells,
-                tui.frame_requester(),
-                tui.image_picker(),
-            );
+            self.prepare_chat_graphics(tui);
             let size = tui.terminal.size()?;
             self.refresh_inspector(tui, size.width).await;
             self.handle_draw_pre_render(tui, size)?;
@@ -326,11 +321,7 @@ impl App {
                             return Ok(AppRunControl::Continue);
                         }
                         let resume_server = self.server_for_session_config(&resume_config);
-                        let summary = session_summary(
-                            self.chat_widget.token_usage(),
-                            self.chat_widget.process_id(),
-                            self.chat_widget.process_name(),
-                        );
+                        let summary = self.current_session_summary();
                         match resume_server
                             .resume_process(
                                 resume_config.clone(),
@@ -346,23 +337,7 @@ impl App {
                                 self.config = resume_config;
                                 tui.set_notification_method(self.config.tui_notification_method);
                                 self.file_search.update_search_dir(self.config.cwd.clone());
-                                let mut init = self.chatwidget_init_for_forked_or_resumed_process(
-                                    tui,
-                                    self.config.clone(),
-                                );
-                                init.model = self.config.model.clone();
-                                let (_, process, session_configured) = resumed.into_parts();
-                                init.halluacinate = process.halluacinate_handle();
-                                self.chat_widget = ChatWidget::new_from_existing(
-                                    init,
-                                    process,
-                                    session_configured,
-                                );
-                                self.reset_process_event_state();
-                                if let Some(summary) = summary {
-                                    self.chat_widget
-                                        .add_plain_history_lines(summary.into_lines());
-                                }
+                                self.adopt_existing_process(tui, resumed, summary);
                             }
                             Err(err) => {
                                 let message = match err {
@@ -390,11 +365,7 @@ impl App {
                     /*inc*/ 1,
                     &[("source", "slash_command")],
                 );
-                let summary = session_summary(
-                    self.chat_widget.token_usage(),
-                    self.chat_widget.process_id(),
-                    self.chat_widget.process_name(),
-                );
+                let summary = self.current_session_summary();
                 self.chat_widget
                     .add_plain_history_lines(vec!["/fork".magenta().into()]);
                 if let Some(process_id) = self.chat_widget.process_id() {
@@ -426,20 +397,7 @@ impl App {
                             self.shutdown_current_process().await;
                             self.config = fork_config;
                             self.server = fork_server;
-                            let mut init = self.chatwidget_init_for_forked_or_resumed_process(
-                                tui,
-                                self.config.clone(),
-                            );
-                            init.model = self.config.model.clone();
-                            let (_, process, session_configured) = forked.into_parts();
-                            init.halluacinate = process.halluacinate_handle();
-                            self.chat_widget =
-                                ChatWidget::new_from_existing(init, process, session_configured);
-                            self.reset_process_event_state();
-                            if let Some(summary) = summary {
-                                self.chat_widget
-                                    .add_plain_history_lines(summary.into_lines());
-                            }
+                            self.adopt_existing_process(tui, forked, summary);
                         }
                         Err(err) => {
                             self.chat_widget.add_error_message(format!(
@@ -463,11 +421,7 @@ impl App {
                     tui.frame_requester().schedule_frame();
                 }
                 self.transcript_cells.push(cell.clone());
-                self.tile_manager.chat_scrollback.prepare_graphics(
-                    &self.transcript_cells,
-                    tui.frame_requester(),
-                    tui.image_picker(),
-                );
+                self.prepare_chat_graphics(tui);
                 let mut display = cell.display_lines(tui.terminal.last_known_screen_size.width);
                 if !display.is_empty() {
                     // Only insert a separating blank line for new cells that are not
@@ -552,10 +506,7 @@ impl App {
                 } else {
                     text.lines().map(ansi_escape_line).collect()
                 };
-                self.open_overlay(
-                    tui,
-                    Overlay::new_static_with_lines(pager_lines, "D I F F".to_string()),
-                );
+                self.open_static_overlay(tui, pager_lines, "D I F F");
                 tui.frame_requester().schedule_frame();
             }
             AppEvent::OpenAppLink {
@@ -692,14 +643,8 @@ impl App {
                             error = %err,
                             "failed to persist model selection"
                         );
-                        if let Some(profile) = profile {
-                            self.chat_widget.add_error_message(format!(
-                                "Failed to save model for profile `{profile}`: {err}"
-                            ));
-                        } else {
-                            self.chat_widget
-                                .add_error_message(format!("Failed to save default model: {err}"));
-                        }
+                        self.chat_widget
+                            .add_error_message(Self::save_failure_message("model", profile, &err));
                     }
                 }
             }
@@ -722,15 +667,12 @@ impl App {
                             error = %err,
                             "failed to persist personality selection"
                         );
-                        if let Some(profile) = profile {
-                            self.chat_widget.add_error_message(format!(
-                                "Failed to save personality for profile `{profile}`: {err}"
+                        self.chat_widget
+                            .add_error_message(Self::save_failure_message(
+                                "personality",
+                                profile,
+                                &err,
                             ));
-                        } else {
-                            self.chat_widget.add_error_message(format!(
-                                "Failed to save default personality: {err}"
-                            ));
-                        }
                     }
                 }
             }
@@ -776,15 +718,7 @@ impl App {
                 self.config.approvals_reviewer = policy;
                 self.chat_widget.set_approvals_reviewer(policy);
                 let profile = self.active_profile.as_deref();
-                let segments = if let Some(profile) = profile {
-                    vec![
-                        "profiles".to_string(),
-                        profile.to_string(),
-                        "approvals_reviewer".to_string(),
-                    ]
-                } else {
-                    vec!["approvals_reviewer".to_string()]
-                };
+                let segments = Self::profile_scoped_segments(profile, "approvals_reviewer");
                 if let Err(err) = ConfigEditsBuilder::new(&self.config.chaos_home)
                     .with_profile(profile)
                     .with_edits([ConfigEdit::SetPath {
@@ -845,15 +779,7 @@ impl App {
             }
             AppEvent::PersistPlanModeReasoningEffort(effort) => {
                 let profile = self.active_profile.as_deref();
-                let segments = if let Some(profile) = profile {
-                    vec![
-                        "profiles".to_string(),
-                        profile.to_string(),
-                        "plan_mode_reasoning_effort".to_string(),
-                    ]
-                } else {
-                    vec!["plan_mode_reasoning_effort".to_string()]
-                };
+                let segments = Self::profile_scoped_segments(profile, "plan_mode_reasoning_effort");
                 let edit = if let Some(effort) = effort {
                     ConfigEdit::SetPath {
                         segments,
@@ -862,11 +788,7 @@ impl App {
                 } else {
                     ConfigEdit::ClearPath { segments }
                 };
-                if let Err(err) = ConfigEditsBuilder::new(&self.config.chaos_home)
-                    .with_edits([edit])
-                    .apply()
-                    .await
-                {
+                if let Err(err) = self.persist_config_edit(edit).await {
                     tracing::error!(
                         error = %err,
                         "failed to persist plan mode reasoning effort"
@@ -894,11 +816,7 @@ impl App {
                     segments: vec!["dynamic_parent_effort".to_string()],
                     value: enabled.into(),
                 };
-                if let Err(err) = ConfigEditsBuilder::new(&self.config.chaos_home)
-                    .with_edits([edit])
-                    .apply()
-                    .await
-                {
+                if let Err(err) = self.persist_config_edit(edit).await {
                     tracing::error!(error = %err, "failed to persist dynamic parent effort");
                     self.chat_widget.add_error_message(format!(
                         "Failed to save dynamic parent effort preference: {err}"
@@ -910,11 +828,7 @@ impl App {
                     segments: vec!["chatgpt_context_window".to_string()],
                     value: preset.config_value().into(),
                 };
-                if let Err(err) = ConfigEditsBuilder::new(&self.config.chaos_home)
-                    .with_edits([edit])
-                    .apply()
-                    .await
-                {
+                if let Err(err) = self.persist_config_edit(edit).await {
                     tracing::error!(error = %err, "failed to persist ChatGPT context window");
                     self.chat_widget.add_error_message(format!(
                         "Failed to save ChatGPT context window preference: {err}"
@@ -1073,10 +987,7 @@ impl App {
                 ApprovalRequest::Exec { command, .. } => {
                     let full_cmd = strip_bash_lc_and_escape(&command);
                     let full_cmd_lines = highlight_code_to_lines(&full_cmd, "bash");
-                    self.open_overlay(
-                        tui,
-                        Overlay::new_static_with_lines(full_cmd_lines, "E X E C".to_string()),
-                    );
+                    self.open_static_overlay(tui, full_cmd_lines, "E X E C");
                 }
                 ApprovalRequest::Permissions {
                     permissions,
@@ -1144,10 +1055,7 @@ impl App {
             }
             AppEvent::SyntaxThemeSelected { name } => {
                 let edit = chaos_kern::config::edit::syntax_theme_edit(&name);
-                let apply_result = ConfigEditsBuilder::new(&self.config.chaos_home)
-                    .with_edits([edit])
-                    .apply()
-                    .await;
+                let apply_result = self.persist_config_edit(edit).await;
                 match apply_result {
                     Ok(()) => {
                         // Ensure the selected theme is active in the current

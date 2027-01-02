@@ -11,7 +11,6 @@ use crate::chaos::Session;
 use crate::chaos::TurnContext;
 use crate::exec::ExecToolCallOutput;
 use crate::exec::MAX_EXEC_OUTPUT_DELTAS_PER_CALL;
-use crate::exec::StreamOutput;
 use crate::exec::head_tail_buffer::HeadTailBuffer;
 use crate::exec::output_lifecycle::{Stream, StreamData};
 use crate::protocol::EventMsg;
@@ -208,14 +207,7 @@ pub(crate) async fn emit_exec_end(
     duration: Duration,
 ) {
     let aggregated_output = resolve_aggregated_output(&transcript, fallback_output).await;
-    let output = ExecToolCallOutput {
-        exit_code,
-        stdout: StreamOutput::new(aggregated_output.clone()),
-        stderr: StreamOutput::new(String::new()),
-        aggregated_output: StreamOutput::new(aggregated_output),
-        duration,
-        timed_out: false,
-    };
+    let output = ExecToolCallOutput::from_stdout(exit_code, aggregated_output, duration);
     let event_ctx = ToolEventCtx::new(
         session_ref.as_ref(),
         turn_ref.as_ref(),

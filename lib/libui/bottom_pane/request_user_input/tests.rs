@@ -10,6 +10,7 @@ use chaos_ipc::protocol::Op;
 use chaos_ipc::request_user_input::RequestUserInputAnswer;
 use chaos_ipc::request_user_input::RequestUserInputQuestion;
 use chaos_ipc::request_user_input::RequestUserInputQuestionOption;
+use chaos_ipc::request_user_input::RequestUserInputResponse;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyModifiers;
@@ -44,28 +45,40 @@ fn expect_interrupt_only(rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>
     );
 }
 
-fn question_with_options(id: &str, header: &str) -> RequestUserInputQuestion {
+fn option(label: &str, description: &str) -> RequestUserInputQuestionOption {
+    RequestUserInputQuestionOption {
+        label: label.to_string(),
+        description: description.to_string(),
+    }
+}
+
+fn question(
+    id: &str,
+    header: &str,
+    question: &str,
+    options: Option<Vec<RequestUserInputQuestionOption>>,
+) -> RequestUserInputQuestion {
     RequestUserInputQuestion {
         id: id.to_string(),
         header: header.to_string(),
-        question: "Choose an option.".to_string(),
+        question: question.to_string(),
         is_other: false,
         is_secret: false,
-        options: Some(vec![
-            RequestUserInputQuestionOption {
-                label: "Option 1".to_string(),
-                description: "First choice.".to_string(),
-            },
-            RequestUserInputQuestionOption {
-                label: "Option 2".to_string(),
-                description: "Second choice.".to_string(),
-            },
-            RequestUserInputQuestionOption {
-                label: "Option 3".to_string(),
-                description: "Third choice.".to_string(),
-            },
-        ]),
+        options,
     }
+}
+
+fn question_with_options(id: &str, header: &str) -> RequestUserInputQuestion {
+    question(
+        id,
+        header,
+        "Choose an option.",
+        Some(vec![
+            option("Option 1", "First choice."),
+            option("Option 2", "Second choice."),
+            option("Option 3", "Third choice."),
+        ]),
+    )
 }
 
 fn question_with_options_and_other(id: &str, header: &str) -> RequestUserInputQuestion {
@@ -76,32 +89,25 @@ fn question_with_options_and_other(id: &str, header: &str) -> RequestUserInputQu
 }
 
 fn question_with_wrapped_options(id: &str, header: &str) -> RequestUserInputQuestion {
-    RequestUserInputQuestion {
-        id: id.to_string(),
-        header: header.to_string(),
-        question: "Choose the next step for this task.".to_string(),
-        is_other: false,
-        is_secret: false,
-        options: Some(vec![
-            RequestUserInputQuestionOption {
-                label: "Discuss a code change".to_string(),
-                description: "Walk through a plan, then implement it together with careful checks."
-                    .to_string(),
-            },
-            RequestUserInputQuestionOption {
-                label: "Run targeted tests".to_string(),
-                description:
-                    "Pick the most relevant crate and validate the current behavior first."
-                        .to_string(),
-            },
-            RequestUserInputQuestionOption {
-                label: "Review the diff".to_string(),
-                description:
-                    "Summarize the changes and highlight the most important risks and gaps."
-                        .to_string(),
-            },
+    question(
+        id,
+        header,
+        "Choose the next step for this task.",
+        Some(vec![
+            option(
+                "Discuss a code change",
+                "Walk through a plan, then implement it together with careful checks.",
+            ),
+            option(
+                "Run targeted tests",
+                "Pick the most relevant crate and validate the current behavior first.",
+            ),
+            option(
+                "Review the diff",
+                "Summarize the changes and highlight the most important risks and gaps.",
+            ),
         ]),
-    }
+    )
 }
 
 fn question_with_very_long_option_text(id: &str, header: &str) -> RequestUserInputQuestion {
@@ -156,35 +162,21 @@ fn question_with_long_scroll_options(id: &str, header: &str) -> RequestUserInput
 }
 
 fn next_step_question() -> RequestUserInputQuestion {
-    RequestUserInputQuestion {
-        id: "q1".to_string(),
-        header: "Next Step".to_string(),
-        question: "What would you like to do next?".to_string(),
-        is_other: false,
-        is_secret: false,
-        options: Some(vec![
-            RequestUserInputQuestionOption {
-                label: "Discuss a code change (Recommended)".to_string(),
-                description: "Walk through a plan and edit code together.".to_string(),
-            },
-            RequestUserInputQuestionOption {
-                label: "Run tests".to_string(),
-                description: "Pick a crate and run its tests.".to_string(),
-            },
-            RequestUserInputQuestionOption {
-                label: "Review a diff".to_string(),
-                description: "Summarize or review current changes.".to_string(),
-            },
-            RequestUserInputQuestionOption {
-                label: "Refactor".to_string(),
-                description: "Tighten structure and remove dead code.".to_string(),
-            },
-            RequestUserInputQuestionOption {
-                label: "Ship it".to_string(),
-                description: "Finalize and open a PR.".to_string(),
-            },
+    question(
+        "q1",
+        "Next Step",
+        "What would you like to do next?",
+        Some(vec![
+            option(
+                "Discuss a code change (Recommended)",
+                "Walk through a plan and edit code together.",
+            ),
+            option("Run tests", "Pick a crate and run its tests."),
+            option("Review a diff", "Summarize or review current changes."),
+            option("Refactor", "Tighten structure and remove dead code."),
+            option("Ship it", "Finalize and open a PR."),
         ]),
-    }
+    )
 }
 
 fn test_overlay(event: RequestUserInputEvent, tx: AppEventSender) -> RequestUserInputOverlay {
@@ -192,14 +184,7 @@ fn test_overlay(event: RequestUserInputEvent, tx: AppEventSender) -> RequestUser
 }
 
 fn question_without_options(id: &str, header: &str) -> RequestUserInputQuestion {
-    RequestUserInputQuestion {
-        id: id.to_string(),
-        header: header.to_string(),
-        question: "Share details.".to_string(),
-        is_other: false,
-        is_secret: false,
-        options: None,
-    }
+    question(id, header, "Share details.", None)
 }
 
 fn request_event(turn_id: &str, questions: Vec<RequestUserInputQuestion>) -> RequestUserInputEvent {
@@ -208,6 +193,103 @@ fn request_event(turn_id: &str, questions: Vec<RequestUserInputQuestion>) -> Req
         turn_id: turn_id.to_string(),
         questions,
     }
+}
+
+fn turn_overlay(
+    questions: Vec<RequestUserInputQuestion>,
+    tx: AppEventSender,
+) -> RequestUserInputOverlay {
+    test_overlay(request_event("turn-1", questions), tx)
+}
+
+fn pick_one_overlay(tx: AppEventSender) -> RequestUserInputOverlay {
+    turn_overlay(vec![question_with_options("q1", "Pick one")], tx)
+}
+
+fn pick_two_overlay(tx: AppEventSender) -> RequestUserInputOverlay {
+    turn_overlay(
+        vec![
+            question_with_options("q1", "Pick one"),
+            question_with_options("q2", "Pick two"),
+        ],
+        tx,
+    )
+}
+
+fn area_overlay(tx: AppEventSender) -> RequestUserInputOverlay {
+    turn_overlay(vec![question_with_options("q1", "Area")], tx)
+}
+
+fn area_goal_overlay(tx: AppEventSender) -> RequestUserInputOverlay {
+    turn_overlay(
+        vec![
+            question_with_options("q1", "Area"),
+            question_without_options("q2", "Goal"),
+        ],
+        tx,
+    )
+}
+
+fn notes_overlay(tx: AppEventSender) -> RequestUserInputOverlay {
+    turn_overlay(vec![question_without_options("q1", "Notes")], tx)
+}
+
+fn notes_more_overlay(tx: AppEventSender) -> RequestUserInputOverlay {
+    turn_overlay(
+        vec![
+            question_without_options("q1", "Notes"),
+            question_without_options("q2", "More"),
+        ],
+        tx,
+    )
+}
+
+fn notes_then_options_overlay(tx: AppEventSender) -> RequestUserInputOverlay {
+    turn_overlay(
+        vec![
+            question_without_options("q1", "Notes"),
+            question_with_options("q2", "Pick one"),
+        ],
+        tx,
+    )
+}
+
+fn wrapped_options_overlay(tx: AppEventSender) -> RequestUserInputOverlay {
+    turn_overlay(vec![question_with_wrapped_options("q1", "Next Step")], tx)
+}
+
+fn next_step_overlay(tx: AppEventSender) -> RequestUserInputOverlay {
+    turn_overlay(vec![next_step_question()], tx)
+}
+
+fn select_option(overlay: &mut RequestUserInputOverlay, idx: usize) {
+    let answer = overlay.current_answer_mut().expect("answer missing");
+    answer.options_state.selected_idx = Some(idx);
+}
+
+fn set_composer_text(overlay: &mut RequestUserInputOverlay, text: &str) {
+    overlay
+        .composer
+        .set_text_content(text.to_string(), Vec::new(), Vec::new());
+    overlay.composer.move_cursor_to_end();
+}
+
+fn commit_composer_draft(overlay: &mut RequestUserInputOverlay) {
+    let draft = overlay.capture_composer_draft();
+    if let Some(answer) = overlay.current_answer_mut() {
+        answer.draft = draft;
+        answer.answer_committed = true;
+    }
+}
+
+fn submitted_response(
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
+) -> (String, RequestUserInputResponse) {
+    let event = rx.try_recv().expect("expected AppEvent");
+    let AppEvent::ChaosOp(Op::UserInputAnswer { id, response, .. }) = event else {
+        panic!("expected UserInputAnswer");
+    };
+    (id, response)
 }
 
 pub(crate) fn request_user_input_suite() {
@@ -325,17 +407,11 @@ fn interrupt_discards_queued_requests_and_emits_interrupt() {
 
 fn options_can_submit_empty_when_unanswered() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
-        tx,
-    );
+    let mut overlay = pick_one_overlay(tx);
 
     overlay.submit_answers();
 
-    let event = rx.try_recv().expect("expected AppEvent");
-    let AppEvent::ChaosOp(Op::UserInputAnswer { id, response, .. }) = event else {
-        panic!("expected UserInputAnswer");
-    };
+    let (id, response) = submitted_response(&mut rx);
     assert_eq!(id, "turn-1");
     let answer = response.answers.get("q1").expect("answer missing");
     assert_eq!(answer.answers, Vec::<String>::new());
@@ -343,33 +419,18 @@ fn options_can_submit_empty_when_unanswered() {
 
 fn enter_commits_default_selection_on_last_option_question() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
-        tx,
-    );
+    let mut overlay = pick_one_overlay(tx);
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Enter));
 
-    let event = rx.try_recv().expect("expected AppEvent");
-    let AppEvent::ChaosOp(Op::UserInputAnswer { response, .. }) = event else {
-        panic!("expected UserInputAnswer");
-    };
+    let (_, response) = submitted_response(&mut rx);
     let answer = response.answers.get("q1").expect("answer missing");
     assert_eq!(answer.answers, vec!["Option 1".to_string()]);
 }
 
 fn enter_commits_default_selection_on_non_last_option_question() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_with_options("q1", "Pick one"),
-                question_with_options("q2", "Pick two"),
-            ],
-        ),
-        tx,
-    );
+    let mut overlay = pick_two_overlay(tx);
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Enter));
     assert_eq!(overlay.current_index(), 1);
@@ -382,10 +443,7 @@ fn enter_commits_default_selection_on_non_last_option_question() {
     );
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Enter));
-    let event = rx.try_recv().expect("expected AppEvent");
-    let AppEvent::ChaosOp(Op::UserInputAnswer { response, .. }) = event else {
-        panic!("expected UserInputAnswer");
-    };
+    let (_, response) = submitted_response(&mut rx);
     let mut expected = HashMap::new();
     expected.insert(
         "q1".to_string(),
@@ -404,27 +462,18 @@ fn enter_commits_default_selection_on_non_last_option_question() {
 
 fn number_keys_select_and_submit_options() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
-        tx,
-    );
+    let mut overlay = pick_one_overlay(tx);
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Char('2')));
 
-    let event = rx.try_recv().expect("expected AppEvent");
-    let AppEvent::ChaosOp(Op::UserInputAnswer { response, .. }) = event else {
-        panic!("expected UserInputAnswer");
-    };
+    let (_, response) = submitted_response(&mut rx);
     let answer = response.answers.get("q1").expect("answer missing");
     assert_eq!(answer.answers, vec!["Option 2".to_string()]);
 }
 
 fn vim_keys_move_option_selection() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
-        tx,
-    );
+    let mut overlay = pick_one_overlay(tx);
     let answer = overlay.current_answer().expect("answer missing");
     assert_eq!(answer.options_state.selected_idx, Some(0));
 
@@ -439,16 +488,7 @@ fn vim_keys_move_option_selection() {
 
 fn typing_in_options_does_not_open_notes() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_with_options("q1", "Pick one"),
-                question_with_options("q2", "Pick two"),
-            ],
-        ),
-        tx,
-    );
+    let mut overlay = pick_two_overlay(tx);
 
     assert_eq!(overlay.current_index(), 0);
     assert_eq!(overlay.notes_ui_visible(), false);
@@ -461,16 +501,7 @@ fn typing_in_options_does_not_open_notes() {
 
 fn h_l_move_between_questions_in_options() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_with_options("q1", "Pick one"),
-                question_with_options("q2", "Pick two"),
-            ],
-        ),
-        tx,
-    );
+    let mut overlay = pick_two_overlay(tx);
 
     assert_eq!(overlay.current_index(), 0);
     overlay.handle_key_event(KeyEvent::from(KeyCode::Char('l')));
@@ -481,16 +512,7 @@ fn h_l_move_between_questions_in_options() {
 
 fn left_right_move_between_questions_in_options() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_with_options("q1", "Pick one"),
-                question_with_options("q2", "Pick two"),
-            ],
-        ),
-        tx,
-    );
+    let mut overlay = pick_two_overlay(tx);
 
     assert_eq!(overlay.current_index(), 0);
     overlay.handle_key_event(KeyEvent::from(KeyCode::Right));
@@ -501,16 +523,7 @@ fn left_right_move_between_questions_in_options() {
 
 fn options_notes_focus_hides_question_navigation_tip() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_with_options("q1", "Pick one"),
-                question_with_options("q2", "Pick two"),
-            ],
-        ),
-        tx,
-    );
+    let mut overlay = pick_two_overlay(tx);
     let tips = overlay.footer_tips();
     let tip_texts = tips.iter().map(|tip| tip.text.as_str()).collect::<Vec<_>>();
     assert_eq!(
@@ -534,16 +547,7 @@ fn options_notes_focus_hides_question_navigation_tip() {
 
 fn freeform_shows_ctrl_p_and_ctrl_n_question_navigation_tip() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_with_options("q1", "Area"),
-                question_without_options("q2", "Goal"),
-            ],
-        ),
-        tx,
-    );
+    let mut overlay = area_goal_overlay(tx);
     overlay.move_question(true);
 
     let tips = overlay.footer_tips();
@@ -560,12 +564,8 @@ fn freeform_shows_ctrl_p_and_ctrl_n_question_navigation_tip() {
 
 fn tab_opens_notes_when_option_selected() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
-        tx,
-    );
-    let answer = overlay.current_answer_mut().expect("answer missing");
-    answer.options_state.selected_idx = Some(1);
+    let mut overlay = pick_one_overlay(tx);
+    select_option(&mut overlay, 1);
 
     assert_eq!(overlay.notes_ui_visible(), false);
     overlay.handle_key_event(KeyEvent::from(KeyCode::Tab));
@@ -575,16 +575,7 @@ fn tab_opens_notes_when_option_selected() {
 
 fn switching_to_options_resets_notes_focus_when_notes_hidden() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_without_options("q1", "Notes"),
-                question_with_options("q2", "Pick one"),
-            ],
-        ),
-        tx,
-    );
+    let mut overlay = notes_then_options_overlay(tx);
 
     std::assert_matches!(overlay.focus(), Focus::Notes);
     overlay.move_question(true);
@@ -595,21 +586,9 @@ fn switching_to_options_resets_notes_focus_when_notes_hidden() {
 
 fn switching_from_freeform_with_text_resets_focus_and_keeps_last_option_empty() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_without_options("q1", "Notes"),
-                question_with_options("q2", "Pick one"),
-            ],
-        ),
-        tx,
-    );
+    let mut overlay = notes_then_options_overlay(tx);
 
-    overlay
-        .composer
-        .set_text_content("freeform notes".to_string(), Vec::new(), Vec::new());
-    overlay.composer.move_cursor_to_end();
+    set_composer_text(&mut overlay, "freeform notes");
 
     overlay.move_question(true);
 
@@ -625,10 +604,7 @@ fn switching_from_freeform_with_text_resets_focus_and_keeps_last_option_empty() 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Char('1')));
     overlay.handle_key_event(KeyEvent::from(KeyCode::Enter));
 
-    let event = rx.try_recv().expect("expected AppEvent");
-    let AppEvent::ChaosOp(Op::UserInputAnswer { response, .. }) = event else {
-        panic!("expected UserInputAnswer");
-    };
+    let (_, response) = submitted_response(&mut rx);
     let answer = response.answers.get("q1").expect("answer missing");
     assert_eq!(answer.answers, Vec::<String>::new());
     let answer = response.answers.get("q2").expect("answer missing");
@@ -637,10 +613,7 @@ fn switching_from_freeform_with_text_resets_focus_and_keeps_last_option_empty() 
 
 fn esc_in_notes_mode_without_options_interrupts() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_without_options("q1", "Notes")]),
-        tx,
-    );
+    let mut overlay = notes_overlay(tx);
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Esc));
 
@@ -650,10 +623,7 @@ fn esc_in_notes_mode_without_options_interrupts() {
 
 fn esc_in_options_mode_interrupts() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
-        tx,
-    );
+    let mut overlay = pick_one_overlay(tx);
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Esc));
 
@@ -663,10 +633,7 @@ fn esc_in_options_mode_interrupts() {
 
 fn esc_in_notes_mode_clears_notes_and_hides_ui() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
-        tx,
-    );
+    let mut overlay = pick_one_overlay(tx);
     let answer = overlay.current_answer_mut().expect("answer missing");
     answer.options_state.selected_idx = Some(0);
     answer.answer_committed = true;
@@ -687,10 +654,7 @@ fn esc_in_notes_mode_clears_notes_and_hides_ui() {
 
 fn esc_in_notes_mode_with_text_clears_notes_and_hides_ui() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
-        tx,
-    );
+    let mut overlay = pick_one_overlay(tx);
     let answer = overlay.current_answer_mut().expect("answer missing");
     answer.options_state.selected_idx = Some(0);
     answer.answer_committed = true;
@@ -736,12 +700,8 @@ fn esc_drops_committed_answers() {
 
 fn backspace_in_options_clears_selection() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
-        tx,
-    );
-    let answer = overlay.current_answer_mut().expect("answer missing");
-    answer.options_state.selected_idx = Some(1);
+    let mut overlay = pick_one_overlay(tx);
+    select_option(&mut overlay, 1);
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Backspace));
 
@@ -753,12 +713,8 @@ fn backspace_in_options_clears_selection() {
 
 fn backspace_on_empty_notes_closes_notes_ui() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
-        tx,
-    );
-    let answer = overlay.current_answer_mut().expect("answer missing");
-    answer.options_state.selected_idx = Some(0);
+    let mut overlay = pick_one_overlay(tx);
+    select_option(&mut overlay, 0);
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Tab));
     std::assert_matches!(overlay.focus(), Focus::Notes);
@@ -775,12 +731,8 @@ fn backspace_on_empty_notes_closes_notes_ui() {
 
 fn tab_in_notes_clears_notes_and_hides_ui() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
-        tx,
-    );
-    let answer = overlay.current_answer_mut().expect("answer missing");
-    answer.options_state.selected_idx = Some(0);
+    let mut overlay = pick_one_overlay(tx);
+    select_option(&mut overlay, 0);
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Tab));
     overlay
@@ -800,43 +752,24 @@ fn tab_in_notes_clears_notes_and_hides_ui() {
 
 fn skipped_option_questions_count_as_unanswered() {
     let (tx, _rx) = test_sender();
-    let overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
-        tx,
-    );
+    let overlay = pick_one_overlay(tx);
 
     assert_eq!(overlay.unanswered_count(), 1);
 }
 
 fn highlighted_option_questions_are_unanswered() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
-        tx,
-    );
-    let answer = overlay.current_answer_mut().expect("answer missing");
-    answer.options_state.selected_idx = Some(0);
+    let mut overlay = pick_one_overlay(tx);
+    select_option(&mut overlay, 0);
 
     assert_eq!(overlay.unanswered_count(), 1);
 }
 
 fn freeform_requires_enter_with_text_to_mark_answered() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_without_options("q1", "Notes"),
-                question_without_options("q2", "More"),
-            ],
-        ),
-        tx,
-    );
+    let mut overlay = notes_more_overlay(tx);
 
-    overlay
-        .composer
-        .set_text_content("Draft".to_string(), Vec::new(), Vec::new());
-    overlay.composer.move_cursor_to_end();
+    set_composer_text(&mut overlay, "Draft");
     assert_eq!(overlay.unanswered_count(), 2);
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Enter));
@@ -847,16 +780,7 @@ fn freeform_requires_enter_with_text_to_mark_answered() {
 
 fn freeform_enter_with_empty_text_is_unanswered() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_without_options("q1", "Notes"),
-                question_without_options("q2", "More"),
-            ],
-        ),
-        tx,
-    );
+    let mut overlay = notes_more_overlay(tx);
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Enter));
 
@@ -866,109 +790,60 @@ fn freeform_enter_with_empty_text_is_unanswered() {
 
 fn freeform_questions_submit_empty_when_empty() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_without_options("q1", "Notes")]),
-        tx,
-    );
+    let mut overlay = notes_overlay(tx);
 
     overlay.submit_answers();
 
-    let event = rx.try_recv().expect("expected AppEvent");
-    let AppEvent::ChaosOp(Op::UserInputAnswer { response, .. }) = event else {
-        panic!("expected UserInputAnswer");
-    };
+    let (_, response) = submitted_response(&mut rx);
     let answer = response.answers.get("q1").expect("answer missing");
     assert_eq!(answer.answers, Vec::<String>::new());
 }
 
 fn freeform_draft_is_not_submitted_without_enter() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_without_options("q1", "Notes")]),
-        tx,
-    );
-    overlay
-        .composer
-        .set_text_content("Draft text".to_string(), Vec::new(), Vec::new());
-    overlay.composer.move_cursor_to_end();
+    let mut overlay = notes_overlay(tx);
+    set_composer_text(&mut overlay, "Draft text");
 
     overlay.submit_answers();
 
-    let event = rx.try_recv().expect("expected AppEvent");
-    let AppEvent::ChaosOp(Op::UserInputAnswer { response, .. }) = event else {
-        panic!("expected UserInputAnswer");
-    };
+    let (_, response) = submitted_response(&mut rx);
     let answer = response.answers.get("q1").expect("answer missing");
     assert_eq!(answer.answers, Vec::<String>::new());
 }
 
 fn freeform_commit_resets_when_draft_changes() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_without_options("q1", "Notes"),
-                question_without_options("q2", "More"),
-            ],
-        ),
-        tx,
-    );
+    let mut overlay = notes_more_overlay(tx);
 
-    overlay
-        .composer
-        .set_text_content("Committed".to_string(), Vec::new(), Vec::new());
-    overlay.composer.move_cursor_to_end();
+    set_composer_text(&mut overlay, "Committed");
     overlay.handle_key_event(KeyEvent::from(KeyCode::Enter));
     assert_eq!(overlay.answers()[0].answer_committed, true);
     let _ = rx.try_recv();
 
     overlay.move_question(false);
-    overlay
-        .composer
-        .set_text_content("Edited".to_string(), Vec::new(), Vec::new());
-    overlay.composer.move_cursor_to_end();
+    set_composer_text(&mut overlay, "Edited");
     overlay.move_question(true);
     assert_eq!(overlay.answers()[0].answer_committed, false);
 
     overlay.submit_answers();
 
-    let event = rx.try_recv().expect("expected AppEvent");
-    let AppEvent::ChaosOp(Op::UserInputAnswer { response, .. }) = event else {
-        panic!("expected UserInputAnswer");
-    };
+    let (_, response) = submitted_response(&mut rx);
     let answer = response.answers.get("q1").expect("answer missing");
     assert_eq!(answer.answers, Vec::<String>::new());
 }
 
 fn notes_are_captured_for_selected_option() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
-        tx,
-    );
+    let mut overlay = pick_one_overlay(tx);
 
-    {
-        let answer = overlay.current_answer_mut().expect("answer missing");
-        answer.options_state.selected_idx = Some(1);
-    }
+    select_option(&mut overlay, 1);
     overlay.select_current_option(false);
-    overlay
-        .composer
-        .set_text_content("Notes for option 2".to_string(), Vec::new(), Vec::new());
-    overlay.composer.move_cursor_to_end();
-    let draft = overlay.capture_composer_draft();
-    if let Some(answer) = overlay.current_answer_mut() {
-        answer.draft = draft;
-        answer.answer_committed = true;
-    }
+    set_composer_text(&mut overlay, "Notes for option 2");
+    commit_composer_draft(&mut overlay);
 
     overlay.submit_answers();
 
-    let event = rx.try_recv().expect("expected AppEvent");
-    let AppEvent::ChaosOp(Op::UserInputAnswer { response, .. }) = event else {
-        panic!("expected UserInputAnswer");
-    };
+    let (_, response) = submitted_response(&mut rx);
     let answer = response.answers.get("q1").expect("answer missing");
     assert_eq!(
         answer.answers,
@@ -981,23 +856,11 @@ fn notes_are_captured_for_selected_option() {
 
 fn notes_submission_commits_selected_option() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_with_options("q1", "Pick one"),
-                question_with_options("q2", "Pick two"),
-            ],
-        ),
-        tx,
-    );
+    let mut overlay = pick_two_overlay(tx);
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Down));
     overlay.handle_key_event(KeyEvent::from(KeyCode::Tab));
-    overlay
-        .composer
-        .set_text_content("Notes".to_string(), Vec::new(), Vec::new());
-    overlay.composer.move_cursor_to_end();
+    set_composer_text(&mut overlay, "Notes");
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Enter));
 
@@ -1026,26 +889,13 @@ fn is_other_adds_none_of_the_above_and_submits_it() {
     );
 
     let other_idx = overlay.options_len().saturating_sub(1);
-    {
-        let answer = overlay.current_answer_mut().expect("answer missing");
-        answer.options_state.selected_idx = Some(other_idx);
-    }
-    overlay
-        .composer
-        .set_text_content("Custom answer".to_string(), Vec::new(), Vec::new());
-    overlay.composer.move_cursor_to_end();
-    let draft = overlay.capture_composer_draft();
-    if let Some(answer) = overlay.current_answer_mut() {
-        answer.draft = draft;
-        answer.answer_committed = true;
-    }
+    select_option(&mut overlay, other_idx);
+    set_composer_text(&mut overlay, "Custom answer");
+    commit_composer_draft(&mut overlay);
 
     overlay.submit_answers();
 
-    let event = rx.try_recv().expect("expected AppEvent");
-    let AppEvent::ChaosOp(Op::UserInputAnswer { response, .. }) = event else {
-        panic!("expected UserInputAnswer");
-    };
+    let (_, response) = submitted_response(&mut rx);
     let answer = response.answers.get("q1").expect("answer missing");
     assert_eq!(
         answer.answers,
@@ -1109,10 +959,7 @@ fn pending_paste_placeholder_survives_submission_and_back_navigation() {
 
 fn request_user_input_options_snapshot() {
     let (tx, _rx) = test_sender();
-    let overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "Area")]),
-        tx,
-    );
+    let overlay = area_overlay(tx);
     assert_snapshot!(
         "request_user_input_options",
         renderable_first_char_string_with_size(&overlay, 120, 16)
@@ -1121,14 +968,8 @@ fn request_user_input_options_snapshot() {
 
 fn request_user_input_options_notes_visible_snapshot() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "Area")]),
-        tx,
-    );
-    {
-        let answer = overlay.current_answer_mut().expect("answer missing");
-        answer.options_state.selected_idx = Some(0);
-    }
+    let mut overlay = area_overlay(tx);
+    select_option(&mut overlay, 0);
     overlay.handle_key_event(KeyEvent::from(KeyCode::Tab));
 
     assert_snapshot!(
@@ -1139,10 +980,7 @@ fn request_user_input_options_notes_visible_snapshot() {
 
 fn request_user_input_tight_height_snapshot() {
     let (tx, _rx) = test_sender();
-    let overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "Area")]),
-        tx,
-    );
+    let overlay = area_overlay(tx);
     assert_snapshot!(
         "request_user_input_tight_height",
         renderable_first_char_string_with_size(&overlay, 120, 10)
@@ -1151,13 +989,7 @@ fn request_user_input_tight_height_snapshot() {
 
 fn layout_allocates_all_wrapped_options_when_space_allows() {
     let (tx, _rx) = test_sender();
-    let overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![question_with_wrapped_options("q1", "Next Step")],
-        ),
-        tx,
-    );
+    let overlay = wrapped_options_overlay(tx);
 
     let width = 48u16;
     let question_height = overlay.wrapped_question_lines(width).len() as u16;
@@ -1175,13 +1007,7 @@ fn layout_allocates_all_wrapped_options_when_space_allows() {
 
 fn desired_height_keeps_spacers_and_preferred_options_visible() {
     let (tx, _rx) = test_sender();
-    let overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![question_with_wrapped_options("q1", "Next Step")],
-        ),
-        tx,
-    );
+    let overlay = wrapped_options_overlay(tx);
 
     let width = 110u16;
     let height = overlay.desired_height(width);
@@ -1200,18 +1026,8 @@ fn desired_height_keeps_spacers_and_preferred_options_visible() {
 
 fn footer_wraps_tips_without_splitting_individual_tips() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_with_options("q1", "Pick one"),
-                question_with_options("q2", "Pick two"),
-            ],
-        ),
-        tx,
-    );
-    let answer = overlay.current_answer_mut().expect("answer missing");
-    answer.options_state.selected_idx = Some(0);
+    let mut overlay = pick_two_overlay(tx);
+    select_option(&mut overlay, 0);
 
     let width = 36u16;
     let lines = overlay.footer_tip_lines(width);
@@ -1233,18 +1049,9 @@ fn footer_wraps_tips_without_splitting_individual_tips() {
 
 fn request_user_input_wrapped_options_snapshot() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![question_with_wrapped_options("q1", "Next Step")],
-        ),
-        tx,
-    );
+    let mut overlay = wrapped_options_overlay(tx);
 
-    {
-        let answer = overlay.current_answer_mut().expect("answer missing");
-        answer.options_state.selected_idx = Some(0);
-    }
+    select_option(&mut overlay, 0);
 
     let width = 110u16;
     let question_height = overlay.wrapped_question_lines(width).len() as u16;
@@ -1283,8 +1090,7 @@ fn selected_long_wrapped_option_stays_visible() {
         ),
         tx,
     );
-    let answer = overlay.current_answer_mut().expect("answer missing");
-    answer.options_state.selected_idx = Some(2);
+    select_option(&mut overlay, 2);
 
     let rendered = renderable_first_char_string(&overlay, Rect::new(0, 0, 80, 20));
     assert!(
@@ -1295,18 +1101,8 @@ fn selected_long_wrapped_option_stays_visible() {
 
 fn request_user_input_footer_wrap_snapshot() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_with_options("q1", "Pick one"),
-                question_with_options("q2", "Pick two"),
-            ],
-        ),
-        tx,
-    );
-    let answer = overlay.current_answer_mut().expect("answer missing");
-    answer.options_state.selected_idx = Some(1);
+    let mut overlay = pick_two_overlay(tx);
+    select_option(&mut overlay, 1);
 
     let width = 52u16;
     let height = overlay.desired_height(width);
@@ -1318,11 +1114,8 @@ fn request_user_input_footer_wrap_snapshot() {
 
 fn request_user_input_scroll_options_snapshot() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(request_event("turn-1", vec![next_step_question()]), tx);
-    {
-        let answer = overlay.current_answer_mut().expect("answer missing");
-        answer.options_state.selected_idx = Some(3);
-    }
+    let mut overlay = next_step_overlay(tx);
+    select_option(&mut overlay, 3);
     assert_snapshot!(
         "request_user_input_scrolling_options",
         renderable_first_char_string_with_size(&overlay, 120, 12)
@@ -1331,11 +1124,8 @@ fn request_user_input_scroll_options_snapshot() {
 
 fn request_user_input_hidden_options_footer_snapshot() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(request_event("turn-1", vec![next_step_question()]), tx);
-    {
-        let answer = overlay.current_answer_mut().expect("answer missing");
-        answer.options_state.selected_idx = Some(3);
-    }
+    let mut overlay = next_step_overlay(tx);
+    select_option(&mut overlay, 3);
     assert_snapshot!(
         "request_user_input_hidden_options_footer",
         renderable_first_char_string_with_size(&overlay, 80, 10)
@@ -1356,16 +1146,7 @@ fn request_user_input_freeform_snapshot() {
 
 fn request_user_input_multi_question_first_snapshot() {
     let (tx, _rx) = test_sender();
-    let overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_with_options("q1", "Area"),
-                question_without_options("q2", "Goal"),
-            ],
-        ),
-        tx,
-    );
+    let overlay = area_goal_overlay(tx);
     assert_snapshot!(
         "request_user_input_multi_question_first",
         renderable_first_char_string_with_size(&overlay, 120, 15)
@@ -1374,16 +1155,7 @@ fn request_user_input_multi_question_first_snapshot() {
 
 fn request_user_input_multi_question_last_snapshot() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_with_options("q1", "Area"),
-                question_without_options("q2", "Goal"),
-            ],
-        ),
-        tx,
-    );
+    let mut overlay = area_goal_overlay(tx);
     overlay.move_question(true);
     assert_snapshot!(
         "request_user_input_multi_question_last",
@@ -1393,16 +1165,7 @@ fn request_user_input_multi_question_last_snapshot() {
 
 fn request_user_input_unanswered_confirmation_snapshot() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_with_options("q1", "Area"),
-                question_without_options("q2", "Goal"),
-            ],
-        ),
-        tx,
-    );
+    let mut overlay = area_goal_overlay(tx);
 
     overlay.open_unanswered_confirmation();
 
@@ -1414,16 +1177,10 @@ fn request_user_input_unanswered_confirmation_snapshot() {
 
 fn options_scroll_while_editing_notes() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "Pick one")]),
-        tx,
-    );
+    let mut overlay = pick_one_overlay(tx);
     overlay.select_current_option(false);
     overlay.focus_notes();
-    overlay
-        .composer
-        .set_text_content("Notes".to_string(), Vec::new(), Vec::new());
-    overlay.composer.move_cursor_to_end();
+    set_composer_text(&mut overlay, "Notes");
 
     overlay.handle_key_event(KeyEvent::from(KeyCode::Down));
 

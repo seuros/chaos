@@ -153,8 +153,7 @@ fn a_checkpoint_from_before_a_context_reset_never_binds_to_a_later_episode() {
     );
 }
 
-#[test]
-fn a_refused_observation_reads_as_unavailable_until_one_is_honoured() {
+fn warned_then_recovered() -> (MachineWarningsConfig, Recovery) {
     let config = MachineWarningsConfig::default();
     let mut recovery = Recovery::default();
     sample(
@@ -171,6 +170,12 @@ fn a_refused_observation_reads_as_unavailable_until_one_is_honoured() {
             seconds,
         );
     }
+    (config, recovery)
+}
+
+#[test]
+fn a_refused_observation_reads_as_unavailable_until_one_is_honoured() {
+    let (config, mut recovery) = warned_then_recovered();
     assert_eq!(recovery.phase(), Phase::Recovered);
 
     // A renewed warning stamped before the latest observation is refused;
@@ -206,22 +211,7 @@ fn a_refused_observation_reads_as_unavailable_until_one_is_honoured() {
 
 #[test]
 fn a_refused_observation_breaks_continuity_but_keeps_the_episode() {
-    let config = MachineWarningsConfig::default();
-    let mut recovery = Recovery::default();
-    sample(
-        &mut recovery,
-        &config,
-        snapshot(&config, 90.0, 20 << 30),
-        100,
-    );
-    for seconds in (130..=430).step_by(30) {
-        sample(
-            &mut recovery,
-            &config,
-            snapshot(&config, 80.0, 20 << 30),
-            seconds,
-        );
-    }
+    let (config, mut recovery) = warned_then_recovered();
     assert_eq!(recovery.phase(), Phase::Recovered);
     let episode = recovery.episode();
     sample(

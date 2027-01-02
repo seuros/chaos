@@ -1,6 +1,5 @@
 use super::*;
 use anyhow::{Context, Result};
-use chaos_kern::config::{ConfigBuilder, ConfigOverrides};
 use mcp_host::protocol::types::JsonRpcRequest;
 use serde_json::json;
 
@@ -31,17 +30,8 @@ async fn initialize(server: &Server, id: &str) -> Result<Session> {
 }
 
 async fn config(home: &tempfile::TempDir) -> Result<(Config, Arc<AuthManager>)> {
-    chaos_kern::test_support::bootstrap_sqlite(home.path())?;
-    let mut config = ConfigBuilder::default()
-        .chaos_home(home.path().to_path_buf())
-        .harness_overrides(ConfigOverrides {
-            cwd: Some(home.path().to_path_buf()),
-            ..Default::default()
-        })
-        .build()
-        .await?;
     // These tests never start a model or discover provider catalogs.
-    config.clamp = true;
+    let config = crate::tests::clamped_config(home.path()).await?;
     let auth = AuthManager::shared(
         config.chaos_home.clone(),
         false,

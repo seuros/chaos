@@ -1,6 +1,8 @@
 use chaos_kern::test_support::text_input;
 use core_test_support::user_turn;
 use core_test_support::wait_for_completion;
+use core_test_support::wait_for_exec_command_begin;
+use core_test_support::wait_for_exec_command_end;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
@@ -31,7 +33,6 @@ use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::TestChaosHarness;
 use core_test_support::test_chaos::test_chaos;
 use core_test_support::wait_for_event;
-use core_test_support::wait_for_event_match;
 use core_test_support::wait_for_event_with_timeout;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
@@ -297,11 +298,7 @@ async fn exec_emits_exec_command_begin_event() -> Result<()> {
         ))
         .await?;
 
-    let begin_event = wait_for_event_match(&chaos, |msg| match msg {
-        EventMsg::ExecCommandBegin(event) if event.call_id == call_id => Some(event.clone()),
-        _ => None,
-    })
-    .await;
+    let begin_event = wait_for_exec_command_begin(&chaos, call_id).await;
 
     assert_command(&begin_event.command, "-lc", "/bin/echo hello exec");
 
@@ -363,11 +360,7 @@ async fn exec_resolves_relative_workdir() -> Result<()> {
         ))
         .await?;
 
-    let begin_event = wait_for_event_match(&chaos, |msg| match msg {
-        EventMsg::ExecCommandBegin(event) if event.call_id == call_id => Some(event.clone()),
-        _ => None,
-    })
-    .await;
+    let begin_event = wait_for_exec_command_begin(&chaos, call_id).await;
 
     assert_eq!(
         begin_event.cwd,
@@ -432,11 +425,7 @@ async fn exec_respects_workdir_override() -> Result<()> {
         ))
         .await?;
 
-    let begin_event = wait_for_event_match(&chaos, |msg| match msg {
-        EventMsg::ExecCommandBegin(event) if event.call_id == call_id => Some(event.clone()),
-        _ => None,
-    })
-    .await;
+    let begin_event = wait_for_exec_command_begin(&chaos, call_id).await;
 
     assert_eq!(
         begin_event.cwd, workdir,
@@ -513,11 +502,7 @@ async fn exec_emits_exec_command_end_event() -> Result<()> {
         ))
         .await?;
 
-    let end_event = wait_for_event_match(&chaos, |msg| match msg {
-        EventMsg::ExecCommandEnd(ev) if ev.call_id == call_id => Some(ev.clone()),
-        _ => None,
-    })
-    .await;
+    let end_event = wait_for_exec_command_end(&chaos, call_id).await;
 
     assert_eq!(end_event.exit_code, 0);
     assert!(
@@ -576,11 +561,7 @@ async fn exec_emits_output_delta_for_exec_command() -> Result<()> {
         ))
         .await?;
 
-    let event = wait_for_event_match(&chaos, |msg| match msg {
-        EventMsg::ExecCommandEnd(ev) if ev.call_id == call_id => Some(ev.clone()),
-        _ => None,
-    })
-    .await;
+    let event = wait_for_exec_command_end(&chaos, call_id).await;
 
     let text = event.stdout;
     assert!(
@@ -1646,11 +1627,7 @@ async fn exec_emits_end_event_when_session_dies_via_stdin() -> Result<()> {
         .await?;
 
     // We expect the ExecCommandEnd event to match the initial exec_command call_id.
-    let end_event = wait_for_event_match(&chaos, |msg| match msg {
-        EventMsg::ExecCommandEnd(ev) if ev.call_id == start_call_id => Some(ev.clone()),
-        _ => None,
-    })
-    .await;
+    let end_event = wait_for_exec_command_end(&chaos, start_call_id).await;
 
     assert_eq!(end_event.exit_code, 0);
 
@@ -1710,11 +1687,7 @@ async fn exec_keeps_long_running_session_after_turn_end() -> Result<()> {
         ))
         .await?;
 
-    let begin_event = wait_for_event_match(&chaos, |msg| match msg {
-        EventMsg::ExecCommandBegin(ev) if ev.call_id == call_id => Some(ev.clone()),
-        _ => None,
-    })
-    .await;
+    let begin_event = wait_for_exec_command_begin(&chaos, call_id).await;
 
     let _begin_process_id = begin_event
         .process_id
@@ -1786,11 +1759,7 @@ async fn exec_interrupt_preserves_long_running_session() -> Result<()> {
         ))
         .await?;
 
-    let _begin_event = wait_for_event_match(&chaos, |msg| match msg {
-        EventMsg::ExecCommandBegin(ev) if ev.call_id == call_id => Some(ev.clone()),
-        _ => None,
-    })
-    .await;
+    let _begin_event = wait_for_exec_command_begin(&chaos, call_id).await;
 
     let pid = wait_for_pid_file(&pid_path).await?;
     assert!(

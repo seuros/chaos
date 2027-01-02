@@ -168,21 +168,14 @@ async fn assert_scope_isolation<S: JournalStore>(store: &S) {
 
 #[tokio::test]
 async fn sqlite_policy_bootstrap_and_history_ownership_fail_closed() {
-    let home = tempfile::tempdir().unwrap();
-    let store = SqliteJournalStore::open(&home.path().join("journal.sqlite"))
-        .await
-        .unwrap();
+    let (_home, store) = sqlite_store().await;
     assert_scope_isolation(&store).await;
 }
 
 #[tokio::test]
 async fn postgres_policy_bootstrap_and_history_ownership_fail_closed() {
-    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
-        eprintln!("skipping PostgreSQL isolation validation; TEST_DATABASE_URL is not set");
+    let Some(store) = postgres_store("isolation").await else {
         return;
     };
-    let pool = chaos_proc::open_runtime_db_postgres_url(&url)
-        .await
-        .unwrap();
-    assert_scope_isolation(&crate::PostgresJournalStore::new(pool)).await;
+    assert_scope_isolation(&store).await;
 }

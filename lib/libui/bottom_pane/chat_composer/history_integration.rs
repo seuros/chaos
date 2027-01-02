@@ -61,11 +61,7 @@ impl ChatComposer {
         }
         let previous = self.current_text();
         let text_elements = self.textarea.text_elements();
-        let local_image_paths = self
-            .attached_images
-            .iter()
-            .map(|img| img.path.clone())
-            .collect();
+        let local_image_paths = self.local_image_paths();
         let pending_pastes = std::mem::take(&mut self.pending_pastes);
         let remote_image_urls = self.remote_image_urls.clone();
         let mention_bindings = self.snapshot_mention_bindings();

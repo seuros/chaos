@@ -11,7 +11,6 @@ use crate::chaos::TurnContext;
 use crate::function_tool::FunctionCallError;
 use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolInvocation;
-use crate::tools::context::ToolPayload;
 use crate::tools::registry::ToolHandler;
 use crate::tools::registry::ToolKind;
 
@@ -67,14 +66,8 @@ impl ToolHandler for McpTaskHandler {
             ..
         } = invocation;
 
-        let arguments_str = match payload {
-            ToolPayload::Function { arguments } => arguments,
-            _ => {
-                return Err(FunctionCallError::RespondToModel(
-                    "mcp_task handler received unsupported payload".to_string(),
-                ));
-            }
-        };
+        let arguments_str =
+            crate::tools::handlers::extract_function_arguments(payload, "mcp_task")?;
 
         match tool_name.as_str() {
             "call_mcp_tool_async" => {

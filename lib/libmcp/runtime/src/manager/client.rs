@@ -284,6 +284,11 @@ fn guest_tool_to_tool_info(server_name: &str, guest_tool: super::McpToolInfo) ->
     }
 }
 
+fn set_cwd(cwd: &StdRwLock<PathBuf>, new_cwd: &Path) {
+    *cwd.write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = new_cwd.to_path_buf();
+}
+
 #[derive(Clone)]
 pub(super) struct ManagedClient {
     pub(super) goal_protocol: Arc<std::sync::atomic::AtomicBool>,
@@ -322,13 +327,7 @@ impl ManagedClient {
 
     /// Updates the shared cwd and sends `notifications/roots/list_changed` to the server.
     pub(super) async fn notify_roots_changed(&self, new_cwd: &Path) -> Result<()> {
-        {
-            let mut cwd = self
-                .cwd
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *cwd = new_cwd.to_path_buf();
-        }
+        set_cwd(&self.cwd, new_cwd);
         self.session
             .notify_value("notifications/roots/list_changed", None)
             .await
@@ -512,13 +511,7 @@ impl AsyncManagedClient {
     }
 
     pub(super) async fn notify_roots_changed(&self, new_cwd: &Path) -> Result<()> {
-        {
-            let mut cwd = self
-                .cwd
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *cwd = new_cwd.to_path_buf();
-        }
+        set_cwd(&self.cwd, new_cwd);
         if !self.startup_complete.load(Ordering::Acquire) {
             return Ok(());
         }

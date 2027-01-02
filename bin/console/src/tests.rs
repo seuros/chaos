@@ -58,6 +58,13 @@ fn lib_suite() {
     run_console_test(run_lib_suite);
 }
 
+pub(super) fn buffer_symbols(buf: &ratatui::buffer::Buffer) -> String {
+    buf.content
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect()
+}
+
 // The full App fixture needs more stack than the default Rust test thread.
 pub(super) fn run_console_test<F: Future<Output = ()> + 'static>(body: fn() -> F) {
     std::thread::Builder::new()

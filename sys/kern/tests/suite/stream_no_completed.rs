@@ -157,11 +157,7 @@ async fn pending_message_triggers_compaction_without_summarizing_the_new_prompt(
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
     let test = test_chaos()
-        .with_config(|config| {
-            config.model_provider.name = "compatible".into();
-            config.model_context_window = Some(262_144);
-            config.model_auto_compact_token_limit = Some(200_000);
-        })
+        .with_config(super::pending_input::compatible_provider_near_compaction)
         .build(&server)
         .await?;
     let mock = responses::mount_sse_sequence(

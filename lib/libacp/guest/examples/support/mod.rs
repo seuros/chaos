@@ -161,18 +161,7 @@ impl Agent {
     }
 
     fn kill_group(&mut self) -> io::Result<()> {
-        if let Some(group) = self.group {
-            // SAFETY: the unreaped child leads its own group, established at
-            // spawn. No signal targets the caller's process group.
-            if unsafe { libc::killpg(group, libc::SIGKILL) } == -1 {
-                let error = io::Error::last_os_error();
-                if error.raw_os_error() != Some(libc::ESRCH) {
-                    return Err(error);
-                }
-            }
-            self.group = None;
-        }
-        Ok(())
+        kill_group(&mut self.group)
     }
 
     pub async fn stop(mut self) -> io::Result<()> {
@@ -195,6 +184,21 @@ impl Agent {
         }
         Ok(())
     }
+}
+
+pub fn kill_group(group: &mut Option<i32>) -> io::Result<()> {
+    if let Some(id) = *group {
+        // SAFETY: the unreaped child leads its own group, established at
+        // spawn. No signal targets the caller's process group.
+        if unsafe { libc::killpg(id, libc::SIGKILL) } == -1 {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() != Some(libc::ESRCH) {
+                return Err(error);
+            }
+        }
+        *group = None;
+    }
+    Ok(())
 }
 
 fn process_group_exists(group: i32) -> io::Result<bool> {

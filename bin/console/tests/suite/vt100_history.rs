@@ -35,6 +35,10 @@ impl TestScenario {
         Self { term }
     }
 
+    fn last_row(width: u16, height: u16) -> Self {
+        Self::new(width, height, Rect::new(0, height - 1, width, 1))
+    }
+
     fn run_insert(&mut self, lines: Vec<Line<'static>>) {
         chaos_console::insert_history::insert_history_lines(&mut self.term, lines)
             .expect("Failed to insert history lines in test");
@@ -54,8 +58,7 @@ fn vt100_history_suite() {
 
 fn basic_insertion_no_wrap() {
     // Screen of 20x6; viewport is the last row (height=1 at y=5)
-    let area = Rect::new(0, 5, 20, 1);
-    let mut scenario = TestScenario::new(20, 6, area);
+    let mut scenario = TestScenario::last_row(20, 6);
 
     let lines = vec!["first".into(), "second".into()];
     scenario.run_insert(lines);
@@ -65,8 +68,7 @@ fn basic_insertion_no_wrap() {
 }
 
 fn long_token_wraps() {
-    let area = Rect::new(0, 5, 20, 1);
-    let mut scenario = TestScenario::new(20, 6, area);
+    let mut scenario = TestScenario::last_row(20, 6);
 
     let long = "A".repeat(45); // > 2 lines at width 20
     let lines = vec![long.clone().into()];
@@ -93,8 +95,7 @@ fn long_token_wraps() {
 }
 
 fn emoji_and_cjk() {
-    let area = Rect::new(0, 5, 20, 1);
-    let mut scenario = TestScenario::new(20, 6, area);
+    let mut scenario = TestScenario::last_row(20, 6);
 
     let text = String::from("😀😀😀😀😀 你好世界");
     let lines = vec![text.clone().into()];
@@ -109,8 +110,7 @@ fn emoji_and_cjk() {
 }
 
 fn mixed_ansi_spans() {
-    let area = Rect::new(0, 5, 20, 1);
-    let mut scenario = TestScenario::new(20, 6, area);
+    let mut scenario = TestScenario::last_row(20, 6);
 
     let line = vec!["red".red(), "+plain".into()].into();
     scenario.run_insert(vec![line]);
@@ -119,20 +119,17 @@ fn mixed_ansi_spans() {
 }
 
 fn cursor_restoration() {
-    let area = Rect::new(0, 5, 20, 1);
-    let mut scenario = TestScenario::new(20, 6, area);
+    let mut scenario = TestScenario::last_row(20, 6);
 
     let lines = vec!["x".into()];
     scenario.run_insert(lines);
     assert_eq!(scenario.term.last_known_cursor_pos, (0, 0).into());
 }
 
-fn assert_word_not_split(
-    scenario: &mut TestScenario,
-    sample: &'static str,
-    split: &str,
-    word: &str,
-) {
+fn assert_word_not_split(sample: &'static str, split: &str, word: &str) {
+    // Screen of 40x10; viewport is the last row
+    let mut scenario = TestScenario::last_row(40, 10);
+
     scenario.run_insert(vec![sample.into()]);
     let joined = scenario.term.backend().vt100().screen().contents();
     assert!(
@@ -142,19 +139,12 @@ fn assert_word_not_split(
 }
 
 fn word_wrap_no_mid_word_split() {
-    // Screen of 40x10; viewport is the last row
-    let area = Rect::new(0, 9, 40, 1);
-    let mut scenario = TestScenario::new(40, 10, area);
-
     let sample = "Years passed, and Willowmere thrived in peace and friendship. Mira’s herb garden flourished with both ordinary and enchanted plants, and travelers spoke of the kindness of the woman who tended them.";
-    assert_word_not_split(&mut scenario, sample, "bo\nth", "both");
+    assert_word_not_split(sample, "bo\nth", "both");
 }
 
 fn em_dash_and_space_word_wrap() {
     // Repro from report: ensure we break before "inside", not mid-word.
-    let area = Rect::new(0, 9, 40, 1);
-    let mut scenario = TestScenario::new(40, 10, area);
-
     let sample = "Mara found an old key on the shore. Curious, she opened a tarnished box half-buried in sand—and inside lay a single, glowing seed.";
-    assert_word_not_split(&mut scenario, sample, "insi\nde", "inside");
+    assert_word_not_split(sample, "insi\nde", "inside");
 }

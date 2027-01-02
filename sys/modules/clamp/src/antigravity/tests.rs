@@ -12,14 +12,7 @@ fn native_command_removes_daemon_credentials_after_environment_overrides() {
         ..Default::default()
     };
     let command = build_command(Path::new("agy"), &config, None);
-    for name in names {
-        assert!(
-            command
-                .as_std()
-                .get_envs()
-                .any(|(key, value)| key == name && value.is_none())
-        );
-    }
+    crate::child_env::tests::assert_env_removed(&command, &names);
 }
 
 #[cfg(unix)]
@@ -71,6 +64,29 @@ fn test_bridge(dir: &Path) -> AntigravityBridgeConfig {
         token: "ephemeral-test-token".to_string(),
         chaos_executable: dir.join("chaos"),
     }
+}
+
+fn fake_agy_transport(dir: &Path, script_body: &str, model: &str) -> AntigravityTransport {
+    use std::os::unix::fs::PermissionsExt;
+
+    let script = dir.join("agy");
+    std::fs::write(&script, script_body).expect("write fake agy");
+    let mut permissions = std::fs::metadata(&script)
+        .expect("fake agy metadata")
+        .permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&script, permissions).expect("make fake agy executable");
+
+    let config = AntigravityConfig {
+        cli_path: Some(script),
+        home: Some(dir.join("home")),
+        cwd: Some(dir.to_path_buf()),
+        model: model.to_string(),
+        print_timeout: Duration::from_secs(5),
+        bridge: Some(test_bridge(dir)),
+        ..Default::default()
+    };
+    AntigravityTransport::new(config).expect("create transport")
 }
 
 const OBSERVED_STREAM: &[u8] = br#"{"event":"init","conversation_id":"conversation-1","init":{"model":"gemini-3.1-pro-low","permission_mode":"request-review","tools":["run_command"]}}
@@ -181,13 +197,10 @@ fn non_executable_cli_paths_are_rejected() {
 #[cfg(unix)]
 #[tokio::test]
 async fn transport_runs_fresh_then_resumed_turn_without_api_keys() {
-    use std::os::unix::fs::PermissionsExt;
-
     let directory = tempfile::tempdir().expect("temporary directory");
     let dir = directory.path();
-    let script = dir.join("agy");
-    std::fs::write(
-        &script,
+    let mut transport = fake_agy_transport(
+        dir,
         r#"#!/bin/sh
 if [ "$1" = --version ]; then echo 999.0.0; exit 0; fi
 case "$*" in
@@ -227,24 +240,8 @@ printf '{"event":"init","conversation_id":"conversation-1","init":{"model":"gemi
 printf '{"event":"step_update","step_update":{"conversation_id":"conversation-1","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"%s"}}\n' "$response"
 printf '{"event":"result","result":{"conversation_id":"conversation-1","status":"SUCCESS","response":"%s","num_turns":%s,"usage":{"input_tokens":1,"output_tokens":2,"thinking_tokens":3,"cache_read_tokens":4,"total_tokens":10}}}\n' "$response" "$turns"
 "#,
-    )
-    .expect("write fake agy");
-    let mut permissions = std::fs::metadata(&script)
-        .expect("fake agy metadata")
-        .permissions();
-    permissions.set_mode(0o700);
-    std::fs::set_permissions(&script, permissions).expect("make fake agy executable");
-
-    let config = AntigravityConfig {
-        cli_path: Some(script),
-        home: Some(dir.join("home")),
-        cwd: Some(dir.to_path_buf()),
-        model: "gemini-test".to_string(),
-        print_timeout: Duration::from_secs(5),
-        bridge: Some(test_bridge(dir)),
-        ..Default::default()
-    };
-    let mut transport = AntigravityTransport::new(config).expect("create transport");
+        "gemini-test",
+    );
 
     let (tx, mut rx) = mpsc::channel(16);
     let first_prompt = "x".repeat(150_000);
@@ -520,16 +517,13 @@ fn agy_log_errors_keep_only_the_last_error_and_its_continuation() {
 
 #[tokio::test]
 async fn failed_invocation_with_silent_stderr_reports_the_agy_log_error() {
-    use std::os::unix::fs::PermissionsExt;
-
     let directory = tempfile::tempdir().expect("temporary directory");
     let dir = directory.path();
     let log_body = dir.join("log-body.txt");
     std::fs::write(&log_body, AGY_UNKNOWN_MODEL_LOG).expect("write log body");
-    let script = dir.join("agy");
-    std::fs::write(
-        &script,
-        format!(
+    let mut transport = fake_agy_transport(
+        dir,
+        &format!(
             r#"#!/bin/sh
 if [ "$1" = --version ]; then echo 999.0.0; exit 0; fi
 cat > /dev/null
@@ -539,24 +533,8 @@ exit 1
 "#,
             log_body.display()
         ),
-    )
-    .expect("write fake agy");
-    let mut permissions = std::fs::metadata(&script)
-        .expect("fake agy metadata")
-        .permissions();
-    permissions.set_mode(0o700);
-    std::fs::set_permissions(&script, permissions).expect("make fake agy executable");
-
-    let config = AntigravityConfig {
-        cli_path: Some(script),
-        home: Some(dir.join("home")),
-        cwd: Some(dir.to_path_buf()),
-        model: "gemini-4-argon-medium".to_string(),
-        print_timeout: Duration::from_secs(5),
-        bridge: Some(test_bridge(dir)),
-        ..Default::default()
-    };
-    let mut transport = AntigravityTransport::new(config).expect("create transport");
+        "gemini-4-argon-medium",
+    );
     let error = transport.run_turn("hello").await.expect_err("agy exits 1");
     let message = error.to_string();
     assert!(
@@ -642,8 +620,6 @@ fn glog_headers_need_a_clock_so_continuations_stay_in_their_group() {
 
 #[tokio::test]
 async fn failed_invocation_does_not_borrow_a_stale_log_error() {
-    use std::os::unix::fs::PermissionsExt;
-
     let directory = tempfile::tempdir().expect("temporary directory");
     let dir = directory.path();
     write_agy_log(
@@ -651,24 +627,11 @@ async fn failed_invocation_does_not_borrow_a_stale_log_error() {
         "cli-20261013_194000.log",
         AGY_UNKNOWN_MODEL_LOG,
     );
-    let script = dir.join("agy");
-    std::fs::write(&script, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 999.0.0; exit 0; fi\ncat > /dev/null\nexit 1\n").expect("write fake agy");
-    let mut permissions = std::fs::metadata(&script)
-        .expect("fake agy metadata")
-        .permissions();
-    permissions.set_mode(0o700);
-    std::fs::set_permissions(&script, permissions).expect("make fake agy executable");
-
-    let config = AntigravityConfig {
-        cli_path: Some(script),
-        home: Some(dir.join("home")),
-        cwd: Some(dir.to_path_buf()),
-        model: "gemini-test".to_string(),
-        print_timeout: Duration::from_secs(5),
-        bridge: Some(test_bridge(dir)),
-        ..Default::default()
-    };
-    let mut transport = AntigravityTransport::new(config).expect("create transport");
+    let mut transport = fake_agy_transport(
+        dir,
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 999.0.0; exit 0; fi\ncat > /dev/null\nexit 1\n",
+        "gemini-test",
+    );
     let error = transport.run_turn("hello").await.expect_err("agy exits 1");
     assert_eq!(
         error.to_string(),
@@ -697,13 +660,10 @@ fn candidate_diagnostic_can_belong_to_an_overlapping_run_and_says_so() {
 
 #[tokio::test]
 async fn auth_looking_log_text_does_not_drive_classification() {
-    use std::os::unix::fs::PermissionsExt;
-
     let directory = tempfile::tempdir().expect("temporary directory");
     let dir = directory.path();
-    let script = dir.join("agy");
-    std::fs::write(
-        &script,
+    let mut transport = fake_agy_transport(
+        dir,
         r#"#!/bin/sh
 if [ "$1" = --version ]; then echo 999.0.0; exit 0; fi
 cat > /dev/null
@@ -711,24 +671,8 @@ mkdir -p "$HOME/.gemini/antigravity-cli/log"
 printf 'E1013 19:41:05.000000 1 x.go:1] not authenticated\n' > "$HOME/.gemini/antigravity-cli/log/cli-20261013_194105.log"
 exit 1
 "#,
-    )
-    .expect("write fake agy");
-    let mut permissions = std::fs::metadata(&script)
-        .expect("fake agy metadata")
-        .permissions();
-    permissions.set_mode(0o700);
-    std::fs::set_permissions(&script, permissions).expect("make fake agy executable");
-
-    let config = AntigravityConfig {
-        cli_path: Some(script),
-        home: Some(dir.join("home")),
-        cwd: Some(dir.to_path_buf()),
-        model: "gemini-test".to_string(),
-        print_timeout: Duration::from_secs(5),
-        bridge: Some(test_bridge(dir)),
-        ..Default::default()
-    };
-    let mut transport = AntigravityTransport::new(config).expect("create transport");
+        "gemini-test",
+    );
     let error = transport.run_turn("hello").await.expect_err("agy exits 1");
     assert!(
         matches!(error, AntigravityError::InvocationFailed(_)),
@@ -742,13 +686,10 @@ exit 1
 
 #[tokio::test]
 async fn non_success_result_keeps_its_reason_but_not_the_model_text() {
-    use std::os::unix::fs::PermissionsExt;
-
     let directory = tempfile::tempdir().expect("temporary directory");
     let dir = directory.path();
-    let script = dir.join("agy");
-    std::fs::write(
-        &script,
+    let mut transport = fake_agy_transport(
+        dir,
         r#"#!/bin/sh
 if [ "$1" = --version ]; then echo 999.0.0; exit 0; fi
 cat > /dev/null
@@ -757,24 +698,8 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"conversation-1","s
 printf 'upstream said 503\n' >&2
 exit 0
 "#,
-    )
-    .expect("write fake agy");
-    let mut permissions = std::fs::metadata(&script)
-        .expect("fake agy metadata")
-        .permissions();
-    permissions.set_mode(0o700);
-    std::fs::set_permissions(&script, permissions).expect("make fake agy executable");
-
-    let config = AntigravityConfig {
-        cli_path: Some(script),
-        home: Some(dir.join("home")),
-        cwd: Some(dir.to_path_buf()),
-        model: "gemini-test".to_string(),
-        print_timeout: Duration::from_secs(5),
-        bridge: Some(test_bridge(dir)),
-        ..Default::default()
-    };
-    let mut transport = AntigravityTransport::new(config).expect("create transport");
+        "gemini-test",
+    );
     let error = transport
         .run_turn("hello")
         .await
@@ -952,6 +877,16 @@ fn stderr_credentials_are_redacted_before_the_tail_clip() {
     assert!(!detail.contains("klmnop"), "{detail}");
 }
 
+fn step_usages(events: &[AntigravityEvent]) -> Vec<&AntigravityUsage> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            AntigravityEvent::StepUpdate { step_update } => step_update.usage.as_ref(),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Multi-step and resumed streams abridged from live `agy --output-format stream-json`
 /// runs (steps dropped and renumbered, totals adjusted to match):
 /// `step_update.usage` is emitted per completed `agent_response` step (`input_tokens`
@@ -978,13 +913,7 @@ async fn parses_multi_step_and_resumed_usage_streams() {
     let Ok(turn_1) = read_events(TURN_1, None).await else {
         panic!("turn 1 events should parse");
     };
-    let step_1_usages: Vec<&AntigravityUsage> = turn_1
-        .iter()
-        .filter_map(|event| match event {
-            AntigravityEvent::StepUpdate { step_update } => step_update.usage.as_ref(),
-            _ => None,
-        })
-        .collect();
+    let step_1_usages = step_usages(&turn_1);
     assert_eq!(step_1_usages.len(), 2);
     assert_eq!(step_1_usages[0].input_tokens, 11_961);
     assert_eq!(step_1_usages[1].cache_read_tokens, 9_736);
@@ -993,13 +922,7 @@ async fn parses_multi_step_and_resumed_usage_streams() {
     let Ok(turn_2) = read_events(TURN_2, None).await else {
         panic!("turn 2 events should parse");
     };
-    let step_2_usages: Vec<&AntigravityUsage> = turn_2
-        .iter()
-        .filter_map(|event| match event {
-            AntigravityEvent::StepUpdate { step_update } => step_update.usage.as_ref(),
-            _ => None,
-        })
-        .collect();
+    let step_2_usages = step_usages(&turn_2);
     assert_eq!(step_2_usages.len(), 1);
     assert_eq!(step_2_usages[0].input_tokens, 2_130);
     assert_eq!(step_2_usages[0].cache_read_tokens, 11_784);

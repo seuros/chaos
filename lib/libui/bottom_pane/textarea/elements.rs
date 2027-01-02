@@ -107,13 +107,7 @@ impl TextArea {
         }
 
         // Update the cursor position to account for the edit.
-        self.cursor_pos = if self.cursor_pos < start {
-            self.cursor_pos
-        } else if self.cursor_pos <= end {
-            start + inserted_len
-        } else {
-            ((self.cursor_pos as isize) + diff) as usize
-        };
+        self.cursor_pos = self.cursor_after_replace(start, end, inserted_len, diff);
         self.cursor_pos = self.clamp_pos_to_nearest_boundary(self.cursor_pos);
 
         // Keep element ordering deterministic.

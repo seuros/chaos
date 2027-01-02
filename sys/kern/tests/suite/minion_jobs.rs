@@ -217,6 +217,21 @@ fn parse_simple_csv_line(line: &str) -> Vec<String> {
     line.split(',').map(str::to_string).collect()
 }
 
+fn first_job_id(output_path: &std::path::Path, expected_rows: usize) -> Result<String> {
+    let output = fs::read_to_string(output_path)?;
+    let rows: Vec<&str> = output.lines().skip(1).collect();
+    assert_eq!(rows.len(), expected_rows);
+    Ok(rows
+        .first()
+        .and_then(|line| {
+            parse_simple_csv_line(line)
+                .iter()
+                .find(|value| value.len() == 36)
+                .cloned()
+        })
+        .expect("job_id from csv"))
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn report_minion_job_result_rejects_wrong_thread() -> Result<()> {
     let server = start_mock_server().await;
@@ -243,18 +258,7 @@ async fn report_minion_job_result_rejects_wrong_thread() -> Result<()> {
     test.submit_turn("run job").await?;
 
     let db = test.process.runtime_db().expect("runtime db");
-    let output = fs::read_to_string(&output_path)?;
-    let rows: Vec<&str> = output.lines().skip(1).collect();
-    assert_eq!(rows.len(), 1);
-    let job_id = rows
-        .first()
-        .and_then(|line| {
-            parse_simple_csv_line(line)
-                .iter()
-                .find(|value| value.len() == 36)
-                .cloned()
-        })
-        .expect("job_id from csv");
+    let job_id = first_job_id(&output_path, 1)?;
     let job = db.minion_jobs().get(job_id.as_str()).await?.expect("job");
     let items = db
         .minion_jobs()
@@ -383,18 +387,7 @@ async fn spawn_minions_on_csv_stop_halts_future_items() -> Result<()> {
 
     test.submit_turn("run job").await?;
 
-    let output = fs::read_to_string(&output_path)?;
-    let rows: Vec<&str> = output.lines().skip(1).collect();
-    assert_eq!(rows.len(), 3);
-    let job_id = rows
-        .first()
-        .and_then(|line| {
-            parse_simple_csv_line(line)
-                .iter()
-                .find(|value| value.len() == 36)
-                .cloned()
-        })
-        .expect("job_id from csv");
+    let job_id = first_job_id(&output_path, 3)?;
     let db = test.process.runtime_db().expect("runtime db");
     let job = db.minion_jobs().get(job_id.as_str()).await?.expect("job");
     assert_eq!(job.status, chaos_proc::MinionJobStatus::Cancelled);

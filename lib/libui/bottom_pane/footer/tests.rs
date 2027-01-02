@@ -53,20 +53,8 @@ fn draw_footer(
     collaboration_mode_indicator: Option<CollaborationModeIndicator>,
 ) {
     let show_cycle_hint = !props.is_task_running;
-    let show_shortcuts_hint = match props.mode {
-        FooterMode::ComposerEmpty => true,
-        FooterMode::ComposerHasDraft => false,
-        FooterMode::QuitShortcutReminder | FooterMode::ShortcutOverlay | FooterMode::EscHint => {
-            false
-        }
-    };
-    let show_queue_hint = match props.mode {
-        FooterMode::ComposerHasDraft => props.is_task_running,
-        FooterMode::QuitShortcutReminder
-        | FooterMode::ComposerEmpty
-        | FooterMode::ShortcutOverlay
-        | FooterMode::EscHint => false,
-    };
+    let show_shortcuts_hint = render::shows_shortcuts_hint(props);
+    let show_queue_hint = shows_queue_hint(props);
     let status_line_active = uses_passive_footer_status_layout(props);
     let passive_status_line = if status_line_active {
         passive_footer_status_line(props)

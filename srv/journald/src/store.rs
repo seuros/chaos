@@ -225,6 +225,36 @@ pub(crate) fn process_insert_error(process_id: ProcessId, err: sqlx::Error) -> J
     }
 }
 
+pub(crate) fn check_next_seq(
+    input: &AppendBatchInput,
+    actual_next_seq: i64,
+) -> Result<(), JournalError> {
+    if actual_next_seq != input.expected_next_seq {
+        return Err(JournalError::SequenceConflict {
+            process_id: input.process_id,
+            expected_next_seq: input.expected_next_seq,
+            actual_next_seq,
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn appended(input: &AppendBatchInput, updated_at: jiff::Timestamp) -> AppendBatchResult {
+    AppendBatchResult {
+        next_seq: input
+            .items
+            .last()
+            .map(|entry| entry.seq + 1)
+            .unwrap_or(input.expected_next_seq),
+        updated_at,
+    }
+}
+
+pub(crate) fn parse_process_id(value: String) -> Result<ProcessId, JournalError> {
+    ProcessId::from_string(&value)
+        .map_err(|source| JournalError::InvalidProcessId { value, source })
+}
+
 pub(crate) fn validate_sequences(
     process_id: ProcessId,
     first_seq: i64,

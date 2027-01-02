@@ -4,8 +4,8 @@ use super::{
     EventMsg, ExitMode, FileSearchManager, HashMap, LogPanelState, PROCESS_EVENT_CHANNEL_CAPACITY,
     ProcessEventChannel, ProcessEventSnapshot, ProcessId, ProcessTable, Rc, RefCell,
     RefreshStrategy, Result, RuntimeDbHandle, SessionConfiguredEvent, SessionSelection,
-    SessionSource, SessionTelemetry, TelemetryAuthMode, TileManager, TomlValue, ToolListPane,
-    TranscriptReflowState, VecDeque, WrapErr, emit_project_config_warnings,
+    SessionSource, SessionSummary, SessionTelemetry, TelemetryAuthMode, TileManager, TomlValue,
+    ToolListPane, TranscriptReflowState, VecDeque, WrapErr, emit_project_config_warnings,
     normalize_harness_overrides_for_cwd, select, session_summary, tui, unbounded_channel,
 };
 use crate::pager_overlay::Overlay;
@@ -52,6 +52,36 @@ impl App {
             session_telemetry: self.session_telemetry.clone(),
             halluacinate: None,
             resumed_session: None,
+        }
+    }
+
+    pub(super) fn current_session_summary(&self) -> Option<SessionSummary> {
+        session_summary(
+            self.chat_widget.token_usage(),
+            self.chat_widget.process_id(),
+            self.chat_widget.process_name(),
+        )
+    }
+
+    pub(super) fn adopt_existing_process(
+        &mut self,
+        tui: &mut tui::Tui,
+        new_process: chaos_kern::NewProcess,
+        summary: Option<SessionSummary>,
+    ) {
+        let mut init = self.chatwidget_init_for_forked_or_resumed_process(tui, self.config.clone());
+        init.model = self.config.model.clone();
+        let (_, process, session_configured) = new_process.into_parts();
+        init.halluacinate = process.halluacinate_handle();
+        self.chat_widget = ChatWidget::new_from_existing(init, process, session_configured);
+        self.reset_events_and_add_summary(summary);
+    }
+
+    fn reset_events_and_add_summary(&mut self, summary: Option<SessionSummary>) {
+        self.reset_process_event_state();
+        if let Some(summary) = summary {
+            self.chat_widget
+                .add_plain_history_lines(summary.into_lines());
         }
     }
 
@@ -120,11 +150,7 @@ impl App {
             self.chat_widget.current_model().to_string()
         };
         let config = self.fresh_session_config();
-        let summary = session_summary(
-            self.chat_widget.token_usage(),
-            self.chat_widget.process_id(),
-            self.chat_widget.process_name(),
-        );
+        let summary = self.current_session_summary();
         self.shutdown_current_process().await;
         self.shutdown_all_processes().await;
         let init = crate::chatwidget::ChatWidgetInit {
@@ -143,11 +169,7 @@ impl App {
             resumed_session: None,
         };
         self.chat_widget = ChatWidget::new(init, self.server.clone());
-        self.reset_process_event_state();
-        if let Some(summary) = summary {
-            self.chat_widget
-                .add_plain_history_lines(summary.into_lines());
-        }
+        self.reset_events_and_add_summary(summary);
         tui.frame_requester().schedule_frame();
     }
 

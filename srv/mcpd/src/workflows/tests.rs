@@ -1,7 +1,6 @@
 use crate::{McpServerHandle, build_server, workflow_app};
 use anyhow::{Context, Result};
 use chaos_argv::Arg0DispatchPaths;
-use chaos_kern::config::{ConfigBuilder, ConfigOverrides};
 use mcp_host::prelude::Server;
 use mcp_host::protocol::types::JsonRpcRequest;
 use serde_json::{Value, json};
@@ -10,18 +9,9 @@ use std::time::Duration;
 
 async fn factory(home: &tempfile::TempDir) -> Result<McpServerHandle> {
     // In-process journal: these tests cover the MCP surface, not journald.
-    chaos_kern::test_support::bootstrap_sqlite(home.path())?;
-    let mut config = ConfigBuilder::default()
-        .chaos_home(home.path().to_path_buf())
-        .harness_overrides(ConfigOverrides {
-            cwd: Some(home.path().to_path_buf()),
-            ..Default::default()
-        })
-        .build()
-        .await?;
     // Offline catalog/configuration only; none of these tests executes a leaf
     // that can invoke a model, shell, MCP child, or external service.
-    config.clamp = true;
+    let config = crate::tests::clamped_config(home.path()).await?;
     Ok(build_server(
         Arc::new(config),
         Arg0DispatchPaths {

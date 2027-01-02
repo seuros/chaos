@@ -57,6 +57,20 @@ async fn last_turn_diff(chaos: &Process) -> Option<String> {
     last_diff
 }
 
+async fn saw_turn_diff_before_completion(chaos: &Process) -> bool {
+    let mut saw_turn_diff = false;
+    wait_for_event(chaos, |event| match event {
+        EventMsg::TurnDiff(_) => {
+            saw_turn_diff = true;
+            false
+        }
+        EventMsg::TurnComplete(_) => true,
+        _ => false,
+    })
+    .await;
+    saw_turn_diff
+}
+
 async fn apply_patch_harness_with(
     configure: impl FnOnce(TestChaosBuilder) -> TestChaosBuilder,
 ) -> Result<TestChaosHarness> {
@@ -273,16 +287,7 @@ async fn apply_patch_cli_move_without_content_change_has_no_turn_diff(
         ))
         .await?;
 
-    let mut saw_turn_diff = false;
-    wait_for_event(&chaos, |event| match event {
-        EventMsg::TurnDiff(_) => {
-            saw_turn_diff = true;
-            false
-        }
-        EventMsg::TurnComplete(_) => true,
-        _ => false,
-    })
-    .await;
+    let saw_turn_diff = saw_turn_diff_before_completion(&chaos).await;
 
     assert!(!saw_turn_diff, "pure rename should not emit a turn diff");
     assert!(!original.exists());
@@ -878,16 +883,7 @@ async fn apply_patch_shell_command_failure_propagates_error_and_skips_diff() -> 
         ))
         .await?;
 
-    let mut saw_turn_diff = false;
-    wait_for_event(&chaos, |event| match event {
-        EventMsg::TurnDiff(_) => {
-            saw_turn_diff = true;
-            false
-        }
-        EventMsg::TurnComplete(_) => true,
-        _ => false,
-    })
-    .await;
+    let saw_turn_diff = saw_turn_diff_before_completion(&chaos).await;
 
     assert!(
         !saw_turn_diff,

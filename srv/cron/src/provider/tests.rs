@@ -2,6 +2,7 @@ use super::BackendCronStorage;
 use super::CreateJobParams;
 use super::CronScope;
 use super::CronStorage;
+use crate::test_support::sqlite_provider;
 use crate::tests::TEST_DATABASE_URL_ENV;
 use crate::tests::daily_schedule_json;
 use crate::tests::postgres_test_url;
@@ -20,11 +21,7 @@ impl std::fmt::Debug for BackendCronStorage {
 
 #[tokio::test]
 async fn backend_cron_storage_selects_sqlite_provider() {
-    let temp_dir = tempfile::tempdir().expect("create temp dir");
-
-    let vfs = ChaosVfs::from_config(MountConfig::sqlite_home(temp_dir.path()))
-        .await
-        .expect("open sqlite home");
+    let (temp_dir, vfs) = sqlite_provider().await;
 
     let storage = BackendCronStorage::from_provider(&vfs);
     std::assert_matches!(

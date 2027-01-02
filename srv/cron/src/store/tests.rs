@@ -11,6 +11,22 @@ async fn open_postgres_store() -> Option<(PgPool, PostgresCronStore)> {
     Some((pool.clone(), PostgresCronStore::new(pool)))
 }
 
+async fn open_sqlite_pool() -> (tempfile::TempDir, SqlitePool) {
+    let temp_dir = tempfile::tempdir().expect("create temp dir");
+    let pool = chaos_proc::open_runtime_db(temp_dir.path())
+        .await
+        .expect("open runtime db");
+    (temp_dir, pool)
+}
+
+async fn get_job(store: &CronStore, id: &str) -> CronJob {
+    store
+        .get(id)
+        .await
+        .expect("get cron job")
+        .expect("job exists")
+}
+
 /// A project path only this test owns. The table is shared with whatever
 /// else runs against the same database, so a test reads back its own rows
 /// rather than the whole table.
@@ -31,10 +47,7 @@ fn test_params(name: &str) -> CreateJobParams {
 
 #[tokio::test]
 async fn create_uses_short_hex_ids() {
-    let temp_dir = tempfile::tempdir().expect("create temp dir");
-    let pool = chaos_proc::open_runtime_db(temp_dir.path())
-        .await
-        .expect("open runtime db");
+    let (_temp_dir, pool) = open_sqlite_pool().await;
     let store = CronStore::new(pool);
 
     let job = store
@@ -51,10 +64,7 @@ async fn create_uses_short_hex_ids() {
 
 #[tokio::test]
 async fn create_retries_on_id_collision() {
-    let temp_dir = tempfile::tempdir().expect("create temp dir");
-    let pool = chaos_proc::open_runtime_db(temp_dir.path())
-        .await
-        .expect("open runtime db");
+    let (_temp_dir, pool) = open_sqlite_pool().await;
     let store = CronStore::new(pool);
 
     let first = store
@@ -76,10 +86,7 @@ async fn create_retries_on_id_collision() {
 
 #[tokio::test]
 async fn session_scoped_jobs_round_trip_session_id() {
-    let temp_dir = tempfile::tempdir().expect("create temp dir");
-    let pool = chaos_proc::open_runtime_db(temp_dir.path())
-        .await
-        .expect("open runtime db");
+    let (_temp_dir, pool) = open_sqlite_pool().await;
     let store = CronStore::new(pool.clone());
 
     let mut params = CreateJobParams::shell(
@@ -108,11 +115,7 @@ async fn session_scoped_jobs_round_trip_session_id() {
             .is_none()
     );
 
-    let fetched = store
-        .get(&job.id)
-        .await
-        .expect("get cron job")
-        .expect("job exists");
+    let fetched = get_job(&store, &job.id).await;
     assert_eq!(fetched.session_id.as_deref(), Some("session-123"));
     assert_eq!(fetched.execution_policy, params.execution_policy);
 
@@ -134,10 +137,7 @@ async fn session_scoped_jobs_round_trip_session_id() {
 
 #[tokio::test]
 async fn enabled_jobs_can_clear_next_run_at_after_running() {
-    let temp_dir = tempfile::tempdir().expect("create temp dir");
-    let pool = chaos_proc::open_runtime_db(temp_dir.path())
-        .await
-        .expect("open runtime db");
+    let (_temp_dir, pool) = open_sqlite_pool().await;
     let store = CronStore::new(pool);
 
     let job = store
@@ -158,11 +158,7 @@ async fn enabled_jobs_can_clear_next_run_at_after_running() {
             .expect("stale mark_run is refused")
     );
 
-    let refreshed = store
-        .get(&job.id)
-        .await
-        .expect("get cron job")
-        .expect("job exists");
+    let refreshed = get_job(&store, &job.id).await;
     assert!(refreshed.enabled, "job should remain enabled");
     assert!(
         refreshed.last_run_at.is_some(),
@@ -173,10 +169,7 @@ async fn enabled_jobs_can_clear_next_run_at_after_running() {
 
 #[tokio::test]
 async fn enabling_an_already_enabled_job_preserves_next_run_at() {
-    let temp_dir = tempfile::tempdir().expect("create temp dir");
-    let pool = chaos_proc::open_runtime_db(temp_dir.path())
-        .await
-        .expect("open runtime db");
+    let (_temp_dir, pool) = open_sqlite_pool().await;
     let store = CronStore::new(pool.clone());
 
     let job = store
@@ -197,11 +190,7 @@ async fn enabling_an_already_enabled_job_preserves_next_run_at() {
         .await
         .expect("re-enable already enabled job");
 
-    let refreshed = store
-        .get(&job.id)
-        .await
-        .expect("get cron job")
-        .expect("job exists");
+    let refreshed = get_job(&store, &job.id).await;
     assert!(refreshed.enabled, "job should remain enabled");
     assert_eq!(refreshed.next_run_at, Some(expected_next_run_at));
 }

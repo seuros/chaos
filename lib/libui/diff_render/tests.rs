@@ -1,4 +1,5 @@
 use super::*;
+use crate::render::line_utils::line_plain_text;
 use crate::test_support::render_test_backend_debug;
 macro_rules! assert_snapshot {
     ($($arg:tt)*) => {
@@ -71,12 +72,7 @@ fn line_display_width(line: &ratatui::text::Line<'static>) -> usize {
 fn snapshot_lines_text(name: &str, lines: &[ratatui::text::Line<'static>]) {
     let text = lines
         .iter()
-        .map(|l| {
-            l.spans
-                .iter()
-                .map(|s| s.content.as_ref())
-                .collect::<String>()
-        })
+        .map(line_plain_text)
         .map(|s| s.trim_end().to_string())
         .collect::<Vec<_>>()
         .join("\n");

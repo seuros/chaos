@@ -17,11 +17,7 @@ fn inspector_split_preserves_chat_focus_and_respects_visibility() {
     tiles.render(area, &mut buf);
     assert!(tiles.is_single_pane());
     assert!(!tiles.needs_inline_history_restore());
-    let text: String = buf
-        .content
-        .iter()
-        .map(ratatui::buffer::Cell::symbol)
-        .collect();
+    let text: String = crate::tests::buffer_symbols(&buf);
     for name in [PANE_CHAT, PANE_TOOL_LIST, PANE_INSPECTOR] {
         assert!(text.contains(name));
     }

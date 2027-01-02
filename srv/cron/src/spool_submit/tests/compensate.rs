@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use super::*;
-use chaos_vfs::MountConfig;
 use sqlx::Row;
 
 use crate::provider::BackendCronStorage;
@@ -44,18 +43,12 @@ impl SubmitEffects for FailInsertSubmitted<'_> {
 
 #[tokio::test]
 async fn failed_insert_submitted_cancels_the_provider_batch() {
-    let tmp = tempfile::tempdir().expect("tmp");
-    let provider = ChaosVfs::from_config(MountConfig::sqlite_home(tmp.path()))
-        .await
-        .expect("provider");
+    let (_tmp, provider) = sqlite_provider().await;
     let pool = provider.sqlite_pool().expect("sqlite pool");
     let store = BackendSpoolStore::from_provider(&provider);
     let cron = BackendCronStorage::from_provider(&provider);
 
-    let backend = Arc::new(RecordingBackend::new());
-    let recorder = backend.clone();
-    let mut registry = SpoolRegistry::new();
-    registry.register(backend);
+    let (recorder, registry) = recording_registry();
 
     let effects = StoreEffects::new(
         &registry,
@@ -109,10 +102,7 @@ async fn failed_insert_submitted_cancels_the_provider_batch() {
 
 #[tokio::test]
 async fn completed_submit_clears_saga_and_wires_poll_row() {
-    let tmp = tempfile::tempdir().expect("tmp");
-    let provider = ChaosVfs::from_config(MountConfig::sqlite_home(tmp.path()))
-        .await
-        .expect("provider");
+    let (_tmp, provider) = sqlite_provider().await;
     let pool = provider.sqlite_pool().expect("sqlite pool");
     let store = BackendSpoolStore::from_provider(&provider);
     let cron = BackendCronStorage::from_provider(&provider);

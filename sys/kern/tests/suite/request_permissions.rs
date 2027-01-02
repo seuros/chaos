@@ -63,16 +63,41 @@ fn assert_linux_split_filesystem_rejection(
     );
 }
 
+fn assert_touch_result(result: &CommandResult, requested_write: &Path, call_id: &str) {
+    if cfg!(target_os = "linux") {
+        assert_linux_split_filesystem_rejection(result, requested_write, call_id);
+    } else {
+        assert!(
+            result.exit_code.is_none() || result.exit_code == Some(0),
+            "unexpected exit code/output: {:?} {}",
+            result.exit_code,
+            result.stdout
+        );
+        assert!(
+            requested_write.exists(),
+            "touch command should create requested path"
+        );
+    }
+}
+
+async fn approve_exec_and_complete(
+    test: &TestChaos,
+    approval: &chaos_ipc::protocol::ExecApprovalRequestEvent,
+) -> Result<()> {
+    test.process
+        .submit(Op::ExecApproval {
+            id: approval.effective_approval_id(),
+            turn_id: None,
+            decision: ReviewDecision::Approved,
+        })
+        .await?;
+    wait_for_completion(&test.process).await;
+    Ok(())
+}
+
 async fn approve_exec_if_requested(test: &TestChaos) -> Result<()> {
     if let Some(approval) = wait_for_exec_approval_or_completion(test).await {
-        test.process
-            .submit(Op::ExecApproval {
-                id: approval.effective_approval_id(),
-                turn_id: None,
-                decision: ReviewDecision::Approved,
-            })
-            .await?;
-        wait_for_completion(&test.process).await;
+        approve_exec_and_complete(test, &approval).await?;
     }
     Ok(())
 }
@@ -132,30 +157,10 @@ async fn with_additional_permissions_requires_approval_under_on_request() -> Res
         approval.additional_permissions,
         Some(requested_permissions.clone())
     );
-    test.process
-        .submit(Op::ExecApproval {
-            id: approval.effective_approval_id(),
-            turn_id: None,
-            decision: ReviewDecision::Approved,
-        })
-        .await?;
-    wait_for_completion(&test.process).await;
+    approve_exec_and_complete(&test, &approval).await?;
 
     let result = parse_result(&results.single_request().function_call_output(call_id));
-    if cfg!(target_os = "linux") {
-        assert_linux_split_filesystem_rejection(&result, &requested_write, call_id);
-    } else {
-        assert!(
-            result.exit_code.is_none() || result.exit_code == Some(0),
-            "unexpected exit code/output: {:?} {}",
-            result.exit_code,
-            result.stdout
-        );
-        assert!(
-            requested_write.exists(),
-            "touch command should create requested path"
-        );
-    }
+    assert_touch_result(&result, &requested_write, call_id);
 
     Ok(())
 }
@@ -300,30 +305,10 @@ async fn relative_additional_permissions_resolve_against_tool_workdir() -> Resul
         approval.additional_permissions,
         Some(expected_permissions.clone())
     );
-    test.process
-        .submit(Op::ExecApproval {
-            id: approval.effective_approval_id(),
-            turn_id: None,
-            decision: ReviewDecision::Approved,
-        })
-        .await?;
-    wait_for_completion(&test.process).await;
+    approve_exec_and_complete(&test, &approval).await?;
 
     let result = parse_result(&results.single_request().function_call_output(call_id));
-    if cfg!(target_os = "linux") {
-        assert_linux_split_filesystem_rejection(&result, &requested_write, call_id);
-    } else {
-        assert!(
-            result.exit_code.is_none() || result.exit_code == Some(0),
-            "unexpected exit code/output: {:?} {}",
-            result.exit_code,
-            result.stdout
-        );
-        assert!(
-            requested_write.exists(),
-            "touch command should create requested path"
-        );
-    }
+    assert_touch_result(&result, &requested_write, call_id);
 
     Ok(())
 }
@@ -388,14 +373,7 @@ async fn read_only_with_additional_permissions_does_not_widen_to_unrequested_cwd
         approval.additional_permissions,
         Some(requested_permissions.clone())
     );
-    test.process
-        .submit(Op::ExecApproval {
-            id: approval.effective_approval_id(),
-            turn_id: None,
-            decision: ReviewDecision::Approved,
-        })
-        .await?;
-    wait_for_completion(&test.process).await;
+    approve_exec_and_complete(&test, &approval).await?;
 
     let result = parse_result(&results.single_request().function_call_output(call_id));
     assert!(
@@ -479,14 +457,7 @@ async fn read_only_with_additional_permissions_does_not_widen_to_unrequested_tmp
         approval.additional_permissions,
         Some(requested_permissions.clone())
     );
-    test.process
-        .submit(Op::ExecApproval {
-            id: approval.effective_approval_id(),
-            turn_id: None,
-            decision: ReviewDecision::Approved,
-        })
-        .await?;
-    wait_for_completion(&test.process).await;
+    approve_exec_and_complete(&test, &approval).await?;
 
     let result = parse_result(&results.single_request().function_call_output(call_id));
     assert!(
@@ -578,14 +549,7 @@ async fn workspace_write_with_additional_permissions_can_write_outside_cwd() -> 
         approval.additional_permissions,
         Some(normalized_requested_permissions.into())
     );
-    test.process
-        .submit(Op::ExecApproval {
-            id: approval.effective_approval_id(),
-            turn_id: None,
-            decision: ReviewDecision::Approved,
-        })
-        .await?;
-    wait_for_completion(&test.process).await;
+    approve_exec_and_complete(&test, &approval).await?;
 
     let result = parse_result(&results.single_request().function_call_output(call_id));
     assert!(
@@ -780,14 +744,7 @@ async fn request_permissions_grants_apply_to_later_exec_command_calls() -> Resul
             approval.additional_permissions,
             Some(normalized_requested_permissions.clone().into())
         );
-        test.process
-            .submit(Op::ExecApproval {
-                id: approval.effective_approval_id(),
-                turn_id: None,
-                decision: ReviewDecision::Approved,
-            })
-            .await?;
-        wait_for_completion(&test.process).await;
+        approve_exec_and_complete(&test, &approval).await?;
     }
 
     let exec_output = responses
@@ -1115,14 +1072,7 @@ async fn partial_request_permissions_grants_do_not_preapprove_new_permissions() 
     expected_writes.sort_by_key(|path| path.display().to_string());
 
     assert_eq!(approval_writes, expected_writes);
-    test.process
-        .submit(Op::ExecApproval {
-            id: approval.effective_approval_id(),
-            turn_id: None,
-            decision: ReviewDecision::Approved,
-        })
-        .await?;
-    wait_for_completion(&test.process).await;
+    approve_exec_and_complete(&test, &approval).await?;
 
     let exec_output = responses
         .function_call_output_text("exec-call")
@@ -1323,23 +1273,7 @@ async fn request_permissions_session_grants_carry_across_turns() -> Result<()> {
     )
     .await?;
 
-    let completion_event = wait_for_event(&test.process, |event| {
-        matches!(
-            event,
-            EventMsg::ExecApprovalRequest(_) | EventMsg::TurnComplete(_)
-        )
-    })
-    .await;
-    if let EventMsg::ExecApprovalRequest(approval) = completion_event {
-        test.process
-            .submit(Op::ExecApproval {
-                id: approval.effective_approval_id(),
-                turn_id: None,
-                decision: ReviewDecision::Approved,
-            })
-            .await?;
-        wait_for_completion(&test.process).await;
-    }
+    approve_exec_if_requested(&test).await?;
 
     let exec_output = second_turn
         .function_call_output_text("exec-call")

@@ -4,7 +4,12 @@ use chaos_which::CargoBinError;
 use ctor::ctor;
 use tempfile::TempDir;
 
+use chaos_ipc::config_types::CollaborationMode;
+use chaos_ipc::config_types::ModeKind;
+use chaos_ipc::config_types::Personality;
 use chaos_ipc::config_types::ServiceTier;
+use chaos_ipc::config_types::Settings;
+use chaos_ipc::openai_models::ReasoningEffort;
 use chaos_ipc::permissions::SocketPolicy;
 use chaos_ipc::permissions::VfsPolicy;
 use chaos_ipc::protocol::ApprovalPolicy;
@@ -18,6 +23,7 @@ use chaos_kern::config::ConfigOverrides;
 use chaos_kern::config::types::McpServerConfig;
 use chaos_kern::config::types::McpServerTransportConfig;
 use chaos_realpath::AbsolutePathBuf;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -184,6 +190,32 @@ where
     matcher(&ev).unwrap()
 }
 
+pub async fn wait_for_exec_command_begin(
+    chaos: &Process,
+    call_id: &str,
+) -> chaos_ipc::protocol::ExecCommandBeginEvent {
+    wait_for_event_match(chaos, |msg| match msg {
+        chaos_ipc::protocol::EventMsg::ExecCommandBegin(event) if event.call_id == call_id => {
+            Some(event.clone())
+        }
+        _ => None,
+    })
+    .await
+}
+
+pub async fn wait_for_exec_command_end(
+    chaos: &Process,
+    call_id: &str,
+) -> chaos_ipc::protocol::ExecCommandEndEvent {
+    wait_for_event_match(chaos, |msg| match msg {
+        chaos_ipc::protocol::EventMsg::ExecCommandEnd(event) if event.call_id == call_id => {
+            Some(event.clone())
+        }
+        _ => None,
+    })
+    .await
+}
+
 pub fn mcp_server_config(
     transport: McpServerTransportConfig,
     startup_timeout: Duration,
@@ -202,6 +234,23 @@ pub fn mcp_server_config(
         r#type: None,
         oauth: None,
     }
+}
+
+pub fn stdio_mcp_server_config(
+    command: String,
+    env: Option<HashMap<String, String>>,
+    env_vars: Vec<String>,
+) -> McpServerConfig {
+    mcp_server_config(
+        McpServerTransportConfig::Stdio {
+            command,
+            args: Vec::new(),
+            env,
+            env_vars,
+            cwd: None,
+        },
+        Duration::from_secs(10),
+    )
 }
 
 pub fn insert_mcp_server(config: &mut Config, server_name: &str, server: McpServerConfig) {
@@ -233,7 +282,53 @@ pub fn user_turn(
         sandbox_policy,
         model,
         /*service_tier*/ None,
+        /*collaboration_mode*/ None,
     )
+}
+
+pub fn user_turn_in_mode(
+    items: Vec<UserInput>,
+    cwd: impl Into<PathBuf>,
+    model: String,
+    mode: ModeKind,
+) -> Op {
+    let collaboration_mode = CollaborationMode {
+        mode,
+        settings: Settings {
+            model: model.clone(),
+            reasoning_effort: None,
+            developer_instructions: None,
+        },
+    };
+    user_turn_with_context(
+        items,
+        cwd,
+        ApprovalPolicy::Headless,
+        &SandboxPolicy::RootAccess,
+        model,
+        /*service_tier*/ None,
+        Some(collaboration_mode),
+    )
+}
+
+pub fn override_model(
+    model: &str,
+    effort: Option<ReasoningEffort>,
+    personality: Option<Personality>,
+) -> Op {
+    Op::OverrideTurnContext {
+        cwd: None,
+        approval_policy: None,
+        approvals_reviewer: None,
+        sandbox_policy: None,
+
+        model: Some(model.to_string()),
+        effort: effort.map(Some),
+        summary: None,
+        service_tier: None,
+        collaboration_mode: None,
+        personality,
+    }
 }
 
 pub(crate) fn user_turn_with_context(
@@ -243,6 +338,7 @@ pub(crate) fn user_turn_with_context(
     sandbox_policy: &SandboxPolicy,
     model: String,
     service_tier: Option<Option<ServiceTier>>,
+    collaboration_mode: Option<CollaborationMode>,
 ) -> Op {
     let cwd = cwd.into();
     Op::UserTurn {
@@ -256,7 +352,7 @@ pub(crate) fn user_turn_with_context(
         effort: None,
         summary: None,
         service_tier,
-        collaboration_mode: None,
+        collaboration_mode,
         personality: None,
     }
 }

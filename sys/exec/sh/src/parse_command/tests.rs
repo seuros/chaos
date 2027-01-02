@@ -1,4 +1,5 @@
 use super::*;
+use crate::vec_str;
 use pretty_assertions::assert_eq;
 use shlex::split as shlex_split;
 use std::path::PathBuf;
@@ -8,13 +9,20 @@ fn shlex_split_safe(s: &str) -> Vec<String> {
     shlex_split(s).unwrap_or_else(|| s.split_whitespace().map(ToString::to_string).collect())
 }
 
-fn vec_str(args: &[&str]) -> Vec<String> {
-    args.iter().map(ToString::to_string).collect()
-}
-
 fn assert_parsed(args: &[String], expected: Vec<ParsedCommand>) {
     let out = parse_command(args);
     assert_eq!(out, expected);
+}
+
+fn assert_search(cmd: &str, query: Option<&str>, path: Option<&str>) {
+    assert_parsed(
+        &shlex_split_safe(cmd),
+        vec![ParsedCommand::Search {
+            cmd: cmd.to_string(),
+            query: query.map(ToString::to_string),
+            path: path.map(ToString::to_string),
+        }],
+    );
 }
 
 fn assert_shell_lc_read(shell: &str, inner: &str, name: &str, path: &str) {
@@ -116,22 +124,8 @@ fn git_status_is_unknown() {
 }
 
 fn supports_git_grep_and_ls_files() {
-    assert_parsed(
-        &shlex_split_safe("git grep TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "git grep TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
-    );
-    assert_parsed(
-        &shlex_split_safe("git grep -l TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "git grep -l TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
-    );
+    assert_search("git grep TODO src", Some("TODO"), Some("src"));
+    assert_search("git grep -l TODO src", Some("TODO"), Some("src"));
     assert_parsed(
         &shlex_split_safe("git ls-files"),
         vec![ParsedCommand::ListFiles {
@@ -266,46 +260,19 @@ fn collapses_pipeline_with_helper_when_later_stage_is_unknown() {
 }
 
 fn rg_files_with_matches_flags_are_search() {
-    assert_parsed(
-        &shlex_split_safe("rg -l TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "rg -l TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
+    assert_search("rg -l TODO src", Some("TODO"), Some("src"));
+    assert_search(
+        "rg --files-with-matches TODO src",
+        Some("TODO"),
+        Some("src"),
     );
-    assert_parsed(
-        &shlex_split_safe("rg --files-with-matches TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "rg --files-with-matches TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
+    assert_search("rg -L TODO src", Some("TODO"), Some("src"));
+    assert_search(
+        "rg --files-without-match TODO src",
+        Some("TODO"),
+        Some("src"),
     );
-    assert_parsed(
-        &shlex_split_safe("rg -L TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "rg -L TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
-    );
-    assert_parsed(
-        &shlex_split_safe("rg --files-without-match TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "rg --files-without-match TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
-    );
-    assert_parsed(
-        &shlex_split_safe("rga -l TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "rga -l TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
-    );
+    assert_search("rga -l TODO src", Some("TODO"), Some("src"));
 }
 
 fn supports_cat() {
@@ -514,70 +481,29 @@ fn supports_grep_recursive_specific_file() {
 }
 
 fn supports_egrep_and_fgrep() {
-    assert_parsed(
-        &shlex_split_safe("egrep -R TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "egrep -R TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
-    );
-    assert_parsed(
-        &shlex_split_safe("fgrep -l TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "fgrep -l TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
-    );
+    assert_search("egrep -R TODO src", Some("TODO"), Some("src"));
+    assert_search("fgrep -l TODO src", Some("TODO"), Some("src"));
 }
 
 fn grep_files_with_matches_flags_are_search() {
-    assert_parsed(
-        &shlex_split_safe("grep -l TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "grep -l TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
+    assert_search("grep -l TODO src", Some("TODO"), Some("src"));
+    assert_search(
+        "grep --files-with-matches TODO src",
+        Some("TODO"),
+        Some("src"),
     );
-    assert_parsed(
-        &shlex_split_safe("grep --files-with-matches TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "grep --files-with-matches TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
-    );
-    assert_parsed(
-        &shlex_split_safe("grep -L TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "grep -L TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
-    );
-    assert_parsed(
-        &shlex_split_safe("grep --files-without-match TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "grep --files-without-match TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
+    assert_search("grep -L TODO src", Some("TODO"), Some("src"));
+    assert_search(
+        "grep --files-without-match TODO src",
+        Some("TODO"),
+        Some("src"),
     );
 }
 
 fn supports_grep_query_with_slashes_not_shortened() {
     // Query strings may contain slashes and should not be shortened to the basename.
     // Previously, grep queries were passed through short_display_path, which is incorrect.
-    assert_parsed(
-        &shlex_split_safe("grep -R src/main.rs -n ."),
-        vec![ParsedCommand::Search {
-            cmd: "grep -R src/main.rs -n .".to_string(),
-            query: Some("src/main.rs".to_string()),
-            path: Some(".".to_string()),
-        }],
-    );
+    assert_search("grep -R src/main.rs -n .", Some("src/main.rs"), Some("."));
 }
 
 fn supports_grep_weird_backtick_in_query() {
@@ -880,76 +806,20 @@ fn tail_with_no_space() {
 }
 
 fn grep_with_query_and_path() {
-    assert_parsed(
-        &shlex_split_safe("grep -R TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "grep -R TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
-    );
+    assert_search("grep -R TODO src", Some("TODO"), Some("src"));
 }
 
 fn supports_ag_ack_pt_rga() {
-    assert_parsed(
-        &shlex_split_safe("ag TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "ag TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
-    );
-    assert_parsed(
-        &shlex_split_safe("ack TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "ack TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
-    );
-    assert_parsed(
-        &shlex_split_safe("pt TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "pt TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
-    );
-    assert_parsed(
-        &shlex_split_safe("rga TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "rga TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
-    );
+    assert_search("ag TODO src", Some("TODO"), Some("src"));
+    assert_search("ack TODO src", Some("TODO"), Some("src"));
+    assert_search("pt TODO src", Some("TODO"), Some("src"));
+    assert_search("rga TODO src", Some("TODO"), Some("src"));
 }
 
 fn ag_ack_pt_files_with_matches_flags_are_search() {
-    assert_parsed(
-        &shlex_split_safe("ag -l TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "ag -l TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
-    );
-    assert_parsed(
-        &shlex_split_safe("ack -l TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "ack -l TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
-    );
-    assert_parsed(
-        &shlex_split_safe("pt -l TODO src"),
-        vec![ParsedCommand::Search {
-            cmd: "pt -l TODO src".to_string(),
-            query: Some("TODO".to_string()),
-            path: Some("src".to_string()),
-        }],
-    );
+    assert_search("ag -l TODO src", Some("TODO"), Some("src"));
+    assert_search("ack -l TODO src", Some("TODO"), Some("src"));
+    assert_search("pt -l TODO src", Some("TODO"), Some("src"));
 }
 
 fn rg_with_equals_style_flags() {
@@ -1017,25 +887,11 @@ fn fd_file_finder_variants() {
     );
 
     // fd with query and path should capture both
-    assert_parsed(
-        &shlex_split_safe("fd main src"),
-        vec![ParsedCommand::Search {
-            cmd: "fd main src".to_string(),
-            query: Some("main".to_string()),
-            path: Some("src".to_string()),
-        }],
-    );
+    assert_search("fd main src", Some("main"), Some("src"));
 }
 
 fn find_basic_name_filter() {
-    assert_parsed(
-        &shlex_split_safe("find . -name '*.rs'"),
-        vec![ParsedCommand::Search {
-            cmd: "find . -name '*.rs'".to_string(),
-            query: Some("*.rs".to_string()),
-            path: Some(".".to_string()),
-        }],
-    );
+    assert_search("find . -name '*.rs'", Some("*.rs"), Some("."));
 }
 
 fn find_type_only_path() {

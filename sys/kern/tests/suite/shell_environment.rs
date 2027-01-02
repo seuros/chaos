@@ -44,17 +44,20 @@ async fn run_tool_turn(
     .context("timed out waiting for shell environment tool output")
 }
 
+async fn configured_environment_harness() -> Result<TestChaosHarness> {
+    TestChaosHarness::with_builder(test_chaos().with_model(TEST_MODEL).with_config(|config| {
+        config.permissions.shell_environment_policy.r#set.insert(
+            "CHAOS_ENVIRONMENT_TEST".to_string(),
+            "configured".to_string(),
+        );
+    }))
+    .await
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shell_command_uses_configured_environment_without_snapshot_files() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    let harness =
-        TestChaosHarness::with_builder(test_chaos().with_model(TEST_MODEL).with_config(|config| {
-            config.permissions.shell_environment_policy.r#set.insert(
-                "CHAOS_ENVIRONMENT_TEST".to_string(),
-                "configured".to_string(),
-            );
-        }))
-        .await?;
+    let harness = configured_environment_harness().await?;
     let chaos_home = harness.test().home.path().to_path_buf();
 
     let output = run_tool_turn(
@@ -78,14 +81,7 @@ async fn shell_command_uses_configured_environment_without_snapshot_files() -> R
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn exec_uses_configured_environment_without_snapshot_files() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    let harness =
-        TestChaosHarness::with_builder(test_chaos().with_model(TEST_MODEL).with_config(|config| {
-            config.permissions.shell_environment_policy.r#set.insert(
-                "CHAOS_ENVIRONMENT_TEST".to_string(),
-                "configured".to_string(),
-            );
-        }))
-        .await?;
+    let harness = configured_environment_harness().await?;
     let chaos_home = harness.test().home.path().to_path_buf();
 
     let output = run_tool_turn(

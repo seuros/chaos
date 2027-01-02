@@ -1265,10 +1265,9 @@ async fn run_scenario(scenario: &ScenarioSpec) -> Result<()> {
     let model_override = scenario.model_override;
     let model = model_override.unwrap_or("gpt-5.1");
 
-    let mut builder = test_chaos().with_model(model).with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config.permissions.sandbox_policy = Constrained::allow_any(sandbox_policy);
-    });
+    let mut builder = test_chaos()
+        .with_model(model)
+        .with_policies(approval_policy, sandbox_policy);
     let test = builder.build(&server).await?;
 
     let call_id = scenario.name;

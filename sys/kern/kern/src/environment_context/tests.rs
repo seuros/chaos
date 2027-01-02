@@ -3,8 +3,23 @@ use chaos_test_support::test_path_buf;
 use pretty_assertions::assert_eq;
 
 fn fake_shell() -> Shell {
+    shell_at("/bin/bash")
+}
+
+fn context_at(cwd: &str) -> EnvironmentContext {
+    EnvironmentContext::new(
+        Some(PathBuf::from(cwd)),
+        fake_shell(),
+        None,
+        None,
+        None,
+        None,
+    )
+}
+
+fn shell_at(path: &str) -> Shell {
     Shell {
-        shell_path: PathBuf::from("/bin/bash"),
+        shell_path: PathBuf::from(path),
         version: None,
         shell_environment: crate::shell::empty_shell_environment_receiver(),
     }
@@ -109,43 +124,15 @@ fn serialize_full_access_environment_context() {
 
 #[test]
 fn equals_except_shell_compares_cwd() {
-    let context1 = EnvironmentContext::new(
-        Some(PathBuf::from("/repo")),
-        fake_shell(),
-        None,
-        None,
-        None,
-        None,
-    );
-    let context2 = EnvironmentContext::new(
-        Some(PathBuf::from("/repo")),
-        fake_shell(),
-        None,
-        None,
-        None,
-        None,
-    );
+    let context1 = context_at("/repo");
+    let context2 = context_at("/repo");
     assert!(context1.equals_except_shell(&context2));
 }
 
 #[test]
 fn equals_except_shell_compares_cwd_differences() {
-    let context1 = EnvironmentContext::new(
-        Some(PathBuf::from("/repo1")),
-        fake_shell(),
-        None,
-        None,
-        None,
-        None,
-    );
-    let context2 = EnvironmentContext::new(
-        Some(PathBuf::from("/repo2")),
-        fake_shell(),
-        None,
-        None,
-        None,
-        None,
-    );
+    let context1 = context_at("/repo1");
+    let context2 = context_at("/repo2");
 
     assert!(!context1.equals_except_shell(&context2));
 }
@@ -154,11 +141,7 @@ fn equals_except_shell_compares_cwd_differences() {
 fn equals_except_shell_ignores_shell() {
     let context1 = EnvironmentContext::new(
         Some(PathBuf::from("/repo")),
-        Shell {
-            shell_path: "/bin/bash".into(),
-            version: None,
-            shell_environment: crate::shell::empty_shell_environment_receiver(),
-        },
+        shell_at("/bin/bash"),
         None,
         None,
         None,
@@ -166,11 +149,7 @@ fn equals_except_shell_ignores_shell() {
     );
     let context2 = EnvironmentContext::new(
         Some(PathBuf::from("/repo")),
-        Shell {
-            shell_path: "/usr/local/bin/bash".into(),
-            version: None,
-            shell_environment: crate::shell::empty_shell_environment_receiver(),
-        },
+        shell_at("/usr/local/bin/bash"),
         None,
         None,
         None,
@@ -208,14 +187,7 @@ fn serialize_environment_context_with_subagents() {
 
 #[test]
 fn serialize_freebsd_current_platform_and_escape_environment_values() {
-    let mut context = EnvironmentContext::new(
-        Some(PathBuf::from("/repo & <work>")),
-        fake_shell(),
-        None,
-        None,
-        None,
-        None,
-    );
+    let mut context = context_at("/repo & <work>");
     context.platform = Some(PlatformContext {
         os: "freebsd".to_string(),
         os_version: Some("16-CURRENT".to_string()),

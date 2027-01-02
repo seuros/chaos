@@ -1,13 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
 use chaos_kern::test_support::text_input;
+use core_test_support::user_turn_in_mode;
 use core_test_support::wait_for_completion;
 use std::collections::HashMap;
 
-use chaos_ipc::config_types::CollaborationMode;
 use chaos_ipc::config_types::ModeKind;
-use chaos_ipc::config_types::Settings;
-use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::Op;
 use chaos_ipc::request_user_input::RequestUserInputAnswer;
@@ -114,30 +112,13 @@ async fn request_user_input_round_trip_for_mode(
     ]);
     let second_mock = responses::mount_sse_once(&server, second_response).await;
 
-    let session_model = session_configured.model.clone();
-
     chaos
-        .submit(Op::UserTurn {
-            items: text_input("please confirm"),
-            final_output_json_schema: None,
-            cwd: cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
-            model: session_model,
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: Some(CollaborationMode {
-                mode,
-                settings: Settings {
-                    model: session_configured.model.clone(),
-                    reasoning_effort: None,
-                    developer_instructions: None,
-                },
-            }),
-            personality: None,
-        })
+        .submit(user_turn_in_mode(
+            text_input("please confirm"),
+            cwd.path(),
+            session_configured.model.clone(),
+            mode,
+        ))
         .await?;
 
     let request = wait_for_event_match(&chaos, |event| match event {
@@ -271,27 +252,12 @@ async fn unattended_session_never_asks(mode: ModeKind) -> anyhow::Result<()> {
 
     let model = test.session_configured.model.clone();
     test.process
-        .submit(Op::UserTurn {
-            items: text_input("carry on"),
-            final_output_json_schema: None,
-            cwd: test.cwd.path().to_path_buf(),
-            approval_policy: ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
-            model: model.clone(),
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: Some(CollaborationMode {
-                mode,
-                settings: Settings {
-                    model,
-                    reasoning_effort: None,
-                    developer_instructions: None,
-                },
-            }),
-            personality: None,
-        })
+        .submit(user_turn_in_mode(
+            text_input("carry on"),
+            test.cwd.path(),
+            model,
+            mode,
+        ))
         .await?;
     let asked = wait_for_event_match(&test.process, |event| match event {
         EventMsg::RequestUserInput(_) => Some(true),

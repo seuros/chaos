@@ -23,15 +23,48 @@ use crate::model::OwnerId;
 use crate::model::ProcessRecord;
 use crate::store::JournalStore;
 use crate::store::{
-    check_archive_scope, granted_lease, timestamp_from_epoch_seconds, validate_sequences,
+    appended, check_archive_scope, check_next_seq, granted_lease, parse_process_id,
+    timestamp_from_epoch_seconds, validate_sequences,
 };
 
 use self::codec::process_row_to_record;
 use self::transactions::{
-    ensure_process_exists, ensure_process_exists_in_tx, insert_journal_entry, load_lease_row_in_tx,
-    next_seq_in_tx,
+    ensure_process_exists, insert_journal_entry, load_lease_row_in_tx, next_seq_in_tx,
 };
 use crate::resume;
+
+macro_rules! process_select_sql {
+    ($predicate:literal $(,)?) => {
+        concat!(
+            "SELECT
+                p.id,
+                p.parent_process_id,
+                p.fork_at_seq,
+                p.source_json,
+                COALESCE(
+                    (
+                        SELECT json_extract(j.payload_json, '$.payload.cwd')
+                        FROM journal_entries AS j
+                        WHERE j.process_id = p.id
+                          AND j.item_type = 'turn_context'
+                        ORDER BY j.seq DESC
+                        LIMIT 1
+                    ),
+                    p.cwd
+                ) AS cwd,
+                p.created_at,
+                p.updated_at,
+                p.archived_at,
+                p.title,
+                p.model_provider,
+                p.cli_version,
+                p.agent_nickname,
+                p.agent_role
+             FROM processes AS p ",
+            $predicate
+        )
+    };
+}
 
 mod codec;
 mod processes;
@@ -108,19 +141,10 @@ impl JournalStore for SqliteJournalStore {
         request: crate::ArchiveIdleProcessRequest,
     ) -> Result<(), JournalError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let row = sqlx::query(
-            "SELECT p.id, p.parent_process_id, p.fork_at_seq, p.source_json,
-                COALESCE((SELECT json_extract(j.payload_json, '$.payload.cwd')
-                    FROM journal_entries j
-                    WHERE j.process_id = p.id AND j.item_type = 'turn_context'
-                    ORDER BY j.seq DESC LIMIT 1), p.cwd) AS cwd,
-                p.created_at, p.updated_at, p.archived_at, p.title, p.model_provider,
-                p.cli_version, p.agent_nickname, p.agent_role
-             FROM processes p WHERE p.id = ?",
-        )
-        .bind(request.process_id.to_string())
-        .fetch_optional(&mut *tx)
-        .await?;
+        let row = sqlx::query(process_select_sql!("WHERE p.id = ?"))
+            .bind(request.process_id.to_string())
+            .fetch_optional(&mut *tx)
+            .await?;
         let Some(row) = row else { return Ok(()) };
         let record = process_row_to_record(&row)?;
         check_archive_scope(&record, &request)?;
@@ -238,7 +262,7 @@ impl JournalStore for SqliteJournalStore {
         // Validate and extend under one write lock so a competing acquire
         // cannot slip in between the check and the update.
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        ensure_process_exists_in_tx(&mut tx, process_id).await?;
+        ensure_process_exists(&mut *tx, process_id).await?;
         let now = jiff::Timestamp::now();
         let existing = load_lease_row_in_tx(&mut tx, process_id).await?;
         let grant = renew_process(
@@ -273,7 +297,7 @@ impl JournalStore for SqliteJournalStore {
         lease_token: &str,
     ) -> Result<(), JournalError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        ensure_process_exists_in_tx(&mut tx, process_id).await?;
+        ensure_process_exists(&mut *tx, process_id).await?;
         let now = jiff::Timestamp::now();
         let existing = load_lease_row_in_tx(&mut tx, process_id).await?;
         release_process(
@@ -305,7 +329,7 @@ impl JournalStore for SqliteJournalStore {
         // read-to-write upgrade can fail with SQLITE_BUSY despite busy_timeout,
         // and an out-of-transaction lease check can race archival or takeover.
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        ensure_process_exists_in_tx(&mut tx, &input.process_id).await?;
+        ensure_process_exists(&mut *tx, &input.process_id).await?;
         let now = jiff::Timestamp::now();
         let existing = load_lease_row_in_tx(&mut tx, &input.process_id).await?;
         verify_process(
@@ -317,13 +341,7 @@ impl JournalStore for SqliteJournalStore {
         )?;
 
         let actual_next_seq = next_seq_in_tx(&mut tx, &input.process_id).await?;
-        if actual_next_seq != input.expected_next_seq {
-            return Err(JournalError::SequenceConflict {
-                process_id: input.process_id,
-                expected_next_seq: input.expected_next_seq,
-                actual_next_seq,
-            });
-        }
+        check_next_seq(&input, actual_next_seq)?;
 
         let mut updated_at = now;
         for entry in &input.items {
@@ -338,16 +356,7 @@ impl JournalStore for SqliteJournalStore {
             .await?;
         tx.commit().await?;
 
-        let next_seq = input
-            .items
-            .last()
-            .map(|entry| entry.seq + 1)
-            .unwrap_or(input.expected_next_seq);
-
-        Ok(AppendBatchResult {
-            next_seq,
-            updated_at,
-        })
+        Ok(appended(&input, updated_at))
     }
 
     async fn load_journal(&self, process_id: &ProcessId) -> Result<LoadedJournal, JournalError> {
@@ -409,8 +418,7 @@ impl JournalStore for SqliteJournalStore {
             None => Ok(None),
             Some(row) => {
                 let value: String = row.get("value");
-                let process_id = ProcessId::from_string(&value)
-                    .map_err(|source| JournalError::InvalidProcessId { value, source })?;
+                let process_id = parse_process_id(value)?;
                 Ok(Some(process_id))
             }
         }

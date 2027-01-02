@@ -102,13 +102,7 @@ impl ChunkFolder {
         match block {
             ContentBlockChunk::Text { text, .. } if !text.is_empty() => {
                 if self.text.is_none() {
-                    events.push(TurnEvent::OutputItemAdded(ResponseItem::Message {
-                        id: None,
-                        role: "assistant".to_string(),
-                        content: vec![],
-                        phase: None,
-                        end_turn: None,
-                    }));
+                    events.push(crate::common::assistant_message_added());
                 }
                 self.text.get_or_insert_default().push_str(&text);
                 events.push(TurnEvent::OutputTextDelta(text));

@@ -8,7 +8,6 @@ use crate::chaos::Session;
 use crate::chaos::TurnContext;
 use crate::client_common::tools::FreeformTool;
 use crate::client_common::tools::FreeformToolFormat;
-use crate::client_common::tools::ResponsesApiTool;
 use crate::client_common::tools::ToolSpec;
 use crate::function_tool::FunctionCallError;
 use crate::sandboxing::effective_vfs_policy;
@@ -158,11 +157,7 @@ impl ToolHandler for ApplyPatchHandler {
         // Avoid building temporary ExecParams/command vectors; derive directly from inputs.
         let cwd = turn.cwd.clone();
         let command = vec!["apply_patch".to_string(), patch_input.clone()];
-        let editor = session
-            .services
-            .editor_files
-            .for_turn(&turn.sub_id)
-            .map_err(|error| FunctionCallError::RespondToModel(error.to_string()))?;
+        let editor = crate::tools::editor::for_turn(&session, &turn)?;
         let (verified, editor_patch) = if let Some(editor) = editor {
             let (action, prepared) =
                 crate::tools::editor::prepare_patch(&session, &turn, editor, &patch_input)
@@ -266,12 +261,7 @@ pub(crate) async fn intercept_apply_patch(
     call_id: &str,
     tool_name: &str,
 ) -> Result<Option<FunctionToolOutput>, FunctionCallError> {
-    if session
-        .services
-        .editor_files
-        .for_turn(&turn.sub_id)
-        .map_err(|error| FunctionCallError::RespondToModel(error.to_string()))?
-        .is_some()
+    if crate::tools::editor::for_turn(&session, &turn)?.is_some()
         && !matches!(
             chaos_diff::maybe_parse_apply_patch(command),
             chaos_diff::MaybeApplyPatch::NotApplyPatch
@@ -384,9 +374,9 @@ pub(crate) fn create_apply_patch_json_tool() -> ToolSpec {
         )),
     );
 
-    ToolSpec::Function(ResponsesApiTool {
-        name: "apply_patch".to_string(),
-        description: r#"Use the `apply_patch` tool to edit files.
+    ToolSpec::function(
+        "apply_patch",
+        r#"Use the `apply_patch` tool to edit files.
 Your patch language is a stripped‑down, file‑oriented diff format designed to be easy to parse
 and safe to apply. You can think of it as a high‑level envelope:
 
@@ -460,17 +450,11 @@ It is important to remember:
 - You must include a header with your intended action (Add/Delete/Update)
 - You must prefix new lines with `+` even when creating a new file
 - File references can only be relative, NEVER ABSOLUTE.
-"#
-        .to_string(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["input".to_string()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+"#,
+        properties,
+        Some(vec!["input".to_string()]),
+        None,
+    )
 }
 
 #[cfg(test)]

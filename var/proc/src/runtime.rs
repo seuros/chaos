@@ -192,6 +192,40 @@ fn project_trust_event(
     Ok((event, subject))
 }
 
+async fn record_sqlite_configuration_event<'e>(
+    executor: impl sqlx::SqliteExecutor<'e>,
+    event: &str,
+    subject: String,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO configuration_events (id, event, subject, created_at) \
+         VALUES (?, ?, ?, UNIXEPOCH())",
+    )
+    .bind(Uuid::now_v7().to_string())
+    .bind(event)
+    .bind(subject)
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
+async fn record_postgres_configuration_event<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    event: &str,
+    subject: String,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO configuration_events (id, event, subject, created_at) \
+         VALUES ($1, $2, $3, EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT)",
+    )
+    .bind(Uuid::now_v7().to_string())
+    .bind(event)
+    .bind(subject)
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
 #[derive(Clone)]
 pub struct StateRuntime {
     chaos_home: PathBuf,
@@ -324,15 +358,7 @@ SET trust_level = excluded.trust_level,
             "onboarding",
             None,
         )?;
-        sqlx::query(
-            "INSERT INTO configuration_events (id, event, subject, created_at) \
-             VALUES (?, ?, ?, UNIXEPOCH())",
-        )
-        .bind(Uuid::now_v7().to_string())
-        .bind(event)
-        .bind(subject)
-        .execute(&mut *tx)
-        .await?;
+        record_sqlite_configuration_event(&mut *tx, &event, subject).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -427,15 +453,7 @@ WHERE project_path = ? AND trust_level = ?
                     &audit.actor,
                     audit.manifest_digest.as_deref(),
                 )?;
-                sqlx::query(
-                    "INSERT INTO configuration_events (id, event, subject, created_at) \
-                     VALUES (?, ?, ?, UNIXEPOCH())",
-                )
-                .bind(Uuid::now_v7().to_string())
-                .bind(event)
-                .bind(subject)
-                .execute(&mut *tx)
-                .await?;
+                record_sqlite_configuration_event(&mut *tx, &event, subject).await?;
             }
         }
         tx.commit().await?;
@@ -588,14 +606,11 @@ WHERE name = ?
                 .rows_affected(),
         } > 0;
         if changed {
-            sqlx::query(
-                "INSERT INTO configuration_events (id, event, subject, created_at) \
-                 VALUES (?, ?, ?, UNIXEPOCH())",
+            record_sqlite_configuration_event(
+                &mut *tx,
+                event.as_str(),
+                mcp_server_subject(name, actor)?,
             )
-            .bind(Uuid::now_v7().to_string())
-            .bind(event.as_str())
-            .bind(mcp_server_subject(name, actor)?)
-            .execute(&mut *tx)
             .await?;
         }
         tx.commit().await?;
@@ -608,16 +623,12 @@ WHERE name = ?
         event: McpServerEvent,
         actor: &str,
     ) -> anyhow::Result<()> {
-        sqlx::query(
-            "INSERT INTO configuration_events (id, event, subject, created_at) \
-             VALUES (?, ?, ?, UNIXEPOCH())",
+        record_sqlite_configuration_event(
+            self.pool(),
+            event.as_str(),
+            mcp_server_subject(name, actor)?,
         )
-        .bind(Uuid::now_v7().to_string())
-        .bind(event.as_str())
-        .bind(mcp_server_subject(name, actor)?)
-        .execute(self.pool())
-        .await?;
-        Ok(())
+        .await
     }
 
     async fn replace_global_mcp_servers(
@@ -690,85 +701,27 @@ impl RuntimeDbHandle {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub async fn list_processes(
-        &self,
-        page_size: usize,
-        anchor: Option<&crate::Anchor>,
-        sort_key: crate::SortKey,
-        allowed_sources: &[String],
-        model_providers: Option<&[String]>,
-        archived_only: bool,
-        search_term: Option<&str>,
-    ) -> anyhow::Result<crate::ProcessesPage> {
-        match self {
-            Self::Postgres(runtime) => {
-                runtime
-                    .list_processes(
-                        page_size,
-                        anchor,
-                        sort_key,
-                        allowed_sources,
-                        model_providers,
-                        archived_only,
-                        search_term,
-                    )
-                    .await
-            }
-            Self::Sqlite(runtime) => {
-                runtime
-                    .list_processes(
-                        page_size,
-                        anchor,
-                        sort_key,
-                        allowed_sources,
-                        model_providers,
-                        archived_only,
-                        search_term,
-                    )
-                    .await
-            }
-        }
-    }
-
-    pub async fn list_process_ids(
-        &self,
-        limit: usize,
-        anchor: Option<&crate::Anchor>,
-        sort_key: crate::SortKey,
-        allowed_sources: &[String],
-        model_providers: Option<&[String]>,
-        archived_only: bool,
-    ) -> anyhow::Result<Vec<ProcessId>> {
-        match self {
-            Self::Postgres(runtime) => {
-                runtime
-                    .list_process_ids(
-                        limit,
-                        anchor,
-                        sort_key,
-                        allowed_sources,
-                        model_providers,
-                        archived_only,
-                    )
-                    .await
-            }
-            Self::Sqlite(runtime) => {
-                runtime
-                    .list_process_ids(
-                        limit,
-                        anchor,
-                        sort_key,
-                        allowed_sources,
-                        model_providers,
-                        archived_only,
-                    )
-                    .await
-            }
-        }
-    }
-
     chaos_dispatch::backend_dispatch! {
+        #[allow(clippy::too_many_arguments)]
+        pub async fn list_processes(
+            &self,
+            page_size: usize,
+            anchor: Option<&crate::Anchor>,
+            sort_key: crate::SortKey,
+            allowed_sources: &[String],
+            model_providers: Option<&[String]>,
+            archived_only: bool,
+            search_term: Option<&str>,
+        ) -> anyhow::Result<crate::ProcessesPage>;
+        pub async fn list_process_ids(
+            &self,
+            limit: usize,
+            anchor: Option<&crate::Anchor>,
+            sort_key: crate::SortKey,
+            allowed_sources: &[String],
+            model_providers: Option<&[String]>,
+            archived_only: bool,
+        ) -> anyhow::Result<Vec<ProcessId>>;
         pub async fn archive_process_metadata(
             &self,
             id: ProcessId,
@@ -1185,15 +1138,7 @@ ON CONFLICT (project_path) DO NOTHING
             "onboarding",
             None,
         )?;
-        sqlx::query(
-            "INSERT INTO configuration_events (id, event, subject, created_at) \
-             VALUES ($1, $2, $3, EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT)",
-        )
-        .bind(Uuid::now_v7().to_string())
-        .bind(event)
-        .bind(subject)
-        .execute(&mut *tx)
-        .await?;
+        record_postgres_configuration_event(&mut *tx, &event, subject).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -1292,15 +1237,7 @@ WHERE project_path = $2 AND trust_level = $3
                     &audit.actor,
                     audit.manifest_digest.as_deref(),
                 )?;
-                sqlx::query(
-                    "INSERT INTO configuration_events (id, event, subject, created_at) \
-                     VALUES ($1, $2, $3, EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT)",
-                )
-                .bind(Uuid::now_v7().to_string())
-                .bind(event)
-                .bind(subject)
-                .execute(&mut *tx)
-                .await?;
+                record_postgres_configuration_event(&mut *tx, &event, subject).await?;
             }
         }
         tx.commit().await?;
@@ -1453,14 +1390,11 @@ WHERE name = $1
                 .rows_affected(),
         } > 0;
         if changed {
-            sqlx::query(
-                "INSERT INTO configuration_events (id, event, subject, created_at) \
-                 VALUES ($1, $2, $3, EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT)",
+            record_postgres_configuration_event(
+                &mut *tx,
+                event.as_str(),
+                mcp_server_subject(name, actor)?,
             )
-            .bind(Uuid::now_v7().to_string())
-            .bind(event.as_str())
-            .bind(mcp_server_subject(name, actor)?)
-            .execute(&mut *tx)
             .await?;
         }
         tx.commit().await?;
@@ -1473,16 +1407,12 @@ WHERE name = $1
         event: McpServerEvent,
         actor: &str,
     ) -> anyhow::Result<()> {
-        sqlx::query(
-            "INSERT INTO configuration_events (id, event, subject, created_at) \
-             VALUES ($1, $2, $3, EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT)",
+        record_postgres_configuration_event(
+            &self.pool,
+            event.as_str(),
+            mcp_server_subject(name, actor)?,
         )
-        .bind(Uuid::now_v7().to_string())
-        .bind(event.as_str())
-        .bind(mcp_server_subject(name, actor)?)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
+        .await
     }
 
     async fn replace_global_mcp_servers(

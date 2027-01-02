@@ -41,11 +41,7 @@ impl ToolHandler for CatalogModuleHandler {
         let arguments = extract_function_arguments(payload, &tool_name)?;
         let args_value = parse_json_arguments(&arguments)?;
         if tool_name == "read_file"
-            && let Some(editor) = session
-                .services
-                .editor_files
-                .for_turn(&turn.sub_id)
-                .map_err(|error| FunctionCallError::RespondToModel(error.to_string()))?
+            && let Some(editor) = crate::tools::editor::for_turn(&session, &turn)?
         {
             let output = crate::tools::editor::read(&session, &turn, editor.as_ref(), &args_value)
                 .await
@@ -77,13 +73,8 @@ impl ToolHandler for CatalogModuleHandler {
         }
 
         let config = session.get_config().await;
-        let project_root = crate::config_loader::project_mcp_json_path_for_stack(
-            &config.config_layer_stack,
-            &turn.cwd,
-        )
-        .parent()
-        .map(std::path::Path::to_path_buf)
-        .unwrap_or_else(|| turn.cwd.clone());
+        let project_root =
+            crate::config_loader::project_root_for_stack(&config.config_layer_stack, &turn.cwd);
 
         let result = self
             .driver

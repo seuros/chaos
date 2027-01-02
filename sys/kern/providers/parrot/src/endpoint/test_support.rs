@@ -13,6 +13,23 @@ impl AuthProvider for DummyAuth {
     }
 }
 
+pub(crate) fn empty_turn_request(model: &str) -> chaos_abi::TurnRequest {
+    chaos_abi::TurnRequest {
+        ephemeral: Vec::new(),
+        continuation: None,
+        model: model.to_string(),
+        instructions: String::new(),
+        input: vec![],
+        tools: vec![],
+        parallel_tool_calls: false,
+        reasoning: None,
+        output_schema: None,
+        verbosity: None,
+        turn_state: None,
+        extensions: serde_json::Map::new(),
+    }
+}
+
 pub(crate) fn provider(base_url: &str) -> Provider {
     Provider {
         egress: None,

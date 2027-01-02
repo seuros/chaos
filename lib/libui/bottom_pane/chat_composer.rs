@@ -530,7 +530,6 @@ impl ChatComposer {
         self.textarea.text_elements()
     }
 
-    #[cfg(test)]
     pub fn local_image_paths(&self) -> Vec<PathBuf> {
         self.attached_images
             .iter()
@@ -540,12 +539,9 @@ impl ChatComposer {
 
     #[cfg(any(test, feature = "testing"))]
     pub fn status_line_text(&self) -> Option<String> {
-        self.status_line_value.as_ref().map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>()
-        })
+        self.status_line_value
+            .as_ref()
+            .map(crate::render::line_utils::line_plain_text)
     }
 
     pub fn local_images(&self) -> Vec<LocalImageAttachment> {

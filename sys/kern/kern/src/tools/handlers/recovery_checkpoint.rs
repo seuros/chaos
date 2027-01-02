@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use chaos_parrot::sanitize::{JsonSchema, ResponsesApiTool};
+use chaos_parrot::sanitize::JsonSchema;
 use chaos_proc::{MAX_RECOVERY_CHECKPOINT_BYTES, RecoveryCheckpointNote};
 
 use crate::client_common::tools::ToolSpec;
@@ -36,26 +36,20 @@ pub(crate) fn tool() -> ToolSpec {
             },
         );
     }
-    ToolSpec::Function(ResponsesApiTool {
-        name: NAME.into(),
-        description: "Save a session-owned recovery note in the runtime \
-            database, only while a host warning is unresolved. Keep the \
-            serialized note within 16 KiB; omit secrets and copied source. The \
-            kernel supplies ownership, short recovery/checkpoint IDs, time, \
-            and historical health evidence. Success is returned only after \
-            commit. Read chaos://recovery to reread notes, including after \
-            restart. Save BEFORE wait_for_machine_recovery; do not create \
-            checkpoint files. The newest 32 notes are retained per session."
-            .into(),
-        strict: false,
-        defer_loading: None,
-        parameters: JsonSchema::Object {
-            properties,
-            required: Some(vec!["summary".into()]),
-            additional_properties: Some(false.into()),
-        },
-        output_schema: None,
-    })
+    ToolSpec::function(
+        NAME,
+        "Save a session-owned recovery note in the runtime \
+         database, only while a host warning is unresolved. Keep the \
+         serialized note within 16 KiB; omit secrets and copied source. The \
+         kernel supplies ownership, short recovery/checkpoint IDs, time, \
+         and historical health evidence. Success is returned only after \
+         commit. Read chaos://recovery to reread notes, including after \
+         restart. Save BEFORE wait_for_machine_recovery; do not create \
+         checkpoint files. The newest 32 notes are retained per session.",
+        properties,
+        Some(vec!["summary".into()]),
+        None,
+    )
 }
 
 pub(crate) struct Handler;

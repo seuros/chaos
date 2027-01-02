@@ -1,15 +1,17 @@
 use anyhow::Ok;
-use chaos_ipc::config_types::CollaborationMode;
 use chaos_ipc::config_types::ModeKind;
-use chaos_ipc::config_types::Settings;
 use chaos_ipc::items::AgentMessageContent;
+use chaos_ipc::items::AgentMessageItem;
+use chaos_ipc::items::ImageGenerationItem;
+use chaos_ipc::items::PlanItem;
 use chaos_ipc::items::ReasoningItem;
 use chaos_ipc::items::TurnItem;
+use chaos_ipc::items::UserMessageItem;
+use chaos_ipc::items::WebSearchItem;
 use chaos_ipc::models::WebSearchAction;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::ItemCompletedEvent;
 use chaos_ipc::protocol::ItemStartedEvent;
-use chaos_ipc::protocol::Op;
 use chaos_ipc::user_input::ByteRange;
 use chaos_ipc::user_input::TextElement;
 use chaos_ipc::user_input::UserInput;
@@ -32,44 +34,96 @@ use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
+use core_test_support::user_turn_in_mode;
 use core_test_support::wait_for_event;
 use core_test_support::wait_for_event_match;
 use pretty_assertions::assert_eq;
 
-async fn wait_for_reasoning_started(chaos: &chaos_kern::Process) -> ReasoningItem {
+async fn wait_for_item_started<T>(
+    chaos: &chaos_kern::Process,
+    pick: impl Fn(&TurnItem) -> Option<T>,
+) -> T {
     wait_for_event_match(chaos, |ev| match ev {
-        EventMsg::ItemStarted(ItemStartedEvent {
-            item: TurnItem::Reasoning(item),
-            ..
-        }) => Some(item.clone()),
+        EventMsg::ItemStarted(ItemStartedEvent { item, .. }) => pick(item),
         _ => None,
     })
     .await
 }
 
+async fn wait_for_item_completed<T>(
+    chaos: &chaos_kern::Process,
+    pick: impl Fn(&TurnItem) -> Option<T>,
+) -> T {
+    wait_for_event_match(chaos, |ev| match ev {
+        EventMsg::ItemCompleted(ItemCompletedEvent { item, .. }) => pick(item),
+        _ => None,
+    })
+    .await
+}
+
+fn user_message(item: &TurnItem) -> Option<UserMessageItem> {
+    match item {
+        TurnItem::UserMessage(item) => Some(item.clone()),
+        _ => None,
+    }
+}
+
+fn agent_message(item: &TurnItem) -> Option<AgentMessageItem> {
+    match item {
+        TurnItem::AgentMessage(item) => Some(item.clone()),
+        _ => None,
+    }
+}
+
+fn plan(item: &TurnItem) -> Option<PlanItem> {
+    match item {
+        TurnItem::Plan(item) => Some(item.clone()),
+        _ => None,
+    }
+}
+
+fn reasoning(item: &TurnItem) -> Option<ReasoningItem> {
+    match item {
+        TurnItem::Reasoning(item) => Some(item.clone()),
+        _ => None,
+    }
+}
+
+fn web_search(item: &TurnItem) -> Option<WebSearchItem> {
+    match item {
+        TurnItem::WebSearch(item) => Some(item.clone()),
+        _ => None,
+    }
+}
+
+fn image_generation(item: &TurnItem) -> Option<ImageGenerationItem> {
+    match item {
+        TurnItem::ImageGeneration(item) => Some(item.clone()),
+        _ => None,
+    }
+}
+
+fn agent_message_text(item: &AgentMessageItem) -> String {
+    item.content
+        .iter()
+        .map(|entry| match entry {
+            AgentMessageContent::Text { text } => text.as_str(),
+        })
+        .collect()
+}
+
+async fn wait_for_reasoning_started(chaos: &chaos_kern::Process) -> ReasoningItem {
+    wait_for_item_started(chaos, reasoning).await
+}
+
 async fn submit_plan_request(chaos: &chaos_kern::Process, model: &str) -> anyhow::Result<()> {
     chaos
-        .submit(Op::UserTurn {
-            items: text_input("please plan"),
-            final_output_json_schema: None,
-            cwd: std::env::current_dir()?,
-            approval_policy: chaos_ipc::protocol::ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
-            model: model.to_string(),
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: Some(CollaborationMode {
-                mode: ModeKind::Plan,
-                settings: Settings {
-                    model: model.to_string(),
-                    reasoning_effort: None,
-                    developer_instructions: None,
-                },
-            }),
-            personality: None,
-        })
+        .submit(user_turn_in_mode(
+            text_input("please plan"),
+            std::env::current_dir()?,
+            model.to_string(),
+            ModeKind::Plan,
+        ))
         .await?;
     Ok(())
 }
@@ -105,22 +159,8 @@ async fn user_message_item_is_emitted() -> anyhow::Result<()> {
         .submit(chaos.user_turn(vec![expected_input.clone()], None).await)
         .await?;
 
-    let started_item = wait_for_event_match(&chaos, |ev| match ev {
-        EventMsg::ItemStarted(ItemStartedEvent {
-            item: TurnItem::UserMessage(item),
-            ..
-        }) => Some(item.clone()),
-        _ => None,
-    })
-    .await;
-    let completed_item = wait_for_event_match(&chaos, |ev| match ev {
-        EventMsg::ItemCompleted(ItemCompletedEvent {
-            item: TurnItem::UserMessage(item),
-            ..
-        }) => Some(item.clone()),
-        _ => None,
-    })
-    .await;
+    let started_item = wait_for_item_started(&chaos, user_message).await;
+    let completed_item = wait_for_item_completed(&chaos, user_message).await;
 
     assert_eq!(started_item.id, completed_item.id);
     assert_eq!(started_item.content, vec![expected_input.clone()]);
@@ -156,22 +196,8 @@ async fn assistant_message_item_is_emitted() -> anyhow::Result<()> {
         )
         .await?;
 
-    let started = wait_for_event_match(&chaos, |ev| match ev {
-        EventMsg::ItemStarted(ItemStartedEvent {
-            item: TurnItem::AgentMessage(item),
-            ..
-        }) => Some(item.clone()),
-        _ => None,
-    })
-    .await;
-    let completed = wait_for_event_match(&chaos, |ev| match ev {
-        EventMsg::ItemCompleted(ItemCompletedEvent {
-            item: TurnItem::AgentMessage(item),
-            ..
-        }) => Some(item.clone()),
-        _ => None,
-    })
-    .await;
+    let started = wait_for_item_started(&chaos, agent_message).await;
+    let completed = wait_for_item_completed(&chaos, agent_message).await;
 
     assert_eq!(started.id, completed.id);
     let Some(chaos_ipc::items::AgentMessageContent::Text { text }) = completed.content.first()
@@ -218,14 +244,7 @@ async fn reasoning_item_is_emitted() -> anyhow::Result<()> {
         .await?;
 
     let started = wait_for_reasoning_started(&chaos).await;
-    let completed = wait_for_event_match(&chaos, |ev| match ev {
-        EventMsg::ItemCompleted(ItemCompletedEvent {
-            item: TurnItem::Reasoning(item),
-            ..
-        }) => Some(item.clone()),
-        _ => None,
-    })
-    .await;
+    let completed = wait_for_item_completed(&chaos, reasoning).await;
 
     assert_eq!(started.id, completed.id);
     assert_eq!(
@@ -268,22 +287,8 @@ async fn web_search_item_is_emitted() -> anyhow::Result<()> {
         .submit(chaos.user_turn(text_input("find the weather"), None).await)
         .await?;
 
-    let started = wait_for_event_match(&chaos, |ev| match ev {
-        EventMsg::ItemStarted(ItemStartedEvent {
-            item: TurnItem::WebSearch(item),
-            ..
-        }) => Some(item.clone()),
-        _ => None,
-    })
-    .await;
-    let completed = wait_for_event_match(&chaos, |ev| match ev {
-        EventMsg::ItemCompleted(ItemCompletedEvent {
-            item: TurnItem::WebSearch(item),
-            ..
-        }) => Some(item.clone()),
-        _ => None,
-    })
-    .await;
+    let started = wait_for_item_started(&chaos, web_search).await;
+    let completed = wait_for_item_completed(&chaos, web_search).await;
 
     assert_eq!(started.id, "web-search-1");
     assert_eq!(completed.id, started.id);
@@ -329,22 +334,8 @@ async fn image_generation_call_event_is_emitted() -> anyhow::Result<()> {
         )
         .await?;
 
-    let started = wait_for_event_match(&chaos, |ev| match ev {
-        EventMsg::ItemStarted(ItemStartedEvent {
-            item: TurnItem::ImageGeneration(item),
-            ..
-        }) => Some(item.clone()),
-        _ => None,
-    })
-    .await;
-    let completed = wait_for_event_match(&chaos, |ev| match ev {
-        EventMsg::ItemCompleted(ItemCompletedEvent {
-            item: TurnItem::ImageGeneration(item),
-            ..
-        }) => Some(item.clone()),
-        _ => None,
-    })
-    .await;
+    let started = wait_for_item_started(&chaos, image_generation).await;
+    let completed = wait_for_item_completed(&chaos, image_generation).await;
 
     assert_eq!(started.id, call_id);
     assert_eq!(completed.id, call_id);
@@ -390,22 +381,8 @@ async fn image_generation_call_event_is_emitted_when_image_save_fails() -> anyho
         .submit(chaos.user_turn(text_input("generate an image"), None).await)
         .await?;
 
-    let started = wait_for_event_match(&chaos, |ev| match ev {
-        EventMsg::ItemStarted(ItemStartedEvent {
-            item: TurnItem::ImageGeneration(item),
-            ..
-        }) => Some(item.clone()),
-        _ => None,
-    })
-    .await;
-    let completed = wait_for_event_match(&chaos, |ev| match ev {
-        EventMsg::ItemCompleted(ItemCompletedEvent {
-            item: TurnItem::ImageGeneration(item),
-            ..
-        }) => Some(item.clone()),
-        _ => None,
-    })
-    .await;
+    let started = wait_for_item_started(&chaos, image_generation).await;
+    let completed = wait_for_item_completed(&chaos, image_generation).await;
 
     assert_eq!(started.id, "ig_invalid");
     assert_eq!(completed.id, "ig_invalid");
@@ -464,14 +441,7 @@ async fn agent_message_content_delta_has_item_metadata() -> anyhow::Result<()> {
         _ => None,
     })
     .await;
-    let completed_item = wait_for_event_match(&chaos, |ev| match ev {
-        EventMsg::ItemCompleted(ItemCompletedEvent {
-            item: TurnItem::AgentMessage(item),
-            ..
-        }) => Some(item.clone()),
-        _ => None,
-    })
-    .await;
+    let completed_item = wait_for_item_completed(&chaos, agent_message).await;
 
     let session_id = session_configured.session_id.to_string();
     assert_eq!(delta_event.process_id, session_id);
@@ -516,14 +486,7 @@ async fn plan_mode_emits_plan_item_from_proposed_plan_block() -> anyhow::Result<
     })
     .await;
 
-    let plan_completed = wait_for_event_match(&chaos, |ev| match ev {
-        EventMsg::ItemCompleted(ItemCompletedEvent {
-            item: TurnItem::Plan(item),
-            ..
-        }) => Some(item.clone()),
-        _ => None,
-    })
-    .await;
+    let plan_completed = wait_for_item_completed(&chaos, plan).await;
 
     assert_eq!(
         plan_delta.process_id,
@@ -596,14 +559,7 @@ async fn plan_mode_strips_plan_from_agent_messages() -> anyhow::Result<()> {
     assert_eq!(agent_text, "Intro\nOutro");
     assert_eq!(plan_delta.unwrap(), "- Step 1\n- Step 2\n");
     assert_eq!(plan_item.unwrap().text, "- Step 1\n- Step 2\n");
-    let agent_text_from_item: String = agent_item
-        .unwrap()
-        .content
-        .iter()
-        .map(|entry| match entry {
-            AgentMessageContent::Text { text } => text.as_str(),
-        })
-        .collect();
+    let agent_text_from_item = agent_message_text(&agent_item.unwrap());
     assert_eq!(agent_text_from_item, "Intro\nOutro");
 
     Ok(())
@@ -644,30 +600,13 @@ async fn plan_mode_streaming_citations_are_stripped_across_added_deltas_and_done
     events.push(ev_completed("resp-1"));
     mount_sse_once(&server, sse(events)).await;
 
-    let collaboration_mode = CollaborationMode {
-        mode: ModeKind::Plan,
-        settings: Settings {
-            model: session_configured.model.clone(),
-            reasoning_effort: None,
-            developer_instructions: None,
-        },
-    };
-
     chaos
-        .submit(Op::UserTurn {
-            items: text_input("please plan with citations"),
-            final_output_json_schema: None,
-            cwd: std::env::current_dir()?,
-            approval_policy: chaos_ipc::protocol::ApprovalPolicy::Headless,
-            vfs_policy: chaos_ipc::permissions::VfsPolicy::unrestricted(),
-            socket_policy: chaos_ipc::permissions::SocketPolicy::Enabled,
-            model: session_configured.model.clone(),
-            effort: None,
-            summary: None,
-            service_tier: None,
-            collaboration_mode: Some(collaboration_mode),
-            personality: None,
-        })
+        .submit(user_turn_in_mode(
+            text_input("please plan with citations"),
+            std::env::current_dir()?,
+            session_configured.model.clone(),
+            ModeKind::Plan,
+        ))
         .await?;
 
     let mut agent_started = None;
@@ -748,20 +687,8 @@ async fn plan_mode_streaming_citations_are_stripped_across_added_deltas_and_done
     assert_eq!(plan_started.id, plan_completed.id);
     assert_eq!(plan_started.text, "");
 
-    let agent_started_text: String = agent_started
-        .content
-        .iter()
-        .map(|entry| match entry {
-            AgentMessageContent::Text { text } => text.as_str(),
-        })
-        .collect();
-    let agent_completed_text: String = agent_completed
-        .content
-        .iter()
-        .map(|entry| match entry {
-            AgentMessageContent::Text { text } => text.as_str(),
-        })
-        .collect();
+    let agent_started_text = agent_message_text(&agent_started);
+    let agent_completed_text = agent_message_text(&agent_completed);
     let agent_delta_text = agent_deltas.concat();
     let plan_delta_text = plan_deltas.concat();
 
@@ -870,20 +797,8 @@ async fn plan_mode_streaming_proposed_plan_tag_split_across_added_and_delta_is_p
     let plan_started = plan_started.expect("plan item start should be emitted");
     let plan_completed = plan_completed.expect("plan item completion should be emitted");
 
-    let agent_started_text: String = agent_started
-        .content
-        .iter()
-        .map(|entry| match entry {
-            AgentMessageContent::Text { text } => text.as_str(),
-        })
-        .collect();
-    let agent_completed_text: String = agent_completed
-        .content
-        .iter()
-        .map(|entry| match entry {
-            AgentMessageContent::Text { text } => text.as_str(),
-        })
-        .collect();
+    let agent_started_text = agent_message_text(&agent_started);
+    let agent_completed_text = agent_message_text(&agent_completed);
 
     assert_eq!(agent_started_text, "");
     assert_eq!(agent_deltas.concat(), "Intro\nOutro");
@@ -949,14 +864,7 @@ async fn plan_mode_handles_missing_plan_close_tag() -> anyhow::Result<()> {
 
     assert_eq!(plan_delta.unwrap(), "- Step 1\n");
     assert_eq!(plan_item.unwrap().text, "- Step 1\n");
-    let agent_text_from_item: String = agent_item
-        .unwrap()
-        .content
-        .iter()
-        .map(|entry| match entry {
-            AgentMessageContent::Text { text } => text.as_str(),
-        })
-        .collect();
+    let agent_text_from_item = agent_message_text(&agent_item.unwrap());
     assert_eq!(agent_text_from_item, "Intro\n");
 
     Ok(())

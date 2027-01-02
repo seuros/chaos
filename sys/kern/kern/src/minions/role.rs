@@ -227,6 +227,13 @@ mod reload {
             insert_layer(&mut layers, resolved_profile_layer);
         }
         insert_layer(&mut layers, role_layer(role_layer_toml.clone()));
+        layer_stack(config, layers)
+    }
+
+    fn layer_stack(
+        config: &Config,
+        layers: Vec<ConfigLayerEntry>,
+    ) -> anyhow::Result<ConfigLayerStack> {
         Ok(ConfigLayerStack::new(
             layers,
             config.config_layer_stack.requirements().clone(),
@@ -247,15 +254,7 @@ mod reload {
 
         let mut layers = existing_layers.to_vec();
         insert_layer(&mut layers, role_layer(role_layer_toml.clone()));
-        let merged_config = deserialize_effective_config(
-            config,
-            &ConfigLayerStack::new(
-                layers,
-                config.config_layer_stack.requirements().clone(),
-                config.config_layer_stack.requirements_toml().clone(),
-            )?
-            .with_asset_folders(config.config_layer_stack.asset_folders().to_vec()),
-        )?;
+        let merged_config = deserialize_effective_config(config, &layer_stack(config, layers)?)?;
         let resolved_profile =
             merged_config.get_config_profile(Some(active_profile_name.to_string()))?;
         Ok(Some(ConfigLayerEntry::new(
@@ -330,12 +329,7 @@ pub(crate) mod spawn_tool_spec {
     ) -> String {
         let mut seen = BTreeSet::new();
         let mut formatted_roles = Vec::new();
-        for (name, declaration) in user_defined_roles {
-            if seen.insert(name.as_str()) {
-                formatted_roles.push(format_role(name, declaration));
-            }
-        }
-        for (name, declaration) in built_in_roles {
+        for (name, declaration) in user_defined_roles.iter().chain(built_in_roles) {
             if seen.insert(name.as_str()) {
                 formatted_roles.push(format_role(name, declaration));
             }
@@ -428,6 +422,7 @@ pub(crate) mod built_in {
     use super::{
         AgentRoleConfig, AgentRoleSource, BTreeMap, LazyLock, Path, parse_agent_role_file_contents,
     };
+    use crate::config::agent_roles::ResolvedAgentRoleFile;
     use include_dir::Dir;
     use include_dir::include_dir;
 
@@ -437,6 +432,24 @@ pub(crate) mod built_in {
     /// Personality overlays: dhh, gordon, fireship, primeagen, carmack, …
     /// Drop a new `.md` file here — no code changes required.
     static PERSONAS_DIR: Dir = include_dir!("$CARGO_MANIFEST_DIR/src/minions/personas");
+
+    fn role_entry(parsed: ResolvedAgentRoleFile, path: &Path) -> (String, AgentRoleConfig) {
+        let source = parsed
+            .config
+            .as_table()
+            .is_some_and(|t| !t.is_empty())
+            .then(|| AgentRoleSource::BuiltIn(path.to_path_buf()));
+        (
+            parsed.role_name.clone(),
+            AgentRoleConfig {
+                description: parsed.description,
+                source,
+                nickname_candidates: parsed.nickname_candidates,
+                topics: parsed.topics,
+                catchphrases: parsed.catchphrases,
+            },
+        )
+    }
 
     /// Returns the cached persona-only role declarations (excludes operational builtins).
     pub(crate) fn personas() -> &'static BTreeMap<String, AgentRoleConfig> {
@@ -454,21 +467,7 @@ pub(crate) mod built_in {
                         /*require_developer_instructions*/ false,
                     )
                     .ok()?;
-                    let source = parsed
-                        .config
-                        .as_table()
-                        .is_some_and(|t| !t.is_empty())
-                        .then(|| AgentRoleSource::BuiltIn(path.to_path_buf()));
-                    Some((
-                        parsed.role_name.clone(),
-                        AgentRoleConfig {
-                            description: parsed.description,
-                            source,
-                            nickname_candidates: parsed.nickname_candidates,
-                            topics: parsed.topics,
-                            catchphrases: parsed.catchphrases,
-                        },
-                    ))
+                    Some(role_entry(parsed, path))
                 })
                 .collect()
         });
@@ -494,21 +493,7 @@ pub(crate) mod built_in {
                     .unwrap_or_else(|err| {
                         panic!("built-in role file {} is invalid: {err}", path.display())
                     });
-                    let source = parsed
-                        .config
-                        .as_table()
-                        .is_some_and(|t| !t.is_empty())
-                        .then(|| AgentRoleSource::BuiltIn(path.to_path_buf()));
-                    Some((
-                        parsed.role_name.clone(),
-                        AgentRoleConfig {
-                            description: parsed.description,
-                            source,
-                            nickname_candidates: parsed.nickname_candidates,
-                            topics: parsed.topics,
-                            catchphrases: parsed.catchphrases,
-                        },
-                    ))
+                    Some(role_entry(parsed, path))
                 })
                 .collect()
         });

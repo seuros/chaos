@@ -64,21 +64,22 @@ impl Drop for PendingUserInput {
     }
 }
 
+fn empty_turn_grant() -> RequestPermissionsResponse {
+    RequestPermissionsResponse {
+        permissions: RequestPermissionProfile::default(),
+        scope: PermissionGrantScope::Turn,
+    }
+}
+
 fn automatic_request_permissions_response(
     approval_policy: ApprovalPolicy,
 ) -> Option<RequestPermissionsResponse> {
     match approval_policy {
-        ApprovalPolicy::Headless => Some(RequestPermissionsResponse {
-            permissions: RequestPermissionProfile::default(),
-            scope: PermissionGrantScope::Turn,
-        }),
+        ApprovalPolicy::Headless => Some(empty_turn_grant()),
         ApprovalPolicy::Granular(granular_config)
             if !granular_config.allows_request_permissions() =>
         {
-            Some(RequestPermissionsResponse {
-                permissions: RequestPermissionProfile::default(),
-                scope: PermissionGrantScope::Turn,
-            })
+            Some(empty_turn_grant())
         }
         ApprovalPolicy::Interactive | ApprovalPolicy::Supervised | ApprovalPolicy::Granular(_) => {
             None
@@ -379,10 +380,7 @@ impl Session {
                 "Duplicate pending request_permissions for call_id: {call_id}; \
                  returning default profile to preserve the in-flight responder"
             );
-            return Some(RequestPermissionsResponse {
-                permissions: RequestPermissionProfile::default(),
-                scope: PermissionGrantScope::Turn,
-            });
+            return Some(empty_turn_grant());
         }
 
         let event = EventMsg::RequestPermissions(RequestPermissionsEvent {

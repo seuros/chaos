@@ -95,6 +95,18 @@ pub(super) fn transition_request(
     )
 }
 
+async fn transition_task(
+    db: &RuntimeDbHandle,
+    actor: &PlanningActor,
+    plan: &str,
+    task: &str,
+    event: TaskEvent,
+    reason: &str,
+) -> anyhow::Result<MutationResult> {
+    db.planning_mutate(actor, &transition_request(plan, task, event, reason))
+        .await
+}
+
 pub(super) async fn add(
     db: &RuntimeDbHandle,
     actor: &PlanningActor,
@@ -221,11 +233,7 @@ async fn identities_revisions_history_and_retry() -> anyhow::Result<()> {
         position: 0,
     };
     assert!(db.planning_mutate(&actor, &reused).await.is_err());
-    db.planning_mutate(
-        &actor,
-        &transition_request(&plan.id, "T1", TaskEvent::Cancel, "not needed"),
-    )
-    .await?;
+    transition_task(&db, &actor, &plan.id, "T1", TaskEvent::Cancel, "not needed").await?;
     add(&db, &actor, &plan.id, 2).await?;
     let read = db.planning_read(&plan.id, 0).await?;
     assert_eq!(read.tasks[0].task.reference, "T2");
@@ -322,7 +330,7 @@ async fn transitions_notes_and_terminal_plan() -> anyhow::Result<()> {
     add(&db, &actor, &plan.id, 1).await?;
     for (event, reason) in [(TaskEvent::Complete, "invalid"), (TaskEvent::Start, " ")] {
         assert!(
-            db.planning_mutate(&actor, &transition_request(&plan.id, "T1", event, reason))
+            transition_task(&db, &actor, &plan.id, "T1", event, reason)
                 .await
                 .is_err()
         );
@@ -400,11 +408,7 @@ async fn transitions_notes_and_terminal_plan() -> anyhow::Result<()> {
         ),
     )
     .await?;
-    db.planning_mutate(
-        &actor,
-        &transition_request(&plan.id, "T1", TaskEvent::Start, "working"),
-    )
-    .await?;
+    transition_task(&db, &actor, &plan.id, "T1", TaskEvent::Start, "working").await?;
     Ok(())
 }
 
@@ -483,11 +487,7 @@ async fn concurrent_revision_winner_and_independent_tasks() -> anyhow::Result<()
         db.planning_mutate(&actor, &two)
     );
     assert_ne!(a.is_ok(), b.is_ok());
-    db.planning_mutate(
-        &actor,
-        &transition_request(&plan.id, "T2", TaskEvent::Start, "independent"),
-    )
-    .await?;
+    transition_task(&db, &actor, &plan.id, "T2", TaskEvent::Start, "independent").await?;
     Ok(())
 }
 

@@ -42,11 +42,7 @@ impl ToolEvents {
             call_id: invocation.call_id.clone(),
             invocation: tool.clone(),
         });
-        if to_client {
-            invocation.session.send_event(&invocation.turn, begin).await;
-        } else {
-            crate::activity::publish(invocation.session.conversation_id, &begin);
-        }
+        deliver(invocation, to_client, begin).await;
         Some(Self {
             invocation: tool,
             to_client,
@@ -75,11 +71,15 @@ impl ToolEvents {
             duration,
             result: Ok(result),
         });
-        if self.to_client {
-            invocation.session.send_event(&invocation.turn, end).await;
-        } else {
-            crate::activity::publish(invocation.session.conversation_id, &end);
-        }
+        deliver(invocation, self.to_client, end).await;
+    }
+}
+
+async fn deliver(invocation: &ToolInvocation, to_client: bool, event: EventMsg) {
+    if to_client {
+        invocation.session.send_event(&invocation.turn, event).await;
+    } else {
+        crate::activity::publish(invocation.session.conversation_id, &event);
     }
 }
 

@@ -801,13 +801,7 @@ impl ModelClientSession {
         use chaos_clamp::AntigravityConfig;
         use chaos_clamp::AntigravityTransport;
 
-        let clamp_settings = self
-            .client
-            .state
-            .clamp_settings
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let clamp_settings = self.client.state.lock_clamp_settings().clone();
         let settings = clamp_settings.antigravity;
         let system_prompt = crate::clamp_bridge::antigravity_system_prompt(prompt);
         let input = RenderedInput::new(prompt);
@@ -898,11 +892,7 @@ impl ModelClientSession {
                 // The subprocess gets a private CA and a loopback proxy; the
                 // sandbox then permits only that proxy's port, so an `agy` that
                 // ignores the proxy environment reaches nothing.
-                let session = clamp_state
-                    .session
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .clone();
+                let session = clamp_state.session_binding();
                 // The bundle lands beside the conversation state, or in a
                 // directory of our own when there is none. Never the shared
                 // temporary root: the session CA is written owner-only, and
@@ -1233,13 +1223,7 @@ impl ModelClientSession {
         use chaos_clamp::Message as ClampMessage;
         let system_prompt = prompt.base_instructions.text.clone();
         let input = RenderedInput::new(prompt);
-        let clamp_settings = self
-            .client
-            .state
-            .clamp_settings
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let clamp_settings = self.client.state.lock_clamp_settings().clone();
         let clamp_cwd = match clamp_settings.claude_cwd.clone() {
             Some(cwd) => cwd,
             None => std::env::current_dir()?,
@@ -1285,11 +1269,7 @@ impl ModelClientSession {
                 }
                 *guard = None;
             }
-            let session = clamp_state
-                .session
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
+            let session = clamp_state.session_binding();
 
             if guard.is_none() {
                 let permission_session = session.clone();

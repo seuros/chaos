@@ -14,23 +14,20 @@ pub(crate) struct AdmissionEpoch {
 
 impl AdmissionEpoch {
     pub(crate) fn record_metered(&self, process: ProcessId) -> crate::error::Result<()> {
-        self.metered_processes
-            .lock()
-            .map_err(|_| {
-                crate::error::ChaosErr::Fatal("metered process ownership unavailable".into())
-            })?
-            .insert(process);
+        self.metered()?.insert(process);
         Ok(())
     }
 
+    fn metered(
+        &self,
+    ) -> crate::error::Result<std::sync::MutexGuard<'_, std::collections::HashSet<ProcessId>>> {
+        self.metered_processes.lock().map_err(|_| {
+            crate::error::ChaosErr::Fatal("metered process ownership unavailable".into())
+        })
+    }
+
     pub(crate) fn was_metered(&self, process: ProcessId) -> crate::error::Result<bool> {
-        Ok(self
-            .metered_processes
-            .lock()
-            .map_err(|_| {
-                crate::error::ChaosErr::Fatal("metered process ownership unavailable".into())
-            })?
-            .contains(&process))
+        Ok(self.metered()?.contains(&process))
     }
 
     pub(crate) fn snapshot(&self) -> Option<u64> {

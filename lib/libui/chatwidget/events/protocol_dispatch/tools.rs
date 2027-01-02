@@ -13,6 +13,7 @@ use crate::history_cell;
 use crate::history_cell::WebSearchCell;
 
 use super::super::super::ChatWidget;
+use super::super::super::core::active_cell_as;
 use super::super::super::interrupts::QueuedInterrupt;
 
 impl ChatWidget {
@@ -48,10 +49,7 @@ impl ChatWidget {
             action,
         } = ev;
         let mut handled = false;
-        if let Some(cell) = self
-            .active_cell
-            .as_mut()
-            .and_then(|cell| cell.as_any_mut().downcast_mut::<WebSearchCell>())
+        if let Some(cell) = active_cell_as::<WebSearchCell>(&mut self.active_cell)
             && cell.call_id() == call_id
         {
             cell.update(action.clone(), query.clone());

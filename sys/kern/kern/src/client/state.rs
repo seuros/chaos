@@ -276,12 +276,7 @@ impl ModelClient {
             return Ok(existing);
         }
 
-        let session = self
-            .state
-            .session
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let session = self.state.session_binding();
         let bridge = crate::clamp_bridge::ClampSessionBridge::spawn(session)
             .await
             .map_err(|err| format!("failed to start clamp MCP bridge: {err}"))?;
@@ -318,11 +313,23 @@ impl ModelClient {
     }
 
     pub fn clamp_backend(&self) -> ClampBackend {
-        self.state
-            .clamp_settings
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .backend
+        self.state.lock_clamp_settings().backend
+    }
+
+    async fn take_clamp_transport(&self) -> Option<chaos_clamp::ClampTransport> {
+        let transport = {
+            let mut guard = self.state.clamp_transport.lock().await;
+            guard.take()
+        };
+        self.state.antigravity_transport.lock().await.take();
+        if let Some(egress) = self.state.antigravity_egress.lock().await.take() {
+            egress.shutdown();
+        }
+        self.state.clear_antigravity_conversation();
+        if let Err(error) = self.state.claude_resume.clear() {
+            warn!("failed to clear Claude resume checkpoint: {error}");
+        }
+        transport
     }
 
     /// Toggle clamped mode, releasing the old transport when changing backends.
@@ -330,18 +337,7 @@ impl ModelClient {
         let previous_backend = self.clamp_backend();
         let was_clamped = self.state.clamped.swap(clamped, Ordering::Relaxed);
         if was_clamped && (!clamped || backend != previous_backend) {
-            let transport = {
-                let mut guard = self.state.clamp_transport.lock().await;
-                guard.take()
-            };
-            self.state.antigravity_transport.lock().await.take();
-            if let Some(egress) = self.state.antigravity_egress.lock().await.take() {
-                egress.shutdown();
-            }
-            self.state.clear_antigravity_conversation();
-            if let Err(error) = self.state.claude_resume.clear() {
-                warn!("failed to clear Claude resume checkpoint: {error}");
-            }
+            let transport = self.take_clamp_transport().await;
             let bridge = {
                 let mut guard = self.state.clamp_mcp_bridge.lock().await;
                 guard.take()
@@ -360,11 +356,7 @@ impl ModelClient {
                 warn!("failed to shut down clamp MCP bridge: {err}");
             }
         }
-        self.state
-            .clamp_settings
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .backend = backend;
+        self.state.lock_clamp_settings().backend = backend;
     }
 
     /// The resolved subscription URL and credentials are checked again at send time.
@@ -400,18 +392,7 @@ impl ModelClient {
         if let Some(websocket) = &self.state.responses_websocket {
             websocket.reset().await;
         }
-        let transport = {
-            let mut guard = self.state.clamp_transport.lock().await;
-            guard.take()
-        };
-        self.state.antigravity_transport.lock().await.take();
-        if let Some(egress) = self.state.antigravity_egress.lock().await.take() {
-            egress.shutdown();
-        }
-        self.state.clear_antigravity_conversation();
-        if let Err(error) = self.state.claude_resume.clear() {
-            warn!("failed to clear Claude resume checkpoint: {error}");
-        }
+        let transport = self.take_clamp_transport().await;
         if let Some(wiretap) = self.state.clamp_wiretap.lock().await.take() {
             wiretap.shutdown();
         }
@@ -563,5 +544,18 @@ impl ModelClientState {
         if let Err(error) = self.antigravity_resume.clear() {
             warn!("failed to clear Antigravity checkpoint: {error}");
         }
+    }
+
+    pub(super) fn lock_clamp_settings(&self) -> std::sync::MutexGuard<'_, ClampSettings> {
+        self.clamp_settings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn session_binding(&self) -> Weak<crate::chaos::Session> {
+        self.session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }

@@ -16,6 +16,7 @@ use crate::history_cell::McpToolCallCell;
 use super::super::ChatWidget;
 use super::super::core::ExecWaitState;
 use super::super::core::RunningCommand;
+use super::super::core::active_cell_as;
 
 impl ChatWidget {
     pub fn handle_exec_end_now(&mut self, ev: ExecCommandEndEvent) {
@@ -41,10 +42,7 @@ impl ChatWidget {
             }
         };
 
-        let mut active = self
-            .active_cell
-            .as_mut()
-            .and_then(|c| c.as_any_mut().downcast_mut::<ExecCell>());
+        let mut active = active_cell_as::<ExecCell>(&mut self.active_cell);
         if let Some(cell) = active.as_deref_mut()
             && let Some(call) = cell.call_mut(&ev.call_id)
         {
@@ -129,10 +127,7 @@ impl ChatWidget {
             ev.source,
             ev.interaction_input,
         );
-        if let Some(cell) = self
-            .active_cell
-            .as_mut()
-            .and_then(|c| c.as_any_mut().downcast_mut::<ExecCell>())
+        if let Some(cell) = active_cell_as::<ExecCell>(&mut self.active_cell)
             && cell.can_group(&call)
         {
             cell.calls.push(call);
@@ -164,11 +159,7 @@ impl ChatWidget {
             duration,
             result,
         } = ev;
-        let extra_cell = match self
-            .active_cell
-            .as_mut()
-            .and_then(|cell| cell.as_any_mut().downcast_mut::<McpToolCallCell>())
-        {
+        let extra_cell = match active_cell_as::<McpToolCallCell>(&mut self.active_cell) {
             Some(cell) if cell.call_id() == call_id => cell.complete(duration, result),
             _ => {
                 self.flush_active_cell();

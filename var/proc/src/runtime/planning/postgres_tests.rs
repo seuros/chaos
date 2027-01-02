@@ -56,6 +56,27 @@ async fn postgres_consolidation_races_publish_once() -> anyhow::Result<()> {
     cleanup(pool, admin, &schema).await
 }
 
+async fn invalid_paths(pool: &PgPool, plan: &str) -> sqlx::Result<Vec<sqlx::postgres::PgRow>> {
+    sqlx::query("SELECT * FROM planning_validate_paths($1)")
+        .bind(plan)
+        .fetch_all(pool)
+        .await
+}
+
+async fn insert_edge(
+    pool: &PgPool,
+    plan: &str,
+    parent: &str,
+    child: &str,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query("INSERT INTO planning_edges VALUES($1,$2,$3)")
+        .bind(plan)
+        .bind(parent)
+        .bind(child)
+        .execute(pool)
+        .await
+}
+
 async fn edge(
     db: &RuntimeDbHandle,
     actor: &PlanningActor,
@@ -135,15 +156,7 @@ async fn postgres_diamonds_depth_repair_and_raw_sql_guards() -> anyhow::Result<(
             .try_get::<String, _>("count")?,
         "1"
     );
-    assert!(
-        sqlx::query("INSERT INTO planning_edges VALUES($1,$2,$3)")
-            .bind(&plan)
-            .bind(&ids[3])
-            .bind(&ids[0])
-            .execute(&pool)
-            .await
-            .is_err()
-    );
+    assert!(insert_edge(&pool, &plan, &ids[3], &ids[0]).await.is_err());
     assert!(
         sqlx::query("UPDATE planning_tasks SET parent_id=id WHERE id=$1")
             .bind(&ids[0])
@@ -151,51 +164,25 @@ async fn postgres_diamonds_depth_repair_and_raw_sql_guards() -> anyhow::Result<(
             .await
             .is_err()
     );
-    sqlx::query("UPDATE planning_tasks SET parent_id=$1 WHERE id=$2")
-        .bind(&ids[0])
-        .bind(&ids[1])
-        .execute(&pool)
-        .await?;
-    assert!(
+    let reparent = |parent: usize, task: usize| {
         sqlx::query("UPDATE planning_tasks SET parent_id=$1 WHERE id=$2")
-            .bind(&ids[1])
-            .bind(&ids[0])
+            .bind(&ids[parent])
+            .bind(&ids[task])
             .execute(&pool)
-            .await
-            .is_err()
-    );
+    };
+    reparent(0, 1).await?;
+    assert!(reparent(1, 0).await.is_err());
     let other = create(&db, &actor, &workspace).await?.id;
     add(&db, &actor, &other, 1).await?;
     let foreign = db.planning_read(&other, 0).await?.tasks.remove(0).task.id;
-    assert!(
-        sqlx::query("INSERT INTO planning_edges VALUES($1,$2,$3)")
-            .bind(&plan)
-            .bind(&ids[0])
-            .bind(&foreign)
-            .execute(&pool)
-            .await
-            .is_err()
-    );
-    assert!(
-        sqlx::query("SELECT * FROM planning_validate_paths($1)")
-            .bind(&plan)
-            .fetch_all(&pool)
-            .await?
-            .is_empty()
-    );
+    assert!(insert_edge(&pool, &plan, &ids[0], &foreign).await.is_err());
+    assert!(invalid_paths(&pool, &plan).await?.is_empty());
     sqlx::query("DELETE FROM planning_paths WHERE ancestor_id=$1 AND descendant_id=$2")
         .bind(&ids[0])
         .bind(&ids[3])
         .execute(&pool)
         .await?;
-    assert_eq!(
-        sqlx::query("SELECT * FROM planning_validate_paths($1)")
-            .bind(&plan)
-            .fetch_all(&pool)
-            .await?
-            .len(),
-        1
-    );
+    assert_eq!(invalid_paths(&pool, &plan).await?.len(), 1);
     assert_eq!(db.planning_validate_graph(&plan, 0).await?.items.len(), 1);
     let revision = db.planning_read(&plan, 0).await?.plan.revision;
     assert!(
@@ -205,13 +192,7 @@ async fn postgres_diamonds_depth_repair_and_raw_sql_guards() -> anyhow::Result<(
     );
     db.planning_rebuild_graph(&plan, revision).await?;
     assert!(db.planning_validate_graph(&plan, 0).await?.items.is_empty());
-    assert!(
-        sqlx::query("SELECT * FROM planning_validate_paths($1)")
-            .bind(&plan)
-            .fetch_all(&pool)
-            .await?
-            .is_empty()
-    );
+    assert!(invalid_paths(&pool, &plan).await?.is_empty());
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         .execute(&mut *tx)
@@ -241,24 +222,11 @@ async fn postgres_concurrent_edges_revisions_and_cross_machine_resume() -> anyho
     let insert = |parent: String, child: String| {
         let pool = pool.clone();
         let plan = plan.clone();
-        async move {
-            sqlx::query("INSERT INTO planning_edges VALUES($1,$2,$3)")
-                .bind(plan)
-                .bind(parent)
-                .bind(child)
-                .execute(&pool)
-                .await
-        }
+        async move { insert_edge(&pool, &plan, &parent, &child).await }
     };
     let (a, b) = tokio::join!(insert(one.clone(), two.clone()), insert(two, one));
     assert_ne!(a.is_ok(), b.is_ok());
-    assert!(
-        sqlx::query("SELECT * FROM planning_validate_paths($1)")
-            .bind(&plan)
-            .fetch_all(&pool)
-            .await?
-            .is_empty()
-    );
+    assert!(invalid_paths(&pool, &plan).await?.is_empty());
     let second = RuntimeDbHandle::from_postgres_pool(
         PathBuf::from("/another-machine"),
         "test".into(),

@@ -206,6 +206,15 @@ fn snapshot_footer_with_mode_indicator(
     );
 }
 
+fn snapshot_footer_with_plan_badge(name: &str, width: u16, props: &FooterProps) {
+    snapshot_footer_with_mode_indicator(
+        name,
+        width,
+        props,
+        Some(badge(chaos_ipc::config_types::ModeKind::Plan)),
+    );
+}
+
 #[cfg(feature = "vt100-tests")]
 fn render_footer_with_mode_indicator(
     width: u16,
@@ -311,19 +320,9 @@ fn footer_snapshots() {
         ..footer_props(FooterMode::ComposerEmpty)
     };
 
-    snapshot_footer_with_mode_indicator(
-        "footer_mode_indicator_wide",
-        120,
-        &props,
-        Some(badge(chaos_ipc::config_types::ModeKind::Plan)),
-    );
+    snapshot_footer_with_plan_badge("footer_mode_indicator_wide", 120, &props);
 
-    snapshot_footer_with_mode_indicator(
-        "footer_mode_indicator_narrow_overlap_hides",
-        50,
-        &props,
-        Some(badge(chaos_ipc::config_types::ModeKind::Plan)),
-    );
+    snapshot_footer_with_plan_badge("footer_mode_indicator_narrow_overlap_hides", 50, &props);
 
     let props = FooterProps {
         is_task_running: true,
@@ -331,12 +330,7 @@ fn footer_snapshots() {
         ..footer_props(FooterMode::ComposerEmpty)
     };
 
-    snapshot_footer_with_mode_indicator(
-        "footer_mode_indicator_running_hides_hint",
-        120,
-        &props,
-        Some(badge(chaos_ipc::config_types::ModeKind::Plan)),
-    );
+    snapshot_footer_with_plan_badge("footer_mode_indicator_running_hides_hint", 120, &props);
 
     let props = FooterProps {
         status_line_value: Some(Line::from("Status line content".to_string())),
@@ -371,12 +365,7 @@ fn footer_snapshots() {
         ..footer_props(FooterMode::ComposerEmpty)
     };
 
-    snapshot_footer_with_mode_indicator(
-        "footer_status_line_enabled_mode_right",
-        120,
-        &props,
-        Some(badge(chaos_ipc::config_types::ModeKind::Plan)),
-    );
+    snapshot_footer_with_plan_badge("footer_status_line_enabled_mode_right", 120, &props);
 
     let props = FooterProps {
         collaboration_modes_enabled: true,
@@ -384,12 +373,7 @@ fn footer_snapshots() {
         ..footer_props(FooterMode::ComposerEmpty)
     };
 
-    snapshot_footer_with_mode_indicator(
-        "footer_status_line_disabled_context_right",
-        120,
-        &props,
-        Some(badge(chaos_ipc::config_types::ModeKind::Plan)),
-    );
+    snapshot_footer_with_plan_badge("footer_status_line_disabled_context_right", 120, &props);
 
     let props = FooterProps {
         context_window_percent: Some(50),
@@ -415,12 +399,7 @@ fn footer_snapshots() {
         ..footer_props(FooterMode::ComposerEmpty)
     };
 
-    snapshot_footer_with_mode_indicator(
-        "footer_status_line_truncated_with_gap",
-        40,
-        &props,
-        Some(badge(chaos_ipc::config_types::ModeKind::Plan)),
-    );
+    snapshot_footer_with_plan_badge("footer_status_line_truncated_with_gap", 40, &props);
 
     let props = FooterProps {
         active_agent_label: Some("Robie [scout]".to_string()),

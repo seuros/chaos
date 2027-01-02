@@ -25,7 +25,14 @@ pub(crate) struct ToolGroupFilter<'a> {
     pub(crate) state: &'a ToolGroupState,
 }
 
-impl ToolGroupFilter<'_> {
+impl<'a> ToolGroupFilter<'a> {
+    pub(crate) fn for_session(session: &'a crate::chaos::Session) -> Self {
+        Self {
+            catalog: &session.services.tool_group_catalog,
+            state: session.tool_group_state(),
+        }
+    }
+
     pub(crate) fn is_visible(&self, tool_name: &str) -> bool {
         self.catalog.is_tool_visible(self.state, tool_name)
     }
@@ -43,6 +50,19 @@ impl ToolGroupFilter<'_> {
 #[cfg(test)]
 pub(crate) fn build_catalog() -> Result<ToolGroupCatalog, ToolGroupError> {
     build_session_catalog(true)
+}
+
+#[cfg(test)]
+pub(crate) fn set_session_groups(
+    session: &crate::chaos::Session,
+    groups: impl IntoIterator<Item = &'static str>,
+    enabled: bool,
+) -> Result<ToolGroupChange, ToolGroupError> {
+    session.services.tool_group_catalog.set_groups_enabled(
+        &session.services.tool_group_state,
+        groups,
+        enabled,
+    )
 }
 
 pub(crate) fn build_session_catalog(

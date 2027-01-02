@@ -1,5 +1,17 @@
 use super::*;
 
+async fn restore(session: &crate::chaos::Session, connection: u64) {
+    request(
+        session,
+        "driver".into(),
+        "stdio:test".into(),
+        connection,
+        json!({"version":VERSION,"operation":"restore"}),
+    )
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn absent_storage_never_acknowledges_or_publishes_a_goal() {
     let (session, _, _) = crate::chaos::make_session_and_context_with_rx().await;
@@ -23,15 +35,7 @@ async fn lost_ack_retry_is_idempotent_and_conflicts_cannot_overwrite() {
     recover(&session, &[record(session.conversation_id, &goal)])
         .await
         .unwrap();
-    request(
-        &session,
-        "driver".into(),
-        "stdio:test".into(),
-        2,
-        json!({"version":VERSION,"operation":"restore"}),
-    )
-    .await
-    .unwrap();
+    restore(&session, 2).await;
     let duplicate =
         json!({"version":VERSION,"operation":"checkpoint","expected_revision":0,"goal":goal});
     assert_eq!(
@@ -61,15 +65,7 @@ async fn restored_attempt_cannot_be_evaluated_in_a_new_or_missing_turn() {
     recover(&session, &[record(session.conversation_id, &goal)])
         .await
         .unwrap();
-    request(
-        &session,
-        "driver".into(),
-        "stdio:test".into(),
-        1,
-        json!({"version":VERSION,"operation":"restore"}),
-    )
-    .await
-    .unwrap();
+    restore(&session, 1).await;
     assert!(
         request(
             &session,

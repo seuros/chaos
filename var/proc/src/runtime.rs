@@ -2086,32 +2086,29 @@ WHERE id = $5 AND status = $6
         Ok(result.rows_affected() > 0)
     }
 
-    async fn get_minion_job_status(&self, job_id: &str) -> anyhow::Result<MinionJobStatus> {
+    async fn stored_minion_job_status(
+        &self,
+        job_id: &str,
+    ) -> anyhow::Result<Option<MinionJobStatus>> {
         let row = sqlx::query("SELECT status FROM agent_jobs WHERE id = $1")
             .bind(job_id)
             .fetch_optional(&self.pool)
             .await?;
-        let row = row.ok_or_else(|| anyhow::anyhow!("minion job {job_id} not found"))?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
         let status: String = row.try_get("status")?;
-        MinionJobStatus::parse(status.as_str())
+        MinionJobStatus::parse(status.as_str()).map(Some)
+    }
+
+    async fn get_minion_job_status(&self, job_id: &str) -> anyhow::Result<MinionJobStatus> {
+        self.stored_minion_job_status(job_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("minion job {job_id} not found"))
     }
 
     async fn is_minion_job_cancelled(&self, job_id: &str) -> anyhow::Result<bool> {
-        let row = sqlx::query(
-            r#"
-SELECT status
-FROM agent_jobs
-WHERE id = $1
-            "#,
-        )
-        .bind(job_id)
-        .fetch_optional(&self.pool)
-        .await?;
-        let Some(row) = row else {
-            return Ok(false);
-        };
-        let status: String = row.try_get("status")?;
-        Ok(MinionJobStatus::parse(status.as_str())? == MinionJobStatus::Cancelled)
+        Ok(self.stored_minion_job_status(job_id).await? == Some(MinionJobStatus::Cancelled))
     }
 
     async fn mark_minion_job_item_running_with_thread(
@@ -2315,6 +2312,14 @@ fn optional_timestamp(row: &PgRow, column: &str) -> anyhow::Result<Option<jiff::
         .transpose()
 }
 
+fn optional_json(row: &PgRow, column: &str) -> anyhow::Result<Option<Value>> {
+    Ok(row
+        .try_get::<Option<String>, _>(column)?
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()?)
+}
+
 fn process_from_pg_row(row: &PgRow) -> anyhow::Result<crate::ProcessMetadata> {
     let first_user_message: String = row.try_get("first_user_message")?;
     let id: String = row.try_get("id")?;
@@ -2341,11 +2346,7 @@ fn process_from_pg_row(row: &PgRow) -> anyhow::Result<crate::ProcessMetadata> {
 }
 
 fn minion_job_from_pg_row(row: &PgRow) -> anyhow::Result<MinionJob> {
-    let output_schema_json = row
-        .try_get::<Option<String>, _>("output_schema_json")?
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()?;
+    let output_schema_json = optional_json(row, "output_schema_json")?;
     let input_headers_json: String = row.try_get("input_headers_json")?;
     let input_headers = serde_json::from_str(input_headers_json.as_str())?;
     let max_runtime_seconds =
@@ -2381,11 +2382,7 @@ fn minion_job_item_from_pg_row(row: &PgRow) -> anyhow::Result<MinionJobItem> {
         status: MinionJobItemStatus::parse(status.as_str())?,
         assigned_process_id: row.try_get("assigned_process_id")?,
         attempt_count: row.try_get("attempt_count")?,
-        result_json: row
-            .try_get::<Option<String>, _>("result_json")?
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()?,
+        result_json: optional_json(row, "result_json")?,
         last_error: row.try_get("last_error")?,
         created_at: timestamp_from_epoch(row.try_get("created_at")?)?,
         updated_at: timestamp_from_epoch(row.try_get("updated_at")?)?,

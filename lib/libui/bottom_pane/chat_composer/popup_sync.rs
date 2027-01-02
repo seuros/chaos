@@ -194,7 +194,10 @@ impl ChatComposer {
     /// textarea. This must be called after every modification that can change
     /// the text so the popup is shown/updated/hidden as appropriate.
     pub(super) fn sync_command_popup(&mut self, allow: bool) {
-        if !allow {
+        // If the cursor is currently positioned within an `@token`, prefer the
+        // file-search popup over the slash popup so users can insert a file path
+        // as an argument to the command (e.g., "/review @docs/...").
+        if !allow || Self::current_at_token(&self.textarea).is_some() {
             if matches!(self.active_popup, ActivePopup::Command(_)) {
                 self.active_popup = ActivePopup::None;
             }
@@ -211,15 +214,6 @@ impl ChatComposer {
             && Self::slash_command_under_cursor(first_line, cursor)
                 .is_some_and(|(name, rest)| self.looks_like_slash_prefix(name, rest));
 
-        // If the cursor is currently positioned within an `@token`, prefer the
-        // file-search popup over the slash popup so users can insert a file path
-        // as an argument to the command (e.g., "/review @docs/...").
-        if Self::current_at_token(&self.textarea).is_some() {
-            if matches!(self.active_popup, ActivePopup::Command(_)) {
-                self.active_popup = ActivePopup::None;
-            }
-            return;
-        }
         match &mut self.active_popup {
             ActivePopup::Command(popup) => {
                 if is_editing_slash_command_name {
@@ -261,30 +255,17 @@ impl ChatComposer {
             return;
         }
 
-        if query.is_empty() {
-            self.app_event_tx
-                .send(AppEvent::StartFileSearch(String::new()));
-        } else {
-            self.app_event_tx
-                .send(AppEvent::StartFileSearch(query.clone()));
-        }
+        self.app_event_tx
+            .send(AppEvent::StartFileSearch(query.clone()));
 
-        match &mut self.active_popup {
-            ActivePopup::File(popup) => {
-                if query.is_empty() {
-                    popup.set_empty_prompt();
-                } else {
-                    popup.set_query(&query);
-                }
-            }
-            _ => {
-                let mut popup = FileSearchPopup::new();
-                if query.is_empty() {
-                    popup.set_empty_prompt();
-                } else {
-                    popup.set_query(&query);
-                }
-                self.active_popup = ActivePopup::File(popup);
+        if !matches!(self.active_popup, ActivePopup::File(_)) {
+            self.active_popup = ActivePopup::File(FileSearchPopup::new());
+        }
+        if let ActivePopup::File(popup) = &mut self.active_popup {
+            if query.is_empty() {
+                popup.set_empty_prompt();
+            } else {
+                popup.set_query(&query);
             }
         }
 

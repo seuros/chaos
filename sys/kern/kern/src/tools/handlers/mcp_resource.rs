@@ -33,6 +33,7 @@ use crate::protocol::McpToolCallEndEvent;
 use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolInvocation;
 use crate::tools::groups::ToolGroupFilter;
+use crate::tools::handlers::parse_arguments_error;
 use crate::tools::registry::ToolHandler;
 use crate::tools::registry::ToolKind;
 
@@ -223,10 +224,7 @@ fn static_resource_driver_registration(
 }
 
 fn chaos_static_resources(session: &Session) -> Vec<ResourceInfo> {
-    let filter = ToolGroupFilter {
-        catalog: &session.services.tool_group_catalog,
-        state: session.tool_group_state(),
-    };
+    let filter = ToolGroupFilter::for_session(session);
     let catalog = session
         .services
         .catalog
@@ -299,10 +297,7 @@ fn chaos_inline_resource_templates() -> Vec<ResourceTemplateInfo> {
 }
 
 fn chaos_static_resource_templates(session: &Session) -> Vec<ResourceTemplateInfo> {
-    let filter = ToolGroupFilter {
-        catalog: &session.services.tool_group_catalog,
-        state: session.tool_group_state(),
-    };
+    let filter = ToolGroupFilter::for_session(session);
     let catalog = session
         .services
         .catalog
@@ -496,10 +491,7 @@ async fn read_static_resource(
         )));
     }
 
-    let filter = ToolGroupFilter {
-        catalog: &session.services.tool_group_catalog,
-        state: session.tool_group_state(),
-    };
+    let filter = ToolGroupFilter::for_session(session);
     let exposure = (registration.exposure)(uri);
     if !filter.is_exposure_visible(&exposure) {
         return Err(FunctionCallError::RespondToModel(format!(
@@ -1217,9 +1209,7 @@ fn parse_arguments(raw_args: &str) -> Result<Option<Value>, FunctionCallError> {
     if raw_args.trim().is_empty() {
         Ok(None)
     } else {
-        let value: Value = serde_json::from_str(raw_args).map_err(|err| {
-            FunctionCallError::RespondToModel(format!("failed to parse function arguments: {err}"))
-        })?;
+        let value: Value = serde_json::from_str(raw_args).map_err(parse_arguments_error)?;
         if value.is_null() {
             Ok(None)
         } else {
@@ -1233,9 +1223,7 @@ where
     T: DeserializeOwned,
 {
     match arguments {
-        Some(value) => serde_json::from_value(value).map_err(|err| {
-            FunctionCallError::RespondToModel(format!("failed to parse function arguments: {err}"))
-        }),
+        Some(value) => serde_json::from_value(value).map_err(parse_arguments_error),
         None => Err(FunctionCallError::RespondToModel(
             "failed to parse function arguments: expected value".to_string(),
         )),

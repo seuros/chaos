@@ -71,10 +71,7 @@ async fn resource_updates_are_safely_framed_and_delivered() {
     let (session, _) = crate::chaos::make_session_and_context().await;
 
     session
-        .handle_mcp_server_notification(McpServerNotification::ResourceUpdated {
-            server: "coordinator".to_string(),
-            uri: "agent://inbox".to_string(),
-        })
+        .handle_mcp_server_notification(updated("coordinator", "agent://inbox"))
         .await;
 
     let history = session.clone_history().await;
@@ -96,10 +93,7 @@ async fn resource_updates_are_safely_framed_and_delivered() {
     *session.active_turn.lock().await = Some(crate::state::ActiveTurn::default());
 
     session
-        .handle_mcp_server_notification(McpServerNotification::ResourceUpdated {
-            server: "coordinator".to_string(),
-            uri: "agent://inbox".to_string(),
-        })
+        .handle_mcp_server_notification(updated("coordinator", "agent://inbox"))
         .await;
 
     std::assert_matches!(
@@ -257,17 +251,7 @@ async fn a_wake_turn_gets_the_message_once_and_the_wake_is_consumed() {
             .await
             .is_empty()
     );
-    let history = session.clone_history().await;
-    let wakes = history
-        .raw_items()
-        .iter()
-        .filter(|item| matches!(
-            item,
-            ResponseItem::Message { content, .. }
-                if matches!(content.as_slice(), [ContentItem::InputText { text }] if text.starts_with("<mcp_wake>"))
-        ))
-        .count();
-    assert_eq!(wakes, 1);
+    assert_eq!(delivered_wakes(&session).await, 1);
 
     // The next change wakes again: delivery is not a lifetime mute.
     session
@@ -277,6 +261,24 @@ async fn a_wake_turn_gets_the_message_once_and_the_wake_is_consumed() {
         session.services.internal_task_store.pending().await.len(),
         1
     );
+}
+
+async fn delivered_wakes(session: &crate::chaos::Session) -> usize {
+    session
+        .clone_history()
+        .await
+        .raw_items()
+        .iter()
+        .filter(|item| {
+            let ResponseItem::Message { content, .. } = item else {
+                return false;
+            };
+            matches!(
+                content.as_slice(),
+                [ContentItem::InputText { text }] if text.starts_with("<mcp_wake>")
+            )
+        })
+        .count()
 }
 
 fn last_system_text(history: &crate::context_manager::ContextManager) -> String {
@@ -314,28 +316,6 @@ async fn a_hostile_uri_cannot_close_the_resource_update_frame() {
     assert!(text.contains("\\u0026"), "{text}");
 }
 
-struct NoopTask;
-
-impl crate::tasks::SessionTask for NoopTask {
-    fn kind(&self) -> crate::state::TaskKind {
-        crate::state::TaskKind::Regular
-    }
-
-    fn span_name(&self) -> &'static str {
-        "test.noop"
-    }
-
-    fn run(
-        self: std::sync::Arc<Self>,
-        _session: std::sync::Arc<crate::tasks::SessionTaskContext>,
-        _ctx: std::sync::Arc<crate::chaos::TurnContext>,
-        _input: Vec<chaos_ipc::user_input::UserInput>,
-        _cancellation_token: tokio_util::sync::CancellationToken,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>> {
-        Box::pin(async { None })
-    }
-}
-
 fn pending_wakes(tasks: Vec<chaos_ipc::background_tasks::BackgroundTask>) -> usize {
     wake_tasks(tasks).len()
 }
@@ -347,7 +327,7 @@ fn noop_running_task(
     crate::state::RunningTask {
         done: std::sync::Arc::new(tokio::sync::Notify::new()),
         kind: crate::state::TaskKind::Regular,
-        task: std::sync::Arc::new(NoopTask),
+        task: std::sync::Arc::new(crate::chaos::NoopTask),
         cancellation_token: tokio_util::sync::CancellationToken::new(),
         handle: tokio_util::task::AbortOnDropHandle::new(handle),
         turn_context: std::sync::Arc::new(turn),
@@ -491,18 +471,7 @@ async fn a_burst_cannot_slip_a_second_wake_past_admission() {
             .await
             .is_empty()
     );
-    let delivered = session
-        .clone_history()
-        .await
-        .raw_items()
-        .iter()
-        .filter(|item| matches!(
-            item,
-            ResponseItem::Message { content, .. }
-                if matches!(content.as_slice(), [ContentItem::InputText { text }] if text.starts_with("<mcp_wake>"))
-        ))
-        .count();
-    assert_eq!(delivered, 1);
+    assert_eq!(delivered_wakes(&session).await, 1);
 }
 
 #[tokio::test]

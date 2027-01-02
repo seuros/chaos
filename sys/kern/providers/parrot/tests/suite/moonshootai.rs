@@ -2,7 +2,7 @@ use chaos_abi::{
     AbiError, ContentItem, FunctionToolDef, ModelAdapter, ReasoningConfig, ReasoningEffort,
     ReasoningSummary, ResponseItem, ToolDef, TurnEvent, TurnRequest,
 };
-use chaos_client::{Egress, RamaTransport};
+use chaos_client::RamaTransport;
 use chaos_ipc::models::FunctionCallOutputPayload;
 use chaos_parrot::openai::{OpenAiAdapter, StaticAuthProvider};
 use chaos_parrot::{Provider, SessionRepresenter};
@@ -132,7 +132,7 @@ async fn kimi_discovery_and_reasoning_tool_round_trip_use_the_selected_endpoint(
             base_url.into(),
             false,
         );
-        provider.egress = Some(Egress::parse(&format!("{}/egress/chaos", gateway.uri())).unwrap());
+        provider.egress = Some(super::gateway_egress(&gateway));
         provider.retry.max_attempts = 1;
         let adapter = OpenAiAdapter::new(
             RamaTransport::default_client_with_egress(provider.egress.clone()),

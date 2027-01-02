@@ -1,6 +1,5 @@
-use chaos_ipc::protocol::SandboxPolicy;
-use chaos_kern::test_support::text_input;
-use core_test_support::user_turn;
+use core_test_support::sse_with_event;
+use core_test_support::submit_root_turn;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -18,9 +17,6 @@ use chaos_proc::open_runtime_db;
 use chaos_test_fixtures::TEST_MODEL;
 use core_test_support::responses;
 use core_test_support::responses::ev_assistant_message;
-use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_response_created;
-use core_test_support::responses::sse;
 use core_test_support::responses::sse_response;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
@@ -72,25 +68,20 @@ async fn renews_cache_ttl_on_matching_models_etag() -> Result<()> {
     rewrite_cache_timestamp(config.chaos_home.as_path(), &cache_scope, stale_time).await?;
 
     // Trigger responses with matching ETag, which should renew the cache TTL without another /models.
-    let response_body = sse(vec![
-        ev_response_created("resp-1"),
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-1"),
-    ]);
+    let response_body = sse_with_event("resp-1", ev_assistant_message("msg-1", "done"));
     let _responses_mock = responses::mount_response_once(
         &server,
         sse_response(response_body).insert_header("X-Models-Etag", ETAG),
     )
     .await;
 
-    chaos
-        .submit(user_turn(
-            text_input("hi"),
-            test.cwd_path(),
-            &SandboxPolicy::RootAccess,
-            test.session_configured.model.clone(),
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "hi",
+        test.cwd_path(),
+        test.session_configured.model.clone(),
+    )
+    .await?;
 
     let _ = wait_for_event(&chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
 

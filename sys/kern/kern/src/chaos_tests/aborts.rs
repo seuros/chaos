@@ -7,11 +7,7 @@ async fn process_with_submission_loop(
     capacity: usize,
 ) -> crate::Process {
     let (tx_sub, rx_sub) = async_channel::bounded(capacity);
-    let handle = tokio::spawn(crate::chaos::submission_loop::submission_loop(
-        sess.clone(),
-        sess.get_config().await,
-        rx_sub,
-    ));
+    let handle = spawn_submission_loop(sess, rx_sub).await;
     crate::Process::new(
         Chaos {
             tracks_submissions: true,
@@ -34,6 +30,18 @@ async fn recv_within_2s(
         .expect(timeout_message)
 }
 
+async fn assert_only_interrupted_abort(rx: &async_channel::Receiver<Event>) {
+    let evt = recv_within_2s(rx, "timeout waiting for event")
+        .await
+        .expect("event");
+    match evt.msg {
+        EventMsg::TurnAborted(e) => assert_eq!(TurnAbortReason::Interrupted, e.reason),
+        other => panic!("unexpected event: {other:?}"),
+    }
+    // No extra events should be emitted after an abort.
+    assert!(rx.try_recv().is_err());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[test_log::test]
 async fn abort_regular_task_emits_turn_aborted_only() {
@@ -44,15 +52,7 @@ async fn abort_regular_task_emits_turn_aborted_only() {
 
     // Interrupts persist a model-visible `<turn_aborted>` marker into history, but there is no
     // separate client-visible event for that marker (only `EventMsg::TurnAborted`).
-    let evt = recv_within_2s(&rx, "timeout waiting for event")
-        .await
-        .expect("event");
-    match evt.msg {
-        EventMsg::TurnAborted(e) => assert_eq!(TurnAbortReason::Interrupted, e.reason),
-        other => panic!("unexpected event: {other:?}"),
-    }
-    // No extra events should be emitted after an abort.
-    assert!(rx.try_recv().is_err());
+    assert_only_interrupted_abort(&rx).await;
 }
 
 #[tokio::test]
@@ -64,15 +64,7 @@ async fn abort_gracefully_emits_turn_aborted_only() {
 
     // Even if tasks handle cancellation gracefully, interrupts still result in `TurnAborted`
     // being the only client-visible signal.
-    let evt = recv_within_2s(&rx, "timeout waiting for event")
-        .await
-        .expect("event");
-    match evt.msg {
-        EventMsg::TurnAborted(e) => assert_eq!(TurnAbortReason::Interrupted, e.reason),
-        other => panic!("unexpected event: {other:?}"),
-    }
-    // No extra events should be emitted after an abort.
-    assert!(rx.try_recv().is_err());
+    assert_only_interrupted_abort(&rx).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -666,31 +658,8 @@ async fn steer_input_rejects_cancelled_and_finished_tasks() {
 
 #[tokio::test]
 async fn a_task_that_returns_without_closing_steering_has_it_closed() {
-    struct ReturnsWithoutClosing;
-
-    impl SessionTask for ReturnsWithoutClosing {
-        fn kind(&self) -> TaskKind {
-            TaskKind::Regular
-        }
-
-        fn span_name(&self) -> &'static str {
-            "session_task.returns_without_closing"
-        }
-
-        fn run(
-            self: Arc<Self>,
-            _session: Arc<SessionTaskContext>,
-            _ctx: Arc<TurnContext>,
-            _input: Vec<UserInput>,
-            _cancellation_token: CancellationToken,
-        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>> {
-            Box::pin(async { None })
-        }
-    }
-
     let (sess, tc, _rx) = make_session_and_context_with_rx().await;
-    sess.spawn_task(Arc::clone(&tc), Vec::new(), ReturnsWithoutClosing)
-        .await;
+    sess.spawn_task(Arc::clone(&tc), Vec::new(), NoopTask).await;
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         while sess.completions.finished.lock().await.is_empty() {
             tokio::task::yield_now().await;

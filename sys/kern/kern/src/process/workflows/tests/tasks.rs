@@ -1,6 +1,6 @@
 //! Exercise the real SDK task worker, not a reconstructed execution context.
 
-use super::{active_session, attach};
+use super::{active_session, attach, enable_workflows};
 use crate::chaos::Session;
 use crate::process::workflows::WorkflowScope;
 use chaos_synopsis::runs::{MAX_ACTIVE_RUNS, RunError, RunKind};
@@ -50,11 +50,7 @@ struct Harness {
 impl Harness {
     async fn new(version: &str) -> anyhow::Result<Self> {
         let (native, native_cancellation, _) = active_session().await;
-        native.services.tool_group_catalog.set_groups_enabled(
-            &native.services.tool_group_state,
-            [crate::tools::groups::WORKFLOWS],
-            true,
-        )?;
+        enable_workflows(&native)?;
         // A regression must never fall back to contacting a native model.
         let client = &native.services.model_client;
         client.set_clamped(true, client.clamp_backend()).await;
@@ -152,8 +148,12 @@ async fn start_task(server: &Server, arguments: Value) -> anyhow::Result<String>
         .to_owned())
 }
 
+async fn owner_task(server: &Server, method: &str, task: &str) -> anyhow::Result<Value> {
+    success(request(server, OWNER, method, json!({"taskId":task})).await?)
+}
+
 async fn task_status(server: &Server, task: &str) -> anyhow::Result<Value> {
-    success(request(server, OWNER, "tasks/get", json!({"taskId":task})).await?)
+    owner_task(server, "tasks/get", task).await
 }
 
 async fn pending_sample(server: &Server) -> anyhow::Result<String> {
@@ -198,15 +198,7 @@ async fn augmented_call_returns_sdk_task_and_owned_workflow_snapshot() -> anyhow
     let listed = success(request(&harness.server, OWNER, "tools/list", json!({})).await?)?;
     assert_eq!(listed["tools"][0]["execution"]["taskSupport"], "optional");
     let task = start_task(&harness.server, condition()).await?;
-    let result = success(
-        request(
-            &harness.server,
-            OWNER,
-            "tasks/result",
-            json!({"taskId":task}),
-        )
-        .await?,
-    )?;
+    let result = owner_task(&harness.server, "tasks/result", &task).await?;
     assert_eq!(
         result["_meta"]["io.modelcontextprotocol/related-task"]["taskId"],
         task
@@ -249,15 +241,7 @@ async fn sdk_task_ownership_rejects_foreign_get_result_and_cancel() -> anyhow::R
         "input_required"
     );
     assert_eq!(harness.server.multiplexer().pending_count(), 1);
-    success(
-        request(
-            &harness.server,
-            OWNER,
-            "tasks/cancel",
-            json!({"taskId":task}),
-        )
-        .await?,
-    )?;
+    owner_task(&harness.server, "tasks/cancel", &task).await?;
     wait_for_request_cleanup(&harness.server).await?;
     harness.finish().await;
     Ok(())
@@ -267,15 +251,7 @@ async fn sdk_task_ownership_rejects_foreign_get_result_and_cancel() -> anyhow::R
 async fn cancelling_sdk_task_drops_pending_sample_and_releases_run_budget() -> anyhow::Result<()> {
     let harness = Harness::new("2025-11-25").await?;
     let task = pending_sample(&harness.server).await?;
-    let cancelled = success(
-        request(
-            &harness.server,
-            OWNER,
-            "tasks/cancel",
-            json!({"taskId":task}),
-        )
-        .await?,
-    )?;
+    let cancelled = owner_task(&harness.server, "tasks/cancel", &task).await?;
     assert_eq!(cancelled["status"], "cancelled");
     wait_for_request_cleanup(&harness.server).await?;
     assert_eq!(
@@ -295,15 +271,7 @@ async fn cancelling_sdk_task_drops_pending_sample_and_releases_run_budget() -> a
     ));
     drop(slots);
     let fresh = start_task(&harness.server, condition()).await?;
-    let result = success(
-        request(
-            &harness.server,
-            OWNER,
-            "tasks/result",
-            json!({"taskId":fresh}),
-        )
-        .await?,
-    )?;
+    let result = owner_task(&harness.server, "tasks/result", &fresh).await?;
     assert_eq!(result["structuredContent"]["status"]["outcome"], "success");
     harness.finish().await;
     Ok(())
@@ -314,15 +282,7 @@ async fn closing_scope_cleans_pending_sample_before_completing_sdk_task() -> any
     let harness = Harness::new("2025-11-25").await?;
     let task = pending_sample(&harness.server).await?;
     harness.scope.close();
-    let result = success(
-        request(
-            &harness.server,
-            OWNER,
-            "tasks/result",
-            json!({"taskId":task}),
-        )
-        .await?,
-    )?;
+    let result = owner_task(&harness.server, "tasks/result", &task).await?;
     let snapshot = &result["structuredContent"];
     assert_eq!(snapshot["status"]["state"], "terminal", "{result}");
     assert_eq!(snapshot["status"]["outcome"], "cancelled", "{result}");

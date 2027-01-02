@@ -6,11 +6,7 @@ use pretty_assertions::assert_eq;
 #[tokio::test]
 async fn pending_approvals_are_deduped_per_host_protocol_and_port() {
     let service = NetworkApprovalService::default();
-    let key = HostApprovalKey {
-        host: "example.com".to_string(),
-        protocol: "http",
-        port: 443,
-    };
+    let key = host_key("example.com", "http", 443);
 
     let (first, first_is_owner) = service.get_or_create_pending_approval(key.clone()).await;
     let (second, second_is_owner) = service.get_or_create_pending_approval(key).await;
@@ -23,16 +19,8 @@ async fn pending_approvals_are_deduped_per_host_protocol_and_port() {
 #[tokio::test]
 async fn pending_approvals_do_not_dedupe_across_ports() {
     let service = NetworkApprovalService::default();
-    let first_key = HostApprovalKey {
-        host: "example.com".to_string(),
-        protocol: "https",
-        port: 443,
-    };
-    let second_key = HostApprovalKey {
-        host: "example.com".to_string(),
-        protocol: "https",
-        port: 8443,
-    };
+    let first_key = host_key("example.com", "https", 443);
+    let second_key = host_key("example.com", "https", 8443);
 
     let (first, first_is_owner) = service.get_or_create_pending_approval(first_key).await;
     let (second, second_is_owner) = service.get_or_create_pending_approval(second_key).await;
@@ -42,60 +30,48 @@ async fn pending_approvals_do_not_dedupe_across_ports() {
     assert!(!Arc::ptr_eq(&first, &second));
 }
 
+fn host_key(host: &str, protocol: &'static str, port: u16) -> HostApprovalKey {
+    HostApprovalKey {
+        host: host.to_string(),
+        protocol,
+        port,
+    }
+}
+
+async fn approved_hosts(service: &NetworkApprovalService) -> Vec<HostApprovalKey> {
+    service
+        .session_approved_hosts
+        .lock()
+        .await
+        .iter()
+        .cloned()
+        .collect()
+}
+
 #[tokio::test]
 async fn session_approved_hosts_preserve_protocol_and_port_scope() {
     let source = NetworkApprovalService::default();
     {
         let mut approved_hosts = source.session_approved_hosts.lock().await;
         approved_hosts.extend([
-            HostApprovalKey {
-                host: "example.com".to_string(),
-                protocol: "https",
-                port: 443,
-            },
-            HostApprovalKey {
-                host: "example.com".to_string(),
-                protocol: "https",
-                port: 8443,
-            },
-            HostApprovalKey {
-                host: "example.com".to_string(),
-                protocol: "http",
-                port: 80,
-            },
+            host_key("example.com", "https", 443),
+            host_key("example.com", "https", 8443),
+            host_key("example.com", "http", 80),
         ]);
     }
 
     let seeded = NetworkApprovalService::default();
     source.sync_session_approved_hosts_to(&seeded).await;
 
-    let mut copied = seeded
-        .session_approved_hosts
-        .lock()
-        .await
-        .iter()
-        .cloned()
-        .collect::<Vec<_>>();
+    let mut copied = approved_hosts(&seeded).await;
     copied.sort_by(|a, b| (&a.host, a.protocol, a.port).cmp(&(&b.host, b.protocol, b.port)));
 
     assert_eq!(
         copied,
         vec![
-            HostApprovalKey {
-                host: "example.com".to_string(),
-                protocol: "http",
-                port: 80,
-            },
-            HostApprovalKey {
-                host: "example.com".to_string(),
-                protocol: "https",
-                port: 443,
-            },
-            HostApprovalKey {
-                host: "example.com".to_string(),
-                protocol: "https",
-                port: 8443,
-            },
+            host_key("example.com", "http", 80),
+            host_key("example.com", "https", 443),
+            host_key("example.com", "https", 8443),
         ]
     );
 }
@@ -105,41 +81,20 @@ async fn sync_session_approved_hosts_to_replaces_existing_target_hosts() {
     let source = NetworkApprovalService::default();
     {
         let mut approved_hosts = source.session_approved_hosts.lock().await;
-        approved_hosts.insert(HostApprovalKey {
-            host: "source.example.com".to_string(),
-            protocol: "https",
-            port: 443,
-        });
+        approved_hosts.insert(host_key("source.example.com", "https", 443));
     }
 
     let target = NetworkApprovalService::default();
     {
         let mut approved_hosts = target.session_approved_hosts.lock().await;
-        approved_hosts.insert(HostApprovalKey {
-            host: "stale.example.com".to_string(),
-            protocol: "https",
-            port: 8443,
-        });
+        approved_hosts.insert(host_key("stale.example.com", "https", 8443));
     }
 
     source.sync_session_approved_hosts_to(&target).await;
 
-    let copied = target
-        .session_approved_hosts
-        .lock()
-        .await
-        .iter()
-        .cloned()
-        .collect::<Vec<_>>();
+    let copied = approved_hosts(&target).await;
 
-    assert_eq!(
-        copied,
-        vec![HostApprovalKey {
-            host: "source.example.com".to_string(),
-            protocol: "https",
-            port: 443,
-        }]
-    );
+    assert_eq!(copied, vec![host_key("source.example.com", "https", 443)]);
 }
 
 #[tokio::test]

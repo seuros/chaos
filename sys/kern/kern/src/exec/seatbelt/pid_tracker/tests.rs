@@ -3,6 +3,15 @@ use std::process::Command;
 use std::process::Stdio;
 use std::time::Duration;
 
+#[cfg(target_os = "macos")]
+fn spawn_sleep(seconds: &str) -> std::process::Child {
+    Command::new("/bin/sleep")
+        .arg(seconds)
+        .stdin(Stdio::null())
+        .spawn()
+        .expect("failed to spawn child process")
+}
+
 #[tokio::test]
 async fn dropping_tracker_stops_worker_even_before_it_starts() {
     let tracker = PidTracker::new(std::process::id() as i32).expect("PID tracker");
@@ -26,11 +35,7 @@ fn pid_is_alive_detects_current_process() {
 #[cfg(target_os = "macos")]
 #[test]
 fn list_child_pids_includes_spawned_child() {
-    let mut child = Command::new("/bin/sleep")
-        .arg("5")
-        .stdin(Stdio::null())
-        .spawn()
-        .expect("failed to spawn child process");
+    let mut child = spawn_sleep("5");
 
     let child_pid = child.id() as i32;
     let parent_pid = std::process::id() as i32;
@@ -55,11 +60,7 @@ fn list_child_pids_includes_spawned_child() {
 async fn pid_tracker_collects_spawned_children() {
     let tracker = PidTracker::new(std::process::id() as i32).expect("failed to create tracker");
 
-    let mut child = Command::new("/bin/sleep")
-        .arg("0.1")
-        .stdin(Stdio::null())
-        .spawn()
-        .expect("failed to spawn child process");
+    let mut child = spawn_sleep("0.1");
 
     let child_pid = child.id() as i32;
     let parent_pid = std::process::id() as i32;

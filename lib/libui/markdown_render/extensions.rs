@@ -20,24 +20,13 @@ impl<'a, I: Iterator<Item = Event<'a>>> Writer<'a, I> {
         if self.suppressing_local_link_label() {
             return;
         }
-        if self.pending_marker_line && !self.capturing_inline() {
-            self.push_line(Line::default());
-        }
-        let style = self
-            .inline_styles
-            .last()
-            .copied()
-            .unwrap_or_default()
-            .dim()
-            .italic();
+        self.break_pending_marker_line();
+        let style = self.current_inline_style().dim().italic();
         self.push_span(Span::styled(format!("[{label}]"), style));
     }
 
     pub(super) fn start_footnote_definition(&mut self, label: &str) {
-        self.flush_current_line();
-        if self.needs_newline {
-            self.push_blank_line();
-        }
+        self.flush_before_block();
         self.push_inline_style(Style::new().dim());
         self.start_definition_prefix(format!("[{label}]: "), Style::new().dim());
     }
@@ -51,10 +40,7 @@ impl<'a, I: Iterator<Item = Event<'a>>> Writer<'a, I> {
     }
 
     pub(super) fn start_definition_list(&mut self) {
-        self.flush_current_line();
-        if self.needs_newline {
-            self.push_blank_line();
-        }
+        self.flush_before_block();
         self.needs_newline = false;
     }
 
@@ -99,13 +85,11 @@ impl<'a, I: Iterator<Item = Event<'a>>> Writer<'a, I> {
     }
 
     pub(super) fn start_image(&mut self, destination: String) {
-        if self.pending_marker_line && !self.capturing_inline() {
-            self.push_line(Line::default());
-        }
+        self.break_pending_marker_line();
         self.push_inline_style(Style::new().dim().italic());
         self.images.push(PendingImage {
             destination,
-            style: self.inline_styles.last().copied().unwrap_or_default(),
+            style: self.current_inline_style(),
             spans: Vec::new(),
         });
     }
@@ -134,15 +118,12 @@ impl<'a, I: Iterator<Item = Event<'a>>> Writer<'a, I> {
     }
 
     pub(super) fn inline_capture_break(&mut self) {
-        let style = self.inline_styles.last().copied().unwrap_or_default();
+        let style = self.current_inline_style();
         self.push_span(Span::styled(" ", style));
     }
 
     pub(super) fn start_metadata(&mut self, kind: MetadataBlockKind) {
-        self.flush_current_line();
-        if self.needs_newline {
-            self.push_blank_line();
-        }
+        self.flush_before_block();
         self.in_metadata_block = true;
         self.push_inline_style(Style::new().dim());
         self.push_line(Line::from(Span::styled(

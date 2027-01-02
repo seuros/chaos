@@ -1483,15 +1483,19 @@ impl ActiveJournalWriter {
                 self.reacquire_lease().await
             }
             Err(err) => {
-                if matches!(&err, JournalClientError::Remote(payload)
-                if matches!(
-                    payload.code,
-                    JournalErrorCode::InvalidLease | JournalErrorCode::LeaseConflict
-                )) {
-                    self.lease.fence();
-                }
+                self.fence_on_lost_lease(&err);
                 Err(format!("heartbeat_lease failed: {err}"))
             }
+        }
+    }
+
+    fn fence_on_lost_lease(&mut self, error: &JournalClientError) {
+        if matches!(error, JournalClientError::Remote(payload)
+        if matches!(
+            payload.code,
+            JournalErrorCode::InvalidLease | JournalErrorCode::LeaseConflict
+        )) {
+            self.lease.fence();
         }
     }
 
@@ -1507,13 +1511,7 @@ impl ActiveJournalWriter {
         {
             Ok(lease) => lease,
             Err(error) => {
-                if matches!(&error, JournalClientError::Remote(payload)
-                if matches!(
-                    payload.code,
-                    JournalErrorCode::LeaseConflict | JournalErrorCode::InvalidLease
-                )) {
-                    self.lease.fence();
-                }
+                self.fence_on_lost_lease(&error);
                 return Err(format!("journal lease recovery failed: {error}"));
             }
         };

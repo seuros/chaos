@@ -5,25 +5,12 @@ use super::*;
 #[test]
 #[serial(process_env)]
 fn streamable_http_with_oauth_round_trip() -> anyhow::Result<()> {
-    const TEST_STACK_SIZE_BYTES: usize = 8 * 1024 * 1024;
-
-    let handle = std::thread::Builder::new()
-        .name("streamable_http_with_oauth_round_trip".to_string())
-        .stack_size(TEST_STACK_SIZE_BYTES)
-        .spawn(|| -> anyhow::Result<()> {
-            let runtime = tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(1)
-                .enable_all()
-                .build()?;
-            runtime.block_on(streamable_http_with_oauth_round_trip_impl())
-        })?;
-
-    match handle.join() {
-        Ok(result) => result,
-        Err(_) => Err(anyhow::anyhow!(
-            "streamable_http_with_oauth_round_trip thread panicked"
-        )),
-    }
+    run_on_large_stack(
+        "streamable_http_with_oauth_round_trip",
+        1,
+        "streamable_http_with_oauth_round_trip thread panicked",
+        streamable_http_with_oauth_round_trip_impl,
+    )
 }
 
 #[expect(clippy::expect_used, reason = "test body run on a large-stack thread")]
@@ -47,9 +34,7 @@ async fn streamable_http_with_oauth_round_trip_impl() -> anyhow::Result<()> {
         .await;
     let server_url = format!("{}/mcp", mcp.uri());
 
-    let temp_home = Arc::new(tempdir()?);
-    let _chaos_home_guard = EnvVarGuard::set("CHAOS_HOME", temp_home.path().as_os_str());
-    chaos_vault::testing::isolate();
+    let (temp_home, _chaos_home_guard) = isolated_chaos_home()?;
     write_oauth_tokens(
         temp_home.path(),
         server_name,
@@ -59,15 +44,8 @@ async fn streamable_http_with_oauth_round_trip_impl() -> anyhow::Result<()> {
         "stored-refresh-token",
     )?;
 
-    let fixture = test_chaos()
+    let fixture = streamable_http_builder(server_name, server_url, Duration::from_secs(10))
         .with_home(temp_home.clone())
-        .with_config(move |config| {
-            insert_mcp_server(
-                config,
-                server_name,
-                streamable_http_server_config(server_url, Duration::from_secs(10)),
-            );
-        })
         .build(&server)
         .await?;
 
@@ -96,18 +74,12 @@ async fn streamable_http_with_oauth_round_trip_impl() -> anyhow::Result<()> {
 #[test]
 #[serial(process_env)]
 fn operator_login_reaches_a_running_session() -> anyhow::Result<()> {
-    std::thread::Builder::new()
-        .name("operator_login_reaches_a_running_session".to_string())
-        .stack_size(8 * 1024 * 1024)
-        .spawn(|| -> anyhow::Result<()> {
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
-                .enable_all()
-                .build()?
-                .block_on(operator_login_reaches_a_running_session_impl())
-        })?
-        .join()
-        .map_err(|_| anyhow::anyhow!("operator_login_reaches_a_running_session panicked"))?
+    run_on_large_stack(
+        "operator_login_reaches_a_running_session",
+        2,
+        "operator_login_reaches_a_running_session panicked",
+        operator_login_reaches_a_running_session_impl,
+    )
 }
 
 async fn tool_listed(fixture: &core_test_support::test_chaos::TestChaos, tool: &str) -> bool {
@@ -168,9 +140,7 @@ async fn operator_login_reaches_a_running_session_impl() -> anyhow::Result<()> {
     .await;
     mount_bearer_echo(&mcp, "Bearer access-1").await;
 
-    let home = Arc::new(tempdir()?);
-    let _chaos_home_guard = EnvVarGuard::set("CHAOS_HOME", home.path().as_os_str());
-    chaos_vault::testing::isolate();
+    let (home, _chaos_home_guard) = isolated_chaos_home()?;
     chaos_kern::test_support::bootstrap_sqlite(home.path())?;
     let config = streamable_http_server_config(server_url.clone(), Duration::from_secs(5));
     chaos_kern::config::upsert_global_mcp_server(home.path(), server_name, &config).await?;

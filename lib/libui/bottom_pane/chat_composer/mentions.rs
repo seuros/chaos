@@ -51,11 +51,7 @@ impl ChatComposer {
 
         // Left candidate: token containing the cursor position.
         let (start_left, end_left) = Self::token_bounds_at(text, safe_cursor);
-        let token_left = if start_left < end_left {
-            Some(&text[start_left..end_left])
-        } else {
-            None
-        };
+        let token_left = (start_left < end_left).then(|| &text[start_left..end_left]);
 
         // Right candidate: token immediately after any whitespace from the cursor.
         let ws_len_right: usize = after_cursor
@@ -70,11 +66,7 @@ impl ChatComposer {
             .map(|(idx, _)| idx)
             .unwrap_or(text.len() - start_right);
         let end_right = start_right + end_right_rel;
-        let token_right = if start_right < end_right {
-            Some(&text[start_right..end_right])
-        } else {
-            None
-        };
+        let token_right = (start_right < end_right).then(|| &text[start_right..end_right]);
 
         let prefix_str = prefix.to_string();
         let left_match = token_left.filter(|t| t.starts_with(prefix));

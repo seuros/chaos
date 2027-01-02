@@ -79,6 +79,18 @@ async fn supervised_requirement(
         .await
 }
 
+fn prefix_evaluation(prefix: &[&str], decision: Decision) -> Evaluation {
+    Evaluation {
+        decision,
+        matched_rules: vec![RuleMatch::PrefixRuleMatch {
+            matched_prefix: prefix.iter().map(|token| token.to_string()).collect(),
+            decision,
+            resolved_program: None,
+            justification: None,
+        }],
+    }
+}
+
 fn read_only_vfs_policy() -> VfsPolicy {
     VfsPolicy::restricted(vec![VfsEntry {
         path: VfsPath::Special {
@@ -198,15 +210,7 @@ async fn loads_policies_from_policy_subdirectory() {
         .expect("policy result");
     let command = [vec!["rm".to_string()]];
     assert_eq!(
-        Evaluation {
-            decision: Decision::Forbidden,
-            matched_rules: vec![RuleMatch::PrefixRuleMatch {
-                matched_prefix: vec!["rm".to_string()],
-                decision: Decision::Forbidden,
-                resolved_program: None,
-                justification: None,
-            }],
-        },
+        prefix_evaluation(&["rm"], Decision::Forbidden),
         policy.check_multiple(command.iter(), &|_| Decision::Allow)
     );
 }
@@ -377,27 +381,11 @@ async fn loads_policies_from_multiple_config_layers() -> anyhow::Result<()> {
     let policy = load_exec_policy(&config_stack, home.path()).await?;
 
     assert_eq!(
-        Evaluation {
-            decision: Decision::Forbidden,
-            matched_rules: vec![RuleMatch::PrefixRuleMatch {
-                matched_prefix: vec!["rm".to_string()],
-                decision: Decision::Forbidden,
-                resolved_program: None,
-                justification: None,
-            }],
-        },
+        prefix_evaluation(&["rm"], Decision::Forbidden),
         policy.check_multiple([vec!["rm".to_string()]].iter(), &|_| Decision::Allow)
     );
     assert_eq!(
-        Evaluation {
-            decision: Decision::Prompt,
-            matched_rules: vec![RuleMatch::PrefixRuleMatch {
-                matched_prefix: vec!["ls".to_string()],
-                decision: Decision::Prompt,
-                resolved_program: None,
-                justification: None,
-            }],
-        },
+        prefix_evaluation(&["ls"], Decision::Prompt),
         policy.check_multiple([vec!["ls".to_string()]].iter(), &|_| Decision::Allow)
     );
     Ok(())
@@ -440,15 +428,7 @@ async fn stored_rules_cannot_grant() -> anyhow::Result<()> {
         policy.check_multiple([vec!["ls".to_string()]].iter(), &|_| Decision::Prompt)
     );
     assert_eq!(
-        Evaluation {
-            decision: Decision::Forbidden,
-            matched_rules: vec![RuleMatch::PrefixRuleMatch {
-                matched_prefix: vec!["rm".to_string()],
-                decision: Decision::Forbidden,
-                resolved_program: None,
-                justification: None,
-            }],
-        },
+        prefix_evaluation(&["rm"], Decision::Forbidden),
         policy.check_multiple([vec!["rm".to_string()]].iter(), &|_| Decision::Allow)
     );
     Ok(())

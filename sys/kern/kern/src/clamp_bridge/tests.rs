@@ -172,14 +172,7 @@ async fn session_bridge_fixture() -> (
     let (session, mut turn) = crate::chaos::make_session_and_context_with_home(home.path()).await;
     turn.cwd = workspace.path().to_path_buf();
     let session = Arc::new(session);
-    session
-        .services
-        .tool_group_catalog
-        .set_groups_enabled(
-            &session.services.tool_group_state,
-            [crate::tools::groups::FILESYSTEM.to_string()],
-            true,
-        )
+    crate::tools::groups::set_session_groups(&session, [crate::tools::groups::FILESYSTEM], true)
         .expect("enable fixture filesystem tools");
     let mut active = ActiveTurn::default();
     active.add_task(RunningTask {

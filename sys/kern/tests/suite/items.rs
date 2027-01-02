@@ -32,6 +32,7 @@ use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
+use core_test_support::sse_with_event;
 use core_test_support::submit_text_turn;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
@@ -113,8 +114,7 @@ fn agent_message_text(item: &AgentMessageItem) -> String {
         .collect()
 }
 
-fn streamed_message_sse(added_text: &str, deltas: &[&str]) -> String {
-    let full_message = format!("{added_text}{}", deltas.concat());
+fn streamed_message_sse(added_text: &str, deltas: &[&str], full_message: &str) -> String {
     let mut events = vec![
         ev_response_created("resp-1"),
         ev_message_item_added("msg-1", added_text),
@@ -122,20 +122,15 @@ fn streamed_message_sse(added_text: &str, deltas: &[&str]) -> String {
     for delta in deltas {
         events.push(ev_output_text_delta(delta));
     }
-    events.push(ev_assistant_message("msg-1", &full_message));
+    events.push(ev_assistant_message("msg-1", full_message));
     events.push(ev_completed("resp-1"));
     sse(events)
 }
 
 async fn collect_plan_items(
     chaos: &chaos_kern::Process,
-) -> (
-    Vec<String>,
-    Option<String>,
-    Option<PlanItem>,
-    Option<AgentMessageItem>,
-) {
-    let mut agent_deltas = Vec::new();
+    mut on_agent_delta: impl FnMut(String),
+) -> (Option<String>, Option<PlanItem>, Option<AgentMessageItem>) {
     let mut plan_delta = None;
     let mut agent_item = None;
     let mut plan_item = None;
@@ -144,7 +139,7 @@ async fn collect_plan_items(
         let ev = wait_for_event(chaos, |_| true).await;
         match ev {
             EventMsg::AgentMessageContentDelta(event) => {
-                agent_deltas.push(event.delta);
+                on_agent_delta(event.delta);
             }
             EventMsg::PlanDelta(event) => {
                 plan_delta = Some(event.delta);
@@ -164,7 +159,7 @@ async fn collect_plan_items(
             _ => {}
         }
     }
-    (agent_deltas, plan_delta, plan_item, agent_item)
+    (plan_delta, plan_item, agent_item)
 }
 
 async fn wait_for_reasoning_started(chaos: &chaos_kern::Process) -> ReasoningItem {
@@ -236,11 +231,7 @@ async fn assistant_message_item_is_emitted() -> anyhow::Result<()> {
         ..
     } = test_chaos().build(&server).await?;
 
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
-        ev_assistant_message("msg-1", "all done"),
-        ev_completed("resp-1"),
-    ]);
+    let first_response = sse_with_event("resp-1", ev_assistant_message("msg-1", "all done"));
     mount_sse_once(&server, first_response).await;
 
     submit_text_turn(&chaos, "please summarize results").await?;
@@ -277,11 +268,7 @@ async fn reasoning_item_is_emitted() -> anyhow::Result<()> {
         &["Detailed reasoning trace"],
     );
 
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
-        reasoning_item,
-        ev_completed("resp-1"),
-    ]);
+    let first_response = sse_with_event("resp-1", reasoning_item);
     mount_sse_once(&server, first_response).await;
 
     submit_text_turn(&chaos, "explain your reasoning").await?;
@@ -360,11 +347,10 @@ async fn image_generation_call_event_is_emitted() -> anyhow::Result<()> {
     let expected_saved_path = std::env::temp_dir().join(format!("{call_id}.png"));
     let _ = std::fs::remove_file(&expected_saved_path);
 
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
+    let first_response = sse_with_event(
+        "resp-1",
         ev_image_generation_call(call_id, "completed", "A tiny blue square", "Zm9v"),
-        ev_completed("resp-1"),
-    ]);
+    );
     mount_sse_once(&server, first_response).await;
 
     submit_text_turn(&chaos, "generate a tiny blue square").await?;
@@ -405,11 +391,10 @@ async fn image_generation_call_event_is_emitted_when_image_save_fails() -> anyho
     let expected_saved_path = std::env::temp_dir().join("ig_invalid.png");
     let _ = std::fs::remove_file(&expected_saved_path);
 
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
+    let first_response = sse_with_event(
+        "resp-1",
         ev_image_generation_call("ig_invalid", "completed", "broken payload", "_-8"),
-        ev_completed("resp-1"),
-    ]);
+    );
     mount_sse_once(&server, first_response).await;
 
     submit_text_turn(&chaos, "generate an image").await?;
@@ -442,7 +427,11 @@ async fn agent_message_content_delta_has_item_metadata() -> anyhow::Result<()> {
         ..
     } = test_chaos().build(&server).await?;
 
-    mount_sse_once(&server, streamed_message_sse("", &["streamed response"])).await;
+    mount_sse_once(
+        &server,
+        streamed_message_sse("", &["streamed response"], "streamed response"),
+    )
+    .await;
 
     submit_text_turn(&chaos, "please stream text").await?;
 
@@ -489,7 +478,11 @@ async fn plan_mode_emits_plan_item_from_proposed_plan_block() -> anyhow::Result<
 
     let plan_block = "<proposed_plan>\n- Step 1\n- Step 2\n</proposed_plan>\n";
     let full_message = format!("Intro\n{plan_block}Outro");
-    mount_sse_once(&server, streamed_message_sse("", &[&full_message])).await;
+    mount_sse_once(
+        &server,
+        streamed_message_sse("", &[&full_message], &full_message),
+    )
+    .await;
 
     submit_plan_request(&chaos, &session_configured.model).await?;
 
@@ -527,11 +520,17 @@ async fn plan_mode_strips_plan_from_agent_messages() -> anyhow::Result<()> {
 
     let plan_block = "<proposed_plan>\n- Step 1\n- Step 2\n</proposed_plan>\n";
     let full_message = format!("Intro\n{plan_block}Outro");
-    mount_sse_once(&server, streamed_message_sse("", &[&full_message])).await;
+    mount_sse_once(
+        &server,
+        streamed_message_sse("", &[&full_message], &full_message),
+    )
+    .await;
 
     submit_plan_request(&chaos, &session_configured.model).await?;
 
-    let (agent_deltas, plan_delta, plan_item, agent_item) = collect_plan_items(&chaos).await;
+    let mut agent_deltas = Vec::new();
+    let (plan_delta, plan_item, agent_item) =
+        collect_plan_items(&chaos, |delta| agent_deltas.push(delta)).await;
 
     let agent_text = agent_deltas.concat();
     assert_eq!(agent_text, "Intro\nOutro");
@@ -565,7 +564,9 @@ async fn plan_mode_streaming_citations_are_stripped_across_added_deltas_and_done
         "citation>plan-doc</oai-mem-citation>\n- Step 2\n</proposed_plan>\nOu",
         "tro",
     ];
-    mount_sse_once(&server, streamed_message_sse(added_text, &deltas)).await;
+    let full_message = format!("{added_text}{}", deltas.concat());
+    let stream = streamed_message_sse(added_text, &deltas, &full_message);
+    mount_sse_once(&server, stream).await;
 
     chaos
         .submit(user_turn_in_mode(
@@ -711,7 +712,9 @@ async fn plan_mode_streaming_proposed_plan_tag_split_across_added_and_delta_is_p
 
     let added_text = "Intro\n<proposed";
     let deltas = ["_plan>\n- Step 1\n</proposed_plan>\nOutro"];
-    mount_sse_once(&server, streamed_message_sse(added_text, &deltas)).await;
+    let full_message = format!("{added_text}{}", deltas.concat());
+    let stream = streamed_message_sse(added_text, &deltas, &full_message);
+    mount_sse_once(&server, stream).await;
 
     submit_plan_request(&chaos, &session_configured.model).await?;
 
@@ -781,11 +784,15 @@ async fn plan_mode_handles_missing_plan_close_tag() -> anyhow::Result<()> {
     } = test_chaos().build(&server).await?;
 
     let full_message = "Intro\n<proposed_plan>\n- Step 1\n";
-    mount_sse_once(&server, streamed_message_sse("", &[full_message])).await;
+    mount_sse_once(
+        &server,
+        streamed_message_sse("", &[full_message], full_message),
+    )
+    .await;
 
     submit_plan_request(&chaos, &session_configured.model).await?;
 
-    let (_, plan_delta, plan_item, agent_item) = collect_plan_items(&chaos).await;
+    let (plan_delta, plan_item, agent_item) = collect_plan_items(&chaos, drop).await;
 
     assert_eq!(plan_delta.unwrap(), "- Step 1\n");
     assert_eq!(plan_item.unwrap().text, "- Step 1\n");

@@ -80,48 +80,44 @@ impl TextArea {
         self.preferred_col = None;
     }
 
+    fn wrapped_vertical_target(&self, down: bool) -> Option<(usize, Option<(usize, usize)>)> {
+        let cache_ref = self.wrap_cache.borrow();
+        let lines = &cache_ref.as_ref()?.lines;
+        let idx = Self::wrapped_line_index_by_start(lines, self.cursor_pos)?;
+        let target_col = self
+            .preferred_col
+            .unwrap_or_else(|| self.text[lines[idx].start..self.cursor_pos].width());
+        let adjacent = if down {
+            lines.get(idx + 1)
+        } else {
+            idx.checked_sub(1).map(|prev| &lines[prev])
+        };
+        Some((
+            target_col,
+            adjacent.map(|line| (line.start, line.end.saturating_sub(1))),
+        ))
+    }
+
+    fn move_to_wrapped_line(&mut self, (line_start, line_end): (usize, usize), target_col: usize) {
+        if self.preferred_col.is_none() {
+            self.preferred_col = Some(target_col);
+        }
+        self.move_to_display_col_on_line(line_start, line_end, target_col);
+    }
+
     pub fn move_cursor_up(&mut self) {
         // If we have a wrapping cache, prefer navigating across wrapped (visual) lines.
-        if let Some((target_col, maybe_line)) = {
-            let cache_ref = self.wrap_cache.borrow();
-            if let Some(cache) = cache_ref.as_ref() {
-                let lines = &cache.lines;
-                if let Some(idx) = Self::wrapped_line_index_by_start(lines, self.cursor_pos) {
-                    let cur_range = &lines[idx];
-                    let target_col = self
-                        .preferred_col
-                        .unwrap_or_else(|| self.text[cur_range.start..self.cursor_pos].width());
-                    if idx > 0 {
-                        let prev = &lines[idx - 1];
-                        let line_start = prev.start;
-                        let line_end = prev.end.saturating_sub(1);
-                        Some((target_col, Some((line_start, line_end))))
-                    } else {
-                        Some((target_col, None))
-                    }
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        } {
+        if let Some((target_col, maybe_line)) = self.wrapped_vertical_target(/*down*/ false) {
             // We had wrapping info. Apply movement accordingly.
             match maybe_line {
-                Some((line_start, line_end)) => {
-                    if self.preferred_col.is_none() {
-                        self.preferred_col = Some(target_col);
-                    }
-                    self.move_to_display_col_on_line(line_start, line_end, target_col);
-                    return;
-                }
+                Some(line) => self.move_to_wrapped_line(line, target_col),
                 None => {
                     // Already at first visual line -> move to start
                     self.cursor_pos = 0;
                     self.preferred_col = None;
-                    return;
                 }
             }
+            return;
         }
 
         // Fallback to logical line navigation if we don't have wrapping info yet.
@@ -138,45 +134,16 @@ impl TextArea {
 
     pub fn move_cursor_down(&mut self) {
         // If we have a wrapping cache, prefer navigating across wrapped (visual) lines.
-        if let Some((target_col, move_to_last)) = {
-            let cache_ref = self.wrap_cache.borrow();
-            if let Some(cache) = cache_ref.as_ref() {
-                let lines = &cache.lines;
-                if let Some(idx) = Self::wrapped_line_index_by_start(lines, self.cursor_pos) {
-                    let cur_range = &lines[idx];
-                    let target_col = self
-                        .preferred_col
-                        .unwrap_or_else(|| self.text[cur_range.start..self.cursor_pos].width());
-                    if idx + 1 < lines.len() {
-                        let next = &lines[idx + 1];
-                        let line_start = next.start;
-                        let line_end = next.end.saturating_sub(1);
-                        Some((target_col, Some((line_start, line_end))))
-                    } else {
-                        Some((target_col, None))
-                    }
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        } {
+        if let Some((target_col, move_to_last)) = self.wrapped_vertical_target(/*down*/ true) {
             match move_to_last {
-                Some((line_start, line_end)) => {
-                    if self.preferred_col.is_none() {
-                        self.preferred_col = Some(target_col);
-                    }
-                    self.move_to_display_col_on_line(line_start, line_end, target_col);
-                    return;
-                }
+                Some(line) => self.move_to_wrapped_line(line, target_col),
                 None => {
                     // Already on last visual line -> move to end
                     self.cursor_pos = self.text.len();
                     self.preferred_col = None;
-                    return;
                 }
             }
+            return;
         }
 
         // Fallback to logical line navigation if we don't have wrapping info yet.
@@ -231,13 +198,9 @@ impl TextArea {
         }
         let mut gc = unicode_segmentation::GraphemeCursor::new(pos, self.text.len(), false);
         match gc.prev_boundary(&self.text, 0) {
-            Ok(Some(b)) => {
-                if let Some(idx) = self.find_element_containing(b) {
-                    self.elements[idx].range.start
-                } else {
-                    b
-                }
-            }
+            Ok(Some(b)) => self
+                .find_element_containing(b)
+                .map_or(b, |idx| self.elements[idx].range.start),
             Ok(None) => 0,
             Err(_) => pos.saturating_sub(1),
         }
@@ -257,13 +220,9 @@ impl TextArea {
         }
         let mut gc = unicode_segmentation::GraphemeCursor::new(pos, self.text.len(), false);
         match gc.next_boundary(&self.text, 0) {
-            Ok(Some(b)) => {
-                if let Some(idx) = self.find_element_containing(b) {
-                    self.elements[idx].range.end
-                } else {
-                    b
-                }
-            }
+            Ok(Some(b)) => self
+                .find_element_containing(b)
+                .map_or(b, |idx| self.elements[idx].range.end),
             Ok(None) => self.text.len(),
             Err(_) => pos.saturating_add(1),
         }

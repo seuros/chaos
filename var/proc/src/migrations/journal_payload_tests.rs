@@ -1,8 +1,8 @@
 use chaos_ipc::protocol::{EventMsg, RolloutItem};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sqlx::Connection;
 use sqlx::types::Json;
-use sqlx::{Connection, Row};
 
 use super::{POSTGRES_STATE_MIGRATOR, STATE_MIGRATOR, postgres_schema_before, sqlite_before};
 
@@ -60,7 +60,8 @@ fn fixtures() -> Vec<Value> {
     ]
 }
 
-fn check_rows(rows: Vec<Value>) {
+fn check_rows(rows: Vec<Json<Value>>) {
+    let rows: Vec<Value> = rows.into_iter().map(|row| row.0).collect();
     let mut expected = fixtures();
     for side in ["total_token_usage", "last_token_usage"] {
         let usage = &mut expected[0]["payload"]["info"][side];
@@ -117,12 +118,10 @@ async fn sqlite_journal_payloads_upgrade_without_losing_recorded_values() -> any
             .await?;
     }
     STATE_MIGRATOR.run(&mut connection).await?;
-    let rows = sqlx::query(SELECT).fetch_all(&mut connection).await?;
-    check_rows(
-        rows.iter()
-            .map(|row| row.get::<Json<Value>, _>(0).0)
-            .collect(),
-    );
+    let rows = sqlx::query_scalar(SELECT)
+        .fetch_all(&mut connection)
+        .await?;
+    check_rows(rows);
     let error = sqlx::query(GUARD).execute(&mut connection).await.err();
     assert!(error.is_some_and(|error| error.to_string().contains("append-only")));
     connection.close().await?;
@@ -159,12 +158,8 @@ async fn postgres_journal_payloads_upgrade_without_losing_recorded_values() -> a
             .execute(&mut *tx)
             .await?;
     }
-    let rows = sqlx::query(SELECT).fetch_all(&mut *tx).await?;
-    check_rows(
-        rows.iter()
-            .map(|row| row.get::<Json<Value>, _>(0).0)
-            .collect(),
-    );
+    let rows = sqlx::query_scalar(SELECT).fetch_all(&mut *tx).await?;
+    check_rows(rows);
     sqlx::raw_sql("SAVEPOINT guard").execute(&mut *tx).await?;
     let error = sqlx::query(GUARD).execute(&mut *tx).await.err();
     assert!(error.is_some_and(|error| error.to_string().contains("append-only")));

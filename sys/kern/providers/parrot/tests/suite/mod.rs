@@ -9,6 +9,15 @@ use chaos_abi::ContentItem;
 use chaos_abi::ResponseItem;
 use chaos_abi::TurnRequest;
 
+fn post_inference() -> wiremock::MockBuilder {
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::path("/inference"))
+}
+
+fn gateway_egress(gateway: &wiremock::MockServer) -> chaos_client::Egress {
+    chaos_client::Egress::parse(&format!("{}/egress/chaos", gateway.uri())).unwrap()
+}
+
 fn user(text: &str) -> ResponseItem {
     ResponseItem::Message {
         id: None,

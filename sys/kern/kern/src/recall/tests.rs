@@ -92,10 +92,7 @@ async fn preflight_and_failed_mixed_batch_are_atomic_disable_is_lazy_and_retry_i
     let calls = Arc::new(AtomicUsize::new(0));
     let runtime = failing_runtime(calls.clone());
     session.services.recall = Some(runtime.clone());
-    session
-        .services
-        .tool_group_catalog
-        .set_groups_enabled(&session.services.tool_group_state, ["recall", "web"], false)
+    crate::tools::groups::set_session_groups(&session, ["recall", "web"], false)
         .unwrap();
     let session = Arc::new(session);
     let turn = Arc::new(turn);
@@ -170,10 +167,7 @@ async fn preenabled_failure_disables_only_recall_and_does_not_retry_each_turn() 
     let calls = Arc::new(AtomicUsize::new(0));
     let runtime = failing_runtime(calls.clone());
     session.services.recall = Some(runtime.clone());
-    session
-        .services
-        .tool_group_catalog
-        .set_groups_enabled(&session.services.tool_group_state, ["web", "recall"], true)
+    crate::tools::groups::set_session_groups(&session, ["web", "recall"], true)
         .unwrap();
     assert!(prepare_for_router(&session, &turn).await.is_some());
     assert!(
@@ -224,10 +218,7 @@ async fn first_turn_preview_waits_for_a_cached_model() {
     config.recall_automatic = true;
     let calls = Arc::new(AtomicUsize::new(0));
     session.services.recall = Some(failing_runtime(calls.clone()));
-    session
-        .services
-        .tool_group_catalog
-        .set_groups_enabled(&session.services.tool_group_state, ["recall"], true)
+    crate::tools::groups::set_session_groups(&session, ["recall"], true)
         .unwrap();
     inject(&session, &turn, "hello".into(), CancellationToken::new()).await;
     assert_eq!(calls.load(Ordering::SeqCst), 1);

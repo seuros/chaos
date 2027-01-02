@@ -6,9 +6,7 @@ use chaos_ipc::protocol::ReviewDecision;
 use chaos_ipc::protocol::SandboxPolicy;
 use chaos_kern::Process;
 use chaos_kern::config::Constrained;
-use chaos_kern::test_support::text_input;
 use chaos_snitch::tracing::subscriber as tracing_subscriber;
-use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_custom_tool_call;
 use core_test_support::responses::ev_function_call;
@@ -16,6 +14,8 @@ use core_test_support::responses::ev_local_shell_call;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
+use core_test_support::sse_final_message;
+use core_test_support::submit_text_turn;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
 use core_test_support::wait_for_completion;
@@ -30,8 +30,7 @@ use tracing_subscriber::fmt::format::FmtSpan;
 use tracing_test::internal::MockWriter;
 
 async fn submit_prompt(process: &Process, text: &str) {
-    let op = process.user_turn(text_input(text), None).await;
-    process.submit(op).await.unwrap();
+    submit_text_turn(process, text).await.unwrap();
 }
 
 fn extract_log_field(line: &str, key: &str) -> Option<String> {
@@ -105,13 +104,21 @@ fn log_line_matching<'a>(
     }
 }
 
-async fn mount_local_shell_done(server: &MockServer) {
+async fn mount_nonexistent_function_call(server: &MockServer) {
     mount_sse_once(
         server,
         sse(vec![
-            ev_assistant_message("msg-1", "local shell done"),
+            ev_function_call("function-call", "nonexistent", "{\"value\":1}"),
             ev_completed("done"),
         ]),
+    )
+    .await;
+}
+
+async fn mount_local_shell_done(server: &MockServer) {
+    mount_sse_once(
+        server,
+        sse_final_message("msg-1", "local shell done", "done"),
     )
     .await;
 }
@@ -193,11 +200,7 @@ async fn responses_api_emits_api_request_event() {
 async fn process_sse_emits_tracing_for_output_item() {
     let (server, chaos, _test) = setup_test_chaos_with_server().await;
 
-    mount_sse_once(
-        &server,
-        sse(vec![ev_assistant_message("id1", "hi"), ev_completed("id2")]),
-    )
-    .await;
+    mount_sse_once(&server, sse_final_message("id1", "hi", "id2")).await;
 
     submit_prompt(&chaos, "hello").await;
 
@@ -405,22 +408,8 @@ async fn handle_responses_span_records_response_kind_and_tool_name() {
 
     let (server, chaos, _test) = setup_test_chaos_with_server().await;
 
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_function_call("function-call", "nonexistent", "{\"value\":1}"),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "tool handled"),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
+    mount_nonexistent_function_call(&server).await;
+    mount_sse_once(&server, sse_final_message("msg-1", "tool handled", "done")).await;
 
     submit_prompt(&chaos, "hello").await;
 
@@ -476,14 +465,7 @@ async fn handle_response_item_records_tool_result_for_custom_tool_call() {
 async fn handle_response_item_records_tool_result_for_function_call() {
     let (server, chaos, _test) = setup_test_chaos_with_server().await;
 
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_function_call("function-call", "nonexistent", "{\"value\":1}"),
-            ev_completed("done"),
-        ]),
-    )
-    .await;
+    mount_nonexistent_function_call(&server).await;
 
     mount_local_shell_done(&server).await;
 

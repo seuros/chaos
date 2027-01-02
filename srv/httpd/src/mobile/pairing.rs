@@ -11,11 +11,7 @@ pub(super) fn tag(code: &str, purpose: &str, pin: &str) -> String {
     mac.update(purpose.as_bytes());
     mac.update(b":");
     mac.update(pin.as_bytes());
-    mac.finalize()
-        .into_bytes()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    crate::hex(&mac.finalize().into_bytes())
 }
 
 pub(super) fn generate() -> String {

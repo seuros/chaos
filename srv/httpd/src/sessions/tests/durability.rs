@@ -159,6 +159,10 @@ async fn abort_once_admitting<T>(fixture: &Fixture, caller: tokio::task::JoinHan
     let _ = caller.await;
 }
 
+async fn accounting(session: &Session, id: Uuid) -> chaos_journald::ExecutionAccounting {
+    session.ledger.get().unwrap().accounting(id).await.unwrap()
+}
+
 async fn status(session: &Session, expected: SessionLifecycleState) {
     tokio::time::timeout(
         Duration::from_secs(5),

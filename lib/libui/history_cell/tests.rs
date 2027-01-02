@@ -100,6 +100,87 @@ fn render_completed_command(command: Vec<String>, width: u16) -> String {
     plain_line_strings(&cell.display_lines(width)).join("\n")
 }
 
+fn with_added_read_call(cell: &ExecCell, call_id: &str, name: &str) -> ExecCell {
+    cell.with_added_call(
+        call_id.into(),
+        vec!["bash".into(), "-lc".into(), "echo".into()],
+        vec![read_command(name)],
+        ExecCommandSource::Agent,
+        None,
+    )
+    .unwrap()
+}
+
+fn complete_with_stderr(cell: &mut ExecCell, call_id: &str, stderr: String, duration_ms: u64) {
+    cell.complete_call(
+        call_id,
+        CommandOutput {
+            exit_code: 1,
+            formatted_output: String::new(),
+            aggregated_output: stderr,
+        },
+        Duration::from_millis(duration_ms),
+    );
+}
+
+fn mcp_tool(name: &str) -> Tool {
+    Tool {
+        description: None,
+        name: name.to_string(),
+        title: None,
+        input_schema: serde_json::json!({"type": "object", "properties": {}}),
+        output_schema: None,
+        annotations: None,
+        icons: None,
+        meta: None,
+    }
+}
+
+async fn docs_mcp_config() -> (tempfile::TempDir, Config) {
+    let (chaos_home, mut config) = test_config().await;
+    let server_config: McpServerConfig =
+        serde_json::from_value(json!({"command": "test-mcp-server"})).expect("server config");
+    config
+        .mcp_servers
+        .set(HashMap::from([("docs".to_string(), server_config)]))
+        .expect("set server");
+    (chaos_home, config)
+}
+
+fn complete_image_call(
+    call_id: &str,
+    content: Vec<serde_json::Value>,
+) -> (McpToolCallCell, Box<dyn HistoryCell>) {
+    let invocation = McpInvocation {
+        server: Some("image".into()),
+        tool: "generate".into(),
+        arguments: Some(json!({
+            "prompt": "tiny image",
+        })),
+    };
+    let result = CallToolResult {
+        content,
+        is_error: None,
+        structured_content: None,
+        meta: None,
+    };
+    let mut cell = new_active_mcp_tool_call(call_id.into(), invocation, true);
+    let extra_cell = cell
+        .complete(Duration::from_millis(25), Ok(result))
+        .expect("expected image cell");
+    (cell, extra_cell)
+}
+
+fn assert_reasoning_summary_renders(summary: &str, expected: &str) {
+    let cell = new_reasoning_summary_block(summary.to_string(), &test_cwd());
+
+    let rendered_display = plain_line_strings(&cell.display_lines(80));
+    assert_eq!(rendered_display, vec![expected]);
+
+    let rendered_transcript = render_transcript(cell.as_ref());
+    assert_eq!(rendered_transcript, vec![expected]);
+}
+
 fn render_transcript(cell: &dyn HistoryCell) -> Vec<String> {
     plain_line_strings(&cell.transcript_lines(u16::MAX))
 }
@@ -406,32 +487,8 @@ async fn mcp_tools_output_masks_sensitive_values() {
         .expect("test mcp servers should accept any configuration");
 
     let mut tools: HashMap<String, Tool> = HashMap::new();
-    tools.insert(
-        "mcp__docs__list".to_string(),
-        Tool {
-            description: None,
-            name: "list".to_string(),
-            title: None,
-            input_schema: serde_json::json!({"type": "object", "properties": {}}),
-            output_schema: None,
-            annotations: None,
-            icons: None,
-            meta: None,
-        },
-    );
-    tools.insert(
-        "mcp__http__ping".to_string(),
-        Tool {
-            description: None,
-            name: "ping".to_string(),
-            title: None,
-            input_schema: serde_json::json!({"type": "object", "properties": {}}),
-            output_schema: None,
-            annotations: None,
-            icons: None,
-            meta: None,
-        },
-    );
+    tools.insert("mcp__docs__list".to_string(), mcp_tool("list"));
+    tools.insert("mcp__http__ping".to_string(), mcp_tool("ping"));
 
     let auth_statuses: HashMap<String, McpAuthStatus> = HashMap::new();
     let server_statuses = HashMap::from([
@@ -525,13 +582,7 @@ async fn mcp_tools_output_uses_runtime_status() {
 }
 
 async fn mcp_tools_output_uses_resource_capability() {
-    let (_chaos_home, mut config) = test_config().await;
-    let server_config: McpServerConfig =
-        serde_json::from_value(json!({"command": "test-mcp-server"})).expect("server config");
-    config
-        .mcp_servers
-        .set(HashMap::from([("docs".to_string(), server_config)]))
-        .expect("set server");
+    let (_chaos_home, config) = docs_mcp_config().await;
     let statuses = HashMap::from([("docs".to_string(), McpStartupStatus::Ready)]);
     let resource = chaos_ipc::mcp::Resource::from_mcp_value(json!({
         "name": "guide", "uri": "docs://guide"
@@ -595,13 +646,7 @@ async fn mcp_tools_output_uses_resource_capability() {
 }
 
 async fn mcp_tools_output_uses_tools_capability_and_version() {
-    let (_chaos_home, mut config) = test_config().await;
-    let server_config: McpServerConfig =
-        serde_json::from_value(json!({"command": "test-mcp-server"})).expect("server config");
-    config
-        .mcp_servers
-        .set(HashMap::from([("docs".to_string(), server_config)]))
-        .expect("set server");
+    let (_chaos_home, config) = docs_mcp_config().await;
 
     for (capabilities, version, expected_header, shows_tools) in [
         (None, None, "  • docs", false),
@@ -887,28 +932,13 @@ fn completed_mcp_tool_call_success_snapshot() {
 
 #[expect(clippy::disallowed_methods, reason = "Source image pixel assertions")]
 fn completed_mcp_tool_call_image_after_text_returns_extra_cell() {
-    let invocation = McpInvocation {
-        server: Some("image".into()),
-        tool: "generate".into(),
-        arguments: Some(json!({
-            "prompt": "tiny image",
-        })),
-    };
-
-    let result = CallToolResult {
-        content: vec![
+    let (cell, extra_cell) = complete_image_call(
+        "call-image",
+        vec![
             text_block("Here is the image:"),
             image_block(SMALL_PNG_BASE64),
         ],
-        is_error: None,
-        structured_content: None,
-        meta: None,
-    };
-
-    let mut cell = new_active_mcp_tool_call("call-image".into(), invocation, true);
-    let extra_cell = cell
-        .complete(Duration::from_millis(25), Ok(result))
-        .expect("expected image cell");
+    );
 
     let rendered = plain_line_strings(&extra_cell.display_lines(80));
     assert_eq!(rendered, vec!["Image 1×1 · preview", "▀"]);
@@ -927,51 +957,19 @@ fn completed_mcp_tool_call_image_after_text_returns_extra_cell() {
 }
 
 fn completed_mcp_tool_call_accepts_data_url_image_blocks() {
-    let invocation = McpInvocation {
-        server: Some("image".into()),
-        tool: "generate".into(),
-        arguments: Some(json!({
-            "prompt": "tiny image",
-        })),
-    };
-
     let data_url = format!("data:image/png;base64,{SMALL_PNG_BASE64}");
-    let result = CallToolResult {
-        content: vec![image_block(&data_url)],
-        is_error: None,
-        structured_content: None,
-        meta: None,
-    };
-
-    let mut cell = new_active_mcp_tool_call("call-image-data-url".into(), invocation, true);
-    let extra_cell = cell
-        .complete(Duration::from_millis(25), Ok(result))
-        .expect("expected image cell");
+    let (_cell, extra_cell) =
+        complete_image_call("call-image-data-url", vec![image_block(&data_url)]);
 
     let rendered = plain_line_strings(&extra_cell.display_lines(80));
     assert_eq!(rendered, vec!["Image 1×1 · preview", "▀"]);
 }
 
 fn completed_mcp_tool_call_skips_invalid_image_blocks() {
-    let invocation = McpInvocation {
-        server: Some("image".into()),
-        tool: "generate".into(),
-        arguments: Some(json!({
-            "prompt": "tiny image",
-        })),
-    };
-
-    let result = CallToolResult {
-        content: vec![image_block("not-base64"), image_block(SMALL_PNG_BASE64)],
-        is_error: None,
-        structured_content: None,
-        meta: None,
-    };
-
-    let mut cell = new_active_mcp_tool_call("call-image-2".into(), invocation, true);
-    let extra_cell = cell
-        .complete(Duration::from_millis(25), Ok(result))
-        .expect("expected image cell");
+    let (_cell, extra_cell) = complete_image_call(
+        "call-image-2",
+        vec![image_block("not-base64"), image_block(SMALL_PNG_BASE64)],
+    );
 
     let rendered = plain_line_strings(&extra_cell.display_lines(80));
     assert_eq!(rendered, vec!["Image 1×1 · preview", "▀"]);
@@ -1130,25 +1128,9 @@ fn coalesces_reads_across_multiple_calls() {
         }],
     );
     cell.complete_call("c1", CommandOutput::default(), Duration::from_millis(1));
-    cell = cell
-        .with_added_call(
-            "c2".into(),
-            vec!["bash".into(), "-lc".into(), "echo".into()],
-            vec![read_command("shimmer.rs")],
-            ExecCommandSource::Agent,
-            None,
-        )
-        .unwrap();
+    cell = with_added_read_call(&cell, "c2", "shimmer.rs");
     cell.complete_call("c2", CommandOutput::default(), Duration::from_millis(1));
-    cell = cell
-        .with_added_call(
-            "c3".into(),
-            vec!["bash".into(), "-lc".into(), "echo".into()],
-            vec![read_command("status_indicator_widget.rs")],
-            ExecCommandSource::Agent,
-            None,
-        )
-        .unwrap();
+    cell = with_added_read_call(&cell, "c3", "status_indicator_widget.rs");
     cell.complete_call("c3", CommandOutput::default(), Duration::from_millis(1));
 
     let lines = cell.display_lines(80);
@@ -1213,15 +1195,7 @@ fn stderr_tail_more_than_five_lines_snapshot() {
         .map(|n| n.to_string())
         .collect::<Vec<_>>()
         .join("\n");
-    cell.complete_call(
-        &call_id,
-        CommandOutput {
-            exit_code: 1,
-            formatted_output: String::new(),
-            aggregated_output: stderr,
-        },
-        Duration::from_millis(1),
-    );
+    complete_with_stderr(&mut cell, &call_id, stderr, 1);
 
     let rendered = plain_line_strings(&cell.display_lines(80)).join("\n");
     assert_snapshot!(rendered);
@@ -1238,15 +1212,7 @@ fn ran_cell_multiline_with_stderr_snapshot() {
     );
 
     let stderr = "error: first line on stderr\nerror: second line on stderr".to_string();
-    cell.complete_call(
-        &call_id,
-        CommandOutput {
-            exit_code: 1,
-            formatted_output: String::new(),
-            aggregated_output: stderr,
-        },
-        Duration::from_millis(5),
-    );
+    complete_with_stderr(&mut cell, &call_id, stderr, 5);
 
     let width: u16 = 28;
     let rendered = plain_line_strings(&cell.display_lines(width)).join("\n");
@@ -1398,28 +1364,17 @@ fn render_uses_wrapping_for_long_url_like_line() {
     let mut buf = ratatui::buffer::Buffer::empty(area);
     cell.render(area, &mut buf);
 
-    let rendered = (0..area.height)
-        .map(|y| {
-            (0..area.width)
-                .map(|x| {
-                    let symbol = buf[(x, y)].symbol();
-                    if symbol.is_empty() {
-                        ' '
-                    } else {
-                        symbol.chars().next().unwrap_or(' ')
-                    }
-                })
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>();
-    let rendered_blob = rendered.join("\n");
+    let rendered_blob = crate::test_render::buffer_to_first_char_string(&buf);
 
     assert!(
         rendered_blob.contains("session_id=abc123"),
         "expected URL tail to be visible after wrapping, got:\n{rendered_blob}"
     );
 
-    let non_empty_rows = rendered.iter().filter(|row| !row.trim().is_empty()).count() as u16;
+    let non_empty_rows = rendered_blob
+        .lines()
+        .filter(|row| !row.trim().is_empty())
+        .count() as u16;
     assert!(
         non_empty_rows > 3,
         "expected long URL to span multiple visible rows, got:\n{rendered_blob}"
@@ -1544,16 +1499,10 @@ fn plan_update_does_not_split_url_like_tokens_in_note_or_step() {
 }
 
 fn reasoning_summary_block() {
-    let cell = new_reasoning_summary_block(
-        "**High level reasoning**\n\nDetailed reasoning goes here.".to_string(),
-        &test_cwd(),
+    assert_reasoning_summary_renders(
+        "**High level reasoning**\n\nDetailed reasoning goes here.",
+        "• Detailed reasoning goes here.",
     );
-
-    let rendered_display = plain_line_strings(&cell.display_lines(80));
-    assert_eq!(rendered_display, vec!["• Detailed reasoning goes here."]);
-
-    let rendered_transcript = render_transcript(cell.as_ref());
-    assert_eq!(rendered_transcript, vec!["• Detailed reasoning goes here."]);
 }
 
 fn reasoning_summary_height_matches_wrapped_rendering_for_url_like_content() {
@@ -1641,16 +1590,10 @@ fn reasoning_summary_block_falls_back_when_summary_is_missing() {
 }
 
 fn reasoning_summary_block_splits_header_and_summary_when_present() {
-    let cell = new_reasoning_summary_block(
-        "**High level plan**\n\nWe should fix the bug next.".to_string(),
-        &test_cwd(),
+    assert_reasoning_summary_renders(
+        "**High level plan**\n\nWe should fix the bug next.",
+        "• We should fix the bug next.",
     );
-
-    let rendered_display = plain_line_strings(&cell.display_lines(80));
-    assert_eq!(rendered_display, vec!["• We should fix the bug next."]);
-
-    let rendered_transcript = render_transcript(cell.as_ref());
-    assert_eq!(rendered_transcript, vec!["• We should fix the bug next."]);
 }
 
 fn deprecation_notice_renders_summary_with_details() {

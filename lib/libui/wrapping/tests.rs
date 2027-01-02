@@ -28,6 +28,22 @@ where
     out
 }
 
+#[track_caller]
+fn assert_wraps_to(text: &str, width: usize, expected: &[&str]) {
+    let line = Line::from(text);
+    let out = word_wrap_line(&line, width);
+    assert_eq!(out.len(), expected.len());
+    for (line, expected) in out.iter().zip(expected) {
+        assert_eq!(line_plain_text(line), *expected);
+    }
+}
+
+fn bullet_indent_opts() -> RtOptions<'static> {
+    RtOptions::new(8)
+        .initial_indent(Line::from("- "))
+        .subsequent_indent(Line::from("  "))
+}
+
 pub(crate) fn wrapping_suite() {
     trivial_unstyled_no_indents_wide_width();
     simple_unstyled_wrap_narrow_width();
@@ -71,18 +87,11 @@ pub(crate) fn wrapping_suite() {
 }
 
 fn trivial_unstyled_no_indents_wide_width() {
-    let line = Line::from("hello");
-    let out = word_wrap_line(&line, 10);
-    assert_eq!(out.len(), 1);
-    assert_eq!(line_plain_text(&out[0]), "hello");
+    assert_wraps_to("hello", 10, &["hello"]);
 }
 
 fn simple_unstyled_wrap_narrow_width() {
-    let line = Line::from("hello world");
-    let out = word_wrap_line(&line, 5);
-    assert_eq!(out.len(), 2);
-    assert_eq!(line_plain_text(&out[0]), "hello");
-    assert_eq!(line_plain_text(&out[1]), "world");
+    assert_wraps_to("hello world", 5, &["hello", "world"]);
 }
 
 fn simple_styled_wrap_preserves_styles() {
@@ -101,9 +110,7 @@ fn simple_styled_wrap_preserves_styles() {
 }
 
 fn with_initial_and_subsequent_indents() {
-    let opts = RtOptions::new(8)
-        .initial_indent(Line::from("- "))
-        .subsequent_indent(Line::from("  "));
+    let opts = bullet_indent_opts();
     let line = Line::from("hello world foo");
     let out = word_wrap_line(&line, opts);
     assert!(line_plain_text(&out[0]).starts_with("- "));
@@ -127,25 +134,15 @@ fn empty_initial_indent_subsequent_spaces() {
 }
 
 fn empty_input_yields_single_empty_line() {
-    let line = Line::from("");
-    let out = word_wrap_line(&line, 10);
-    assert_eq!(out.len(), 1);
-    assert_eq!(line_plain_text(&out[0]), "");
+    assert_wraps_to("", 10, &[""]);
 }
 
 fn leading_spaces_preserved_on_first_line() {
-    let line = Line::from("   hello");
-    let out = word_wrap_line(&line, 8);
-    assert_eq!(out.len(), 1);
-    assert_eq!(line_plain_text(&out[0]), "   hello");
+    assert_wraps_to("   hello", 8, &["   hello"]);
 }
 
 fn multiple_spaces_between_words_dont_start_next_line_with_spaces() {
-    let line = Line::from("hello   world");
-    let out = word_wrap_line(&line, 8);
-    assert_eq!(out.len(), 2);
-    assert_eq!(line_plain_text(&out[0]), "hello");
-    assert_eq!(line_plain_text(&out[1]), "world");
+    assert_wraps_to("hello   world", 8, &["hello", "world"]);
 }
 
 fn break_words_false_allows_overflow_for_long_word() {
@@ -157,11 +154,7 @@ fn break_words_false_allows_overflow_for_long_word() {
 }
 
 fn hyphen_splitter_breaks_at_hyphen() {
-    let line = Line::from("hello-world");
-    let out = word_wrap_line(&line, 7);
-    assert_eq!(out.len(), 2);
-    assert_eq!(line_plain_text(&out[0]), "hello-");
-    assert_eq!(line_plain_text(&out[1]), "world");
+    assert_wraps_to("hello-world", 7, &["hello-", "world"]);
 }
 
 fn indent_consumes_width_leaving_one_char_space() {
@@ -177,11 +170,7 @@ fn indent_consumes_width_leaving_one_char_space() {
 }
 
 fn wide_unicode_wraps_by_display_width() {
-    let line = Line::from("😀😀😀");
-    let out = word_wrap_line(&line, 4);
-    assert_eq!(out.len(), 2);
-    assert_eq!(line_plain_text(&out[0]), "😀😀");
-    assert_eq!(line_plain_text(&out[1]), "😀");
+    assert_wraps_to("😀😀😀", 4, &["😀😀", "😀"]);
 }
 
 fn styled_split_within_span_preserves_style() {
@@ -198,9 +187,7 @@ fn styled_split_within_span_preserves_style() {
 }
 
 fn wrap_lines_applies_initial_indent_only_once() {
-    let opts = RtOptions::new(8)
-        .initial_indent(Line::from("- "))
-        .subsequent_indent(Line::from("  "));
+    let opts = bullet_indent_opts();
 
     let lines = vec![Line::from("hello world"), Line::from("foo bar baz")];
     let out = word_wrap_lines(lines, opts);
@@ -220,9 +207,7 @@ fn wrap_lines_without_indents_is_concat_of_single_wraps() {
 }
 
 fn wrap_lines_borrowed_applies_initial_indent_only_once() {
-    let opts = RtOptions::new(8)
-        .initial_indent(Line::from("- "))
-        .subsequent_indent(Line::from("  "));
+    let opts = bullet_indent_opts();
 
     let lines = [Line::from("hello world"), Line::from("foo bar baz")];
     let out = word_wrap_lines_borrowed(lines.iter(), opts);

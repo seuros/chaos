@@ -47,46 +47,34 @@ async fn stdio_client_identity_survives_server_refresh() -> anyhow::Result<()> {
     let server_name = "mcp_test_identity";
     let tool_name = format!("mcp__{server_name}__echo");
 
-    mount_sse_once(
+    mount_call_then_message(
         &server,
-        responses::sse(vec![
-            responses::ev_response_created("resp-before-refresh"),
-            responses::ev_function_call(
-                "call-before-refresh",
-                &tool_name,
-                "{\"message\":\"before refresh\"}",
-            ),
-            responses::ev_completed("resp-before-refresh"),
-        ]),
+        responses::ev_function_call(
+            "call-before-refresh",
+            &tool_name,
+            "{\"message\":\"before refresh\"}",
+        ),
+        [
+            "resp-before-refresh",
+            "msg-before-refresh",
+            "resp-before-refresh-final",
+        ],
+        "first identity observed",
     )
     .await;
-    mount_sse_once(
+    mount_call_then_message(
         &server,
-        responses::sse(vec![
-            responses::ev_assistant_message("msg-before-refresh", "first identity observed"),
-            responses::ev_completed("resp-before-refresh-final"),
-        ]),
-    )
-    .await;
-    mount_sse_once(
-        &server,
-        responses::sse(vec![
-            responses::ev_response_created("resp-after-refresh"),
-            responses::ev_function_call(
-                "call-after-refresh",
-                &tool_name,
-                "{\"message\":\"after refresh\"}",
-            ),
-            responses::ev_completed("resp-after-refresh"),
-        ]),
-    )
-    .await;
-    mount_sse_once(
-        &server,
-        responses::sse(vec![
-            responses::ev_assistant_message("msg-after-refresh", "second identity observed"),
-            responses::ev_completed("resp-after-refresh-final"),
-        ]),
+        responses::ev_function_call(
+            "call-after-refresh",
+            &tool_name,
+            "{\"message\":\"after refresh\"}",
+        ),
+        [
+            "resp-after-refresh",
+            "msg-after-refresh",
+            "resp-after-refresh-final",
+        ],
+        "second identity observed",
     )
     .await;
 

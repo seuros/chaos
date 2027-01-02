@@ -349,6 +349,53 @@ pub(crate) fn document_text(name: Option<&str>, text: &str) -> String {
     format!("{header}{text}")
 }
 
+/// The description a freeform tool carries where only function tools exist.
+pub(crate) fn freeform_tool_description(tool: &chaos_abi::FreeformToolDef) -> String {
+    format!("{}\n\nFormat: {}", tool.description, tool.definition)
+}
+
+/// The single-string-input schema a freeform tool is wrapped in.
+pub(crate) fn freeform_tool_parameters(tool: &chaos_abi::FreeformToolDef) -> Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "input": {
+                "type": "string",
+                "description": format!("Input in {} format: {}", tool.format_type, tool.syntax),
+            }
+        },
+        "required": ["input"],
+    })
+}
+
+/// The turn's input followed by its ephemeral items.
+pub(crate) fn full_input(request: &chaos_abi::TurnRequest) -> Vec<ResponseItem> {
+    [request.input.as_slice(), request.ephemeral.as_slice()].concat()
+}
+
+/// The command line of a local shell call.
+pub(crate) fn local_shell_command(action: &chaos_ipc::models::LocalShellAction) -> String {
+    match action {
+        chaos_ipc::models::LocalShellAction::Exec(exec) => exec.command.join(" "),
+    }
+}
+
+/// The request's model, or the adapter's default when the request names none.
+pub(crate) fn model_or_default(
+    request_model: &str,
+    default_model: &Option<String>,
+    provider: &str,
+) -> Result<String, chaos_abi::AbiError> {
+    if !request_model.is_empty() {
+        return Ok(request_model.to_string());
+    }
+    default_model
+        .clone()
+        .ok_or_else(|| chaos_abi::AbiError::InvalidRequest {
+            message: format!("no model configured for {provider} provider"),
+        })
+}
+
 /// A document as the plain text part chat-style providers accept.
 pub(crate) fn document_text_part(name: Option<&str>, text: &str) -> Value {
     serde_json::json!({"type": "text", "text": document_text(name, text)})
@@ -372,18 +419,14 @@ pub(crate) async fn send_models_request(
 ) -> Result<rama::http::Response, chaos_abi::ListModelsError> {
     use rama::Service;
 
-    let request = builder.body(rama::http::Body::empty()).map_err(|e| {
-        chaos_abi::ListModelsError::Failed {
-            message: e.to_string(),
-        }
-    })?;
+    let request = builder
+        .body(rama::http::Body::empty())
+        .map_err(models_failure)?;
 
     chaos_client::default_rama_http_client_with_egress(egress)
         .serve(request)
         .await
-        .map_err(|e| chaos_abi::ListModelsError::Failed {
-            message: format!("transport: {e}"),
-        })
+        .map_err(|e| models_failure(format_args!("transport: {e}")))
 }
 
 /// The failure a model-discovery response with an error `status` stands for.
@@ -413,8 +456,26 @@ pub(crate) async fn models_response_body(
         .into_body()
         .collect()
         .await
-        .map_err(|e| chaos_abi::ListModelsError::Failed {
-            message: e.to_string(),
-        })?
+        .map_err(models_failure)?
         .to_bytes())
+}
+
+pub(crate) fn models_failure(error: impl std::fmt::Display) -> chaos_abi::ListModelsError {
+    chaos_abi::ListModelsError::Failed {
+        message: error.to_string(),
+    }
+}
+
+pub(crate) fn decode_models_body<T: serde::de::DeserializeOwned>(
+    body: &[u8],
+) -> Result<T, chaos_abi::ListModelsError> {
+    serde_json::from_slice(body).map_err(|e| models_failure(format_args!("parse: {e}")))
+}
+
+pub(crate) fn tool_arguments(arguments: String) -> String {
+    if arguments.is_empty() {
+        "{}".to_string()
+    } else {
+        arguments
+    }
 }

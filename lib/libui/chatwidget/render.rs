@@ -356,10 +356,7 @@ impl ChatWidget {
     }
 
     fn status_line_total_usage(&self) -> TokenUsage {
-        self.token_info
-            .as_ref()
-            .map(|info| info.total_token_usage.clone())
-            .unwrap_or_default()
+        self.token_usage()
     }
 
     fn status_line_last_usage(&self) -> TokenUsage {
@@ -442,14 +439,7 @@ impl ChatWidget {
 
     pub(super) fn restore_pre_review_token_info(&mut self) {
         if let Some(saved) = self.pre_review_token_info.take() {
-            match saved {
-                Some(info) => self.apply_token_info(info),
-                None => {
-                    self.bottom_pane
-                        .set_context_window(/*percent*/ None, /*used_tokens*/ None);
-                    self.token_info = None;
-                }
-            }
+            self.set_token_info(saved);
         }
     }
 
@@ -585,25 +575,20 @@ impl ChatWidget {
         let rate_limit_captured_at_epoch_seconds =
             chaos_rate_limit.map(|s| s.captured_at.as_second());
 
-        let five_hour = chaos_rate_limit.and_then(|s| s.primary.as_ref()).map(|w| {
+        let window_json = |w: &crate::status::RateLimitWindowDisplay| {
             serde_json::json!({
                 "used_pct": w.used_percent,
                 "remaining_pct": (100.0f64 - w.used_percent).clamp(0.0f64, 100.0f64),
                 "window_minutes": w.window_minutes,
                 "resets_at_epoch_seconds": w.resets_at_epoch_seconds,
             })
-        });
-
+        };
+        let five_hour = chaos_rate_limit
+            .and_then(|s| s.primary.as_ref())
+            .map(window_json);
         let weekly = chaos_rate_limit
             .and_then(|s| s.secondary.as_ref())
-            .map(|w| {
-                serde_json::json!({
-                    "used_pct": w.used_percent,
-                    "remaining_pct": (100.0f64 - w.used_percent).clamp(0.0f64, 100.0f64),
-                    "window_minutes": w.window_minutes,
-                    "resets_at_epoch_seconds": w.resets_at_epoch_seconds,
-                })
-            });
+            .map(window_json);
 
         serde_json::json!({
             "model": model,

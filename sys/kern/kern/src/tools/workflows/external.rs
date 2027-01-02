@@ -73,6 +73,7 @@ impl TreeInteractions for ExternalInteractions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::groups;
     use chaos_synopsis::runs::{RunKind, RunRegistry};
     use rama::futures::FutureExt;
     use serde_json::json;
@@ -82,11 +83,7 @@ mod tests {
     -> anyhow::Result<()> {
         for cancel in [false, true] {
             let (session, turn, tracker) = super::super::tests::fixture().await;
-            session.services.tool_group_catalog.set_groups_enabled(
-                &session.services.tool_group_state,
-                [crate::tools::groups::WORKFLOWS],
-                true,
-            )?;
+            groups::set_session_groups(&session, [groups::WORKFLOWS], true)?;
             let registry = RunRegistry::default();
             let lease = registry.start(RunKind::Workflow)?;
             let caller = Caller {
@@ -111,11 +108,7 @@ mod tests {
             if cancel {
                 interactions.caller.cancellation.cancel();
             } else {
-                session.services.tool_group_catalog.set_groups_enabled(
-                    &session.services.tool_group_state,
-                    [crate::tools::groups::WORKFLOWS],
-                    false,
-                )?;
+                groups::set_session_groups(&session, [groups::WORKFLOWS], false)?;
             }
             drop(held);
             let error = tokio::time::timeout(Duration::from_secs(5), authorize)

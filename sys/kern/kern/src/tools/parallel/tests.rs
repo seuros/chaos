@@ -1,5 +1,6 @@
 use super::*;
 use crate::tools::context::ToolPayload;
+use crate::tools::groups;
 use rama::futures;
 
 type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
@@ -53,11 +54,7 @@ async fn workflow_rechecks_group_visibility_after_waiting_for_its_permit() -> Te
     let (session, turn) = crate::chaos::make_session_and_context().await;
     let session = Arc::new(session);
     let turn = Arc::new(turn);
-    session.services.tool_group_catalog.set_groups_enabled(
-        &session.services.tool_group_state,
-        [crate::tools::groups::FILESYSTEM],
-        true,
-    )?;
+    groups::set_session_groups(&session, [groups::FILESYSTEM], true)?;
     let cancellation = CancellationToken::new();
     let router = crate::chaos::built_tools(&session, &turn, &[], &cancellation).await?;
     let tracker = Arc::new(tokio::sync::Mutex::new(
@@ -84,11 +81,7 @@ async fn workflow_rechecks_group_visibility_after_waiting_for_its_permit() -> Te
     ));
     assert!(futures::poll!(pending.as_mut()).is_pending());
     tokio::task::yield_now().await;
-    session.services.tool_group_catalog.set_groups_enabled(
-        &session.services.tool_group_state,
-        [crate::tools::groups::FILESYSTEM],
-        false,
-    )?;
+    groups::set_session_groups(&session, [groups::FILESYSTEM], false)?;
     drop(held);
     let result = tokio::time::timeout(std::time::Duration::from_secs(2), pending).await?;
     assert!(result.is_err());
@@ -200,18 +193,24 @@ fn exec_command_abort_retains_execution_output_format() {
     );
 }
 
+fn queued(call_id: &str, supports_parallel: bool) -> (QueuedToolCall, oneshot::Receiver<()>) {
+    let (permit, granted) = oneshot::channel();
+    let call = QueuedToolCall {
+        call_id: call_id.to_string(),
+        supports_parallel,
+        permit,
+    };
+    (call, granted)
+}
+
 #[test]
 fn exclusive_waits_for_active_parallel_calls() {
     let mut schedule = ToolSchedule::default();
     schedule
         .active
         .insert("running".to_string(), ToolExecutionMode::Parallel);
-    let (exclusive_tx, mut exclusive_rx) = oneshot::channel();
-    schedule.queue.push_back(QueuedToolCall {
-        call_id: "exclusive".to_string(),
-        supports_parallel: false,
-        permit: exclusive_tx,
-    });
+    let (exclusive, mut exclusive_rx) = queued("exclusive", false);
+    schedule.queue.push_back(exclusive);
 
     schedule.dispatch();
 
@@ -223,24 +222,12 @@ fn exclusive_waits_for_active_parallel_calls() {
 #[test]
 fn leading_parallel_calls_are_released_together() {
     let mut schedule = ToolSchedule::default();
-    let (first_tx, mut first_rx) = oneshot::channel();
-    let (second_tx, mut second_rx) = oneshot::channel();
-    let (exclusive_tx, mut exclusive_rx) = oneshot::channel();
-    schedule.queue.push_back(QueuedToolCall {
-        call_id: "first".to_string(),
-        supports_parallel: true,
-        permit: first_tx,
-    });
-    schedule.queue.push_back(QueuedToolCall {
-        call_id: "second".to_string(),
-        supports_parallel: true,
-        permit: second_tx,
-    });
-    schedule.queue.push_back(QueuedToolCall {
-        call_id: "exclusive".to_string(),
-        supports_parallel: false,
-        permit: exclusive_tx,
-    });
+    let (first, mut first_rx) = queued("first", true);
+    let (second, mut second_rx) = queued("second", true);
+    let (exclusive, mut exclusive_rx) = queued("exclusive", false);
+    schedule.queue.push_back(first);
+    schedule.queue.push_back(second);
+    schedule.queue.push_back(exclusive);
 
     schedule.dispatch();
 
@@ -254,18 +241,10 @@ fn leading_parallel_calls_are_released_together() {
 #[test]
 fn releasing_a_call_dispatches_the_next_call() {
     let mut schedule = ToolSchedule::default();
-    let (first_tx, mut first_rx) = oneshot::channel();
-    let (second_tx, mut second_rx) = oneshot::channel();
-    schedule.enqueue(QueuedToolCall {
-        call_id: "first".to_string(),
-        supports_parallel: false,
-        permit: first_tx,
-    });
-    schedule.enqueue(QueuedToolCall {
-        call_id: "second".to_string(),
-        supports_parallel: false,
-        permit: second_tx,
-    });
+    let (first, mut first_rx) = queued("first", false);
+    let (second, mut second_rx) = queued("second", false);
+    schedule.enqueue(first);
+    schedule.enqueue(second);
 
     assert_eq!(first_rx.try_recv(), Ok(()));
     assert!(second_rx.try_recv().is_err());
@@ -287,11 +266,7 @@ async fn dispatch_sleeping_tool(
         .experimental_supported_tools
         .push("test_sync_tool".into());
     let session = Arc::new(session);
-    session.services.tool_group_catalog.set_groups_enabled(
-        &session.services.tool_group_state,
-        [crate::tools::groups::SESSION],
-        true,
-    )?;
+    groups::set_session_groups(&session, [groups::SESSION], true)?;
     let turn = Arc::new(turn);
     let cancellation = CancellationToken::new();
     let router = crate::chaos::built_tools(&session, &turn, &[], &cancellation).await?;

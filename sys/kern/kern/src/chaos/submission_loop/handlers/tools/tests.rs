@@ -9,6 +9,10 @@ async fn receive_tool_summaries(receiver: &async_channel::Receiver<Event>) -> Ve
     response.tools
 }
 
+fn tool_names(tools: &[ToolSummary]) -> HashSet<&str> {
+    tools.iter().map(|tool| tool.name.as_str()).collect()
+}
+
 #[test]
 fn qualified_mcp_tools_keep_their_server_without_catching_mcp_helpers() {
     let catalog = Catalog::from_inventory();
@@ -67,10 +71,7 @@ async fn listing_uses_model_visible_registry_for_native_and_grouped_tools() {
 
     list_all_tools(&session, "list-default-tools".to_string()).await;
     let tools = receive_tool_summaries(&receiver).await;
-    let names = tools
-        .iter()
-        .map(|tool| tool.name.as_str())
-        .collect::<HashSet<_>>();
+    let names = tool_names(&tools);
 
     assert!(names.contains("enable_tools"));
     assert!(names.contains("switch_mode"));
@@ -86,17 +87,11 @@ async fn listing_uses_model_visible_registry_for_native_and_grouped_tools() {
         Some("builtin")
     );
 
-    session
-        .services
-        .tool_group_catalog
-        .set_groups_enabled(&session.services.tool_group_state, [groups::CRON], true)
+    crate::tools::groups::set_session_groups(&session, [groups::CRON], true)
         .expect("enable cron tools");
     list_all_tools(&session, "list-enabled-tools".to_string()).await;
     let tools = receive_tool_summaries(&receiver).await;
-    let names = tools
-        .iter()
-        .map(|tool| tool.name.as_str())
-        .collect::<HashSet<_>>();
+    let names = tool_names(&tools);
 
     assert!(names.contains("enable_tools"));
     assert!(names.contains("disable_tools"));

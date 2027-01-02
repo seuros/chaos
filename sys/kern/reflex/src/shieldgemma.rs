@@ -1,7 +1,6 @@
 use crate::error::ReflexError;
 use crate::judgment::Judgment;
 use crate::judgment::JudgmentKind;
-use crate::judgment::Verdict;
 use crate::local_chat::ChatMessage;
 use crate::local_chat::LocalChat;
 use crate::router::ReflexBackend;
@@ -65,8 +64,7 @@ impl ReflexBackend for ShieldGemmaBackend {
                 role: "user",
                 content: Self::build_prompt(&prompt, response.as_deref(), &policy),
             }];
-            let answer = self.chat.yes_no(&self.name, &messages).await?;
-            Verdict::binary(&self.name, answer.probability)
+            self.chat.binary_verdict(&self.name, &messages).await
         })
     }
 }

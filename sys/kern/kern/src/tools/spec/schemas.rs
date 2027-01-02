@@ -110,7 +110,7 @@ pub(crate) fn send_input_output_schema() -> JsonValue {
     })
 }
 
-pub(crate) fn resume_agent_output_schema() -> JsonValue {
+fn status_only_output_schema() -> JsonValue {
     json!({
         "type": "object",
         "properties": {
@@ -119,6 +119,10 @@ pub(crate) fn resume_agent_output_schema() -> JsonValue {
         "required": ["status"],
         "additionalProperties": false
     })
+}
+
+pub(crate) fn resume_agent_output_schema() -> JsonValue {
+    status_only_output_schema()
 }
 
 pub(crate) fn wait_output_schema() -> JsonValue {
@@ -142,14 +146,7 @@ pub(crate) fn wait_output_schema() -> JsonValue {
 }
 
 pub(crate) fn close_agent_output_schema() -> JsonValue {
-    json!({
-        "type": "object",
-        "properties": {
-            "status": agent_status_output_schema()
-        },
-        "required": ["status"],
-        "additionalProperties": false
-    })
+    status_only_output_schema()
 }
 
 pub(crate) fn create_network_permissions_schema() -> JsonSchema {

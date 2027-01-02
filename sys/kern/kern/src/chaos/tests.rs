@@ -89,7 +89,31 @@ struct InstructionsTestCase {
     slug: &'static str,
 }
 
-fn developer_input_texts(items: &[ResponseItem]) -> Vec<&str> {
+pub(crate) async fn resume_history(
+    session: &Session,
+    conversation_id: ProcessId,
+    history: Vec<RolloutItem>,
+) {
+    session
+        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
+            conversation_id,
+            history,
+        }))
+        .await;
+}
+
+pub(crate) fn last_usage(total_tokens: i64, model_context_window: i64) -> TokenUsageInfo {
+    TokenUsageInfo {
+        total_token_usage: TokenUsage::default(),
+        last_token_usage: TokenUsage {
+            total_tokens,
+            ..Default::default()
+        },
+        model_context_window: Some(model_context_window),
+    }
+}
+
+pub(crate) fn developer_input_texts(items: &[ResponseItem]) -> Vec<&str> {
     items
         .iter()
         .filter_map(|item| match item {
@@ -141,12 +165,7 @@ async fn resumed_history_restores_web_search_activation_before_first_request() {
     .into_iter()
     .map(|item| RolloutItem::ResponseItem(serde_json::from_value(item).expect("response item")))
     .collect();
-    session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            conversation_id: session.conversation_id,
-            history,
-        }))
-        .await;
+    resume_history(&session, session.conversation_id, history).await;
     assert!(
         session
             .services
@@ -754,6 +773,39 @@ pub(crate) async fn spawn_never_ending_task(
     .await;
 }
 
+pub(crate) struct NoopTask;
+
+impl SessionTask for NoopTask {
+    fn kind(&self) -> TaskKind {
+        TaskKind::Regular
+    }
+
+    fn span_name(&self) -> &'static str {
+        "test.noop"
+    }
+
+    fn run(
+        self: Arc<Self>,
+        _session: Arc<SessionTaskContext>,
+        _ctx: Arc<TurnContext>,
+        _input: Vec<UserInput>,
+        _cancellation_token: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> {
+        Box::pin(async { None })
+    }
+}
+
+pub(crate) async fn spawn_submission_loop(
+    session: &Arc<Session>,
+    rx_sub: async_channel::Receiver<Submitted>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(submission_loop::submission_loop(
+        Arc::clone(session),
+        session.get_config().await,
+        rx_sub,
+    ))
+}
+
 async fn sample_rollout(
     session: &Session,
     _turn_context: &TurnContext,
@@ -798,71 +850,32 @@ async fn sample_rollout(
         reconstruction_turn.truncation_policy,
     );
 
-    let user1 = user_msg("first user");
-    live_history.record_items(
-        std::iter::once(&user1),
-        reconstruction_turn.truncation_policy,
-    );
-    rollout_items.push(RolloutItem::ResponseItem(user1.clone()));
-
-    let assistant1 = assistant_msg("assistant reply one");
-    live_history.record_items(
-        std::iter::once(&assistant1),
-        reconstruction_turn.truncation_policy,
-    );
-    rollout_items.push(RolloutItem::ResponseItem(assistant1.clone()));
-
-    let summary1 = "summary one";
-    let snapshot1 = live_history
-        .clone()
-        .for_prompt(&reconstruction_turn.model_info.input_modalities);
-    let user_messages1 = collect_user_messages(&snapshot1);
-    let rebuilt1 = distill::build_compacted_history(Vec::new(), &user_messages1, summary1);
-    live_history.replace(rebuilt1.clone());
-    rollout_items.push(RolloutItem::Compacted(CompactedItem {
-        message: summary1.to_string(),
-        replacement_history: rebuilt1,
-    }));
-
-    let user2 = user_msg("second user");
-    live_history.record_items(
-        std::iter::once(&user2),
-        reconstruction_turn.truncation_policy,
-    );
-    rollout_items.push(RolloutItem::ResponseItem(user2.clone()));
-
-    let assistant2 = assistant_msg("assistant reply two");
-    live_history.record_items(
-        std::iter::once(&assistant2),
-        reconstruction_turn.truncation_policy,
-    );
-    rollout_items.push(RolloutItem::ResponseItem(assistant2.clone()));
-
-    let summary2 = "summary two";
-    let snapshot2 = live_history
-        .clone()
-        .for_prompt(&reconstruction_turn.model_info.input_modalities);
-    let user_messages2 = collect_user_messages(&snapshot2);
-    let rebuilt2 = distill::build_compacted_history(Vec::new(), &user_messages2, summary2);
-    live_history.replace(rebuilt2.clone());
-    rollout_items.push(RolloutItem::Compacted(CompactedItem {
-        message: summary2.to_string(),
-        replacement_history: rebuilt2,
-    }));
-
-    let user3 = user_msg("third user");
-    live_history.record_items(
-        std::iter::once(&user3),
-        reconstruction_turn.truncation_policy,
-    );
-    rollout_items.push(RolloutItem::ResponseItem(user3));
-
-    let assistant3 = assistant_msg("assistant reply three");
-    live_history.record_items(
-        std::iter::once(&assistant3),
-        reconstruction_turn.truncation_policy,
-    );
-    rollout_items.push(RolloutItem::ResponseItem(assistant3));
+    for (user, assistant, summary) in [
+        ("first user", "assistant reply one", Some("summary one")),
+        ("second user", "assistant reply two", Some("summary two")),
+        ("third user", "assistant reply three", None),
+    ] {
+        for item in [user_msg(user), assistant_msg(assistant)] {
+            live_history.record_items(
+                std::iter::once(&item),
+                reconstruction_turn.truncation_policy,
+            );
+            rollout_items.push(RolloutItem::ResponseItem(item));
+        }
+        let Some(summary) = summary else {
+            continue;
+        };
+        let snapshot = live_history
+            .clone()
+            .for_prompt(&reconstruction_turn.model_info.input_modalities);
+        let user_messages = collect_user_messages(&snapshot);
+        let rebuilt = distill::build_compacted_history(Vec::new(), &user_messages, summary);
+        live_history.replace(rebuilt.clone());
+        rollout_items.push(RolloutItem::Compacted(CompactedItem {
+            message: summary.to_string(),
+            replacement_history: rebuilt,
+        }));
+    }
 
     (
         rollout_items,

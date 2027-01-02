@@ -581,18 +581,15 @@ impl HookExperiment {
                 entry
             })
             .collect::<Vec<_>>();
-        let invoked = entries
-            .iter()
-            .filter(|entry| entry["event"] == "invoked")
-            .count();
-        let denied = entries
-            .iter()
-            .filter(|entry| entry["event"] == "denied")
-            .count();
-        let approved = entries
-            .iter()
-            .filter(|entry| entry["event"] == "allowed")
-            .count();
+        let count = |event: &str| {
+            entries
+                .iter()
+                .filter(|entry| entry["event"] == event)
+                .count()
+        };
+        let invoked = count("invoked");
+        let denied = count("denied");
+        let approved = count("allowed");
         eprintln!("Hook process entries: {invoked}");
         // A failure-injection test intentionally has invocation entries without
         // denial entries. The fixture-content assertion remains the gate.

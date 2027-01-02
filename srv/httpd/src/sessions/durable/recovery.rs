@@ -53,7 +53,7 @@ impl Owner {
         }
     }
 
-    async fn session_record(&self) -> Result<ExecutionSession, ApiError> {
+    pub(super) async fn session_record(&self) -> Result<ExecutionSession, ApiError> {
         match self
             .store
             .call(Request::GetSession {
@@ -68,10 +68,14 @@ impl Owner {
 }
 
 impl Session {
-    pub(crate) async fn recovery_view(&self) -> Result<RecoveryView, ApiError> {
-        let owner = self.ledger.get().ok_or_else(|| {
+    fn recovery_owner(&self) -> Result<&Arc<Owner>, ApiError> {
+        self.ledger.get().ok_or_else(|| {
             ApiError::conflict("recovery requires a persisted session; restart to reconcile")
-        })?;
+        })
+    }
+
+    pub(crate) async fn recovery_view(&self) -> Result<RecoveryView, ApiError> {
+        let owner = self.recovery_owner()?;
         let mut session = owner.session_record().await?;
         let resolution = owner.resolution_record().await?;
         if let Some(record) = &resolution {
@@ -104,9 +108,7 @@ impl Session {
         })?;
         let _admission = self.admission.lock().await;
         self.notify();
-        let owner = self.ledger.get().ok_or_else(|| {
-            ApiError::conflict("recovery requires a persisted session; restart to reconcile")
-        })?;
+        let owner = self.recovery_owner()?;
         // Even a caller's assertion cannot let a still-running supervisor
         // dispatch queued input after its reservation has been released.
         if !self.commands.is_closed() {

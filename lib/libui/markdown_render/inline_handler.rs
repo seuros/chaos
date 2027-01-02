@@ -56,7 +56,7 @@ where
         }
         self.line_ends_with_local_link_target = false;
         if self.capturing_inline() {
-            let style = self.inline_styles.last().copied().unwrap_or_default();
+            let style = self.current_inline_style();
             self.push_span(Span::styled(text.replace(['\r', '\n'], " "), style));
             return;
         }
@@ -79,21 +79,26 @@ where
             return;
         }
         for (i, line) in text.lines().enumerate() {
-            if self.needs_newline {
-                self.push_line(Line::default());
-                self.needs_newline = false;
-            }
-            if i > 0 {
-                self.push_line(Line::default());
-            }
+            self.start_fragment_line(i);
             let content = line.to_string();
-            let span = Span::styled(
-                content,
-                self.inline_styles.last().copied().unwrap_or_default(),
-            );
+            let span = Span::styled(content, self.current_inline_style());
             self.push_span(span);
         }
         self.needs_newline = false;
+    }
+
+    pub(super) fn current_inline_style(&self) -> ratatui::style::Style {
+        self.inline_styles.last().copied().unwrap_or_default()
+    }
+
+    fn start_fragment_line(&mut self, index: usize) {
+        if self.needs_newline {
+            self.push_line(Line::default());
+            self.needs_newline = false;
+        }
+        if index > 0 {
+            self.push_line(Line::default());
+        }
     }
 
     /// Parser text events are fragments, not logical lines. CRLF normalization
@@ -109,7 +114,7 @@ where
             // A standalone newline ends the current line; it is not an extra
             // blank line unless the preceding fragment already ended a line.
             if new_line || !content.is_empty() {
-                let style = self.inline_styles.last().copied().unwrap_or_default();
+                let style = self.current_inline_style();
                 self.push_span(Span::styled(content.to_owned(), style));
             }
             self.needs_newline = part.ends_with('\n');
@@ -121,18 +126,11 @@ where
             return;
         }
         self.line_ends_with_local_link_target = false;
-        if self.pending_marker_line && !self.capturing_inline() {
-            self.push_line(Line::default());
-            self.pending_marker_line = false;
-        }
+        self.break_pending_marker_line();
         let style = if self.images.is_empty() {
             self.styles.code
         } else {
-            self.inline_styles
-                .last()
-                .copied()
-                .unwrap_or_default()
-                .patch(self.styles.code)
+            self.current_inline_style().patch(self.styles.code)
         };
         let span = Span::from(code.into_string()).style(style);
         self.push_rendered_span(span);
@@ -152,13 +150,7 @@ where
             self.pending_marker_line = false;
         }
         for (i, line) in code.lines().enumerate() {
-            if self.needs_newline {
-                self.push_line(Line::default());
-                self.needs_newline = false;
-            }
-            if i > 0 {
-                self.push_line(Line::default());
-            }
+            self.start_fragment_line(i);
             let span = Span::from(line.to_string()).style(self.styles.code);
             self.push_rendered_span(span);
         }
@@ -175,14 +167,8 @@ where
         }
         self.pending_marker_line = false;
         for (i, line) in html.lines().enumerate() {
-            if self.needs_newline {
-                self.push_line(Line::default());
-                self.needs_newline = false;
-            }
-            if i > 0 {
-                self.push_line(Line::default());
-            }
-            let style = self.inline_styles.last().copied().unwrap_or_default();
+            self.start_fragment_line(i);
+            let style = self.current_inline_style();
             self.push_span(Span::styled(line.to_string(), style));
         }
         self.needs_newline = !inline;
@@ -218,7 +204,7 @@ where
     }
 
     pub(super) fn push_inline_style(&mut self, style: ratatui::style::Style) {
-        let current = self.inline_styles.last().copied().unwrap_or_default();
+        let current = self.current_inline_style();
         let merged = current.patch(style);
         self.inline_styles.push(merged);
     }
@@ -255,15 +241,8 @@ where
                 self.push_span(Span::styled(link.destination, self.styles.link));
                 self.push_span(")".into());
             } else if let Some(local_target_display) = link.local_target_display {
-                if self.pending_marker_line && !self.capturing_inline() {
-                    self.push_line(Line::default());
-                }
-                let style = self
-                    .inline_styles
-                    .last()
-                    .copied()
-                    .unwrap_or_default()
-                    .patch(self.styles.code);
+                self.break_pending_marker_line();
+                let style = self.current_inline_style().patch(self.styles.code);
                 self.push_span(Span::styled(local_target_display, style));
                 self.line_ends_with_local_link_target = true;
             }

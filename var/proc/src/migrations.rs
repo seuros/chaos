@@ -46,6 +46,17 @@ async fn postgres_schema_before(
 }
 
 #[cfg(test)]
+async fn postgres_upgrade_step(tx: &mut sqlx::PgConnection, version: i64) -> anyhow::Result<()> {
+    let upgrade = POSTGRES_STATE_MIGRATOR
+        .migrations
+        .iter()
+        .find(|step| step.version == version)
+        .expect("upgrade migration");
+    sqlx::raw_sql(upgrade.sql.as_str()).execute(tx).await?;
+    Ok(())
+}
+
+#[cfg(test)]
 mod turn_model_provider_tests;
 
 #[cfg(test)]

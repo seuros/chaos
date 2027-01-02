@@ -790,6 +790,18 @@ mod requirements_exec_policy_tests {
         cmd.iter().map(std::string::ToString::to_string).collect()
     }
 
+    fn prefix_evaluation(prefix: &[&str], decision: Decision) -> Evaluation {
+        Evaluation {
+            decision,
+            matched_rules: vec![RuleMatch::PrefixRuleMatch {
+                matched_prefix: tokens(prefix),
+                decision,
+                resolved_program: None,
+                justification: None,
+            }],
+        }
+    }
+
     fn panic_if_called(_: &[String]) -> Decision {
         panic!("rule should match so heuristic should not be called");
     }
@@ -903,15 +915,7 @@ prefix_rules = [
 
         assert_eq!(
             policy.check(&tokens(&["rm", "-rf", "/tmp"]), &panic_if_called),
-            Evaluation {
-                decision: Decision::Forbidden,
-                matched_rules: vec![RuleMatch::PrefixRuleMatch {
-                    matched_prefix: tokens(&["rm"]),
-                    decision: Decision::Forbidden,
-                    resolved_program: None,
-                    justification: None,
-                }],
-            }
+            prefix_evaluation(&["rm"], Decision::Forbidden)
         );
 
         Ok(())
@@ -929,27 +933,11 @@ prefix_rules = [
 
         assert_eq!(
             policy.check(&tokens(&["git", "status"]), &panic_if_called),
-            Evaluation {
-                decision: Decision::Prompt,
-                matched_rules: vec![RuleMatch::PrefixRuleMatch {
-                    matched_prefix: tokens(&["git", "status"]),
-                    decision: Decision::Prompt,
-                    resolved_program: None,
-                    justification: None,
-                }],
-            }
+            prefix_evaluation(&["git", "status"], Decision::Prompt)
         );
         assert_eq!(
             policy.check(&tokens(&["hg", "status"]), &panic_if_called),
-            Evaluation {
-                decision: Decision::Prompt,
-                matched_rules: vec![RuleMatch::PrefixRuleMatch {
-                    matched_prefix: tokens(&["hg", "status"]),
-                    decision: Decision::Prompt,
-                    resolved_program: None,
-                    justification: None,
-                }],
-            }
+            prefix_evaluation(&["hg", "status"], Decision::Prompt)
         );
 
         Ok(())
@@ -1024,15 +1012,7 @@ prefix_rules = []
 
         assert_eq!(
             policy.check_multiple([vec!["rm".to_string()]].iter(), &panic_if_called),
-            Evaluation {
-                decision: Decision::Forbidden,
-                matched_rules: vec![RuleMatch::PrefixRuleMatch {
-                    matched_prefix: vec!["rm".to_string()],
-                    decision: Decision::Forbidden,
-                    resolved_program: None,
-                    justification: None,
-                }],
-            }
+            prefix_evaluation(&["rm"], Decision::Forbidden)
         );
 
         Ok(())
@@ -1065,30 +1045,14 @@ prefix_rules = []
 
         assert_eq!(
             policy.check_multiple([vec!["rm".to_string()]].iter(), &panic_if_called),
-            Evaluation {
-                decision: Decision::Forbidden,
-                matched_rules: vec![RuleMatch::PrefixRuleMatch {
-                    matched_prefix: vec!["rm".to_string()],
-                    decision: Decision::Forbidden,
-                    resolved_program: None,
-                    justification: None,
-                }],
-            }
+            prefix_evaluation(&["rm"], Decision::Forbidden)
         );
         assert_eq!(
             policy.check_multiple(
                 [vec!["git".to_string(), "push".to_string()]].iter(),
                 &panic_if_called
             ),
-            Evaluation {
-                decision: Decision::Prompt,
-                matched_rules: vec![RuleMatch::PrefixRuleMatch {
-                    matched_prefix: vec!["git".to_string(), "push".to_string()],
-                    decision: Decision::Prompt,
-                    resolved_program: None,
-                    justification: None,
-                }],
-            }
+            prefix_evaluation(&["git", "push"], Decision::Prompt)
         );
 
         Ok(())

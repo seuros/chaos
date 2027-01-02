@@ -7,13 +7,16 @@ use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::Op;
 use chaos_ipc::protocol::SandboxPolicy;
+use chaos_ipc::protocol::TokenCountEvent;
 use chaos_ipc::user_input::UserInput;
 use chaos_kern::ChaosAuth;
+use chaos_kern::Process;
 use chaos_kern::config::types::Personality;
 use chaos_kern::models_manager::manager::RefreshStrategy;
 use chaos_kern::test_support::test_model_info_with_input_modalities as test_model_info;
 use chaos_kern::test_support::text_input;
 use core_test_support::override_model;
+use core_test_support::responses::ResponseMock;
 use core_test_support::responses::ev_completed_with_tokens;
 use core_test_support::responses::ev_image_generation_call;
 use core_test_support::responses::ev_response_created;
@@ -48,6 +51,47 @@ fn read_only_turn(test: &TestChaos, items: Vec<UserInput>, model: String) -> Op 
     }
 }
 
+async fn wait_for_token_count(process: &Process, total_tokens: i64) -> TokenCountEvent {
+    let event = wait_for_event(process, |event| {
+        matches!(
+            event,
+            EventMsg::TokenCount(token_count)
+                if token_count
+                    .info
+                    .as_ref()
+                    .is_some_and(|info| info.last_token_usage.total_tokens == total_tokens)
+        )
+    })
+    .await;
+    let EventMsg::TokenCount(token_count) = event else {
+        unreachable!("wait_for_event returned unexpected event");
+    };
+    token_count
+}
+
+async fn mount_image_generation_turns(server: &MockServer) -> ResponseMock {
+    mount_sse_sequence(
+        server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_image_generation_call("ig_123", "completed", "lobster", "Zm9v"),
+                ev_completed_with_tokens("resp-1", 10),
+            ]),
+            sse_completed("resp-2"),
+        ],
+    )
+    .await
+}
+
+async fn run_read_only_turn(test: &TestChaos, text: &str, model: String) -> Result<()> {
+    test.process
+        .submit(read_only_turn(test, text_input(text), model))
+        .await?;
+    wait_for_completion(&test.process).await;
+    Ok(())
+}
+
 async fn build_chatgpt_session(server: &MockServer, model: &str) -> Result<TestChaos> {
     test_chaos()
         .with_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing())
@@ -71,27 +115,13 @@ async fn model_change_appends_model_instructions_developer_message() -> Result<(
     let test = builder.build(&server).await?;
     let next_model = "gpt-5.1-codex-max";
 
-    test.process
-        .submit(read_only_turn(
-            &test,
-            text_input("hello"),
-            test.session_configured.model.clone(),
-        ))
-        .await?;
-    wait_for_completion(&test.process).await;
+    run_read_only_turn(&test, "hello", test.session_configured.model.clone()).await?;
 
     test.process
         .submit(override_model(next_model, None, None))
         .await?;
 
-    test.process
-        .submit(read_only_turn(
-            &test,
-            text_input("switch models"),
-            next_model.to_string(),
-        ))
-        .await?;
-    wait_for_completion(&test.process).await;
+    run_read_only_turn(&test, "switch models", next_model.to_string()).await?;
 
     let requests = resp_mock.requests();
     assert_eq!(requests.len(), 2, "expected two model requests");
@@ -121,14 +151,7 @@ async fn model_and_personality_change_only_appends_model_instructions() -> Resul
     let test = builder.build(&server).await?;
     let next_model = "exp-codex-personality";
 
-    test.process
-        .submit(read_only_turn(
-            &test,
-            text_input("hello"),
-            test.session_configured.model.clone(),
-        ))
-        .await?;
-    wait_for_completion(&test.process).await;
+    run_read_only_turn(&test, "hello", test.session_configured.model.clone()).await?;
 
     test.process
         .submit(override_model(
@@ -138,14 +161,12 @@ async fn model_and_personality_change_only_appends_model_instructions() -> Resul
         ))
         .await?;
 
-    test.process
-        .submit(read_only_turn(
-            &test,
-            text_input("switch model and personality"),
-            next_model.to_string(),
-        ))
-        .await?;
-    wait_for_completion(&test.process).await;
+    run_read_only_turn(
+        &test,
+        "switch model and personality",
+        next_model.to_string(),
+    )
+    .await?;
 
     let requests = resp_mock.requests();
     assert_eq!(requests.len(), 2, "expected two model requests");
@@ -267,14 +288,7 @@ async fn model_change_from_image_to_text_strips_prior_image_content() -> Result<
         .await?;
     wait_for_completion(&test.process).await;
 
-    test.process
-        .submit(read_only_turn(
-            &test,
-            text_input("second turn"),
-            text_model_slug.to_string(),
-        ))
-        .await?;
-    wait_for_completion(&test.process).await;
+    run_read_only_turn(&test, "second turn", text_model_slug.to_string()).await?;
 
     let requests = responses.requests();
     assert_eq!(requests.len(), 2, "expected two model requests");
@@ -326,18 +340,7 @@ async fn generated_image_is_replayed_for_image_capable_models() -> Result<()> {
     )
     .await;
 
-    let responses = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_image_generation_call("ig_123", "completed", "lobster", "Zm9v"),
-                ev_completed_with_tokens("resp-1", 10),
-            ]),
-            sse_completed("resp-2"),
-        ],
-    )
-    .await;
+    let responses = mount_image_generation_turns(&server).await;
 
     let test = build_chatgpt_session(&server, image_model_slug).await?;
     let models_manager = test.process_table.get_models_manager();
@@ -345,23 +348,14 @@ async fn generated_image_is_replayed_for_image_capable_models() -> Result<()> {
         .list_models(RefreshStrategy::OnlineIfUncached)
         .await;
 
-    test.process
-        .submit(read_only_turn(
-            &test,
-            text_input("generate a lobster"),
-            image_model_slug.to_string(),
-        ))
-        .await?;
-    wait_for_completion(&test.process).await;
+    run_read_only_turn(&test, "generate a lobster", image_model_slug.to_string()).await?;
 
-    test.process
-        .submit(read_only_turn(
-            &test,
-            text_input("describe the generated image"),
-            image_model_slug.to_string(),
-        ))
-        .await?;
-    wait_for_completion(&test.process).await;
+    run_read_only_turn(
+        &test,
+        "describe the generated image",
+        image_model_slug.to_string(),
+    )
+    .await?;
 
     let requests = responses.requests();
     assert_eq!(requests.len(), 2, "expected two model requests");
@@ -423,18 +417,7 @@ async fn model_change_from_generated_image_to_text_preserves_prior_generated_ima
     )
     .await;
 
-    let responses = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_image_generation_call("ig_123", "completed", "lobster", "Zm9v"),
-                ev_completed_with_tokens("resp-1", 10),
-            ]),
-            sse_completed("resp-2"),
-        ],
-    )
-    .await;
+    let responses = mount_image_generation_turns(&server).await;
 
     let test = build_chatgpt_session(&server, image_model_slug).await?;
     let models_manager = test.process_table.get_models_manager();
@@ -442,23 +425,14 @@ async fn model_change_from_generated_image_to_text_preserves_prior_generated_ima
         .list_models(RefreshStrategy::OnlineIfUncached)
         .await;
 
-    test.process
-        .submit(read_only_turn(
-            &test,
-            text_input("generate a lobster"),
-            image_model_slug.to_string(),
-        ))
-        .await?;
-    wait_for_completion(&test.process).await;
+    run_read_only_turn(&test, "generate a lobster", image_model_slug.to_string()).await?;
 
-    test.process
-        .submit(read_only_turn(
-            &test,
-            text_input("describe the generated image"),
-            text_model_slug.to_string(),
-        ))
-        .await?;
-    wait_for_completion(&test.process).await;
+    run_read_only_turn(
+        &test,
+        "describe the generated image",
+        text_model_slug.to_string(),
+    )
+    .await?;
 
     let requests = responses.requests();
     assert_eq!(requests.len(), 2, "expected two model requests");
@@ -541,14 +515,7 @@ async fn process_rollback_after_generated_image_drops_entire_image_turn_history(
         .list_models(RefreshStrategy::OnlineIfUncached)
         .await;
 
-    test.process
-        .submit(read_only_turn(
-            &test,
-            text_input("generate a lobster"),
-            image_model_slug.to_string(),
-        ))
-        .await?;
-    wait_for_completion(&test.process).await;
+    run_read_only_turn(&test, "generate a lobster", image_model_slug.to_string()).await?;
 
     test.process
         .submit(Op::ProcessRollback { num_turns: 1 })
@@ -558,14 +525,7 @@ async fn process_rollback_after_generated_image_drops_entire_image_turn_history(
     })
     .await;
 
-    test.process
-        .submit(read_only_turn(
-            &test,
-            text_input("after rollback"),
-            image_model_slug.to_string(),
-        ))
-        .await?;
-    wait_for_completion(&test.process).await;
+    run_read_only_turn(&test, "after rollback", image_model_slug.to_string()).await?;
 
     let requests = responses.requests();
     assert_eq!(requests.len(), 2, "expected two model requests");
@@ -674,20 +634,7 @@ async fn model_switch_to_smaller_model_updates_token_context_window() -> Result<
         ))
         .await?;
 
-    let large_window_event = wait_for_event(&test.process, |event| {
-        matches!(
-            event,
-            EventMsg::TokenCount(token_count)
-                if token_count
-                    .info
-                    .as_ref()
-                    .is_some_and(|info| info.last_token_usage.total_tokens == 100)
-        )
-    })
-    .await;
-    let EventMsg::TokenCount(large_token_count) = large_window_event else {
-        unreachable!("wait_for_event returned unexpected event");
-    };
+    let large_token_count = wait_for_token_count(&test.process, 100).await;
     assert_eq!(
         large_token_count
             .info
@@ -725,20 +672,7 @@ async fn model_switch_to_smaller_model_updates_token_context_window() -> Result<
         Some(smaller_effective_window)
     );
 
-    let smaller_window_event = wait_for_event(&test.process, |event| {
-        matches!(
-            event,
-            EventMsg::TokenCount(token_count)
-                if token_count
-                    .info
-                    .as_ref()
-                    .is_some_and(|info| info.last_token_usage.total_tokens == 120)
-        )
-    })
-    .await;
-    let EventMsg::TokenCount(smaller_token_count) = smaller_window_event else {
-        unreachable!("wait_for_event returned unexpected event");
-    };
+    let smaller_token_count = wait_for_token_count(&test.process, 120).await;
     let smaller_window = smaller_token_count
         .info
         .as_ref()

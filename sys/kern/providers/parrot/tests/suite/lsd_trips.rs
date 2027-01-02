@@ -1,12 +1,10 @@
 use chaos_abi::{AbiError, ContinuationSlot, ModelAdapter, TurnEvent, TurnRequest};
-use chaos_ipc::models::{
-    ContentItem, FunctionCallOutputBody, FunctionCallOutputPayload, ResponseItem,
-};
+use chaos_ipc::models::{FunctionCallOutputBody, FunctionCallOutputPayload, ResponseItem};
 use lsd_protocol::fixtures::{CHUNK_STREAMS, chunk_lines};
 use rama::futures::StreamExt;
 use serde_json::{Value, json};
-use wiremock::matchers::{body_partial_json, method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::matchers::body_partial_json;
+use wiremock::{MockServer, ResponseTemplate};
 
 use super::user;
 
@@ -97,8 +95,7 @@ async fn bodies(server: &MockServer) -> Vec<Value> {
 #[tokio::test]
 async fn the_second_request_of_a_turn_continues_the_trip_with_only_the_tool_result() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/inference"))
+    super::post_inference()
         .respond_with(sse_reply())
         .mount(&server)
         .await;
@@ -130,8 +127,7 @@ async fn the_second_request_of_a_turn_continues_the_trip_with_only_the_tool_resu
 #[tokio::test]
 async fn a_lost_trip_is_replayed_in_full_under_the_same_id() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/inference"))
+    super::post_inference()
         .and(body_partial_json(json!({"continue_trip": true})))
         .respond_with(ResponseTemplate::new(404).set_body_json(json!({
             "error": "trip cannot be continued",
@@ -140,8 +136,7 @@ async fn a_lost_trip_is_replayed_in_full_under_the_same_id() {
         .with_priority(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/inference"))
+    super::post_inference()
         .respond_with(sse_reply())
         .with_priority(2)
         .mount(&server)

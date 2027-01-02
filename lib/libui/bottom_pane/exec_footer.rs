@@ -26,11 +26,7 @@ impl ExecFooter {
     }
 
     pub fn set_processes(&mut self, processes: Vec<String>) -> bool {
-        if self.processes == processes {
-            return false;
-        }
-        self.processes = processes;
-        true
+        super::replace_if_changed(&mut self.processes, processes)
     }
 
     pub fn is_empty(&self) -> bool {

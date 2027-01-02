@@ -71,6 +71,22 @@ fn render_markdown_text_for_cwd(input: &str, cwd: &Path) -> Text<'static> {
     render_markdown_text_with_width_and_cwd(input, None, Some(cwd))
 }
 
+#[track_caller]
+fn assert_plain_lines(md: &str, expected: &[&str]) {
+    let text = render_markdown_text(md);
+    assert_eq!(plain_line_strings(&text.lines), expected);
+}
+
+#[track_caller]
+fn assert_list_file_link_lines(md: &str, expected: &[&str]) {
+    let text = render_markdown_text_with_width_and_cwd(
+        md,
+        Some(72),
+        Some(Path::new("/Users/example/code/chaos")),
+    );
+    assert_eq!(plain_line_strings(&text.lines), expected);
+}
+
 pub(crate) fn markdown_render_suite() {
     empty();
     paragraph_single();
@@ -225,14 +241,9 @@ fn blockquote_single() {
 
 fn blockquote_soft_break() {
     // Soft break via lazy continuation should render as a new line in blockquotes.
-    let text = render_markdown_text("> This is a blockquote\nwith a soft break\n");
-    let lines = plain_line_strings(&text.lines);
-    assert_eq!(
-        lines,
-        vec![
-            "> This is a blockquote".to_string(),
-            "> with a soft break".to_string()
-        ]
+    assert_plain_lines(
+        "> This is a blockquote\nwith a soft break\n",
+        &["> This is a blockquote", "> with a soft break"],
     );
 }
 
@@ -322,36 +333,21 @@ fn list_item_with_inline_blockquote_on_same_line() {
 
 fn blockquote_surrounded_by_blank_lines() {
     let md = "foo\n\n> bar\n\nbaz\n";
-    let text = render_markdown_text(md);
-    let lines = plain_line_strings(&text.lines);
-    assert_eq!(
-        lines,
-        vec![
-            "foo".to_string(),
-            "".to_string(),
-            "> bar".to_string(),
-            "".to_string(),
-            "baz".to_string(),
-        ]
-    );
+    assert_plain_lines(md, &["foo", "", "> bar", "", "baz"]);
 }
 
 fn blockquote_in_ordered_list_on_next_line() {
     // Blockquote begins on a new line within an ordered list item; it should
     // render inline on the same marker line.
     let md = "1.\n   > quoted\n";
-    let text = render_markdown_text(md);
-    let lines = plain_line_strings(&text.lines);
-    assert_eq!(lines, vec!["1. > quoted".to_string()]);
+    assert_plain_lines(md, &["1. > quoted"]);
 }
 
 fn blockquote_in_unordered_list_on_next_line() {
     // Blockquote begins on a new line within an unordered list item; it should
     // render inline on the same marker line.
     let md = "-\n  > quoted\n";
-    let text = render_markdown_text(md);
-    let lines = plain_line_strings(&text.lines);
-    assert_eq!(lines, vec!["- > quoted".to_string()]);
+    assert_plain_lines(md, &["- > quoted"]);
 }
 
 fn blockquote_two_paragraphs_inside_ordered_list_has_blank_line() {
@@ -379,38 +375,23 @@ fn blockquote_inside_nested_list() {
 
 fn list_item_text_then_blockquote() {
     let md = "1. before\n   > quoted\n";
-    let text = render_markdown_text(md);
-    let lines = plain_line_strings(&text.lines);
-    assert_eq!(lines, vec!["1. before", "   > quoted"]);
+    assert_plain_lines(md, &["1. before", "   > quoted"]);
 }
 
 fn list_item_blockquote_then_text() {
     let md = "1.\n   > quoted\n   after\n";
-    let text = render_markdown_text(md);
-    let lines = plain_line_strings(&text.lines);
-    assert_eq!(lines, vec!["1. > quoted", "   > after"]);
+    assert_plain_lines(md, &["1. > quoted", "   > after"]);
 }
 
 fn list_item_text_blockquote_text() {
     let md = "1. before\n   > quoted\n   after\n";
-    let text = render_markdown_text(md);
-    let lines = plain_line_strings(&text.lines);
-    assert_eq!(lines, vec!["1. before", "   > quoted", "   > after"]);
+    assert_plain_lines(md, &["1. before", "   > quoted", "   > after"]);
 }
 
 fn blockquote_with_heading_and_paragraph() {
     let md = "> # Heading\n> paragraph text\n";
-    let text = render_markdown_text(md);
     // Validate on content shape; styling is handled elsewhere
-    let lines = plain_line_strings(&text.lines);
-    assert_eq!(
-        lines,
-        vec![
-            "> # Heading".to_string(),
-            "> ".to_string(),
-            "> paragraph text".to_string(),
-        ]
-    );
+    assert_plain_lines(md, &["> # Heading", "> ", "> paragraph text"]);
 }
 
 fn blockquote_heading_inherits_heading_style() {
@@ -432,16 +413,12 @@ fn blockquote_heading_inherits_heading_style() {
 
 fn blockquote_with_code_block() {
     let md = "> ```\n> code\n> ```\n";
-    let text = render_markdown_text(md);
-    let lines = plain_line_strings(&text.lines);
-    assert_eq!(lines, vec!["> code".to_string()]);
+    assert_plain_lines(md, &["> code"]);
 }
 
 fn blockquote_with_multiline_code_block() {
     let md = "> ```\n> first\n> second\n> ```\n";
-    let text = render_markdown_text(md);
-    let lines = plain_line_strings(&text.lines);
-    assert_eq!(lines, vec!["> first", "> second"]);
+    assert_plain_lines(md, &["> first", "> second"]);
 }
 
 fn nested_blockquote_with_inline_and_fenced_code() {
@@ -462,18 +439,16 @@ fn nested_blockquote_with_inline_and_fenced_code() {
 > > echo "hello from a quote"
 > > ```
 "#;
-    let text = render_markdown_text(md);
-    let lines = plain_line_strings(&text.lines);
-    assert_eq!(
-        lines,
-        vec![
-            "> Nested quote with code:".to_string(),
-            "> ".to_string(),
-            "> > Inner quote and inline code".to_string(),
-            "> > ".to_string(),
-            "> > # fenced code inside a quote".to_string(),
-            "> > echo \"hello from a quote\"".to_string(),
-        ]
+    assert_plain_lines(
+        md,
+        &[
+            "> Nested quote with code:",
+            "> ",
+            "> > Inner quote and inline code",
+            "> > ",
+            "> > # fenced code inside a quote",
+            "> > echo \"hello from a quote\"",
+        ],
     );
 }
 
@@ -860,43 +835,34 @@ fn url_link_shows_destination() {
 }
 
 fn bare_url_autolink_does_not_duplicate_destination() {
-    let text = render_markdown_text("Visit https://example.com/docs for details.");
-    assert_eq!(
-        plain_line_strings(&text.lines),
-        vec!["Visit https://example.com/docs for details.".to_string()]
+    assert_plain_lines(
+        "Visit https://example.com/docs for details.",
+        &["Visit https://example.com/docs for details."],
     );
 }
 
 fn bare_email_autolink_does_not_duplicate_destination() {
-    let text = render_markdown_text("Email test@example.com for details.");
-    assert_eq!(
-        plain_line_strings(&text.lines),
-        vec!["Email test@example.com for details.".to_string()]
+    assert_plain_lines(
+        "Email test@example.com for details.",
+        &["Email test@example.com for details."],
     );
 }
 
 fn pipe_table_renders_aligned_cells() {
-    let text = render_markdown_text(
+    assert_plain_lines(
         "| Left | Center | Right |\n|:-----|:------:|------:|\n| a | b | c |\n",
-    );
-    assert_eq!(
-        plain_line_strings(&text.lines),
-        vec![
+        &[
             "┌──────┬────────┬───────┐",
             "│ Left │ Center │ Right │",
             "├──────┼────────┼───────┤",
             "│ a    │   b    │     c │",
             "└──────┴────────┴───────┘",
-        ]
+        ],
     );
 }
 
 fn alert_blockquote_has_no_blank_line_after_header() {
-    let text = render_markdown_text("> [!NOTE]\n> body\n");
-    assert_eq!(
-        plain_line_strings(&text.lines),
-        vec!["> ⓘ NOTE".to_string(), "> body".to_string()]
-    );
+    assert_plain_lines("> [!NOTE]\n> body\n", &["> ⓘ NOTE", "> body"]);
 }
 
 fn markdown_render_file_link_snapshot() {
@@ -910,48 +876,30 @@ fn markdown_render_file_link_snapshot() {
 }
 
 fn unordered_list_local_file_link_stays_inline_with_following_text() {
-    let text = render_markdown_text_with_width_and_cwd(
+    assert_list_file_link_lines(
         "- [binary](/Users/example/code/chaos/chaos/README.md:93): core is the agent/business logic, tui is the terminal UI, exec is the headless automation surface, and cli is the top-level multitool binary.",
-        Some(72),
-        Some(Path::new("/Users/example/code/chaos")),
-    );
-    let rendered = plain_line_strings(&text.lines);
-    assert_eq!(
-        rendered,
-        vec![
+        &[
             "- chaos/README.md:93: core is the agent/business logic, tui is the",
             "  terminal UI, exec is the headless automation surface, and cli is the",
             "  top-level multitool binary.",
-        ]
+        ],
     );
 }
 
 fn unordered_list_local_file_link_soft_break_before_colon_stays_inline() {
-    let text = render_markdown_text_with_width_and_cwd(
+    assert_list_file_link_lines(
         "- [binary](/Users/example/code/chaos/chaos/README.md:93)\n  : core is the agent/business logic.",
-        Some(72),
-        Some(Path::new("/Users/example/code/chaos")),
-    );
-    let rendered = plain_line_strings(&text.lines);
-    assert_eq!(
-        rendered,
-        vec!["- chaos/README.md:93: core is the agent/business logic.",]
+        &["- chaos/README.md:93: core is the agent/business logic."],
     );
 }
 
 fn consecutive_unordered_list_local_file_links_do_not_detach_paths() {
-    let text = render_markdown_text_with_width_and_cwd(
+    assert_list_file_link_lines(
         "- [binary](/Users/example/code/chaos/chaos/README.md:93)\n  : cli is the top-level multitool binary.\n- [expectations](/Users/example/code/chaos/chaos/core/README.md:1)\n  : chaos-kern owns the real runtime behavior.",
-        Some(72),
-        Some(Path::new("/Users/example/code/chaos")),
-    );
-    let rendered = plain_line_strings(&text.lines);
-    assert_eq!(
-        rendered,
-        vec![
+        &[
             "- chaos/README.md:93: cli is the top-level multitool binary.",
             "- chaos/core/README.md:1: chaos-kern owns the real runtime behavior.",
-        ]
+        ],
     );
 }
 
@@ -1014,9 +962,7 @@ fn code_block_indented() {
 
 fn horizontal_rule_renders_em_dashes() {
     let md = "Before\n\n---\n\nAfter\n";
-    let text = render_markdown_text(md);
-    let lines = plain_line_strings(&text.lines);
-    assert_eq!(lines, vec!["Before", "", "———", "", "After"]);
+    assert_plain_lines(md, &["Before", "", "———", "", "After"]);
 }
 
 fn code_block_with_inner_triple_backticks_outer_four() {
@@ -1057,23 +1003,17 @@ Here is a code block that shows another fenced block:
 
 fn code_block_inside_unordered_list_item_is_indented() {
     let md = "- Item\n\n  ```\n  code line\n  ```\n";
-    let text = render_markdown_text(md);
-    let lines = plain_line_strings(&text.lines);
-    assert_eq!(lines, vec!["- Item", "", "  code line"]);
+    assert_plain_lines(md, &["- Item", "", "  code line"]);
 }
 
 fn code_block_multiple_lines_inside_unordered_list() {
     let md = "- Item\n\n  ```\n  first\n  second\n  ```\n";
-    let text = render_markdown_text(md);
-    let lines = plain_line_strings(&text.lines);
-    assert_eq!(lines, vec!["- Item", "", "  first", "  second"]);
+    assert_plain_lines(md, &["- Item", "", "  first", "  second"]);
 }
 
 fn code_block_inside_unordered_list_item_multiple_lines() {
     let md = "- Item\n\n  ```\n  first\n  second\n  ```\n";
-    let text = render_markdown_text(md);
-    let lines = plain_line_strings(&text.lines);
-    assert_eq!(lines, vec!["- Item", "", "  first", "  second"]);
+    assert_plain_lines(md, &["- Item", "", "  first", "  second"]);
 }
 
 fn markdown_render_complex_snapshot() {
@@ -1139,17 +1079,15 @@ URL with parentheses: [link](https://example.com/path_(with)_parens).
 
 fn ordered_item_with_code_block_and_nested_bullet() {
     let md = "1. **item 1**\n\n2. **item 2**\n   ```\n   code\n   ```\n   - `PROCESS_START` (a `OnceLock<Instant>`) keeps the start time for the entire process.\n";
-    let text = render_markdown_text(md);
-    let lines = plain_line_strings(&text.lines);
-    assert_eq!(
-        lines,
-        vec![
-            "1. item 1".to_string(),
-            "2. item 2".to_string(),
-            String::new(),
-            "   code".to_string(),
-            "    - PROCESS_START (a OnceLock<Instant>) keeps the start time for the entire process.".to_string(),
-        ]
+    assert_plain_lines(
+        md,
+        &[
+            "1. item 1",
+            "2. item 2",
+            "",
+            "   code",
+            "    - PROCESS_START (a OnceLock<Instant>) keeps the start time for the entire process.",
+        ],
     );
 }
 
@@ -1210,16 +1148,14 @@ fn html_continuation_paragraph_in_unordered_item_indented() {
 
 fn unordered_item_continuation_paragraph_is_indented() {
     let md = "- Intro\n\n  Continuation paragraph line 1\n  Continuation paragraph line 2\n";
-    let text = render_markdown_text(md);
-    let lines = plain_line_strings(&text.lines);
-    assert_eq!(
-        lines,
-        vec![
-            "- Intro".to_string(),
-            String::new(),
-            "  Continuation paragraph line 1".to_string(),
-            "  Continuation paragraph line 2".to_string(),
-        ]
+    assert_plain_lines(
+        md,
+        &[
+            "- Intro",
+            "",
+            "  Continuation paragraph line 1",
+            "  Continuation paragraph line 2",
+        ],
     );
 }
 

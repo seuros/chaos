@@ -1,6 +1,9 @@
 #![allow(clippy::unwrap_used)]
 
 use chaos_kern::test_support::text_input;
+use core_test_support::function_call_content_and_success;
+use core_test_support::sse_final_message;
+use core_test_support::sse_with_event;
 use core_test_support::user_turn_in_mode;
 use core_test_support::wait_for_completion;
 use std::collections::HashMap;
@@ -13,11 +16,7 @@ use chaos_ipc::request_user_input::RequestUserInputResponse;
 use chaos_kern::models_manager::CollaborationModesConfig;
 use core_test_support::responses;
 use core_test_support::responses::ResponsesRequest;
-use core_test_support::responses::ev_assistant_message;
-use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
-use core_test_support::responses::ev_response_created;
-use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_chaos::TestChaos;
@@ -28,20 +27,7 @@ use serde_json::Value;
 use serde_json::json;
 
 fn call_output(req: &ResponsesRequest, call_id: &str) -> String {
-    let raw = req.function_call_output(call_id);
-    assert_eq!(
-        raw.get("call_id").and_then(Value::as_str),
-        Some(call_id),
-        "mismatched call_id in function_call_output"
-    );
-    let (content_opt, _success) = match req.function_call_output_content_and_success(call_id) {
-        Some(values) => values,
-        None => panic!("function_call_output present"),
-    };
-    match content_opt {
-        Some(content) => content,
-        None => panic!("function_call_output content present"),
-    }
+    function_call_content_and_success(req, call_id).0
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -99,17 +85,13 @@ async fn request_user_input_round_trip_for_mode(
     })
     .to_string();
 
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
+    let first_response = sse_with_event(
+        "resp-1",
         ev_function_call(call_id, "request_user_input", &request_args),
-        ev_completed("resp-1"),
-    ]);
+    );
     let first_mock = responses::mount_sse_once(&server, first_response).await;
 
-    let second_response = sse(vec![
-        ev_assistant_message("msg-1", "thanks"),
-        ev_completed("resp-2"),
-    ]);
+    let second_response = sse_final_message("msg-1", "thanks", "resp-2");
     let second_mock = responses::mount_sse_once(&server, second_response).await;
 
     chaos
@@ -234,21 +216,14 @@ async fn unattended_session_never_asks(mode: ModeKind) -> anyhow::Result<()> {
     .to_string();
     let first = responses::mount_sse_once(
         &server,
-        sse(vec![
-            ev_response_created("resp-1"),
+        sse_with_event(
+            "resp-1",
             ev_function_call(call_id, "request_user_input", &arguments),
-            ev_completed("resp-1"),
-        ]),
+        ),
     )
     .await;
-    let second = responses::mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "going on"),
-            ev_completed("resp-2"),
-        ]),
-    )
-    .await;
+    let second =
+        responses::mount_sse_once(&server, sse_final_message("msg-1", "going on", "resp-2")).await;
 
     let model = test.session_configured.model.clone();
     test.process

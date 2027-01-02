@@ -10,10 +10,11 @@ use chaos_ipc::protocol::Op;
 use chaos_ipc::protocol::SandboxPolicy;
 use chaos_kern::test_support::text_input;
 use chaos_test_fixtures::TEST_MODEL;
-use core_test_support::user_turn;
+use core_test_support::sse_final_message;
+use core_test_support::sse_function_call;
+use core_test_support::submit_root_turn;
 use core_test_support::wait_for_completion;
 
-use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
@@ -87,31 +88,19 @@ async fn execpolicy_blocks_shell_invocation() -> Result<()> {
 
     mount_sse_once(
         &server,
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "shell_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
+        sse_function_call("resp-1", call_id, "shell_command", &args)?,
     )
     .await;
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
-    )
-    .await;
+    mount_sse_once(&server, sse_final_message("msg-1", "done", "resp-2")).await;
 
     let session_model = test.session_configured.model.clone();
-    test.process
-        .submit(user_turn(
-            text_input("run shell command"),
-            test.cwd_path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &test.process,
+        "run shell command",
+        test.cwd_path(),
+        session_model,
+    )
+    .await?;
 
     let EventMsg::ExecCommandEnd(end) = wait_for_event(&test.process, |event| {
         matches!(event, EventMsg::ExecCommandEnd(_))
@@ -167,14 +156,7 @@ async fn blank_scripts_in_collaboration_mode_exit_successfully() -> Result<()> {
     events.push(ev_completed("resp-1"));
     mount_sse_once(&server, sse(events)).await;
 
-    let results_mock = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
-    )
-    .await;
+    let results_mock = mount_sse_once(&server, sse_final_message("msg-1", "done", "resp-2")).await;
 
     let collaboration_mode = collaboration_mode_for_model(test.session_configured.model.clone());
     submit_user_turn(

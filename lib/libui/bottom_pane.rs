@@ -190,6 +190,14 @@ pub struct BottomPaneParams {
     pub animations_enabled: bool,
 }
 
+fn replace_if_changed<T: PartialEq>(slot: &mut T, value: T) -> bool {
+    if *slot == value {
+        return false;
+    }
+    *slot = value;
+    true
+}
+
 mod state;
 
 #[cfg(test)]

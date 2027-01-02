@@ -30,6 +30,19 @@ async fn stored_memory_mode(runtime: &StateRuntime, process_id: ProcessId) -> St
         .expect("memory mode should be readable")
 }
 
+async fn apply_items(
+    runtime: &StateRuntime,
+    metadata: &ProcessMetadata,
+    items: &[RolloutItem],
+    updated_at_override: Option<jiff::Timestamp>,
+) {
+    let builder = ProcessMetadataBuilder::new(metadata.id, metadata.created_at, SessionSource::Cli);
+    runtime
+        .apply_rollout_items(&builder, items, None, updated_at_override)
+        .await
+        .expect("apply_rollout_items should succeed");
+}
+
 fn session_meta_item(
     process_id: ProcessId,
     timestamp: String,
@@ -125,7 +138,6 @@ async fn apply_rollout_items_restores_memory_mode_from_session_meta() {
         .await
         .expect("initial upsert should succeed");
 
-    let builder = ProcessMetadataBuilder::new(process_id, metadata.created_at, SessionSource::Cli);
     let items = vec![session_meta_item(
         process_id,
         metadata.created_at.to_string(),
@@ -134,10 +146,7 @@ async fn apply_rollout_items_restores_memory_mode_from_session_meta() {
         None,
     )];
 
-    runtime
-        .apply_rollout_items(&builder, &items, None, None)
-        .await
-        .expect("apply_rollout_items should succeed");
+    apply_items(&runtime, &metadata, &items, None).await;
 
     let memory_mode: Option<String> =
         sqlx::query_scalar("SELECT memory_mode FROM processes WHERE id = ?")
@@ -161,7 +170,6 @@ async fn apply_rollout_items_projects_persisted_user_response() {
         .await
         .expect("initial upsert should succeed");
 
-    let builder = ProcessMetadataBuilder::new(process_id, metadata.created_at, SessionSource::Cli);
     let items = vec![user_message_item(ContentItem::InputText {
         text: concat!(
             "<environment_context>\n",
@@ -172,10 +180,7 @@ async fn apply_rollout_items_projects_persisted_user_response() {
         .to_string(),
     })];
 
-    runtime
-        .apply_rollout_items(&builder, &items, None, None)
-        .await
-        .expect("apply_rollout_items should succeed");
+    apply_items(&runtime, &metadata, &items, None).await;
 
     let persisted = load_process(&runtime, process_id).await;
     assert_eq!(
@@ -199,7 +204,6 @@ async fn apply_rollout_items_preserves_existing_git_branch_and_fills_missing_git
         .expect("initial upsert should succeed");
 
     let created_at = metadata.created_at.to_string();
-    let builder = ProcessMetadataBuilder::new(process_id, metadata.created_at, SessionSource::Cli);
     let items = vec![session_meta_item(
         process_id,
         created_at,
@@ -212,10 +216,7 @@ async fn apply_rollout_items_preserves_existing_git_branch_and_fills_missing_git
         }),
     )];
 
-    runtime
-        .apply_rollout_items(&builder, &items, None, None)
-        .await
-        .expect("apply_rollout_items should succeed");
+    apply_items(&runtime, &metadata, &items, None).await;
 
     let persisted = load_process(&runtime, process_id).await;
     assert_eq!(persisted.git_sha.as_deref(), Some("rollout-sha"));
@@ -268,7 +269,6 @@ async fn apply_rollout_items_uses_override_updated_at_when_provided() {
         .await
         .expect("initial upsert should succeed");
 
-    let builder = ProcessMetadataBuilder::new(process_id, metadata.created_at, SessionSource::Cli);
     let items = vec![RolloutItem::EventMsg(EventMsg::TokenCount(
         chaos_ipc::protocol::TokenCountEvent {
             info: Some(chaos_ipc::protocol::TokenUsageInfo {
@@ -285,10 +285,7 @@ async fn apply_rollout_items_uses_override_updated_at_when_provided() {
     ))];
     let override_updated_at = jiff::Timestamp::new(1_700_001_234, 0).expect("timestamp");
 
-    runtime
-        .apply_rollout_items(&builder, &items, None, Some(override_updated_at))
-        .await
-        .expect("apply_rollout_items should succeed");
+    apply_items(&runtime, &metadata, &items, Some(override_updated_at)).await;
 
     let persisted = load_process(&runtime, process_id).await;
     assert_eq!(persisted.tokens_used, 321);

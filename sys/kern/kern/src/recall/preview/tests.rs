@@ -198,16 +198,10 @@ async fn disabled_automatic_recall_and_disabled_group_do_not_prepare_the_model()
     let mut config = turn.config.as_ref().clone();
     config.recall_automatic = true;
     turn.config = std::sync::Arc::new(config);
-    session
-        .services
-        .tool_group_catalog
-        .set_groups_enabled(&session.services.tool_group_state, ["recall"], false)
+    crate::tools::groups::set_session_groups(&session, ["recall"], false)
         .unwrap();
     inject(&session, &turn, "query".into(), CancellationToken::new()).await;
-    session
-        .services
-        .tool_group_catalog
-        .set_groups_enabled(&session.services.tool_group_state, ["recall"], true)
+    crate::tools::groups::set_session_groups(&session, ["recall"], true)
         .unwrap();
     inject(&session, &turn, "query".into(), CancellationToken::new()).await;
     assert_eq!(calls.load(Ordering::SeqCst), 0);

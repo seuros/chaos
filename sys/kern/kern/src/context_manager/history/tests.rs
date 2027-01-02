@@ -50,6 +50,21 @@ fn custom_tool_call_output(call_id: &str, output: &str) -> ResponseItem {
     }
 }
 
+fn local_shell_call(call_id: &str, command: &[&str]) -> ResponseItem {
+    ResponseItem::LocalShellCall {
+        id: None,
+        call_id: Some(call_id.to_string()),
+        status: LocalShellStatus::Completed,
+        action: LocalShellAction::Exec(LocalShellExecAction {
+            command: command.iter().map(|arg| arg.to_string()).collect(),
+            timeout_ms: None,
+            working_directory: None,
+            env: None,
+            user: None,
+        }),
+    }
+}
+
 fn reasoning_msg(text: &str) -> ResponseItem {
     ResponseItem::Reasoning {
         id: String::new(),
@@ -616,18 +631,7 @@ fn replace_last_turn_images_does_not_touch_user_images() {
 #[test]
 fn remove_first_item_handles_local_shell_pair() {
     let items = vec![
-        ResponseItem::LocalShellCall {
-            id: None,
-            call_id: Some("call-3".to_string()),
-            status: LocalShellStatus::Completed,
-            action: LocalShellAction::Exec(LocalShellExecAction {
-                command: vec!["echo".to_string(), "hi".to_string()],
-                timeout_ms: None,
-                working_directory: None,
-                env: None,
-                user: None,
-            }),
-        },
+        local_shell_call("call-3", &["echo", "hi"]),
         function_call_output("call-3", "ok"),
     ];
     let mut h = create_history_with_items(items);
@@ -655,18 +659,7 @@ fn remove_first_item_handles_custom_tool_pair() {
 #[test]
 fn normalization_retains_local_shell_outputs() {
     let items = vec![
-        ResponseItem::LocalShellCall {
-            id: None,
-            call_id: Some("shell-1".to_string()),
-            status: LocalShellStatus::Completed,
-            action: LocalShellAction::Exec(LocalShellExecAction {
-                command: vec!["echo".to_string(), "hi".to_string()],
-                timeout_ms: None,
-                working_directory: None,
-                env: None,
-                user: None,
-            }),
-        },
+        local_shell_call("shell-1", &["echo", "hi"]),
         function_call_output("shell-1", "Total output lines: 1\n\nok"),
     ];
 
@@ -899,18 +892,7 @@ fn normalize_adds_missing_output_for_custom_tool_call() {
 #[cfg(not(debug_assertions))]
 #[test]
 fn normalize_adds_missing_output_for_local_shell_call_with_id() {
-    let items = vec![ResponseItem::LocalShellCall {
-        id: None,
-        call_id: Some("shell-1".to_string()),
-        status: LocalShellStatus::Completed,
-        action: LocalShellAction::Exec(LocalShellExecAction {
-            command: vec!["echo".to_string(), "hi".to_string()],
-            timeout_ms: None,
-            working_directory: None,
-            env: None,
-            user: None,
-        }),
-    }];
+    let items = vec![local_shell_call("shell-1", &["echo", "hi"])];
     let mut h = create_history_with_items(items);
 
     h.normalize_history(&default_input_modalities());
@@ -918,18 +900,7 @@ fn normalize_adds_missing_output_for_local_shell_call_with_id() {
     assert_eq!(
         h.raw_items(),
         vec![
-            ResponseItem::LocalShellCall {
-                id: None,
-                call_id: Some("shell-1".to_string()),
-                status: LocalShellStatus::Completed,
-                action: LocalShellAction::Exec(LocalShellExecAction {
-                    command: vec!["echo".to_string(), "hi".to_string()],
-                    timeout_ms: None,
-                    working_directory: None,
-                    env: None,
-                    user: None,
-                }),
-            },
+            local_shell_call("shell-1", &["echo", "hi"]),
             function_call_output("shell-1", "aborted"),
         ]
     );
@@ -979,18 +950,7 @@ fn mixed_inserts_and_removals_items() -> Vec<ResponseItem> {
             input: "{}".to_string(),
         },
         // Local shell call also gets an inserted function call output
-        ResponseItem::LocalShellCall {
-            id: None,
-            call_id: Some("s1".to_string()),
-            status: LocalShellStatus::Completed,
-            action: LocalShellAction::Exec(LocalShellExecAction {
-                command: vec!["echo".to_string()],
-                timeout_ms: None,
-                working_directory: None,
-                env: None,
-                user: None,
-            }),
-        },
+        local_shell_call("s1", &["echo"]),
     ]
 }
 
@@ -1022,18 +982,7 @@ fn normalize_mixed_inserts_and_removals() {
                 input: "{}".to_string(),
             },
             custom_tool_call_output("t1", "aborted"),
-            ResponseItem::LocalShellCall {
-                id: None,
-                call_id: Some("s1".to_string()),
-                status: LocalShellStatus::Completed,
-                action: LocalShellAction::Exec(LocalShellExecAction {
-                    command: vec!["echo".to_string()],
-                    timeout_ms: None,
-                    working_directory: None,
-                    env: None,
-                    user: None,
-                }),
-            },
+            local_shell_call("s1", &["echo"]),
             function_call_output("s1", "aborted"),
         ]
     );
@@ -1123,18 +1072,7 @@ fn normalize_adds_missing_output_for_custom_tool_call_panics_in_debug() {
 #[test]
 #[should_panic]
 fn normalize_adds_missing_output_for_local_shell_call_with_id_panics_in_debug() {
-    let items = vec![ResponseItem::LocalShellCall {
-        id: None,
-        call_id: Some("shell-1".to_string()),
-        status: LocalShellStatus::Completed,
-        action: LocalShellAction::Exec(LocalShellExecAction {
-            command: vec!["echo".to_string(), "hi".to_string()],
-            timeout_ms: None,
-            working_directory: None,
-            env: None,
-            user: None,
-        }),
-    }];
+    let items = vec![local_shell_call("shell-1", &["echo", "hi"])];
     let mut h = create_history_with_items(items);
     h.normalize_history(&default_input_modalities());
 }

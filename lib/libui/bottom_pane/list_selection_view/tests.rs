@@ -24,6 +24,7 @@ use types::SIDE_CONTENT_GAP;
 
 struct MarkerRenderable {
     marker: &'static str,
+    style: Option<Style>,
     height: u16,
 }
 
@@ -32,7 +33,10 @@ impl Renderable for MarkerRenderable {
         for y in area.y..area.y.saturating_add(area.height) {
             for x in area.x..area.x.saturating_add(area.width) {
                 if x < buf.area().width && y < buf.area().height {
-                    buf[(x, y)].set_symbol(self.marker);
+                    let cell = buf[(x, y)].set_symbol(self.marker);
+                    if let Some(style) = self.style {
+                        cell.set_style(style);
+                    }
                 }
             }
         }
@@ -43,38 +47,64 @@ impl Renderable for MarkerRenderable {
     }
 }
 
-struct StyledMarkerRenderable {
-    marker: &'static str,
-    style: Style,
-    height: u16,
+fn marker(marker: &'static str) -> Box<MarkerRenderable> {
+    Box::new(MarkerRenderable {
+        marker,
+        style: None,
+        height: 1,
+    })
 }
 
-impl Renderable for StyledMarkerRenderable {
-    fn render(&self, area: Rect, buf: &mut Buffer) {
-        for y in area.y..area.y.saturating_add(area.height) {
-            for x in area.x..area.x.saturating_add(area.width) {
-                if x < buf.area().width && y < buf.area().height {
-                    buf[(x, y)].set_symbol(self.marker).set_style(self.style);
-                }
-            }
+fn dismissable_item(name: &str) -> SelectionItem {
+    SelectionItem {
+        name: name.to_string(),
+        dismiss_on_select: true,
+        ..Default::default()
+    }
+}
+
+fn read_only_item(is_current: bool) -> SelectionItem {
+    SelectionItem {
+        description: Some(format!("{OS_NAME} can read files")),
+        is_current,
+        ..dismissable_item(chaos_sudoers::READ_ONLY_LABEL)
+    }
+}
+
+fn scrolling_width_view(col_width_mode: ColumnWidthMode) -> ListSelectionView {
+    ListSelectionView::new(
+        SelectionViewParams {
+            title: Some("Debug".to_string()),
+            items: make_scrolling_width_items(),
+            col_width_mode,
+            ..Default::default()
+        },
+        make_app_event_sender(),
+    )
+}
+
+fn scroll_down_eight_rows(view: &mut ListSelectionView) {
+    for _ in 0..8 {
+        view.handle_key_event(KeyEvent::from(KeyCode::Down));
+    }
+}
+
+fn error_filled_buffer(area: Rect) -> Buffer {
+    let mut buf = Buffer::empty(area);
+    for y in area.y..area.y + area.height {
+        for x in area.x..area.x + area.width {
+            buf[(x, y)]
+                .set_symbol("X")
+                .set_style(Style::default().bg(crate::theme::error_color()));
         }
     }
-
-    fn desired_height(&self, _width: u16) -> u16 {
-        self.height
-    }
+    buf
 }
 
 fn make_selection_view(subtitle: Option<&str>) -> ListSelectionView {
     let tx = make_app_event_sender();
     let items = vec![
-        SelectionItem {
-            name: chaos_sudoers::READ_ONLY_LABEL.to_string(),
-            description: Some(format!("{OS_NAME} can read files")),
-            is_current: true,
-            dismiss_on_select: true,
-            ..Default::default()
-        },
+        read_only_item(true),
         SelectionItem {
             name: chaos_sudoers::FULL_ACCESS_LABEL.to_string(),
             description: Some(format!("{OS_NAME} can edit files")),
@@ -135,21 +165,10 @@ fn make_scrolling_width_items() -> Vec<SelectionItem> {
 }
 
 fn render_before_after_scroll_snapshot(col_width_mode: ColumnWidthMode, width: u16) -> String {
-    let tx = make_app_event_sender();
-    let mut view = ListSelectionView::new(
-        SelectionViewParams {
-            title: Some("Debug".to_string()),
-            items: make_scrolling_width_items(),
-            col_width_mode,
-            ..Default::default()
-        },
-        tx,
-    );
+    let mut view = scrolling_width_view(col_width_mode);
 
     let before_scroll = render_lines_with_width(&view, width);
-    for _ in 0..8 {
-        view.handle_key_event(KeyEvent::from(KeyCode::Down));
-    }
+    scroll_down_eight_rows(&mut view);
     let after_scroll = render_lines_with_width(&view, width);
 
     format!("before scroll:\n{before_scroll}\n\nafter scroll:\n{after_scroll}")
@@ -222,14 +241,10 @@ fn preserve_side_content_bg_keeps_rendered_background_colors() {
     let view = ListSelectionView::new(
         SelectionViewParams {
             title: Some("Debug".to_string()),
-            items: vec![SelectionItem {
-                name: "Item 1".to_string(),
-                dismiss_on_select: true,
-                ..Default::default()
-            }],
-            side_content: Box::new(StyledMarkerRenderable {
+            items: vec![dismissable_item("Item 1")],
+            side_content: Box::new(MarkerRenderable {
                 marker: "+",
-                style: Style::default().bg(Color::Blue),
+                style: Some(Style::default().bg(Color::Blue)),
                 height: 1,
             }),
             side_content_width: SideContentWidth::Half,
@@ -260,13 +275,7 @@ fn preserve_side_content_bg_keeps_rendered_background_colors() {
 
 fn snapshot_footer_note_wraps() {
     let tx = make_app_event_sender();
-    let items = vec![SelectionItem {
-        name: chaos_sudoers::READ_ONLY_LABEL.to_string(),
-        description: Some(format!("{OS_NAME} can read files")),
-        is_current: true,
-        dismiss_on_select: true,
-        ..Default::default()
-    }];
+    let items = vec![read_only_item(true)];
     let footer_note = ratatui::text::Line::from(vec![
         "Note: ".dim(),
         "Use /setup-default-sandbox".fg(crate::theme::accent_color()),
@@ -290,13 +299,7 @@ fn snapshot_footer_note_wraps() {
 
 fn renders_search_query_line_when_enabled() {
     let tx = make_app_event_sender();
-    let items = vec![SelectionItem {
-        name: chaos_sudoers::READ_ONLY_LABEL.to_string(),
-        description: Some(format!("{OS_NAME} can read files")),
-        is_current: false,
-        dismiss_on_select: true,
-        ..Default::default()
-    }];
+    let items = vec![read_only_item(false)];
     let mut view = ListSelectionView::new(
         SelectionViewParams {
             title: Some("Select Approval Mode".to_string()),
@@ -321,11 +324,7 @@ fn enter_with_no_matches_triggers_cancel_callback() {
     let (tx, mut rx) = make_app_event_sender_with_rx();
     let mut view = ListSelectionView::new(
         SelectionViewParams {
-            items: vec![SelectionItem {
-                name: chaos_sudoers::READ_ONLY_LABEL.to_string(),
-                dismiss_on_select: true,
-                ..Default::default()
-            }],
+            items: vec![dismissable_item(chaos_sudoers::READ_ONLY_LABEL)],
             is_searchable: true,
             on_cancel: Some(Box::new(|tx: &_| {
                 tx.send(AppEvent::OpenApprovalsPopup);
@@ -350,11 +349,7 @@ fn move_down_without_selection_change_does_not_fire_callback() {
     let (tx, mut rx) = make_app_event_sender_with_rx();
     let mut view = ListSelectionView::new(
         SelectionViewParams {
-            items: vec![SelectionItem {
-                name: "Only choice".to_string(),
-                dismiss_on_select: true,
-                ..Default::default()
-            }],
+            items: vec![dismissable_item("Only choice")],
             on_selection_changed: Some(Box::new(|_idx, tx: &_| {
                 tx.send(AppEvent::OpenApprovalsPopup);
             })),
@@ -376,17 +371,11 @@ fn move_down_without_selection_change_does_not_fire_callback() {
 fn wraps_long_option_without_overflowing_columns() {
     let tx = make_app_event_sender();
     let items = vec![
-            SelectionItem {
-                name: "Yes, proceed".to_string(),
-                dismiss_on_select: true,
-                ..Default::default()
-            },
-            SelectionItem {
-                name: "Yes, and don't ask again for commands that start with `cargo clippy --workspace --all-targets --all-features -- -D warnings`".to_string(),
-                dismiss_on_select: true,
-                ..Default::default()
-            },
-        ];
+        dismissable_item("Yes, proceed"),
+        dismissable_item(
+            "Yes, and don't ask again for commands that start with `cargo clippy --workspace --all-targets --all-features -- -D warnings`",
+        ),
+    ];
     let view = titled_view("Approval", items, tx);
 
     let rendered = render_lines_with_width(&view, 60);
@@ -528,22 +517,10 @@ fn snapshot_fixed_col_width_mode_scroll_behavior() {
 }
 
 fn auto_all_rows_col_width_does_not_shift_when_scrolling() {
-    let tx = make_app_event_sender();
-
-    let mut view = ListSelectionView::new(
-        SelectionViewParams {
-            title: Some("Debug".to_string()),
-            items: make_scrolling_width_items(),
-            col_width_mode: ColumnWidthMode::AutoAllRows,
-            ..Default::default()
-        },
-        tx,
-    );
+    let mut view = scrolling_width_view(ColumnWidthMode::AutoAllRows);
 
     let before_scroll = render_lines_with_width(&view, 96);
-    for _ in 0..8 {
-        view.handle_key_event(KeyEvent::from(KeyCode::Down));
-    }
+    scroll_down_eight_rows(&mut view);
     let after_scroll = render_lines_with_width(&view, 96);
 
     assert!(
@@ -560,17 +537,8 @@ fn auto_all_rows_col_width_does_not_shift_when_scrolling() {
 }
 
 fn fixed_col_width_is_30_70_and_does_not_shift_when_scrolling() {
-    let tx = make_app_event_sender();
     let width = 96;
-    let mut view = ListSelectionView::new(
-        SelectionViewParams {
-            title: Some("Debug".to_string()),
-            items: make_scrolling_width_items(),
-            col_width_mode: ColumnWidthMode::Fixed,
-            ..Default::default()
-        },
-        tx,
-    );
+    let mut view = scrolling_width_view(ColumnWidthMode::Fixed);
 
     let before_scroll = render_lines_with_width(&view, width);
     let before_col = description_col(&before_scroll, "8. Item 8", "desc 8");
@@ -580,9 +548,7 @@ fn fixed_col_width_is_30_70_and_does_not_shift_when_scrolling() {
         "fixed mode should place description column at a 30/70 split:\n{before_scroll}"
     );
 
-    for _ in 0..8 {
-        view.handle_key_event(KeyEvent::from(KeyCode::Down));
-    }
+    scroll_down_eight_rows(&mut view);
     let after_scroll = render_lines_with_width(&view, width);
     let after_col = description_col(&after_scroll, "8. Item 8", "desc 8");
     assert_eq!(
@@ -596,15 +562,8 @@ fn marker_side_content_view(title: Option<&str>, side_content_min_width: u16) ->
     ListSelectionView::new(
         SelectionViewParams {
             title: title.map(str::to_string),
-            items: vec![SelectionItem {
-                name: "Item 1".to_string(),
-                dismiss_on_select: true,
-                ..Default::default()
-            }],
-            side_content: Box::new(MarkerRenderable {
-                marker: "W",
-                height: 1,
-            }),
+            items: vec![dismissable_item("Item 1")],
+            side_content: marker("W"),
             side_content_width: SideContentWidth::Half,
             side_content_min_width,
             ..Default::default()
@@ -632,19 +591,9 @@ fn stacked_side_content_is_used_when_side_by_side_does_not_fit() {
     let view = ListSelectionView::new(
         SelectionViewParams {
             title: Some("Debug".to_string()),
-            items: vec![SelectionItem {
-                name: "Item 1".to_string(),
-                dismiss_on_select: true,
-                ..Default::default()
-            }],
-            side_content: Box::new(MarkerRenderable {
-                marker: "W",
-                height: 1,
-            }),
-            stacked_side_content: Some(Box::new(MarkerRenderable {
-                marker: "N",
-                height: 1,
-            })),
+            items: vec![dismissable_item("Item 1")],
+            side_content: marker("W"),
+            stacked_side_content: Some(marker("N")),
             side_content_width: SideContentWidth::Half,
             side_content_min_width: 60,
             ..Default::default()
@@ -669,14 +618,7 @@ fn side_content_clearing_resets_symbols_and_style() {
     let width = 120;
     let height = view.desired_height(width);
     let area = Rect::new(0, 0, width, height);
-    let mut buf = Buffer::empty(area);
-    for y in 0..height {
-        for x in 0..width {
-            buf[(x, y)]
-                .set_symbol("X")
-                .set_style(Style::default().bg(crate::theme::error_color()));
-        }
-    }
+    let mut buf = error_filled_buffer(area);
     view.render(area, &mut buf);
 
     let cell = &buf[(width - 1, 0)];
@@ -708,14 +650,7 @@ fn side_content_clearing_handles_non_zero_buffer_origin() {
     let width = 120;
     let height = view.desired_height(width);
     let area = Rect::new(0, 20, width, height);
-    let mut buf = Buffer::empty(area);
-    for y in area.y..area.y + height {
-        for x in area.x..area.x + width {
-            buf[(x, y)]
-                .set_symbol("X")
-                .set_style(Style::default().bg(crate::theme::error_color()));
-        }
-    }
+    let mut buf = error_filled_buffer(area);
     view.render(area, &mut buf);
 
     let cell = &buf[(area.x + width - 1, area.y)];

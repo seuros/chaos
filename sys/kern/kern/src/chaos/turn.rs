@@ -1216,10 +1216,7 @@ pub(crate) async fn built_tools(
             catalog_tools,
             halluacinate: sess.services.halluacinate.clone(),
             plan_mode,
-            tool_groups: Some(crate::tools::groups::ToolGroupFilter {
-                catalog: &sess.services.tool_group_catalog,
-                state: sess.tool_group_state(),
-            }),
+            tool_groups: Some(crate::tools::groups::ToolGroupFilter::for_session(&sess)),
         },
     )))
 }

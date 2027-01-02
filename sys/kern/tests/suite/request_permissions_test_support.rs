@@ -3,22 +3,30 @@
 use anyhow::Result;
 use chaos_ipc::models::FileSystemPermissions;
 use chaos_ipc::protocol::ApplyPatchApprovalRequestEvent;
+use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::ExecApprovalRequestEvent;
 use chaos_ipc::protocol::Op;
+use chaos_ipc::protocol::ReviewDecision;
 use chaos_ipc::protocol::SandboxPolicy;
 use chaos_ipc::request_permissions::PermissionGrantScope;
 use chaos_ipc::request_permissions::RequestPermissionProfile;
 use chaos_ipc::request_permissions::RequestPermissionsResponse;
 use chaos_kern::sandboxing::SandboxPermissions;
 use chaos_realpath::AbsolutePathBuf;
-use core_test_support::responses::ev_function_call;
+use core_test_support::ev_function_call_json;
+use core_test_support::responses::ResponseMock;
+use core_test_support::responses::ev_assistant_message;
+use core_test_support::sse_with_event;
 use core_test_support::test_chaos::TestChaos;
+use core_test_support::test_chaos::test_chaos;
+use core_test_support::wait_for_completion;
 use core_test_support::wait_for_event;
 use regex_lite::Regex;
 use serde_json::Value;
 use serde_json::json;
 use std::path::Path;
+use wiremock::MockServer;
 
 pub(crate) fn absolute_path(path: &Path) -> AbsolutePathBuf {
     AbsolutePathBuf::try_from(path).expect("absolute path")
@@ -70,8 +78,7 @@ pub(crate) fn build_add_file_patch(patch_path: impl std::fmt::Display, content: 
 }
 
 fn function_call_event(call_id: &str, name: &str, args: &Value) -> Result<Value> {
-    let args_str = serde_json::to_string(args)?;
-    Ok(ev_function_call(call_id, name, &args_str))
+    Ok(ev_function_call_json(call_id, name, args)?)
 }
 
 pub(crate) fn shell_event_with_request_permissions<S: serde::Serialize>(
@@ -253,6 +260,71 @@ pub(crate) async fn respond_to_permissions_request(
             response: RequestPermissionsResponse { permissions, scope },
         })
         .await?;
+    Ok(())
+}
+
+pub(crate) async fn build_with_policies(
+    server: &MockServer,
+    approval_policy: ApprovalPolicy,
+    sandbox_policy: &SandboxPolicy,
+) -> Result<TestChaos> {
+    test_chaos()
+        .with_policies(approval_policy, sandbox_policy.clone())
+        .build(server)
+        .await
+}
+
+pub(crate) fn done_response(response_id: &str, message_id: &str) -> String {
+    sse_with_event(response_id, ev_assistant_message(message_id, "done"))
+}
+
+pub(crate) fn permissions_call_event(
+    reason: &str,
+    permissions: &RequestPermissionProfile,
+) -> Result<Value> {
+    request_permissions_tool_event("permissions-call", reason, permissions)
+}
+
+pub(crate) fn parse_call_output(responses: &ResponseMock, call_id: &str) -> CommandResult {
+    let output = responses
+        .function_call_output_text(call_id)
+        .map(|output| json!({ "output": output }))
+        .unwrap_or_else(|| panic!("expected {call_id} output"));
+    parse_result(&output)
+}
+
+pub(crate) async fn grant_requested_permissions(
+    test: &TestChaos,
+    permissions: RequestPermissionProfile,
+    scope: PermissionGrantScope,
+) -> Result<()> {
+    let requested = expect_request_permissions_event(test, "permissions-call").await;
+    assert_eq!(requested, permissions);
+    respond_to_permissions_request(test, permissions, scope).await
+}
+
+pub(crate) async fn submit_exec_decision(
+    test: &TestChaos,
+    id: String,
+    decision: ReviewDecision,
+) -> Result<()> {
+    test.process
+        .submit(Op::ExecApproval {
+            id,
+            turn_id: None,
+            decision,
+        })
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn decide_exec_and_complete(
+    test: &TestChaos,
+    approval: &ExecApprovalRequestEvent,
+    decision: ReviewDecision,
+) -> Result<()> {
+    submit_exec_decision(test, approval.effective_approval_id(), decision).await?;
+    wait_for_completion(&test.process).await;
     Ok(())
 }
 

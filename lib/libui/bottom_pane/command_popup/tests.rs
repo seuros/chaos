@@ -1,4 +1,5 @@
 use super::*;
+use crate::bottom_pane::tests::custom_prompt;
 use pretty_assertions::assert_eq;
 
 pub(crate) fn command_popup_suite() {
@@ -53,20 +54,8 @@ fn filtered_commands_keep_presentation_order_for_prefix() {
 
 fn prompt_discovery_lists_custom_prompts() {
     let prompts = vec![
-        CustomPrompt {
-            name: "foo".to_string(),
-            path: "/tmp/foo.md".to_string().into(),
-            content: "hello from foo".to_string(),
-            description: None,
-            argument_hint: None,
-        },
-        CustomPrompt {
-            name: "bar".to_string(),
-            path: "/tmp/bar.md".to_string().into(),
-            content: "hello from bar".to_string(),
-            description: None,
-            argument_hint: None,
-        },
+        custom_prompt("foo", "hello from foo"),
+        custom_prompt("bar", "hello from bar"),
     ];
     let popup = CommandPopup::new(prompts, CommandPopupFlags::default());
     let items = popup.filtered_items();
@@ -84,13 +73,7 @@ fn prompt_discovery_lists_custom_prompts() {
 fn prompt_name_collision_with_builtin_is_ignored() {
     // Create a prompt named like a builtin (e.g. "model").
     let popup = CommandPopup::new(
-        vec![CustomPrompt {
-            name: "model".to_string(),
-            path: "/tmp/model.md".to_string().into(),
-            content: "should be ignored".to_string(),
-            description: None,
-            argument_hint: None,
-        }],
+        vec![custom_prompt("model", "should be ignored")],
         CommandPopupFlags::default(),
     );
     let items = popup.filtered_items();
@@ -107,11 +90,8 @@ fn prompt_name_collision_with_builtin_is_ignored() {
 fn prompt_description_uses_frontmatter_metadata() {
     let popup = CommandPopup::new(
         vec![CustomPrompt {
-            name: "draftpr".to_string(),
-            path: "/tmp/draftpr.md".to_string().into(),
-            content: "body".to_string(),
             description: Some("Create feature branch, commit and open draft PR.".to_string()),
-            argument_hint: None,
+            ..custom_prompt("draftpr", "body")
         }],
         CommandPopupFlags::default(),
     );
@@ -125,13 +105,7 @@ fn prompt_description_uses_frontmatter_metadata() {
 
 fn prompt_description_falls_back_when_missing() {
     let popup = CommandPopup::new(
-        vec![CustomPrompt {
-            name: "foo".to_string(),
-            path: "/tmp/foo.md".to_string().into(),
-            content: "body".to_string(),
-            description: None,
-            argument_hint: None,
-        }],
+        vec![custom_prompt("foo", "body")],
         CommandPopupFlags::default(),
     );
     let rows = popup.rows_from_matches(vec![(CommandItem::UserPrompt(0), None)]);

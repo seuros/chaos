@@ -325,10 +325,7 @@ pub(super) fn style_gutter_for(
         kind,
         RichDiffColorLevel::from_diff_color_level(color_level),
     ) {
-        (DiffTheme::Light, DiffLineType::Insert, None) => {
-            Style::default().fg(light_gutter_fg(color_level))
-        }
-        (DiffTheme::Light, DiffLineType::Delete, None) => {
+        (DiffTheme::Light, DiffLineType::Insert | DiffLineType::Delete, None) => {
             Style::default().fg(light_gutter_fg(color_level))
         }
         (DiffTheme::Light, DiffLineType::Insert, Some(level)) => Style::default()
@@ -367,27 +364,41 @@ pub(super) fn style_sign_del(
     }
 }
 
+fn style_content(
+    theme: DiffTheme,
+    color_level: DiffColorLevel,
+    background: Option<Color>,
+    ansi16_fg: Color,
+    dark_fg: fn() -> Color,
+) -> Style {
+    match (theme, color_level, background) {
+        (_, DiffColorLevel::Ansi16, _) => Style::default().fg(ansi16_fg),
+        (DiffTheme::Light, DiffColorLevel::TrueColor, Some(bg))
+        | (DiffTheme::Light, DiffColorLevel::Ansi256, Some(bg)) => Style::default().bg(bg),
+        (DiffTheme::Dark, DiffColorLevel::TrueColor, Some(bg))
+        | (DiffTheme::Dark, DiffColorLevel::Ansi256, Some(bg)) => {
+            Style::default().fg(dark_fg()).bg(bg)
+        }
+        (DiffTheme::Light, DiffColorLevel::TrueColor, None)
+        | (DiffTheme::Light, DiffColorLevel::Ansi256, None) => Style::default(),
+        (DiffTheme::Dark, DiffColorLevel::TrueColor, None)
+        | (DiffTheme::Dark, DiffColorLevel::Ansi256, None) => Style::default().fg(dark_fg()),
+    }
+}
+
 /// Content style for insert lines (plain, non-syntax-highlighted text).
 pub(super) fn style_add(
     theme: DiffTheme,
     color_level: DiffColorLevel,
     diff_backgrounds: ResolvedDiffBackgrounds,
 ) -> Style {
-    match (theme, color_level, diff_backgrounds.add) {
-        (_, DiffColorLevel::Ansi16, _) => Style::default().fg(Color::Green),
-        (DiffTheme::Light, DiffColorLevel::TrueColor, Some(bg))
-        | (DiffTheme::Light, DiffColorLevel::Ansi256, Some(bg)) => Style::default().bg(bg),
-        (DiffTheme::Dark, DiffColorLevel::TrueColor, Some(bg))
-        | (DiffTheme::Dark, DiffColorLevel::Ansi256, Some(bg)) => {
-            Style::default().fg(crate::theme::success_color()).bg(bg)
-        }
-        (DiffTheme::Light, DiffColorLevel::TrueColor, None)
-        | (DiffTheme::Light, DiffColorLevel::Ansi256, None) => Style::default(),
-        (DiffTheme::Dark, DiffColorLevel::TrueColor, None)
-        | (DiffTheme::Dark, DiffColorLevel::Ansi256, None) => {
-            Style::default().fg(crate::theme::success_color())
-        }
-    }
+    style_content(
+        theme,
+        color_level,
+        diff_backgrounds.add,
+        Color::Green,
+        crate::theme::success_color,
+    )
 }
 
 /// Content style for delete lines (plain, non-syntax-highlighted text).
@@ -396,21 +407,13 @@ pub(super) fn style_del(
     color_level: DiffColorLevel,
     diff_backgrounds: ResolvedDiffBackgrounds,
 ) -> Style {
-    match (theme, color_level, diff_backgrounds.del) {
-        (_, DiffColorLevel::Ansi16, _) => Style::default().fg(Color::Red),
-        (DiffTheme::Light, DiffColorLevel::TrueColor, Some(bg))
-        | (DiffTheme::Light, DiffColorLevel::Ansi256, Some(bg)) => Style::default().bg(bg),
-        (DiffTheme::Dark, DiffColorLevel::TrueColor, Some(bg))
-        | (DiffTheme::Dark, DiffColorLevel::Ansi256, Some(bg)) => {
-            Style::default().fg(crate::theme::error_color()).bg(bg)
-        }
-        (DiffTheme::Light, DiffColorLevel::TrueColor, None)
-        | (DiffTheme::Light, DiffColorLevel::Ansi256, None) => Style::default(),
-        (DiffTheme::Dark, DiffColorLevel::TrueColor, None)
-        | (DiffTheme::Dark, DiffColorLevel::Ansi256, None) => {
-            Style::default().fg(crate::theme::error_color())
-        }
-    }
+    style_content(
+        theme,
+        color_level,
+        diff_backgrounds.del,
+        Color::Red,
+        crate::theme::error_color,
+    )
 }
 
 pub(super) fn style_gutter_dim() -> Style {

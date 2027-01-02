@@ -99,49 +99,43 @@ impl SessionTelemetry {
         }
     }
 
-    pub fn counter(&self, name: &str, inc: i64, tags: &[(&str, &str)]) {
+    fn record_metric(
+        &self,
+        kind: &str,
+        name: &str,
+        tags: &[(&str, &str)],
+        record: impl FnOnce(&MetricsClient, &[(&str, &str)]) -> MetricsResult<()>,
+    ) {
         let res: MetricsResult<()> = (|| {
             let Some(metrics) = &self.metrics else {
                 return Ok(());
             };
 
             let tags = self.tags_with_metadata(tags)?;
-            metrics.counter(name, inc, &tags)
+            record(metrics, &tags)
         })();
 
         if let Err(e) = res {
-            tracing::warn!("metrics counter [{name}] failed: {e}");
+            tracing::warn!("metrics {kind} [{name}] failed: {e}");
         }
+    }
+
+    pub fn counter(&self, name: &str, inc: i64, tags: &[(&str, &str)]) {
+        self.record_metric("counter", name, tags, |metrics, tags| {
+            metrics.counter(name, inc, tags)
+        });
     }
 
     pub fn histogram(&self, name: &str, value: i64, tags: &[(&str, &str)]) {
-        let res: MetricsResult<()> = (|| {
-            let Some(metrics) = &self.metrics else {
-                return Ok(());
-            };
-
-            let tags = self.tags_with_metadata(tags)?;
-            metrics.histogram(name, value, &tags)
-        })();
-
-        if let Err(e) = res {
-            tracing::warn!("metrics histogram [{name}] failed: {e}");
-        }
+        self.record_metric("histogram", name, tags, |metrics, tags| {
+            metrics.histogram(name, value, tags)
+        });
     }
 
     pub fn record_duration(&self, name: &str, duration: Duration, tags: &[(&str, &str)]) {
-        let res: MetricsResult<()> = (|| {
-            let Some(metrics) = &self.metrics else {
-                return Ok(());
-            };
-
-            let tags = self.tags_with_metadata(tags)?;
-            metrics.record_duration(name, duration, &tags)
-        })();
-
-        if let Err(e) = res {
-            tracing::warn!("metrics duration [{name}] failed: {e}");
-        }
+        self.record_metric("duration", name, tags, |metrics, tags| {
+            metrics.record_duration(name, duration, tags)
+        });
     }
 
     pub fn start_timer(&self, name: &str, tags: &[(&str, &str)]) -> Result<Timer, MetricsError> {
@@ -440,17 +434,21 @@ impl SessionTelemetry {
         }
     }
 
-    fn sse_event(&self, kind: &str, duration: Duration) {
+    fn sse_metrics(&self, kind: &str, duration: Duration, success: &str) {
         self.counter(
             SSE_EVENT_COUNT_METRIC,
             /*inc*/ 1,
-            &[("kind", kind), ("success", "true")],
+            &[("kind", kind), ("success", success)],
         );
         self.record_duration(
             SSE_EVENT_DURATION_METRIC,
             duration,
-            &[("kind", kind), ("success", "true")],
+            &[("kind", kind), ("success", success)],
         );
+    }
+
+    fn sse_event(&self, kind: &str, duration: Duration) {
+        self.sse_metrics(kind, duration, "true");
         log_event!(
             self,
             event.name = "chaos.sse_event",
@@ -464,16 +462,7 @@ impl SessionTelemetry {
         T: std::fmt::Display,
     {
         let kind_str = kind.map_or(SSE_UNKNOWN_KIND, String::as_str);
-        self.counter(
-            SSE_EVENT_COUNT_METRIC,
-            /*inc*/ 1,
-            &[("kind", kind_str), ("success", "false")],
-        );
-        self.record_duration(
-            SSE_EVENT_DURATION_METRIC,
-            duration,
-            &[("kind", kind_str), ("success", "false")],
-        );
+        self.sse_metrics(kind_str, duration, "false");
         match kind {
             Some(kind) => log_event!(
                 self,

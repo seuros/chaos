@@ -24,6 +24,17 @@ use ratatui::text::Line;
 use std::collections::BTreeMap;
 use toml::Value as TomlValue;
 
+fn docs_mcp_servers() -> BTreeMap<String, McpServerRequirement> {
+    BTreeMap::from([(
+        "docs".to_string(),
+        McpServerRequirement {
+            identity: McpServerIdentity::Command {
+                command: "chaos-mcp".to_string(),
+            },
+        },
+    )])
+}
+
 fn empty_toml_table() -> TomlValue {
     TomlValue::Table(toml::map::Map::new())
 }
@@ -91,17 +102,7 @@ fn debug_config_output_lists_requirement_sources() {
                 file: requirements_file.clone(),
             }),
         ),
-        mcp_servers: Some(Sourced::new(
-            BTreeMap::from([(
-                "docs".to_string(),
-                McpServerRequirement {
-                    identity: McpServerIdentity::Command {
-                        command: "chaos-mcp".to_string(),
-                    },
-                },
-            )]),
-            RequirementSource::Unknown,
-        )),
+        mcp_servers: Some(Sourced::new(docs_mcp_servers(), RequirementSource::Unknown)),
         enforce_residency: ConstrainedWithSource::new(
             Constrained::allow_any(Some(ResidencyRequirement::Us)),
             Some(RequirementSource::Unknown),
@@ -125,14 +126,7 @@ fn debug_config_output_lists_requirement_sources() {
         allowed_approval_policies: Some(vec![ApprovalPolicy::Interactive]),
         allowed_sandbox_modes: Some(vec![SandboxModeRequirement::ReadOnly]),
         allowed_web_search_modes: Some(vec![WebSearchModeRequirement::Cached]),
-        mcp_servers: Some(BTreeMap::from([(
-            "docs".to_string(),
-            McpServerRequirement {
-                identity: McpServerIdentity::Command {
-                    command: "chaos-mcp".to_string(),
-                },
-            },
-        )])),
+        mcp_servers: Some(docs_mcp_servers()),
         apps: None,
         rules: None,
         enforce_residency: Some(ResidencyRequirement::Us),

@@ -1,6 +1,5 @@
-use chaos_ipc::protocol::SandboxPolicy;
-use chaos_kern::test_support::text_input;
-use core_test_support::user_turn;
+use core_test_support::sse_with_event;
+use core_test_support::submit_root_turn;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -10,10 +9,7 @@ use chaos_kern::ChaosAuth;
 use chaos_test_fixtures::TEST_MODEL;
 use core_test_support::responses;
 use core_test_support::responses::ev_assistant_message;
-use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_local_shell_call;
-use core_test_support::responses::ev_response_created;
-use core_test_support::responses::sse;
 use core_test_support::responses::sse_response;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_chaos::test_chaos;
@@ -67,11 +63,10 @@ async fn refresh_models_on_models_etag_mismatch_and_avoid_duplicate_models_fetch
 
     // First /responses request (user message) succeeds and returns a tool call.
     // It also includes a mismatched X-Models-Etag, which should trigger a /models refresh.
-    let first_response_body = sse(vec![
-        ev_response_created("resp-1"),
+    let first_response_body = sse_with_event(
+        "resp-1",
         ev_local_shell_call(CALL_ID, "completed", vec!["/bin/echo", "etag ok"]),
-        ev_completed("resp-1"),
-    ]);
+    );
     responses::mount_response_once(
         &server,
         sse_response(first_response_body).insert_header("X-Models-Etag", ETAG_2),
@@ -80,25 +75,14 @@ async fn refresh_models_on_models_etag_mismatch_and_avoid_duplicate_models_fetch
 
     // Second /responses request (tool output) includes the same X-Models-Etag; Chaos should not
     // refetch /models again after it has already refreshed the catalog.
-    let completion_response_body = sse(vec![
-        ev_response_created("resp-2"),
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-2"),
-    ]);
+    let completion_response_body = sse_with_event("resp-2", ev_assistant_message("msg-1", "done"));
     let tool_output_mock = responses::mount_response_once(
         &server,
         sse_response(completion_response_body).insert_header("X-Models-Etag", ETAG_2),
     )
     .await;
 
-    chaos
-        .submit(user_turn(
-            text_input("please run a tool"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(&chaos, "please run a tool", cwd.path(), session_model).await?;
 
     let _ = wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
 

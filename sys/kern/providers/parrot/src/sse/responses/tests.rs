@@ -22,9 +22,15 @@ async fn collect_events(chunks: &[&[u8]]) -> Vec<Result<ResponseEvent, ApiError>
 
     let reader = builder.build();
     let stream = ReaderStream::new(reader).map_err(|err| TransportError::Network(err.to_string()));
-    let (tx, mut rx) = mpsc::channel::<Result<ResponseEvent, ApiError>>(16);
+    let (tx, rx) = mpsc::channel::<Result<ResponseEvent, ApiError>>(16);
     tokio::spawn(process_sse(Box::pin(stream), tx, idle_timeout(), None));
 
+    drain(rx).await
+}
+
+async fn drain(
+    mut rx: mpsc::Receiver<Result<ResponseEvent, ApiError>>,
+) -> Vec<Result<ResponseEvent, ApiError>> {
     let mut events = Vec::new();
     while let Some(ev) = rx.recv().await {
         events.push(ev);
@@ -245,18 +251,12 @@ async fn emits_completed_without_stream_end() {
     let stream = stream::iter(vec![Ok(Bytes::from(sse1))]).chain(stream::pending());
     let stream: ByteStream = Box::pin(stream);
 
-    let (tx, mut rx) = mpsc::channel::<Result<ResponseEvent, ApiError>>(8);
+    let (tx, rx) = mpsc::channel::<Result<ResponseEvent, ApiError>>(8);
     tokio::spawn(process_sse(stream, tx, idle_timeout(), None));
 
-    let events = tokio::time::timeout(Duration::from_millis(1000), async {
-        let mut events = Vec::new();
-        while let Some(ev) = rx.recv().await {
-            events.push(ev);
-        }
-        events
-    })
-    .await
-    .expect("timed out collecting events");
+    let events = tokio::time::timeout(Duration::from_millis(1000), drain(rx))
+        .await
+        .expect("timed out collecting events");
 
     assert_eq!(events.len(), 1);
     match &events[0] {

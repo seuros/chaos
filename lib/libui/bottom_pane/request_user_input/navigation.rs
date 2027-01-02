@@ -206,10 +206,7 @@ impl RequestUserInputOverlay {
             .questions
             .iter()
             .map(|question| {
-                let has_options = question
-                    .options
-                    .as_ref()
-                    .is_some_and(|options| !options.is_empty());
+                let has_options = Self::question_has_options(question);
                 let mut options_state = ScrollState::new();
                 if has_options {
                     options_state.selected_idx = Some(0);

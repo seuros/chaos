@@ -4,7 +4,7 @@ use chaos_kern::machine_status::{MachineStatus, MachineWarning};
 use vitals_machines::probe::{BatteryKind, FormFactor, PowerSource};
 
 use super::super::machine::Source;
-use super::super::{BarWidget, Content, Tone};
+use super::super::{BarWidget, Content};
 
 pub(in crate::top_bar) fn new(source: Source) -> BarWidget {
     super::observed("battery", 240, source, present)
@@ -41,14 +41,8 @@ fn present(status: &MachineStatus) -> Content {
     } else {
         levels.join("/")
     };
-    let tone = if status
-        .warnings
-        .iter()
-        .any(|warning| matches!(warning, MachineWarning::LowBattery { .. }))
-    {
-        Tone::Error
-    } else {
-        Tone::Normal
-    };
+    let tone = super::error_tone_if(status, |warning| {
+        matches!(warning, MachineWarning::LowBattery { .. })
+    });
     Content::new(format!("{icon} {levels}")).tone(tone)
 }

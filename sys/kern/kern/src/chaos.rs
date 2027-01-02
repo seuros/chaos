@@ -73,6 +73,10 @@ pub(crate) use spawn::session_loop_termination_from_handle;
 #[cfg(test)]
 pub(crate) use submission_loop::initial_replay_event_msgs;
 #[cfg(test)]
+pub(crate) use tests::developer_input_texts;
+#[cfg(test)]
+pub(crate) use tests::NoopTask;
+#[cfg(test)]
 pub(crate) use tests::make_session_and_context;
 #[cfg(test)]
 pub(crate) use tests::make_session_and_context_with_home;
@@ -80,6 +84,10 @@ pub(crate) use tests::make_session_and_context_with_home;
 pub(crate) use tests::make_session_and_context_with_rx;
 #[cfg(test)]
 pub(crate) use tests::make_session_configuration_for_tests;
+#[cfg(test)]
+pub(crate) use tests::spawn_never_ending_task;
+#[cfg(test)]
+pub(crate) use tests::spawn_submission_loop;
 
 // Types and items needed by chaos_tests/* via `use super::*`. These are
 // gated behind cfg(test) so they do not bloat the production surface.

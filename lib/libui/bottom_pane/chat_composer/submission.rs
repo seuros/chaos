@@ -6,7 +6,17 @@ use super::{
     prompt_has_numeric_placeholders, slash_commands, user_input_too_large_message,
 };
 use crate::app_event::AppEvent;
+use crate::bottom_pane::MentionBinding;
 use chaos_ipc::custom_prompts::CustomPrompt;
+use std::path::PathBuf;
+
+struct SubmissionDraft {
+    input: String,
+    text_elements: Vec<TextElement>,
+    mention_bindings: Vec<MentionBinding>,
+    local_image_paths: Vec<PathBuf>,
+    pending_pastes: Vec<(String, String)>,
+}
 
 impl ChatComposer {
     /// Prepare text for submission/queuing. Returns None if submission should be suppressed.
@@ -17,24 +27,16 @@ impl ChatComposer {
         &mut self,
         record_history: bool,
     ) -> Option<(String, Vec<TextElement>)> {
-        let mut text = self.textarea.text().to_string();
-        let original_input = text.clone();
-        let original_text_elements = self.textarea.text_elements();
-        let original_mention_bindings = self.snapshot_mention_bindings();
-        let original_local_image_paths = self.local_image_paths();
-        let original_pending_pastes = self.pending_pastes.clone();
-        let mut text_elements = original_text_elements.clone();
-        let input_starts_with_space = original_input.starts_with(' ');
+        let original = self.submission_draft();
+        let mut text = original.input.clone();
+        let mut text_elements = original.text_elements.clone();
+        let input_starts_with_space = original.input.starts_with(' ');
         self.recent_submission_mention_bindings.clear();
         self.textarea.set_text_clearing_elements("");
 
-        if !self.pending_pastes.is_empty() {
-            // Expand placeholders so element byte ranges stay aligned.
-            let (expanded, expanded_elements) =
-                Self::expand_pending_pastes(&text, text_elements, &self.pending_pastes);
-            text = expanded;
-            text_elements = expanded_elements;
-        }
+        // Expand placeholders so element byte ranges stay aligned.
+        (text, text_elements) =
+            Self::with_pending_pastes_expanded(text, text_elements, &self.pending_pastes);
 
         let expanded_input = text.clone();
 
@@ -66,14 +68,7 @@ impl ChatComposer {
                     self.app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
                         history_cell::new_info_event(message, /*hint*/ None),
                     )));
-                    self.set_text_content_with_mention_bindings(
-                        original_input.clone(),
-                        original_text_elements,
-                        original_local_image_paths,
-                        original_mention_bindings,
-                    );
-                    self.pending_pastes.clone_from(&original_pending_pastes);
-                    self.textarea.set_cursor(original_input.len());
+                    self.restore_suppressed_submission(original);
                     return None;
                 }
             }
@@ -84,17 +79,8 @@ impl ChatComposer {
                 match expand_custom_prompt(&text, &text_elements, &self.custom_prompts) {
                     Ok(expanded) => expanded,
                     Err(err) => {
-                        self.app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
-                            history_cell::new_error_event(err.user_message()),
-                        )));
-                        self.set_text_content_with_mention_bindings(
-                            original_input.clone(),
-                            original_text_elements,
-                            original_local_image_paths,
-                            original_mention_bindings,
-                        );
-                        self.pending_pastes.clone_from(&original_pending_pastes);
-                        self.textarea.set_cursor(original_input.len());
+                        self.send_error_cell(err.user_message());
+                        self.restore_suppressed_submission(original);
                         return None;
                     }
                 };
@@ -106,17 +92,8 @@ impl ChatComposer {
         let actual_chars = text.chars().count();
         if actual_chars > MAX_USER_INPUT_TEXT_CHARS {
             let message = user_input_too_large_message(actual_chars);
-            self.app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
-                history_cell::new_error_event(message),
-            )));
-            self.set_text_content_with_mention_bindings(
-                original_input.clone(),
-                original_text_elements,
-                original_local_image_paths,
-                original_mention_bindings,
-            );
-            self.pending_pastes.clone_from(&original_pending_pastes);
-            self.textarea.set_cursor(original_input.len());
+            self.send_error_cell(message);
+            self.restore_suppressed_submission(original);
             return None;
         }
         // Custom prompt expansion can remove or rewrite image placeholders, so prune any
@@ -125,7 +102,7 @@ impl ChatComposer {
         if text.is_empty() && self.attached_images.is_empty() && self.remote_image_urls.is_empty() {
             return None;
         }
-        self.recent_submission_mention_bindings = original_mention_bindings.clone();
+        self.recent_submission_mention_bindings = original.mention_bindings.clone();
         if record_history
             && (!text.is_empty()
                 || !self.attached_images.is_empty()
@@ -137,7 +114,7 @@ impl ChatComposer {
                 text_elements: text_elements.clone(),
                 local_image_paths,
                 remote_image_urls: self.remote_image_urls.clone(),
-                mention_bindings: original_mention_bindings,
+                mention_bindings: original.mention_bindings,
                 pending_pastes: Vec::new(),
             });
         }
@@ -199,11 +176,7 @@ impl ChatComposer {
             return (InputResult::None, true);
         }
 
-        let original_input = self.textarea.text().to_string();
-        let original_text_elements = self.textarea.text_elements();
-        let original_mention_bindings = self.snapshot_mention_bindings();
-        let original_local_image_paths = self.local_image_paths();
-        let original_pending_pastes = self.pending_pastes.clone();
+        let original = self.submission_draft();
         if let Some(result) = self.try_dispatch_slash_command_with_args() {
             return (result, true);
         }
@@ -231,13 +204,7 @@ impl ChatComposer {
             }
         } else {
             // Restore text if submission was suppressed.
-            self.set_text_content_with_mention_bindings(
-                original_input,
-                original_text_elements,
-                original_local_image_paths,
-                original_mention_bindings,
-            );
-            self.pending_pastes = original_pending_pastes;
+            self.restore_submission_draft(original);
             (InputResult::None, true)
         }
     }
@@ -330,10 +297,40 @@ impl ChatComposer {
             "'/{}' is disabled while a task is in progress.",
             cmd.as_ref()
         );
+        self.send_error_cell(message);
+        true
+    }
+
+    fn send_error_cell(&self, message: String) {
         self.app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
             history_cell::new_error_event(message),
         )));
-        true
+    }
+
+    fn submission_draft(&self) -> SubmissionDraft {
+        SubmissionDraft {
+            input: self.textarea.text().to_string(),
+            text_elements: self.textarea.text_elements(),
+            mention_bindings: self.snapshot_mention_bindings(),
+            local_image_paths: self.local_image_paths(),
+            pending_pastes: self.pending_pastes.clone(),
+        }
+    }
+
+    fn restore_submission_draft(&mut self, draft: SubmissionDraft) {
+        self.set_text_content_with_mention_bindings(
+            draft.input,
+            draft.text_elements,
+            draft.local_image_paths,
+            draft.mention_bindings,
+        );
+        self.pending_pastes = draft.pending_pastes;
+    }
+
+    fn restore_suppressed_submission(&mut self, draft: SubmissionDraft) {
+        let cursor = draft.input.len();
+        self.restore_submission_draft(draft);
+        self.textarea.set_cursor(cursor);
     }
 
     /// Translate full-text element ranges into command-argument ranges.

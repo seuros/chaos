@@ -59,16 +59,7 @@ async fn ctrl_p_cycles_permissions_without_a_picker_and_preserves_draft() {
             assert!(chat.no_modal_or_popup_active(), "must not open the picker");
             assert_eq!(chat.bottom_pane.composer_text(), draft);
             apply_permission_events(&mut chat, &mut rx);
-            assert_eq!(
-                op_rx.try_recv().expect("live permissions update"),
-                Op::UpdatePermissions {
-                    scope: PermissionUpdateScope::Session,
-                    expected_revision: None,
-                    approval_policy: Some(selected.approval),
-                    sandbox_policy: Some(selected.sandbox.clone()),
-                    grants: PermissionGrantUpdate::Unchanged,
-                }
-            );
+            assert_live_permission_update(&mut op_rx, selected);
             assert!(
                 op_rx.try_recv().is_err(),
                 "must not interrupt or submit the draft"
@@ -136,10 +127,7 @@ async fn ctrl_p_keeps_full_access_confirmation_and_cancel_returns_to_draft() {
 async fn full_access_confirmation_persists_only_when_requested() {
     for (key, remember) in [(KeyCode::Enter, false), (KeyCode::Char('2'), true)] {
         let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(None).await;
-        let preset = builtin_approval_presets()
-            .into_iter()
-            .find(|preset| preset.id == "full-access")
-            .unwrap();
+        let preset = approval_preset("full-access");
         chat.open_full_access_confirmation(preset, true);
         chat.handle_key_event(KeyEvent::from(key));
         let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();

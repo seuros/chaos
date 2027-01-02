@@ -7,6 +7,20 @@ use crate::top_bar::Content;
 use crate::top_bar::Side;
 use crate::top_bar::Update;
 
+fn activity_runtime(
+    tx: broadcast::Sender<()>,
+    receiver: watch::Receiver<crate::activity::Snapshot>,
+) -> Runtime {
+    Runtime::start(
+        FrameRequester::new(tx),
+        widgets::activity::new(receiver.clone()),
+        None,
+        None,
+        None,
+        Some(receiver),
+    )
+}
+
 #[tokio::test(start_paused = true)]
 async fn idle_captions_rotate_without_events_and_stop_with_reduced_motion() {
     use crate::activity::Snapshot;
@@ -16,14 +30,7 @@ async fn idle_captions_rotate_without_events_and_stop_with_reduced_motion() {
     };
     let (source, receiver) = watch::channel(initial.clone());
     let (tx, mut frames) = broadcast::channel(16);
-    let runtime = Runtime::start(
-        FrameRequester::new(tx),
-        widgets::activity::new(receiver.clone()),
-        None,
-        None,
-        None,
-        Some(receiver),
-    );
+    let runtime = activity_runtime(tx, receiver);
     let first = super::super::tests::text(&runtime.buffer(80));
     tokio::task::yield_now().await;
     tokio::time::advance(Duration::from_secs(9)).await;
@@ -60,14 +67,7 @@ async fn activity_ages_without_events_and_idle_stops_its_timer() {
     let now = tokio::time::Instant::now().into_std();
     let (source, receiver) = watch::channel(Snapshot::default());
     let (tx, mut frames) = broadcast::channel(16);
-    let runtime = Runtime::start(
-        FrameRequester::new(tx),
-        widgets::activity::new(receiver.clone()),
-        None,
-        None,
-        None,
-        Some(receiver),
-    );
+    let runtime = activity_runtime(tx, receiver);
     tokio::task::yield_now().await;
     source.send_modify(|snapshot| {
         snapshot.selected = Activity {
@@ -133,12 +133,7 @@ async fn machine_updates_do_not_block_the_clock_or_redraw_unchanged_content() {
     );
     source.send_replace(snapshot(discharging(Some(80))));
     frames.recv().await.unwrap();
-    let line: String = runtime
-        .buffer(7)
-        .content
-        .iter()
-        .map(ratatui::buffer::Cell::symbol)
-        .collect();
+    let line = super::super::tests::text(&runtime.buffer(7));
     assert_eq!(line, " ● 80% ");
     source.send_replace(snapshot(discharging(Some(80))));
     tokio::task::yield_now().await;
@@ -274,12 +269,7 @@ async fn persistence_events_update_while_hidden_and_release_subscriptions() {
             .await
             .expect("status change must wake an idle runtime")
             .expect("redraw");
-        let line: String = runtime
-            .buffer(7)
-            .content
-            .iter()
-            .map(ratatui::buffer::Cell::symbol)
-            .collect();
+        let line = super::super::tests::text(&runtime.buffer(7));
         assert_eq!(line, expected);
         status_tx.send_modify(|status| status.health = health);
         tokio::task::yield_now().await;
@@ -331,11 +321,6 @@ async fn static_environment_loading_does_not_block_timers_or_rendering() {
         .expect("new static widgets request a frame")
         .expect("redraw");
     assert_eq!(calls.load(Ordering::Relaxed), 3);
-    let line: String = runtime
-        .buffer(20)
-        .content
-        .iter()
-        .map(ratatui::buffer::Cell::symbol)
-        .collect();
+    let line = super::super::tests::text(&runtime.buffer(20));
     assert!(line.contains("linux"));
 }

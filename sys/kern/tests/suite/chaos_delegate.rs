@@ -19,6 +19,7 @@ use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
+use core_test_support::sse_with_event;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
 use core_test_support::wait_for_completion;
@@ -50,11 +51,7 @@ async fn start_delegate_review(sse1: String, explanation: &str) -> (MockServer, 
         "overall_confidence_score": 0.5
     })
     .to_string();
-    let sse2 = sse(vec![
-        ev_response_created("resp-2"),
-        ev_assistant_message("msg-1", &review_json),
-        ev_completed("resp-2"),
-    ]);
+    let sse2 = sse_with_event("resp-2", ev_assistant_message("msg-1", &review_json));
 
     let server = start_mock_server().await;
     mount_sse_sequence(&server, vec![sse1, sse2]).await;
@@ -83,11 +80,7 @@ async fn codex_delegate_forwards_exec_approval_and_proceeds_on_approval() {
         "sandbox_permissions": SandboxPermissions::RequireEscalated,
     })
     .to_string();
-    let sse1 = sse(vec![
-        ev_response_created("resp-1"),
-        ev_function_call(call_id, "shell_command", &args),
-        ev_completed("resp-1"),
-    ]);
+    let sse1 = sse_with_event("resp-1", ev_function_call(call_id, "shell_command", &args));
 
     let (_server, test) = start_delegate_review(sse1, "delegate approved exec").await;
 
@@ -135,11 +128,7 @@ async fn codex_delegate_forwards_patch_approval_and_proceeds_on_decision() {
 
     let call_id = "call-patch-1";
     let patch = "*** Begin Patch\n*** Add File: delegated.txt\n+hello\n*** End Patch\n";
-    let sse1 = sse(vec![
-        ev_response_created("resp-1"),
-        ev_apply_patch_function_call(call_id, patch),
-        ev_completed("resp-1"),
-    ]);
+    let sse1 = sse_with_event("resp-1", ev_apply_patch_function_call(call_id, patch));
     let (_server, test) = start_delegate_review(sse1, "delegate patch handled").await;
 
     submit_review(&test).await;

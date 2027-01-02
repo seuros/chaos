@@ -428,19 +428,12 @@ impl Owner {
     }
 
     async fn check_turn_capacity(&self) -> Result<(), ApiError> {
-        match self
-            .store
-            .call(Request::GetSession {
-                session_id: self.id,
-            })
-            .await?
-        {
-            Response::Session(record) if record.turn_count >= super::MAX_TURNS as u64 => Err(
-                ApiError::capacity("turn limit reached; create a new session"),
-            ),
-            Response::Session(_) => Ok(()),
-            _ => Err(unavailable()),
+        if self.session_record().await?.turn_count >= super::MAX_TURNS as u64 {
+            return Err(ApiError::capacity(
+                "turn limit reached; create a new session",
+            ));
         }
+        Ok(())
     }
 }
 

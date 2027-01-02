@@ -349,10 +349,7 @@ pub(crate) fn request_user_input_suite() {
 
 fn queued_requests_are_fifo() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "First")]),
-        tx,
-    );
+    let mut overlay = turn_overlay(vec![question_with_options("q1", "First")], tx);
     overlay.try_consume_user_input_request(request_event(
         "turn-2",
         vec![question_with_options("q2", "Second")],
@@ -384,10 +381,7 @@ fn queued_requests_are_fifo() {
 
 fn interrupt_discards_queued_requests_and_emits_interrupt() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event("turn-1", vec![question_with_options("q1", "First")]),
-        tx,
-    );
+    let mut overlay = turn_overlay(vec![question_with_options("q1", "First")], tx);
     overlay.try_consume_user_input_request(RequestUserInputEvent {
         call_id: "call-2".to_string(),
         turn_id: "turn-2".to_string(),
@@ -676,14 +670,11 @@ fn esc_in_notes_mode_with_text_clears_notes_and_hides_ui() {
 
 fn esc_drops_committed_answers() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_with_options("q1", "First"),
-                question_without_options("q2", "Second"),
-            ],
-        ),
+    let mut overlay = turn_overlay(
+        vec![
+            question_with_options("q1", "First"),
+            question_without_options("q2", "Second"),
+        ],
         tx,
     );
 
@@ -872,13 +863,7 @@ fn notes_submission_commits_selected_option() {
 
 fn is_other_adds_none_of_the_above_and_submits_it() {
     let (tx, mut rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![question_with_options_and_other("q1", "Pick one")],
-        ),
-        tx,
-    );
+    let mut overlay = turn_overlay(vec![question_with_options_and_other("q1", "Pick one")], tx);
 
     let rows = overlay.option_rows();
     let other_row = rows.last().expect("expected none-of-the-above row");
@@ -908,14 +893,11 @@ fn is_other_adds_none_of_the_above_and_submits_it() {
 
 fn large_paste_is_preserved_when_switching_questions() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_without_options("q1", "First"),
-                question_without_options("q2", "Second"),
-            ],
-        ),
+    let mut overlay = turn_overlay(
+        vec![
+            question_without_options("q1", "First"),
+            question_without_options("q2", "Second"),
+        ],
         tx,
     );
 
@@ -932,14 +914,11 @@ fn large_paste_is_preserved_when_switching_questions() {
 
 fn pending_paste_placeholder_survives_submission_and_back_navigation() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![
-                question_with_options("q1", "First"),
-                question_with_options("q2", "Second"),
-            ],
-        ),
+    let mut overlay = turn_overlay(
+        vec![
+            question_with_options("q1", "First"),
+            question_with_options("q2", "Second"),
+        ],
         tx,
     );
 
@@ -1068,11 +1047,8 @@ fn request_user_input_wrapped_options_snapshot() {
 
 fn request_user_input_long_option_text_snapshot() {
     let (tx, _rx) = test_sender();
-    let overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![question_with_very_long_option_text("q1", "Status")],
-        ),
+    let overlay = turn_overlay(
+        vec![question_with_very_long_option_text("q1", "Status")],
         tx,
     );
     assert_snapshot!(
@@ -1083,13 +1059,7 @@ fn request_user_input_long_option_text_snapshot() {
 
 fn selected_long_wrapped_option_stays_visible() {
     let (tx, _rx) = test_sender();
-    let mut overlay = test_overlay(
-        request_event(
-            "turn-1",
-            vec![question_with_long_scroll_options("q1", "Scroll")],
-        ),
-        tx,
-    );
+    let mut overlay = turn_overlay(vec![question_with_long_scroll_options("q1", "Scroll")], tx);
     select_option(&mut overlay, 2);
 
     let rendered = renderable_first_char_string(&overlay, Rect::new(0, 0, 80, 20));
@@ -1134,10 +1104,7 @@ fn request_user_input_hidden_options_footer_snapshot() {
 
 fn request_user_input_freeform_snapshot() {
     let (tx, _rx) = test_sender();
-    let overlay = test_overlay(
-        request_event("turn-1", vec![question_without_options("q1", "Goal")]),
-        tx,
-    );
+    let overlay = turn_overlay(vec![question_without_options("q1", "Goal")], tx);
     assert_snapshot!(
         "request_user_input_freeform",
         renderable_first_char_string_with_size(&overlay, 120, 10)

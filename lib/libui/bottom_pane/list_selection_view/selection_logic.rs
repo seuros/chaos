@@ -3,6 +3,7 @@ use crossterm::event::KeyEvent;
 use crossterm::event::KeyModifiers;
 use itertools::Itertools as _;
 use ratatui::buffer::Buffer;
+use ratatui::buffer::Cell;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
@@ -304,7 +305,7 @@ impl ListSelectionView {
         total_width.saturating_sub(2)
     }
 
-    pub(super) fn clear_to_terminal_bg(buf: &mut Buffer, area: Rect) {
+    fn update_cells_in_area(buf: &mut Buffer, area: Rect, update: impl Fn(&mut Cell)) {
         let buf_area = buf.area();
         let min_x = area.x.max(buf_area.x);
         let min_y = area.y.max(buf_area.y);
@@ -318,30 +319,22 @@ impl ListSelectionView {
             .min(buf_area.y.saturating_add(buf_area.height));
         for y in min_y..max_y {
             for x in min_x..max_x {
-                buf[(x, y)]
-                    .set_symbol(" ")
-                    .set_style(ratatui::style::Style::reset());
+                update(&mut buf[(x, y)]);
             }
         }
     }
 
+    pub(super) fn clear_to_terminal_bg(buf: &mut Buffer, area: Rect) {
+        Self::update_cells_in_area(buf, area, |cell| {
+            cell.set_symbol(" ")
+                .set_style(ratatui::style::Style::reset());
+        });
+    }
+
     pub(super) fn force_bg_to_terminal_bg(buf: &mut Buffer, area: Rect) {
-        let buf_area = buf.area();
-        let min_x = area.x.max(buf_area.x);
-        let min_y = area.y.max(buf_area.y);
-        let max_x = area
-            .x
-            .saturating_add(area.width)
-            .min(buf_area.x.saturating_add(buf_area.width));
-        let max_y = area
-            .y
-            .saturating_add(area.height)
-            .min(buf_area.y.saturating_add(buf_area.height));
-        for y in min_y..max_y {
-            for x in min_x..max_x {
-                buf[(x, y)].set_bg(ratatui::style::Color::Reset);
-            }
-        }
+        Self::update_cells_in_area(buf, area, |cell| {
+            cell.set_bg(ratatui::style::Color::Reset);
+        });
     }
 
     pub(super) fn stacked_side_content(&self) -> &dyn Renderable {
@@ -361,16 +354,18 @@ impl ListSelectionView {
         .map(|(_, side_width)| side_width)
     }
 
+    fn selected_item_is_disabled(&self) -> bool {
+        self.state
+            .selected_idx
+            .and_then(|idx| self.filtered_indices.get(idx))
+            .and_then(|actual_idx| self.items.get(*actual_idx))
+            .is_some_and(|item| item.disabled_reason.is_some() || item.is_disabled)
+    }
+
     pub(super) fn skip_disabled_down(&mut self) {
         let len = self.visible_len();
         for _ in 0..len {
-            if let Some(idx) = self.state.selected_idx
-                && let Some(actual_idx) = self.filtered_indices.get(idx)
-                && self
-                    .items
-                    .get(*actual_idx)
-                    .is_some_and(|item| item.disabled_reason.is_some() || item.is_disabled)
-            {
+            if self.selected_item_is_disabled() {
                 self.state.move_down_wrap(len);
             } else {
                 break;
@@ -381,13 +376,7 @@ impl ListSelectionView {
     pub(super) fn skip_disabled_up(&mut self) {
         let len = self.visible_len();
         for _ in 0..len {
-            if let Some(idx) = self.state.selected_idx
-                && let Some(actual_idx) = self.filtered_indices.get(idx)
-                && self
-                    .items
-                    .get(*actual_idx)
-                    .is_some_and(|item| item.disabled_reason.is_some() || item.is_disabled)
-            {
+            if self.selected_item_is_disabled() {
                 self.state.move_up_wrap(len);
             } else {
                 break;

@@ -99,6 +99,31 @@ fn setup() -> SetupState {
     (broker, handle, draw_tx, draw_rx, terminal_focused)
 }
 
+fn active_source_tx(broker: &EventBroker<FakeEventSource>) -> mpsc::UnboundedSender<EventResult> {
+    broker
+        .state
+        .lock()
+        .unwrap()
+        .active_event_source_mut()
+        .unwrap()
+        .tx
+        .clone()
+}
+
+async fn assert_resumed_key(
+    task: tokio::task::JoinHandle<Option<TuiEvent>>,
+    expected_key: KeyEvent,
+) {
+    let event = timeout(Duration::from_millis(100), task)
+        .await
+        .expect("timed out waiting for resumed event")
+        .expect("join failed");
+    match event {
+        Some(TuiEvent::Key(key)) => assert_eq!(key, expected_key),
+        other => panic!("expected key event, got {other:?}"),
+    }
+}
+
 pub(crate) async fn event_stream_suite() {
     key_event_skips_unmapped().await;
     draw_and_key_events_yield_both().await;
@@ -186,14 +211,7 @@ async fn lagged_draw_maps_to_draw() {
 
 async fn error_or_eof_ends_stream() {
     let (broker, handle, _draw_tx, draw_rx, terminal_focused) = setup();
-    let source_tx = broker
-        .state
-        .lock()
-        .unwrap()
-        .active_event_source_mut()
-        .unwrap()
-        .tx
-        .clone();
+    let source_tx = active_source_tx(&broker);
     let mut stream = make_stream(broker, draw_rx, terminal_focused);
 
     handle.send(Err(std::io::Error::other("boom")));
@@ -210,14 +228,7 @@ async fn error_or_eof_ends_stream() {
 async fn resume_wakes_paused_stream() {
     let (broker, handle, _draw_tx, draw_rx, terminal_focused) = setup();
     let mut stream = make_stream(broker.clone(), draw_rx, terminal_focused);
-    let source_tx = broker
-        .state
-        .lock()
-        .unwrap()
-        .active_event_source_mut()
-        .unwrap()
-        .tx
-        .clone();
+    let source_tx = active_source_tx(&broker);
 
     broker.pause_events();
     assert!(
@@ -231,28 +242,14 @@ async fn resume_wakes_paused_stream() {
     tokio::task::yield_now().await;
 
     broker.resume_events();
-    let source_tx = broker
-        .state
-        .lock()
-        .unwrap()
-        .active_event_source_mut()
-        .unwrap()
-        .tx
-        .clone();
+    let source_tx = active_source_tx(&broker);
     handle.send(Ok(Event::Paste("discarded on repeated resume".into())));
     broker.resume_events();
     assert!(source_tx.is_closed(), "resume replaces an existing source");
     let expected_key = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE);
     handle.send(Ok(Event::Key(expected_key)));
 
-    let event = timeout(Duration::from_millis(100), task)
-        .await
-        .expect("timed out waiting for resumed event")
-        .expect("join failed");
-    match event {
-        Some(TuiEvent::Key(key)) => assert_eq!(key, expected_key),
-        other => panic!("expected key event, got {other:?}"),
-    }
+    assert_resumed_key(task, expected_key).await;
 }
 
 async fn resume_wakes_pending_stream() {
@@ -267,12 +264,5 @@ async fn resume_wakes_pending_stream() {
     let expected_key = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE);
     handle.send(Ok(Event::Key(expected_key)));
 
-    let event = timeout(Duration::from_millis(100), task)
-        .await
-        .expect("timed out waiting for resumed event")
-        .expect("join failed");
-    match event {
-        Some(TuiEvent::Key(key)) => assert_eq!(key, expected_key),
-        other => panic!("expected key event, got {other:?}"),
-    }
+    assert_resumed_key(task, expected_key).await;
 }

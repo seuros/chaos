@@ -72,6 +72,20 @@ pub(crate) async fn run_distill_task(
     .await
 }
 
+pub(crate) fn provider_client_session(
+    sess: &Session,
+    turn_context: &TurnContext,
+) -> ChaosResult<ModelClientSession> {
+    Ok(sess
+        .services
+        .model_client
+        .for_provider(
+            &turn_context.config.model_provider_id,
+            &turn_context.provider,
+        )?
+        .new_session())
+}
+
 async fn run_distill_task_inner(
     sess: Arc<Session>,
     turn_context: Arc<TurnContext>,
@@ -100,14 +114,7 @@ async fn run_distill_task_inner(
     let mut margin_percent = 1;
     let max_retries = turn_context.provider.stream_max_retries();
     let mut retry = stream_retry(max_retries);
-    let mut client_session = sess
-        .services
-        .model_client
-        .for_provider(
-            &turn_context.config.model_provider_id,
-            &turn_context.provider,
-        )?
-        .new_session();
+    let mut client_session = provider_client_session(&sess, &turn_context)?;
     // Reuse one client session so turn-scoped state (sticky routing, websocket incremental
     // request tracking)
     // survives retries within this compact turn.

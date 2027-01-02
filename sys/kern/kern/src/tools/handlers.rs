@@ -130,13 +130,13 @@ pub(crate) fn parse_arguments<T>(arguments: &str) -> Result<T, FunctionCallError
 where
     T: for<'de> Deserialize<'de>,
 {
-    let raw: Value = serde_json::from_str(arguments).map_err(|err| {
-        FunctionCallError::RespondToModel(format!("failed to parse function arguments: {err}"))
-    })?;
+    let raw: Value = serde_json::from_str(arguments).map_err(parse_arguments_error)?;
     let sanitized = sanitize_value(raw);
-    serde_json::from_value(sanitized).map_err(|err| {
-        FunctionCallError::RespondToModel(format!("failed to parse function arguments: {err}"))
-    })
+    serde_json::from_value(sanitized).map_err(parse_arguments_error)
+}
+
+pub(crate) fn parse_arguments_error(err: serde_json::Error) -> FunctionCallError {
+    FunctionCallError::RespondToModel(format!("failed to parse function arguments: {err}"))
 }
 
 fn parse_arguments_with_base_path<T>(

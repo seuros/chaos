@@ -383,13 +383,7 @@ async fn shared_post_ingress_rejects_unread_bodies_but_keeps_controls_available(
         service.serve(saturated).await.unwrap().status(),
         StatusCode::TOO_MANY_REQUESTS
     );
-    let trigger = Request::builder()
-        .method("POST")
-        .uri("/api/trigger")
-        .header("authorization", "Bearer test-token")
-        .header("content-type", "application/json")
-        .body(counting_body(&polls))
-        .unwrap();
+    let trigger = crate::test_support::trigger(counting_body(&polls));
     assert_eq!(
         service.serve(trigger).await.unwrap().status(),
         StatusCode::TOO_MANY_REQUESTS

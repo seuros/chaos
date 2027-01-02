@@ -12,17 +12,10 @@ use super::writer::Writer;
 
 impl<'a, I: Iterator<Item = Event<'a>>> Writer<'a, I> {
     pub(super) fn start_table(&mut self, alignments: Vec<Alignment>) {
-        self.flush_current_line();
-        if self.needs_newline {
-            self.push_blank_line();
-        }
+        self.flush_before_block();
         // There is no document line while cells are buffered. Do not inherit the
         // style of a previously flushed blockquote outside this table.
-        self.current_line_style = if self
-            .indent_stack
-            .iter()
-            .any(|context| context.prefix.iter().any(|span| span.content.contains('>')))
-        {
+        self.current_line_style = if self.in_blockquote() {
             self.styles.blockquote
         } else {
             Style::default()

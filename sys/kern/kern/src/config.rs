@@ -1195,32 +1195,29 @@ pub(crate) fn resolve_web_search_mode_for_turn(
 ) -> WebSearchMode {
     let preferred = web_search_mode.value();
 
-    if matches!(
+    let fallbacks = if matches!(
         vfs_policy.kind,
         chaos_ipc::permissions::VfsPolicyKind::Unrestricted
     ) && preferred != WebSearchMode::Disabled
     {
-        for mode in [
+        [
             WebSearchMode::Live,
             WebSearchMode::Cached,
             WebSearchMode::Disabled,
-        ] {
-            if web_search_mode.can_set(&mode).is_ok() {
-                return mode;
-            }
-        }
+        ]
     } else {
         if web_search_mode.can_set(&preferred).is_ok() {
             return preferred;
         }
-        for mode in [
+        [
             WebSearchMode::Cached,
             WebSearchMode::Live,
             WebSearchMode::Disabled,
-        ] {
-            if web_search_mode.can_set(&mode).is_ok() {
-                return mode;
-            }
+        ]
+    };
+    for mode in fallbacks {
+        if web_search_mode.can_set(&mode).is_ok() {
+            return mode;
         }
     }
 

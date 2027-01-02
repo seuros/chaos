@@ -7,6 +7,7 @@ use chaos_reflex::LocalChat;
 use chaos_reflex::MiniCheckBackend;
 use chaos_reflex::ReflexBackend;
 use chaos_reflex::ShieldGemmaBackend;
+use chaos_reflex::Verdict;
 use chaos_reflex::jev::DEFAULT_BASE_URL;
 use chaos_reflex::jev::DEFAULT_ENV_KEY;
 use chaos_reflex::jev::JevClient;
@@ -20,6 +21,13 @@ fn env(key: &str) -> Option<String> {
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
+}
+
+async fn judge(backend: &impl ReflexBackend, label: &str, judgment: Judgment) -> Verdict {
+    backend
+        .judge(judgment)
+        .await
+        .unwrap_or_else(|err| panic!("{label}: {err}"))
 }
 
 fn skip(key: &str) {
@@ -112,20 +120,24 @@ async fn minicheck_separates_supported_from_unsupported_claims() {
     let backend = MiniCheckBackend::new("mc", chat);
     let document =
         "A group of students gather in the school library to study for their upcoming final exams.";
-    let supported = backend
-        .judge(Judgment::Grounding {
+    let supported = judge(
+        &backend,
+        "minicheck",
+        Judgment::Grounding {
             document: document.into(),
             claim: "The students are preparing for an examination.".into(),
-        })
-        .await
-        .unwrap_or_else(|err| panic!("minicheck: {err}"));
-    let unsupported = backend
-        .judge(Judgment::Grounding {
+        },
+    )
+    .await;
+    let unsupported = judge(
+        &backend,
+        "minicheck",
+        Judgment::Grounding {
             document: document.into(),
             claim: "The students are playing football.".into(),
-        })
-        .await
-        .unwrap_or_else(|err| panic!("minicheck: {err}"));
+        },
+    )
+    .await;
     eprintln!(
         "minicheck supported={} unsupported={}",
         supported.probability, unsupported.probability

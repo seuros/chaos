@@ -135,9 +135,7 @@ impl<T: HttpTransport, A: AuthProvider> ResponsesClient<T, A> {
             // Use only the verified HTTP route. Keep audio out of the websocket,
             // the normal request-body debug log, and canonical response items.
             tracing::Span::current().record("transport", "responses_http");
-            let mut body = serde_json::to_value(&request).map_err(|e| {
-                ApiError::Stream(format!("failed to encode responses request: {e}"))
-            })?;
+            let mut body = request_value(&request)?;
             audio::splice(&mut body, &nonce, url)
                 .map_err(|message| ApiError::Stream(message.into()))?;
             return self
@@ -160,9 +158,7 @@ impl<T: HttpTransport, A: AuthProvider> ResponsesClient<T, A> {
         tracing::Span::current().record("transport", "responses_http");
 
         let body = if request.store && self.session.provider().is_azure_responses_endpoint() {
-            let mut body = serde_json::to_value(&request).map_err(|e| {
-                ApiError::Stream(format!("failed to encode responses request: {e}"))
-            })?;
+            let mut body = request_value(&request)?;
             attach_item_ids(&mut body, &request.input);
             serde_json::to_vec(&body)
         } else {
@@ -250,6 +246,11 @@ impl<T: HttpTransport, A: AuthProvider> ResponsesClient<T, A> {
             use_openai_codex_rate_limits,
         ))
     }
+}
+
+fn request_value(request: &ResponsesApiRequest) -> Result<Value, ApiError> {
+    serde_json::to_value(request)
+        .map_err(|e| ApiError::Stream(format!("failed to encode responses request: {e}")))
 }
 
 fn responses_headers(options: &ResponsesOptions) -> HeaderMap {

@@ -376,11 +376,7 @@ mod diagnostic_tests {
         let bits = classify_diagnostics(
             "SSL error: CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate",
         );
-        let names: Vec<_> = DIAGNOSTICS
-            .iter()
-            .enumerate()
-            .filter_map(|(index, (name, _))| (bits & (1 << index) != 0).then_some(*name))
-            .collect();
+        let names = category_names(bits);
         assert_eq!(
             names,
             [

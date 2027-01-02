@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::{body_bytes, body_json, counting_body, server_state};
+use crate::test_support::{body_bytes, body_json, counting_body, server_state, trigger};
 use rama::futures::stream;
 use rama::http::Body;
 use rama::http::body::util::BodyExt;
@@ -88,15 +88,6 @@ async fn routes_authenticate_and_bound_ingress_before_starting_processes() {
         }
     }
 
-    let trigger = |body| {
-        Request::builder()
-            .method("POST")
-            .uri("/api/trigger")
-            .header("authorization", "Bearer test-token")
-            .header("content-type", "application/json")
-            .body(body)
-            .unwrap()
-    };
     let polls = Arc::new(AtomicUsize::new(0));
     let chunked_body = || counting_body(&polls);
     for content_type in ["text/plain", "application/json-patch+json"] {

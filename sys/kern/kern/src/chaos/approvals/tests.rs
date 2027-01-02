@@ -32,6 +32,17 @@ fn turn_state() -> std::sync::Arc<tokio::sync::Mutex<crate::state::turn::TurnSta
     ))
 }
 
+fn drop_turn_input(
+    receiver: oneshot::Receiver<RequestUserInputResponse>,
+    state: &std::sync::Arc<tokio::sync::Mutex<crate::state::turn::TurnState>>,
+) {
+    drop(PendingUserInput {
+        receiver,
+        state: state.clone(),
+        key: "turn".into(),
+    });
+}
+
 #[tokio::test]
 async fn dropped_input_releases_mailbox_slot() {
     let state = turn_state();
@@ -43,11 +54,7 @@ async fn dropped_input_releases_mailbox_slot() {
             .insert_pending_user_input("turn".into(), "call".into(), sender),
         PendingInsert::Inserted
     ));
-    drop(PendingUserInput {
-        receiver,
-        state: state.clone(),
-        key: "turn".into(),
-    });
+    drop_turn_input(receiver, &state);
     assert!(
         state
             .lock()
@@ -67,11 +74,7 @@ async fn delayed_input_cleanup_preserves_live_replacement() {
         PendingInsert::Inserted
     ));
     // Force the guard's delayed cleanup path.
-    drop(PendingUserInput {
-        receiver,
-        state: state.clone(),
-        key: "turn".into(),
-    });
+    drop_turn_input(receiver, &state);
     let (replacement, mut response) = oneshot::channel();
     assert!(matches!(
         locked.insert_pending_user_input("turn".into(), "second".into(), replacement),
@@ -102,11 +105,7 @@ fn input_cleanup_can_drop_outside_runtime_with_contended_state() {
         locked.insert_pending_user_input("turn".into(), "first".into(), sender),
         PendingInsert::Inserted
     ));
-    drop(PendingUserInput {
-        receiver,
-        state: state.clone(),
-        key: "turn".into(),
-    });
+    drop_turn_input(receiver, &state);
     let (replacement, _response) = oneshot::channel();
     assert!(matches!(
         locked.insert_pending_user_input("turn".into(), "second".into(), replacement),

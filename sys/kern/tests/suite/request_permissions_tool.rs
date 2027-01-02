@@ -2,30 +2,26 @@
 #![cfg(target_os = "macos")]
 
 use super::request_permissions_test_support::build_add_file_patch;
-use super::request_permissions_test_support::expect_request_permissions_event;
+use super::request_permissions_test_support::build_with_policies;
+use super::request_permissions_test_support::done_response;
+use super::request_permissions_test_support::grant_requested_permissions;
 use super::request_permissions_test_support::normalized_directory_write_permissions;
-use super::request_permissions_test_support::parse_result;
-use super::request_permissions_test_support::request_permissions_tool_event;
+use super::request_permissions_test_support::parse_call_output;
+use super::request_permissions_test_support::permissions_call_event;
 use super::request_permissions_test_support::requested_directory_write_permissions;
-use super::request_permissions_test_support::respond_to_permissions_request;
 use super::request_permissions_test_support::workspace_write_excluding_tmp;
 use anyhow::Result;
 use chaos_ipc::protocol::ApprovalPolicy;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::request_permissions::PermissionGrantScope;
 use core_test_support::responses::ev_apply_patch_function_call;
-use core_test_support::responses::ev_assistant_message;
-use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_sequence;
-use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_sandbox;
-use core_test_support::test_chaos::test_chaos;
+use core_test_support::sse_with_event;
 use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
-use serde_json::json;
 use std::fs;
 
 #[tokio::test(flavor = "current_thread")]
@@ -38,10 +34,8 @@ async fn approved_folder_write_request_permissions_unblocks_later_apply_patch_wi
     let server = start_mock_server().await;
     let approval_policy = ApprovalPolicy::Interactive;
     let sandbox_policy = workspace_write_excluding_tmp();
-    let sandbox_policy_for_config = sandbox_policy.clone();
 
-    let mut builder = test_chaos().with_policies(approval_policy, sandbox_policy_for_config);
-    let test = builder.build(&server).await?;
+    let test = build_with_policies(&server, approval_policy, &sandbox_policy).await?;
 
     let requested_dir = tempfile::tempdir()?;
     let requested_file = requested_dir.path().join("allowed-patch.txt");
@@ -53,25 +47,21 @@ async fn approved_folder_write_request_permissions_unblocks_later_apply_patch_wi
     let responses = mount_sse_sequence(
         &server,
         vec![
-            sse(vec![
-                ev_response_created("resp-request-permissions-patch-1"),
-                request_permissions_tool_event(
-                    "permissions-call",
+            sse_with_event(
+                "resp-request-permissions-patch-1",
+                permissions_call_event(
                     "Allow patching outside the workspace",
                     &requested_permissions,
                 )?,
-                ev_completed("resp-request-permissions-patch-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-request-permissions-patch-2"),
+            ),
+            sse_with_event(
+                "resp-request-permissions-patch-2",
                 ev_apply_patch_function_call("apply-patch-call", &patch),
-                ev_completed("resp-request-permissions-patch-2"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-request-permissions-patch-3"),
-                ev_assistant_message("msg-request-permissions-patch-1", "done"),
-                ev_completed("resp-request-permissions-patch-3"),
-            ]),
+            ),
+            done_response(
+                "resp-request-permissions-patch-3",
+                "msg-request-permissions-patch-1",
+            ),
         ],
     )
     .await;
@@ -83,12 +73,7 @@ async fn approved_folder_write_request_permissions_unblocks_later_apply_patch_wi
     )
     .await?;
 
-    let granted_permissions = expect_request_permissions_event(&test, "permissions-call").await;
-    assert_eq!(
-        granted_permissions,
-        normalized_requested_permissions.clone()
-    );
-    respond_to_permissions_request(
+    grant_requested_permissions(
         &test,
         normalized_requested_permissions,
         PermissionGrantScope::Turn,
@@ -113,11 +98,7 @@ async fn approved_folder_write_request_permissions_unblocks_later_apply_patch_wi
         other => panic!("unexpected event: {other:?}"),
     }
 
-    let patch_output = responses
-        .function_call_output_text("apply-patch-call")
-        .map(|output| json!({ "output": output }))
-        .unwrap_or_else(|| panic!("expected apply-patch-call output"));
-    let result = parse_result(&patch_output);
+    let result = parse_call_output(&responses, "apply-patch-call");
     assert!(result.exit_code.is_none() || result.exit_code == Some(0));
     assert!(
         !result.stdout.trim().is_empty(),

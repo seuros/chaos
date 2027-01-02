@@ -2,9 +2,11 @@ use super::*;
 use crate::chaos::make_session_and_context;
 use crate::state::{ActiveTurn, RunningTask, TaskKind};
 use crate::tasks::RegularTask;
+use chaos_ipc::protocol::{Op, Submission};
+use mcp_host::prelude::McpLogger;
 use mcp_host::server::Server;
 use mcp_host::server::session::Session as McpSession;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::sync::{Mutex, Notify};
 use tokio_util::task::AbortOnDropHandle;
@@ -35,6 +37,67 @@ async fn active_session() -> (Arc<Session>, CancellationToken, Arc<Notify>) {
     });
     *session.active_turn.lock().await = Some(active);
     (session, cancellation, done)
+}
+
+async fn runner(
+    session: &Arc<Session>,
+) -> (
+    async_channel::Sender<crate::chaos::Submitted>,
+    AbortOnDropHandle<()>,
+) {
+    let (tx, rx) = async_channel::bounded(8);
+    let task = AbortOnDropHandle::new(crate::chaos::spawn_submission_loop(session, rx).await);
+    (tx, task)
+}
+
+async fn shutdown(tx: async_channel::Sender<crate::chaos::Submitted>, task: AbortOnDropHandle<()>) {
+    tx.send(crate::chaos::Submitted::from(Submission {
+        id: "shutdown".into(),
+        op: Op::Shutdown,
+        trace: None,
+    }))
+    .await
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("submission loop shuts down")
+        .unwrap();
+}
+
+async fn idle(session: &Session) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while session.active_turn.lock().await.is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("operation turn ends");
+}
+
+fn enable_workflows(session: &Session) -> anyhow::Result<()> {
+    crate::tools::groups::set_session_groups(session, [crate::tools::groups::WORKFLOWS], true)?;
+    Ok(())
+}
+
+fn condition() -> Value {
+    json!({
+        "type":"condition", "id":"check", "pointer":"/input",
+        "predicate":{"op":"exists"}
+    })
+}
+
+async fn run_condition(
+    scope: &WorkflowScope,
+    session: &McpSession,
+    logger: &McpLogger,
+) -> Result<ToolOutput, ToolError> {
+    scope
+        .run(ExecutionContext::new(
+            json!({"tree":condition()}),
+            session,
+            logger,
+        ))
+        .await
 }
 
 #[tokio::test]

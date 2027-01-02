@@ -256,15 +256,10 @@ impl ExecProcess {
 
         let exit_ready = matches!(exit_rx.try_recv(), Ok(_) | Err(TryRecvError::Closed));
 
-        if exit_ready {
-            managed.signal_exit();
-            managed.check_for_sandbox_denial().await?;
-            return Ok(managed);
-        }
-
-        if tokio::time::timeout(Duration::from_millis(150), &mut exit_rx)
-            .await
-            .is_ok()
+        if exit_ready
+            || tokio::time::timeout(Duration::from_millis(150), &mut exit_rx)
+                .await
+                .is_ok()
         {
             managed.signal_exit();
             managed.check_for_sandbox_denial().await?;

@@ -213,12 +213,7 @@ async fn record_initial_history_reconstructs_resumed_transcript() {
     let (session, turn_context) = make_session_and_context().await;
     let (rollout_items, expected) = sample_rollout(&session, &turn_context).await;
 
-    session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            conversation_id: ProcessId::default(),
-            history: rollout_items,
-        }))
-        .await;
+    resume_history(&session, ProcessId::default(), rollout_items).await;
 
     let history = session.state.lock().await.clone_history();
     assert_eq!(expected, history.raw_items());
@@ -241,12 +236,7 @@ async fn resumed_history_injects_initial_context_on_first_context_update_only() 
     let (session, turn_context) = make_session_and_context().await;
     let (rollout_items, mut expected) = sample_rollout(&session, &turn_context).await;
 
-    session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            conversation_id: ProcessId::default(),
-            history: rollout_items,
-        }))
-        .await;
+    resume_history(&session, ProcessId::default(), rollout_items).await;
 
     let history_before_seed = session.state.lock().await.clone_history();
     assert_eq!(expected, history_before_seed.raw_items());
@@ -328,12 +318,7 @@ async fn resumed_history_restores_process_cumulative_usage_and_continues_accumul
     rollout_items.push(token_count(Some(info2.clone())));
     rollout_items.push(token_count(None));
 
-    session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            conversation_id: ProcessId::default(),
-            history: rollout_items,
-        }))
-        .await;
+    resume_history(&session, ProcessId::default(), rollout_items).await;
 
     let actual = session.state.lock().await.token_info();
     assert_eq!(actual, Some(info2.clone()));
@@ -453,14 +438,7 @@ async fn compaction_reflex_is_model_visible_once_per_pressure_window() {
     turn_context.model_info.effective_context_window_percent = 100;
     {
         let mut state = session.state.lock().await;
-        state.set_token_info(Some(TokenUsageInfo {
-            total_token_usage: TokenUsage::default(),
-            last_token_usage: TokenUsage {
-                total_tokens: 300_000,
-                ..Default::default()
-            },
-            model_context_window: Some(400_000),
-        }));
+        state.set_token_info(Some(last_usage(300_000, 400_000)));
     }
 
     let (_, first_injected, first_follow_up_allowed) =
@@ -501,14 +479,7 @@ async fn compaction_reflex_is_model_visible_once_per_pressure_window() {
     {
         let mut state = session.state.lock().await;
         state.pressure.advance();
-        state.set_token_info(Some(TokenUsageInfo {
-            total_token_usage: TokenUsage::default(),
-            last_token_usage: TokenUsage {
-                total_tokens: 400_000,
-                ..Default::default()
-            },
-            model_context_window: Some(400_000),
-        }));
+        state.set_token_info(Some(last_usage(400_000, 400_000)));
     }
     let (_, hard_limit_injected, hard_limit_follow_up_allowed) =
         session.maybe_inject_compaction_reflex(&turn_context).await;

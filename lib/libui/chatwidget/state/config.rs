@@ -186,6 +186,28 @@ impl ChatWidget {
         true
     }
 
+    pub(crate) fn ensure_collaboration_modes_enabled(&mut self, command: &str) -> bool {
+        let enabled = self.collaboration_modes_enabled();
+        if !enabled {
+            self.add_info_message(
+                "Collaboration modes are disabled.".to_string(),
+                Some(format!("Enable collaboration modes to use {command}.")),
+            );
+        }
+        enabled
+    }
+
+    pub(crate) fn ensure_session_configured(&mut self, feature: &str) -> bool {
+        let configured = self.is_session_configured();
+        if !configured {
+            self.add_info_message(
+                format!("{feature} selection is disabled until startup completes."),
+                /*hint*/ None,
+            );
+        }
+        configured
+    }
+
     pub(crate) fn initial_collaboration_mask(
         _config: &Config,
         models_manager: &ModelsManager,

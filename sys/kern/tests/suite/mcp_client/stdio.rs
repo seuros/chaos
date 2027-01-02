@@ -1,4 +1,6 @@
 use super::*;
+use core_test_support::sse_final_message;
+use core_test_support::sse_with_event;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 #[serial(process_env)]
@@ -33,27 +35,20 @@ async fn stdio_dynamic_tools_reach_immediate_follow_up_request() -> anyhow::Resu
 
     let first_mock = mount_sse_once(
         &server,
-        responses::sse(vec![
-            responses::ev_response_created("resp-1"),
+        sse_with_event(
+            "resp-1",
             responses::ev_function_call(call_id, &select_tool_name, "{}"),
-            responses::ev_completed("resp-1"),
-        ]),
+        ),
     )
     .await;
     let follow_up_mock = mount_sse_once(
         &server,
-        responses::sse(vec![
-            responses::ev_assistant_message("msg-1", "project selected"),
-            responses::ev_completed("resp-2"),
-        ]),
+        sse_final_message("msg-1", "project selected", "resp-2"),
     )
     .await;
     let next_turn_mock = mount_sse_once(
         &server,
-        responses::sse(vec![
-            responses::ev_assistant_message("msg-2", "project tools available"),
-            responses::ev_completed("resp-3"),
-        ]),
+        sse_final_message("msg-2", "project tools available", "resp-3"),
     )
     .await;
 

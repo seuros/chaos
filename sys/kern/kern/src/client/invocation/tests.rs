@@ -443,31 +443,6 @@ async fn review_delegate_cannot_start_unmetered_or_claim_its_parent_process_iden
     }
 }
 
-struct ParentTurn;
-
-impl crate::tasks::SessionTask for ParentTurn {
-    fn kind(&self) -> crate::state::TaskKind {
-        crate::state::TaskKind::Regular
-    }
-
-    fn span_name(&self) -> &'static str {
-        "invocation_lineage_test_parent"
-    }
-
-    fn run(
-        self: Arc<Self>,
-        _: Arc<crate::tasks::SessionTaskContext>,
-        _: Arc<crate::chaos::TurnContext>,
-        _: Vec<chaos_ipc::user_input::UserInput>,
-        cancel: tokio_util::sync::CancellationToken,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>> {
-        Box::pin(async move {
-            cancel.cancelled().await;
-            None
-        })
-    }
-}
-
 #[tokio::test]
 async fn native_minions_require_live_lineage_and_cannot_adopt_persisted_child_history() {
     use chaos_ipc::protocol::{SessionSource, SubAgentSource, TurnAbortReason};
@@ -506,9 +481,7 @@ async fn native_minions_require_live_lineage_and_cannot_adopt_persisted_child_hi
         "an idle parent cannot authorize child work"
     );
     assert!(sink.edges.lock().unwrap().is_empty());
-    parent
-        .spawn_task(Arc::new(context), vec![], ParentTurn)
-        .await;
+    crate::chaos::spawn_never_ending_task(&parent, &Arc::new(context), vec![], true).await;
     let config = parent.get_config().await;
     let resumed = control
         .resume_agent_from_rollout(

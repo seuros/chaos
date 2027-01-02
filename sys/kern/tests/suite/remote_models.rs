@@ -16,6 +16,7 @@ use chaos_ipc::protocol::Op;
 use chaos_kern::ChaosAuth;
 use chaos_kern::ModelProviderInfo;
 use chaos_kern::built_in_model_providers;
+use chaos_kern::models_manager::manager::ModelsManager;
 use chaos_kern::models_manager::manager::RefreshStrategy;
 use chaos_kern::test_support::auth_manager_from_auth;
 use chaos_kern::test_support::models_manager_with_provider;
@@ -27,7 +28,6 @@ use core_test_support::load_default_config_for_test;
 use core_test_support::override_model;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_models_once;
 use core_test_support::responses::mount_sse_once;
@@ -35,6 +35,8 @@ use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_sandbox;
+use core_test_support::sse_function_call;
+use core_test_support::sse_with_event;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
 use core_test_support::wait_for_completion;
@@ -47,6 +49,28 @@ use wiremock::BodyPrintLimit;
 use wiremock::MockServer;
 
 const REMOTE_MODEL_SLUG: &str = "chaos-test";
+
+async fn start_models_server() -> MockServer {
+    MockServer::builder()
+        .body_print_limit(BodyPrintLimit::Limited(80_000))
+        .start()
+        .await
+}
+
+fn openai_provider(server: &MockServer) -> ModelProviderInfo {
+    ModelProviderInfo {
+        base_url: Some(format!("{}/v1", server.uri())),
+        ..built_in_model_providers()["openai"].clone()
+    }
+}
+
+fn chatgpt_models_manager(chaos_home: &TempDir, provider: ModelProviderInfo) -> ModelsManager {
+    models_manager_with_provider(
+        chaos_home.path().to_path_buf(),
+        auth_manager_from_auth(ChaosAuth::create_dummy_chatgpt_auth_for_testing()),
+        provider,
+    )
+}
 
 fn auto_summary_turn(text: &str, cwd: &Path, model: &str) -> Op {
     Op::UserTurn {
@@ -100,16 +124,8 @@ async fn remote_models_get_model_info_uses_longest_matching_prefix() -> Result<(
     let chaos_home = TempDir::new()?;
     let config = load_default_config_for_test(&chaos_home).await;
 
-    let auth = ChaosAuth::create_dummy_chatgpt_auth_for_testing();
-    let provider = ModelProviderInfo {
-        base_url: Some(format!("{}/v1", server.uri())),
-        ..built_in_model_providers()["openai"].clone()
-    };
-    let manager = models_manager_with_provider(
-        chaos_home.path().to_path_buf(),
-        auth_manager_from_auth(auth),
-        provider,
-    );
+    let provider = openai_provider(&server);
+    let manager = chatgpt_models_manager(&chaos_home, provider);
 
     manager.list_models(RefreshStrategy::OnlineIfUncached).await;
 
@@ -217,10 +233,7 @@ async fn remote_models_remote_model_uses_exec() -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));
 
-    let server = MockServer::builder()
-        .body_print_limit(BodyPrintLimit::Limited(80_000))
-        .start()
-        .await;
+    let server = start_models_server().await;
 
     let mut remote_model = test_remote_model(REMOTE_MODEL_SLUG, ModelVisibility::List, 1);
     remote_model.display_name = "Remote Test".to_string();
@@ -275,16 +288,8 @@ async fn remote_models_remote_model_uses_exec() -> Result<()> {
         "yield_time_ms": 250,
     });
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, "exec_command", &args)?,
+        sse_with_event("resp-2", ev_assistant_message("msg-1", "done")),
     ];
     mount_sse_sequence(&server, responses).await;
 
@@ -306,10 +311,7 @@ async fn remote_models_truncation_policy_without_override_preserves_remote() -> 
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));
 
-    let server = MockServer::builder()
-        .body_print_limit(BodyPrintLimit::Limited(80_000))
-        .start()
-        .await;
+    let server = start_models_server().await;
 
     let slug = "chaos-test-truncation-policy";
     let remote_model = test_remote_model_with_policy(
@@ -348,10 +350,7 @@ async fn remote_models_truncation_policy_with_tool_output_override() -> Result<(
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));
 
-    let server = MockServer::builder()
-        .body_print_limit(BodyPrintLimit::Limited(80_000))
-        .start()
-        .await;
+    let server = start_models_server().await;
 
     let slug = "chaos-test-truncation-override";
     let remote_model = test_remote_model_with_policy(
@@ -393,10 +392,7 @@ async fn remote_models_apply_remote_base_instructions() -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));
 
-    let server = MockServer::builder()
-        .body_print_limit(BodyPrintLimit::Limited(80_000))
-        .start()
-        .await;
+    let server = start_models_server().await;
 
     let model = "test-gpt-5-remote";
 
@@ -415,11 +411,7 @@ async fn remote_models_apply_remote_base_instructions() -> Result<()> {
 
     let response_mock = mount_sse_once(
         &server,
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-1"),
-        ]),
+        sse_with_event("resp-1", ev_assistant_message("msg-1", "done")),
     )
     .await;
 
@@ -472,17 +464,9 @@ async fn remote_models_do_not_append_removed_builtin_presets() -> Result<()> {
     let chaos_home = TempDir::new()?;
     load_default_config_for_test(&chaos_home).await;
 
-    let auth = ChaosAuth::create_dummy_chatgpt_auth_for_testing();
-    let provider = ModelProviderInfo {
-        base_url: Some(format!("{}/v1", server.uri())),
-        ..built_in_model_providers()["openai"].clone()
-    };
+    let provider = openai_provider(&server);
     let expected_model_family = provider.model_family.clone();
-    let manager = models_manager_with_provider(
-        chaos_home.path().to_path_buf(),
-        auth_manager_from_auth(auth),
-        provider,
-    );
+    let manager = chatgpt_models_manager(&chaos_home, provider);
 
     let available = manager.list_models(RefreshStrategy::OnlineIfUncached).await;
     let remote = available
@@ -530,16 +514,8 @@ async fn remote_models_merge_adds_new_high_priority_first() -> Result<()> {
     let chaos_home = TempDir::new()?;
     load_default_config_for_test(&chaos_home).await;
 
-    let auth = ChaosAuth::create_dummy_chatgpt_auth_for_testing();
-    let provider = ModelProviderInfo {
-        base_url: Some(format!("{}/v1", server.uri())),
-        ..built_in_model_providers()["openai"].clone()
-    };
-    let manager = models_manager_with_provider(
-        chaos_home.path().to_path_buf(),
-        auth_manager_from_auth(auth),
-        provider,
-    );
+    let provider = openai_provider(&server);
+    let manager = chatgpt_models_manager(&chaos_home, provider);
 
     let available = manager.list_models(RefreshStrategy::OnlineIfUncached).await;
     assert_eq!(
@@ -578,16 +554,8 @@ async fn remote_models_merge_replaces_overlapping_model() -> Result<()> {
     let chaos_home = TempDir::new()?;
     load_default_config_for_test(&chaos_home).await;
 
-    let auth = ChaosAuth::create_dummy_chatgpt_auth_for_testing();
-    let provider = ModelProviderInfo {
-        base_url: Some(format!("{}/v1", server.uri())),
-        ..built_in_model_providers()["openai"].clone()
-    };
-    let manager = models_manager_with_provider(
-        chaos_home.path().to_path_buf(),
-        auth_manager_from_auth(auth),
-        provider,
-    );
+    let provider = openai_provider(&server);
+    let manager = chatgpt_models_manager(&chaos_home, provider);
 
     let available = manager.list_models(RefreshStrategy::OnlineIfUncached).await;
     let overridden = available

@@ -95,14 +95,7 @@ impl AnthropicAdapter {
     }
 
     fn model_for_request(&self, request_model: &str) -> Result<String, AbiError> {
-        if !request_model.is_empty() {
-            return Ok(request_model.to_string());
-        }
-        self.default_model
-            .clone()
-            .ok_or_else(|| AbiError::InvalidRequest {
-                message: "no model configured for Anthropic provider".to_string(),
-            })
+        crate::common::model_or_default(request_model, &self.default_model, "Anthropic")
     }
 
     /// Build the merged header map: provider headers + Anthropic-specific headers.
@@ -175,9 +168,7 @@ impl ModelAdapter for AnthropicAdapter {
             let url = self.provider.url_for_path("/models");
             let headers = self
                 .build_headers()
-                .map_err(|e| chaos_abi::ListModelsError::Failed {
-                    message: e.to_string(),
-                })?;
+                .map_err(crate::common::models_failure)?;
 
             fetch_anthropic_models(&url, &headers, self.provider.egress.clone()).await
         })
@@ -249,9 +240,7 @@ pub(crate) fn build_request_body(request: &TurnRequest, model: &str) -> Result<V
         Some(request.instructions.clone())
     };
 
-    let messages = convert_input_to_messages(
-        &[request.input.as_slice(), request.ephemeral.as_slice()].concat(),
-    );
+    let messages = convert_input_to_messages(&crate::common::full_input(request));
     let tools = convert_tools(&request.tools);
 
     let mut body = serde_json::to_value(AnthropicRequest {
@@ -452,9 +441,7 @@ fn convert_input_to_messages(input: &[ResponseItem]) -> Vec<AnthropicMessage> {
             ResponseItem::LocalShellCall {
                 call_id, action, ..
             } => {
-                let cmd = match action {
-                    chaos_ipc::models::LocalShellAction::Exec(exec) => exec.command.join(" "),
-                };
+                let cmd = crate::common::local_shell_command(action);
                 if let Some(call_id) = call_id {
                     push_blocks(
                         &mut messages,
@@ -506,6 +493,10 @@ fn convert_input_to_messages(input: &[ResponseItem]) -> Vec<AnthropicMessage> {
     messages
 }
 
+fn pointer_str<'a>(json: &'a Value, pointer: &str) -> &'a str {
+    json.pointer(pointer).and_then(Value::as_str).unwrap_or("")
+}
+
 fn convert_tools(tools: &[chaos_abi::ToolDef]) -> Vec<AnthropicTool> {
     tools
         .iter()
@@ -520,17 +511,8 @@ fn convert_tools(tools: &[chaos_abi::ToolDef]) -> Vec<AnthropicTool> {
                 // as a single string parameter so Anthropic can still call them.
                 AnthropicTool {
                     name: f.name.clone(),
-                    description: Some(format!("{}\n\nFormat: {}", f.description, f.definition)),
-                    input_schema: serde_json::json!({
-                        "type": "object",
-                        "properties": {
-                            "input": {
-                                "type": "string",
-                                "description": format!("Input in {} format: {}", f.format_type, f.syntax),
-                            }
-                        },
-                        "required": ["input"],
-                    }),
+                    description: Some(crate::common::freeform_tool_description(f)),
+                    input_schema: crate::common::freeform_tool_parameters(f),
                 }
             }
         })
@@ -650,31 +632,16 @@ fn parse_sse_event(
             if let Some(usage) = json.pointer("/message/usage") {
                 usage_acc.update(usage);
             }
-            let model = json
-                .pointer("/message/model")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
+            let model = pointer_str(json, "/message/model").to_string();
             Ok(vec![TurnEvent::Created, TurnEvent::ServerModel(model)])
         }
 
         "content_block_start" => {
-            let block_type = json
-                .pointer("/content_block/type")
-                .and_then(Value::as_str)
-                .unwrap_or("");
+            let block_type = pointer_str(json, "/content_block/type");
             match block_type {
                 "tool_use" => {
-                    let id = json
-                        .pointer("/content_block/id")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    let name = json
-                        .pointer("/content_block/name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
+                    let id = pointer_str(json, "/content_block/id").to_string();
+                    let name = pointer_str(json, "/content_block/name").to_string();
                     *tool_acc = Some(ToolUseAccumulator {
                         id,
                         name,
@@ -701,10 +668,7 @@ fn parse_sse_event(
         }
 
         "content_block_delta" => {
-            let delta_type = json
-                .pointer("/delta/type")
-                .and_then(Value::as_str)
-                .unwrap_or("");
+            let delta_type = pointer_str(json, "/delta/type");
             match delta_type {
                 "text_delta" => {
                     if let Some(text) = json.pointer("/delta/text").and_then(Value::as_str) {
@@ -769,11 +733,7 @@ fn parse_sse_event(
                     ResponseItem::FunctionCall {
                         id: None,
                         name: acc.name,
-                        arguments: if acc.input_json.is_empty() {
-                            "{}".to_string()
-                        } else {
-                            acc.input_json
-                        },
+                        arguments: crate::common::tool_arguments(acc.input_json),
                         call_id: acc.id,
                         namespace: None,
                         provider_metadata: None,
@@ -1059,10 +1019,7 @@ async fn fetch_anthropic_models(
 
     let body = crate::common::models_response_body(response).await?;
 
-    let resp: ModelsResponse =
-        serde_json::from_slice(&body).map_err(|e| chaos_abi::ListModelsError::Failed {
-            message: format!("parse: {e}"),
-        })?;
+    let resp: ModelsResponse = crate::common::decode_models_body(&body)?;
 
     let models = resp
         .data

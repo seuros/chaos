@@ -9,6 +9,7 @@ use chaos_which::find_resource;
 use core_test_support::load_sse_fixture;
 use core_test_support::responses;
 use core_test_support::skip_if_no_network;
+use core_test_support::sse_final_message;
 use core_test_support::streaming_sse::StreamingSseChunk;
 use core_test_support::streaming_sse::start_streaming_sse_server;
 use core_test_support::submit_text_turn;
@@ -34,10 +35,7 @@ fn output_limit(total: i64) -> serde_json::Value {
 }
 
 fn answer(text: &str) -> String {
-    responses::sse(vec![
-        responses::ev_assistant_message("message", text),
-        responses::ev_completed("complete"),
-    ])
+    sse_final_message("message", text, "complete")
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -291,10 +289,7 @@ async fn early_close_after_tool_dispatch_preserves_results_without_replaying() -
         ),
         // Intentionally omit response.completed after dispatching the tool.
     ]);
-    let next = responses::sse(vec![
-        responses::ev_assistant_message("next-message", "resumed"),
-        responses::ev_completed("next-response"),
-    ]);
+    let next = sse_final_message("next-message", "resumed", "next-response");
     let mock = responses::mount_sse_sequence(&server, vec![first, next]).await;
 
     test.process

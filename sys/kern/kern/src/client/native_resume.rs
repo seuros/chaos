@@ -156,13 +156,15 @@ impl NativeResume {
         }
     }
 
+    fn memory(&self) -> std::sync::MutexGuard<'_, Option<Checkpoint>> {
+        self.memory
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub(super) fn take(&self) -> std::io::Result<Option<Checkpoint>> {
         let Some(path) = &self.path else {
-            return Ok(self
-                .memory
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take());
+            return Ok(self.memory().take());
         };
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
@@ -183,10 +185,7 @@ impl NativeResume {
 
     pub(super) fn save(&self, checkpoint: Checkpoint) -> std::io::Result<()> {
         let Some(path) = &self.path else {
-            *self
-                .memory
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(checkpoint);
+            *self.memory() = Some(checkpoint);
             return Ok(());
         };
         let parent = path
@@ -201,10 +200,7 @@ impl NativeResume {
     }
 
     pub(super) fn clear(&self) -> std::io::Result<()> {
-        self.memory
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+        self.memory().take();
         if let Some(path) = &self.path {
             match std::fs::remove_file(path) {
                 Ok(()) => {}

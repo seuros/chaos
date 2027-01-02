@@ -226,11 +226,7 @@ where
 
     pub(super) fn push_line(&mut self, line: Line<'static>) {
         self.flush_current_line();
-        let blockquote_active = self
-            .indent_stack
-            .iter()
-            .any(|ctx| ctx.prefix.iter().any(|s| s.content.contains('>')));
-        let style = if blockquote_active {
+        let style = if self.in_blockquote() {
             self.styles.blockquote
         } else {
             line.style
@@ -286,6 +282,25 @@ where
 
     pub(super) fn capturing_inline(&self) -> bool {
         self.table.is_some() || !self.images.is_empty()
+    }
+
+    pub(super) fn break_pending_marker_line(&mut self) {
+        if self.pending_marker_line && !self.capturing_inline() {
+            self.push_line(Line::default());
+        }
+    }
+
+    pub(super) fn in_blockquote(&self) -> bool {
+        self.indent_stack
+            .iter()
+            .any(|ctx| ctx.prefix.iter().any(|s| s.content.contains('>')))
+    }
+
+    pub(super) fn flush_before_block(&mut self) {
+        self.flush_current_line();
+        if self.needs_newline {
+            self.push_blank_line();
+        }
     }
 
     pub(super) fn push_blank_line(&mut self) {

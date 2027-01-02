@@ -30,6 +30,16 @@ pub(crate) fn empty_turn_request(model: &str) -> chaos_abi::TurnRequest {
     }
 }
 
+pub(crate) fn text_message(role: &str, text: &str) -> chaos_abi::ResponseItem {
+    chaos_abi::ResponseItem::Message {
+        id: None,
+        role: role.into(),
+        content: vec![chaos_abi::ContentItem::InputText { text: text.into() }],
+        end_turn: None,
+        phase: None,
+    }
+}
+
 pub(crate) fn provider(base_url: &str) -> Provider {
     Provider {
         egress: None,

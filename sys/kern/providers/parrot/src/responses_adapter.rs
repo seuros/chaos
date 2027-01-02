@@ -250,11 +250,7 @@ async fn fetch_models(
 fn models_from_slice(
     body: &[u8],
 ) -> Result<Vec<chaos_abi::AbiModelInfo>, chaos_abi::ListModelsError> {
-    serde_json::from_slice::<ModelsListResponse>(body)
-        .map(|response| response.data)
-        .map_err(|e| chaos_abi::ListModelsError::Failed {
-            message: format!("parse: {e}"),
-        })
+    crate::common::decode_models_body::<ModelsListResponse>(body).map(|response| response.data)
 }
 
 #[derive(Deserialize)]

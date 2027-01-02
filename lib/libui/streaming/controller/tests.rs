@@ -1,13 +1,9 @@
 use super::*;
+use crate::test_support::full_markdown_render;
 use crate::test_support::loose_vs_tight_deltas;
+use crate::test_support::loose_vs_tight_rendered_lines;
 use crate::test_support::plain_line_strings;
-use std::path::PathBuf;
-
-fn test_cwd() -> PathBuf {
-    // These tests only need a stable absolute cwd; using temp_dir() avoids baking Unix- or
-    // Windows-specific root semantics into the fixtures.
-    std::env::temp_dir()
-}
+use crate::test_support::test_cwd;
 
 pub(crate) async fn controller_loose_vs_tight_with_commit_ticks_matches_full() {
     let mut ctrl = StreamController::new(None, &test_cwd());
@@ -39,26 +35,13 @@ pub(crate) async fn controller_loose_vs_tight_with_commit_ticks_matches_full() {
 
     // Full render of the same source
     let source: String = deltas.iter().copied().collect();
-    let mut rendered: Vec<ratatui::text::Line<'static>> = Vec::new();
-    let test_cwd = test_cwd();
-    crate::markdown::append_markdown(&source, None, Some(test_cwd.as_path()), &mut rendered);
+    let rendered = full_markdown_render(&source);
     let rendered_strs = plain_line_strings(&rendered);
 
     assert_eq!(streamed, rendered_strs);
 
     // Also assert exact expected plain strings for clarity.
-    let expected = vec![
-        "Loose vs. tight list items:".to_string(),
-        "".to_string(),
-        "1. Tight item".to_string(),
-        "2. Another tight item".to_string(),
-        "3. Loose item with its own paragraph.".to_string(),
-        "".to_string(),
-        "   This paragraph belongs to the same list item.".to_string(),
-        "4. Second loose item with a nested list after a blank line.".to_string(),
-        "    - Nested bullet under a loose item".to_string(),
-        "    - Another nested bullet".to_string(),
-    ];
+    let expected = loose_vs_tight_rendered_lines();
     assert_eq!(
         streamed, expected,
         "expected exact rendered lines for loose/tight section"

@@ -1,4 +1,5 @@
 use super::*;
+use crate::tools::groups;
 use crate::tools::workflows::tests::{fixture, invocation};
 use chaos_synopsis::runs::RunStatus;
 use mcp_host::prelude::ClientRequester;
@@ -24,16 +25,15 @@ fn external_session(
     Ok(session)
 }
 
+fn external_logger(session: &McpSession) -> mcp_host::prelude::McpLogger {
+    Server::builder("external", "1")
+        .build()
+        .logger_for_session(session.id())
+}
+
 async fn caller() -> anyhow::Result<ToolInvocation> {
     let (session, turn, tracker) = fixture().await;
-    session.services.tool_group_catalog.set_groups_enabled(
-        &session.services.tool_group_state,
-        [
-            crate::tools::groups::WORKFLOWS,
-            crate::tools::groups::FILESYSTEM,
-        ],
-        true,
-    )?;
+    groups::set_session_groups(&session, [groups::WORKFLOWS, groups::FILESYSTEM], true)?;
     Ok(invocation(
         session,
         turn,
@@ -55,9 +55,7 @@ async fn external_call_uses_kernel_dispatch_and_separate_owner_registry() -> any
     let path = directory.path().join("input.txt");
     std::fs::write(&path, "external dispatch fixture\n")?;
     let session = external_session(ProtocolVersion::V2025_11_25, json!({}))?;
-    let logger = Server::builder("external", "1")
-        .build()
-        .logger_for_session(session.id());
+    let logger = external_logger(&session);
     let registry = RunRegistry::default();
     let meta = serde_json::from_value(json!({
         "host_provenance":{"idempotent":true,"root_access":true}
@@ -97,9 +95,7 @@ async fn external_interactions_use_negotiated_requester() -> anyhow::Result<()> 
         ProtocolVersion::V2025_11_25,
         json!({"sampling":{},"elicitation":{"form":{}}}),
     )?;
-    let logger = Server::builder("external", "1")
-        .build()
-        .logger_for_session(session.id());
+    let logger = external_logger(&session);
     let registry = RunRegistry::default();
     let mux = Arc::new(RequestMultiplexer::new());
     let (tx, mut rx) = mpsc::channel(4);
@@ -167,9 +163,7 @@ async fn absent_capabilities_fail_without_native_fallback_and_forged_meta_cannot
     for capabilities in [json!({}), json!({"sampling":{},"elicitation":{"form":{}}})] {
         let caller = caller().await?;
         let session = external_session(ProtocolVersion::V2025_11_25, capabilities)?;
-        let logger = Server::builder("external", "1")
-            .build()
-            .logger_for_session(session.id());
+        let logger = external_logger(&session);
         let registry = RunRegistry::default();
         let meta = serde_json::from_value(json!({
             "sampling":{},"elicitation":{"form":{}},"trusted":true
@@ -204,9 +198,7 @@ async fn absent_capabilities_fail_without_native_fallback_and_forged_meta_cannot
 async fn closing_scope_cancels_pending_remote_request_and_records_cleanup() -> anyhow::Result<()> {
     let caller = caller().await?;
     let session = external_session(ProtocolVersion::V2025_11_25, json!({"sampling":{}}))?;
-    let logger = Server::builder("external", "1")
-        .build()
-        .logger_for_session(session.id());
+    let logger = external_logger(&session);
     let registry = RunRegistry::default();
     let mux = Arc::new(RequestMultiplexer::new());
     let (tx, mut rx) = mpsc::channel(1);
@@ -244,9 +236,7 @@ async fn closing_scope_cancels_pending_remote_request_and_records_cleanup() -> a
 async fn declared_transport_without_capability_sends_no_requests() -> anyhow::Result<()> {
     let caller = caller().await?;
     let session = external_session(ProtocolVersion::V2025_11_25, json!({}))?;
-    let logger = Server::builder("external", "1")
-        .build()
-        .logger_for_session(session.id());
+    let logger = external_logger(&session);
     let registry = RunRegistry::default();
     let mux = Arc::new(RequestMultiplexer::new());
     let (tx, mut rx) = mpsc::channel(1);
@@ -289,9 +279,7 @@ async fn removed_turn_authority_fails_closed_without_recreating_defaults() -> an
         .remove_turn(caller.turn.sub_id.clone())
         .await?;
     let session = external_session(ProtocolVersion::V2025_11_25, json!({}))?;
-    let logger = Server::builder("external", "1")
-        .build()
-        .logger_for_session(session.id());
+    let logger = external_logger(&session);
     let registry = RunRegistry::default();
     let result = run(
         caller,

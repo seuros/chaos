@@ -24,9 +24,19 @@ use chaos_kern::config::types::McpServerConfig;
 use chaos_kern::config::types::McpServerTransportConfig;
 use chaos_kern::test_support::text_input;
 use chaos_realpath::AbsolutePathBuf;
+use chaos_test_support::responses::ResponseMock;
+use chaos_test_support::responses::ResponsesRequest;
+use chaos_test_support::responses::ev_assistant_message;
+use chaos_test_support::responses::ev_completed;
+use chaos_test_support::responses::ev_function_call;
+use chaos_test_support::responses::ev_response_created;
+use chaos_test_support::responses::mount_sse_once;
+use chaos_test_support::responses::sse;
+use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
+use wiremock::MockServer;
 
 pub mod apps_test_server;
 pub mod context_snapshot;
@@ -101,27 +111,7 @@ pub async fn load_default_config_for_test(chaos_home: &TempDir) -> Config {
     config
 }
 
-#[cfg(target_os = "linux")]
-fn default_test_overrides() -> ConfigOverrides {
-    ConfigOverrides {
-        alcatraz_exe: Some(
-            chaos_which::cargo_bin("alcatraz").expect("should find alcatraz binary"),
-        ),
-        ..ConfigOverrides::default()
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn default_test_overrides() -> ConfigOverrides {
-    ConfigOverrides {
-        alcatraz_exe: Some(
-            chaos_which::cargo_bin("alcatraz").expect("should find alcatraz binary"),
-        ),
-        ..ConfigOverrides::default()
-    }
-}
-
-#[cfg(target_os = "freebsd")]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))]
 fn default_test_overrides() -> ConfigOverrides {
     ConfigOverrides {
         alcatraz_exe: Some(
@@ -268,6 +258,116 @@ pub async fn wait_for_completion(chaos: &Process) {
         matches!(event, chaos_ipc::protocol::EventMsg::TurnComplete(_))
     })
     .await;
+}
+
+pub async fn wait_for_completion_within(chaos: &Process, timeout: Duration) {
+    wait_for_event_with_timeout(
+        chaos,
+        |event| matches!(event, chaos_ipc::protocol::EventMsg::TurnComplete(_)),
+        timeout,
+    )
+    .await;
+}
+
+pub fn sse_with_event(response_id: &str, event: Value) -> String {
+    sse(vec![
+        ev_response_created(response_id),
+        event,
+        ev_completed(response_id),
+    ])
+}
+
+pub fn sse_function_call(
+    response_id: &str,
+    call_id: &str,
+    name: &str,
+    args: &Value,
+) -> serde_json::Result<String> {
+    Ok(sse_with_event(
+        response_id,
+        ev_function_call_json(call_id, name, args)?,
+    ))
+}
+
+pub async fn mount_function_call_then_done(
+    server: &MockServer,
+    call_id: &str,
+    name: &str,
+    args: &Value,
+) -> serde_json::Result<ResponseMock> {
+    let event = ev_function_call_json(call_id, name, args)?;
+    Ok(mount_call_then_done(server, event, ["resp-1", "msg-1", "resp-2"]).await)
+}
+
+pub fn ev_function_call_json(call_id: &str, name: &str, args: &Value) -> serde_json::Result<Value> {
+    let args = serde_json::to_string(args)?;
+    Ok(ev_function_call(call_id, name, &args))
+}
+
+pub fn function_call_content_and_success(
+    req: &ResponsesRequest,
+    call_id: &str,
+) -> (String, Option<bool>) {
+    let raw = req.function_call_output(call_id);
+    assert_eq!(
+        raw.get("call_id").and_then(Value::as_str),
+        Some(call_id),
+        "mismatched call_id in function_call_output"
+    );
+    let (content_opt, success) = match req.function_call_output_content_and_success(call_id) {
+        Some(values) => values,
+        None => panic!("function_call_output present"),
+    };
+    let content = match content_opt {
+        Some(c) => c,
+        None => panic!("function_call_output content present"),
+    };
+    (content, success)
+}
+
+pub fn sse_final_message(message_id: &str, text: &str, response_id: &str) -> String {
+    sse(vec![
+        ev_assistant_message(message_id, text),
+        ev_completed(response_id),
+    ])
+}
+
+pub async fn mount_call_then_message(
+    server: &MockServer,
+    event: Value,
+    [call_response_id, message_id, done_response_id]: [&str; 3],
+    message: &str,
+) -> ResponseMock {
+    let _ = mount_sse_once(server, sse_with_event(call_response_id, event)).await;
+    mount_sse_once(
+        server,
+        sse_final_message(message_id, message, done_response_id),
+    )
+    .await
+}
+
+pub async fn mount_call_then_done(
+    server: &MockServer,
+    event: Value,
+    response_ids: [&str; 3],
+) -> ResponseMock {
+    mount_call_then_message(server, event, response_ids, "done").await
+}
+
+pub async fn submit_root_turn(
+    chaos: &Process,
+    text: &str,
+    cwd: impl Into<PathBuf>,
+    model: String,
+) -> chaos_kern::error::Result<String> {
+    chaos
+        .submit(user_turn(
+            text_input(text),
+            cwd,
+            &SandboxPolicy::RootAccess,
+            model,
+        ))
+        .await
 }
 
 pub async fn submit_text_turn(chaos: &Process, text: &str) -> chaos_kern::error::Result<String> {

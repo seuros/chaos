@@ -1,6 +1,6 @@
 use std::future::Future;
 
-fn run_async(future: impl Future<Output = ()>) {
+pub(crate) fn run_async(future: impl Future<Output = ()>) {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

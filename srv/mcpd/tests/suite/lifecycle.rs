@@ -80,11 +80,7 @@ async fn negotiated_protocol_keeps_resources_templates_and_capability_gates() ->
             ),
         ] {
             let id = mcp.send_custom_request(method, None).await?;
-            let response = timeout(
-                DEFAULT_READ_TIMEOUT,
-                mcp.read_stream_until_response_message(id.clone()),
-            )
-            .await??;
+            let response = super::response(&mut mcp, id.clone()).await?;
             assert_eq!(response.id, Some(id.to_value()), "{requested} {method}");
             let result = response
                 .result
@@ -525,11 +521,7 @@ async fn cron_resource_reads_only_jobs_owned_by_this_mcp_session() -> Result<()>
             ..Default::default()
         })
         .await?;
-    let response = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_response_message(RequestId::Number(call_id.into())),
-    )
-    .await??;
+    let response = super::response(&mut mcp, RequestId::Number(call_id.into())).await?;
     let result = response.result.context("owned process result")?;
     assert_ne!(result["isError"], json!(true), "{result}");
     let owner = result["structuredContent"]["processId"]

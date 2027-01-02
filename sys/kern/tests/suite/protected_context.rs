@@ -2,6 +2,7 @@
 //! carried in its meta record, so resume and fork restore the same text even
 //! after the files change on disk.
 
+use core_test_support::sse_final_message;
 use std::sync::Arc;
 
 use chaos_ipc::protocol::EventMsg;
@@ -9,10 +10,7 @@ use chaos_ipc::protocol::Op;
 use chaos_ipc::protocol::RolloutItem;
 use chaos_kern::RolloutRecorder;
 use core_test_support::responses::ResponsesRequest;
-use core_test_support::responses::ev_assistant_message;
-use core_test_support::responses::ev_completed;
 use core_test_support::responses::mount_sse_once;
-use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_chaos::TestChaos;
@@ -35,14 +33,7 @@ async fn turn(
     server: &wiremock::MockServer,
     prompt: &str,
 ) -> anyhow::Result<ResponsesRequest> {
-    let mock = mount_sse_once(
-        server,
-        sse(vec![
-            ev_assistant_message("msg-1", "ok"),
-            ev_completed("resp-1"),
-        ]),
-    )
-    .await;
+    let mock = mount_sse_once(server, sse_final_message("msg-1", "ok", "resp-1")).await;
     test.submit_turn(prompt).await?;
     Ok(mock.single_request())
 }

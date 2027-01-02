@@ -255,11 +255,14 @@ pub(crate) fn project_root_markers_from_config(
     let Some(markers_value) = table.get("project_root_markers") else {
         return Ok(None);
     };
-    let TomlValue::Array(entries) = markers_value else {
-        return Err(io::Error::new(
+    let invalid = || {
+        io::Error::new(
             io::ErrorKind::InvalidData,
             "project_root_markers must be an array of strings",
-        ));
+        )
+    };
+    let TomlValue::Array(entries) = markers_value else {
+        return Err(invalid());
     };
     if entries.is_empty() {
         return Ok(Some(Vec::new()));
@@ -267,10 +270,7 @@ pub(crate) fn project_root_markers_from_config(
     let mut markers = Vec::new();
     for entry in entries {
         let Some(marker) = entry.as_str() else {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "project_root_markers must be an array of strings",
-            ));
+            return Err(invalid());
         };
         markers.push(marker.to_string());
     }

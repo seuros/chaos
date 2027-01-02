@@ -54,10 +54,7 @@ pub(super) async fn handle(
     request: Request,
     permit: Option<OwnedSemaphorePermit>,
 ) -> Result<Response, ApiError> {
-    let header = request
-        .headers()
-        .get("x-chaos-recovery-authorization")
-        .and_then(|value| value.to_str().ok());
+    let header = crate::ingress::header(&request, "x-chaos-recovery-authorization");
     if state
         .recovery_token
         .as_deref()

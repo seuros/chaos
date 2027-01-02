@@ -59,10 +59,7 @@ impl ChatComposer {
         &mut self,
         key_event: KeyEvent,
     ) -> (InputResult, bool) {
-        if self.handle_shortcut_overlay_key(&key_event) {
-            return (InputResult::None, true);
-        }
-        if self.update_footer_for_key(&key_event, true) {
+        if self.footer_consumes_popup_key(&key_event) {
             return (InputResult::None, true);
         }
         let ActivePopup::Command(popup) = &mut self.active_popup else {
@@ -140,14 +137,11 @@ impl ChatComposer {
                 // If the current line starts with a custom prompt name and includes
                 // positional args for a numeric-style template, expand and submit
                 // immediately regardless of the popup selection.
-                let mut text = self.textarea.text().to_string();
-                let mut text_elements = self.textarea.text_elements();
-                if !self.pending_pastes.is_empty() {
-                    let (expanded, expanded_elements) =
-                        Self::expand_pending_pastes(&text, text_elements, &self.pending_pastes);
-                    text = expanded;
-                    text_elements = expanded_elements;
-                }
+                let (text, text_elements) = Self::with_pending_pastes_expanded(
+                    self.textarea.text().to_string(),
+                    self.textarea.text_elements(),
+                    &self.pending_pastes,
+                );
                 let first_line = text.lines().next().unwrap_or("");
                 if let Some((name, _rest, _rest_offset)) = parse_slash_name(first_line)
                     && let Some(prompt_name) = name.strip_prefix(&format!("{PROMPTS_CMD_PREFIX}:"))
@@ -226,10 +220,7 @@ impl ChatComposer {
         &mut self,
         key_event: KeyEvent,
     ) -> (InputResult, bool) {
-        if self.handle_shortcut_overlay_key(&key_event) {
-            return (InputResult::None, true);
-        }
-        if self.update_footer_for_key(&key_event, true) {
+        if self.footer_consumes_popup_key(&key_event) {
             return (InputResult::None, true);
         }
         let ActivePopup::File(popup) = &mut self.active_popup else {
@@ -526,7 +517,8 @@ impl ChatComposer {
                 }
 
                 match self.paste_burst.on_plain_char(ch, now) {
-                    CharDecision::BufferAppend => {
+                    // `BeginBufferFromPending`: first char was held; now append the current one.
+                    CharDecision::BufferAppend | CharDecision::BeginBufferFromPending => {
                         self.paste_burst.append_char_to_buffer(ch, now);
                         return (InputResult::None, true);
                     }
@@ -537,20 +529,13 @@ impl ChatComposer {
                         // If decide_begin_buffer opted not to start buffering,
                         // fall through to normal insertion below.
                     }
-                    CharDecision::BeginBufferFromPending => {
-                        // First char was held; now append the current one.
-                        self.paste_burst.append_char_to_buffer(ch, now);
-                        return (InputResult::None, true);
-                    }
                     CharDecision::RetainFirstChar => {
                         // Keep the first fast char pending momentarily.
                         return (InputResult::None, true);
                     }
                 }
             }
-            if let Some(pasted) = self.paste_burst.flush_before_modified_input() {
-                self.handle_paste(pasted);
-            }
+            self.flush_paste_burst_before_input();
         }
 
         // Flush any buffered burst before applying a non-char input (arrow keys, etc).
@@ -628,11 +613,7 @@ impl ChatComposer {
         if self.disable_paste_burst {
             // When burst detection is disabled, treat IME/non-ASCII input as normal typing.
             // In particular, do not retro-capture or buffer already-inserted prefix text.
-            self.textarea.input(input);
-            let text_after = self.textarea.text();
-            self.pending_pastes
-                .retain(|(placeholder, _)| text_after.contains(placeholder));
-            return (InputResult::None, true);
+            return self.input_and_prune_pending_pastes(input);
         }
         if let KeyEvent {
             code: KeyCode::Char(ch),
@@ -647,9 +628,7 @@ impl ChatComposer {
             // still want to detect paste-like bursts. Before applying any non-ASCII input, flush
             // any existing burst buffer (including a pending first char from the ASCII path) so
             // we don't carry that transient state forward.
-            if let Some(pasted) = self.paste_burst.flush_before_modified_input() {
-                self.handle_paste(pasted);
-            }
+            self.flush_paste_burst_before_input();
             if let Some(decision) = self.paste_burst.on_plain_char_no_hold(now) {
                 match decision {
                     CharDecision::BufferAppend => {
@@ -667,15 +646,26 @@ impl ChatComposer {
                 }
             }
         }
-        if let Some(pasted) = self.paste_burst.flush_before_modified_input() {
-            self.handle_paste(pasted);
-        }
-        self.textarea.input(input);
+        self.flush_paste_burst_before_input();
+        self.input_and_prune_pending_pastes(input)
+    }
 
+    fn input_and_prune_pending_pastes(&mut self, input: KeyEvent) -> (InputResult, bool) {
+        self.textarea.input(input);
         let text_after = self.textarea.text();
         self.pending_pastes
             .retain(|(placeholder, _)| text_after.contains(placeholder));
         (InputResult::None, true)
+    }
+
+    fn flush_paste_burst_before_input(&mut self) {
+        if let Some(pasted) = self.paste_burst.flush_before_modified_input() {
+            self.handle_paste(pasted);
+        }
+    }
+
+    fn footer_consumes_popup_key(&mut self, key_event: &KeyEvent) -> bool {
+        self.handle_shortcut_overlay_key(key_event) || self.update_footer_for_key(key_event, true)
     }
 
     fn update_footer_for_key(&mut self, key: &KeyEvent, allow_escape_hint: bool) -> bool {
@@ -800,9 +790,7 @@ impl ChatComposer {
         let was_disabled = self.disable_paste_burst;
         self.disable_paste_burst = disabled;
         if disabled && !was_disabled {
-            if let Some(pasted) = self.paste_burst.flush_before_modified_input() {
-                self.handle_paste(pasted);
-            }
+            self.flush_paste_burst_before_input();
             self.paste_burst.clear_after_explicit_paste();
         }
     }

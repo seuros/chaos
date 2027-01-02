@@ -176,6 +176,10 @@ fn insert_grok_subscription_auth_headers(base_url: &str, headers: &mut HeaderMap
         HeaderName::from_static(XAI_TOKEN_AUTH_HEADER),
         HeaderValue::from_static(XAI_TOKEN_AUTH_VALUE),
     );
+    insert_grok_client_version(headers);
+}
+
+fn insert_grok_client_version(headers: &mut HeaderMap) {
     headers.insert(
         HeaderName::from_static(GROK_CLIENT_VERSION_HEADER),
         HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
@@ -186,10 +190,7 @@ fn insert_grok_subscription_headers(base_url: &str, model: &str, headers: &mut H
     if !is_grok_subscription_proxy(base_url) {
         return;
     }
-    headers.insert(
-        HeaderName::from_static(GROK_CLIENT_VERSION_HEADER),
-        HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
-    );
+    insert_grok_client_version(headers);
     if let Ok(model) = HeaderValue::from_str(model) {
         headers.insert(HeaderName::from_static(GROK_MODEL_OVERRIDE_HEADER), model);
     }

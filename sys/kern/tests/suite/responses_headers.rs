@@ -1,3 +1,5 @@
+use core_test_support::responses::ResponsesRequest;
+use core_test_support::sse_with_event;
 use std::process::Command;
 
 use chaos_ipc::ProcessId;
@@ -115,10 +117,7 @@ async fn stream_hello(
     }
 }
 
-#[tokio::test]
-async fn responses_stream_includes_subagent_header_on_review() {
-    core_test_support::skip_if_no_network!();
-
+async fn stream_as_subagent(source: SubAgentSource, subagent_header: &str) -> ResponsesRequest {
     let server = responses::start_mock_server().await;
     let response_body = responses::sse(vec![
         responses::ev_response_created("resp-1"),
@@ -127,7 +126,7 @@ async fn responses_stream_includes_subagent_header_on_review() {
 
     let request_recorder = responses::mount_sse_once_match(
         &server,
-        header("x-openai-subagent", "review"),
+        header("x-openai-subagent", subagent_header),
         response_body,
     )
     .await;
@@ -142,7 +141,7 @@ async fn responses_stream_includes_subagent_header_on_review() {
     config.model = Some(model.clone());
 
     let auth_mode = TelemetryAuthMode::Chatgpt;
-    let session_source = SessionSource::SubAgent(SubAgentSource::Review);
+    let session_source = SessionSource::SubAgent(source);
     stream_hello(
         &config,
         &provider,
@@ -152,7 +151,14 @@ async fn responses_stream_includes_subagent_header_on_review() {
     )
     .await;
 
-    let request = request_recorder.single_request();
+    request_recorder.single_request()
+}
+
+#[tokio::test]
+async fn responses_stream_includes_subagent_header_on_review() {
+    core_test_support::skip_if_no_network!();
+
+    let request = stream_as_subagent(SubAgentSource::Review, "review").await;
     assert_eq!(
         request.header("x-openai-subagent").as_deref(),
         Some("review")
@@ -164,40 +170,7 @@ async fn responses_stream_includes_subagent_header_on_review() {
 async fn responses_stream_includes_subagent_header_on_other() {
     core_test_support::skip_if_no_network!();
 
-    let server = responses::start_mock_server().await;
-    let response_body = responses::sse(vec![
-        responses::ev_response_created("resp-1"),
-        responses::ev_completed("resp-1"),
-    ]);
-
-    let request_recorder = responses::mount_sse_once_match(
-        &server,
-        header("x-openai-subagent", "my-task"),
-        response_body,
-    )
-    .await;
-
-    let provider = mock_provider(&server);
-
-    let chaos_home = TempDir::new().expect("failed to create TempDir");
-    let mut config = load_default_config_for_test(&chaos_home).await;
-    config.model_provider_id = provider.name.clone();
-    config.model_provider = provider.clone();
-    let model = chaos_kern::test_support::get_model_offline(config.model.as_deref());
-    config.model = Some(model.clone());
-
-    let auth_mode = TelemetryAuthMode::Chatgpt;
-    let session_source = SessionSource::SubAgent(SubAgentSource::Other("my-task".to_string()));
-    stream_hello(
-        &config,
-        &provider,
-        model.as_str(),
-        Some(auth_mode),
-        session_source,
-    )
-    .await;
-
-    let request = request_recorder.single_request();
+    let request = stream_as_subagent(SubAgentSource::Other("my-task".to_string()), "my-task").await;
     assert_eq!(
         request.header("x-openai-subagent").as_deref(),
         Some("my-task")
@@ -350,11 +323,8 @@ async fn responses_stream_includes_turn_metadata_header_for_git_workspace_e2e() 
         responses::ev_shell_command_call("call-1", "echo turn-metadata"),
         responses::ev_completed("resp-2"),
     ]);
-    let follow_up_response = responses::sse(vec![
-        responses::ev_response_created("resp-3"),
-        responses::ev_assistant_message("msg-1", "done"),
-        responses::ev_completed("resp-3"),
-    ]);
+    let follow_up_response =
+        sse_with_event("resp-3", responses::ev_assistant_message("msg-1", "done"));
     let request_log = responses::mount_response_sequence(
         &server,
         vec![

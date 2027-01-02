@@ -2,44 +2,21 @@ use anyhow::Context;
 use chaos_ipc::plan_tool::TaskStatus;
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::Op;
-use chaos_ipc::protocol::SandboxPolicy;
-use chaos_kern::test_support::text_input;
 use chaos_proc::planning::{Plan, PlanChange, PlanMutation, PlanningActor};
 use core_test_support::assert_regex_match;
+use core_test_support::function_call_content_and_success;
 use core_test_support::responses;
-use core_test_support::responses::ResponsesRequest;
-use core_test_support::responses::ev_assistant_message;
-use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_local_shell_call;
-use core_test_support::responses::ev_response_created;
-use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
+use core_test_support::sse_final_message;
+use core_test_support::sse_with_event;
+use core_test_support::submit_root_turn;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
-use core_test_support::user_turn;
 use core_test_support::wait_for_event;
-use serde_json::Value;
 use serde_json::json;
-fn call_output(req: &ResponsesRequest, call_id: &str) -> (String, Option<bool>) {
-    let raw = req.function_call_output(call_id);
-    assert_eq!(
-        raw.get("call_id").and_then(Value::as_str),
-        Some(call_id),
-        "mismatched call_id in function_call_output"
-    );
-    let (content_opt, success) = match req.function_call_output_content_and_success(call_id) {
-        Some(values) => values,
-        None => panic!("function_call_output present"),
-    };
-    let content = match content_opt {
-        Some(c) => c,
-        None => panic!("function_call_output content present"),
-    };
-    (content, success)
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shell_tool_executes_command_and_streams_output() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
@@ -59,34 +36,25 @@ async fn shell_tool_executes_command_and_streams_output() -> anyhow::Result<()> 
 
     let call_id = "shell-tool-call";
     let command = vec!["/bin/echo", "tool harness"];
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
-        ev_local_shell_call(call_id, "completed", command),
-        ev_completed("resp-1"),
-    ]);
+    let first_response =
+        sse_with_event("resp-1", ev_local_shell_call(call_id, "completed", command));
     responses::mount_sse_once(&server, first_response).await;
 
-    let second_response = sse(vec![
-        ev_assistant_message("msg-1", "all done"),
-        ev_completed("resp-2"),
-    ]);
+    let second_response = sse_final_message("msg-1", "all done", "resp-2");
     let second_mock = responses::mount_sse_once(&server, second_response).await;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("please run the shell command"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "please run the shell command",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     wait_for_event(chaos, |event| matches!(event, EventMsg::TurnComplete(_))).await;
 
     let req = second_mock.single_request();
-    let (output_text, _) = call_output(&req, call_id);
+    let (output_text, _) = function_call_content_and_success(&req, call_id);
     // Shell output is reserialized to plain text before being sent to the
     // model.
     let expected_pattern = r"(?s)^Exit code: 0
@@ -130,29 +98,22 @@ async fn plan_progress_emits_committed_database_view() -> anyhow::Result<()> {
     })
     .to_string();
 
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
+    let first_response = sse_with_event(
+        "resp-1",
         ev_function_call(call_id, "plan_progress", &plan_args),
-        ev_completed("resp-1"),
-    ]);
+    );
     responses::mount_sse_once(&server, first_response).await;
 
-    let second_response = sse(vec![
-        ev_assistant_message("msg-1", "plan acknowledged"),
-        ev_completed("resp-2"),
-    ]);
+    let second_response = sse_final_message("msg-1", "plan acknowledged", "resp-2");
     let second_mock = responses::mount_sse_once(&server, second_response).await;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("please update the plan"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "please update the plan",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     let mut saw_plan_update = false;
     wait_for_event(&chaos, |event| match event {
@@ -176,7 +137,7 @@ async fn plan_progress_emits_committed_database_view() -> anyhow::Result<()> {
     assert!(saw_plan_update, "expected PlanUpdate event");
 
     let req = second_mock.single_request();
-    let (output_text, _success_flag) = call_output(&req, call_id);
+    let (output_text, _success_flag) = function_call_content_and_success(&req, call_id);
     let result: chaos_proc::planning::MutationResult = serde_json::from_str(&output_text)?;
     assert_eq!(result.plan.id, plan.id);
     assert_eq!(
@@ -216,29 +177,22 @@ async fn plan_progress_rejects_malformed_payload_without_ui_update() -> anyhow::
     })
     .to_string();
 
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
+    let first_response = sse_with_event(
+        "resp-1",
         ev_function_call(call_id, "plan_progress", &invalid_args),
-        ev_completed("resp-1"),
-    ]);
+    );
     responses::mount_sse_once(&server, first_response).await;
 
-    let second_response = sse(vec![
-        ev_assistant_message("msg-1", "malformed plan payload"),
-        ev_completed("resp-2"),
-    ]);
+    let second_response = sse_final_message("msg-1", "malformed plan payload", "resp-2");
     let second_mock = responses::mount_sse_once(&server, second_response).await;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("please update the plan"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "please update the plan",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     let mut saw_plan_update = false;
     wait_for_event(&chaos, |event| match event {
@@ -257,7 +211,7 @@ async fn plan_progress_rejects_malformed_payload_without_ui_update() -> anyhow::
     );
 
     let req = second_mock.single_request();
-    let (output_text, success_flag) = call_output(&req, call_id);
+    let (output_text, success_flag) = function_call_content_and_success(&req, call_id);
     assert!(
         output_text.contains("failed to parse function arguments"),
         "expected parse error message in output text, got {output_text:?}"
@@ -330,14 +284,7 @@ async fn plan_resume_reads_current_database_not_transcript() -> anyhow::Result<(
     let mut builder = test_chaos();
     let test = builder.build(&server).await?;
     let plan = attached_plan(&test.process, test.session_configured.session_id).await?;
-    responses::mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "saved"),
-            ev_completed("resp-1"),
-        ]),
-    )
-    .await;
+    responses::mount_sse_once(&server, sse_final_message("msg-1", "saved", "resp-1")).await;
     test.submit_turn("save this session").await?;
     test.process.submit(Op::Shutdown {}).await?;
     wait_for_event(&test.process, |event| {

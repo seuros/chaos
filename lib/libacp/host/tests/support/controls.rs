@@ -94,13 +94,7 @@ async fn dropping_serve_during_backend_metadata_still_shuts_it_down() {
     observations.metadata_started.notified().await;
     task.abort();
     let _ = task.await;
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while observations.shutdowns.load(Ordering::SeqCst) == 0 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    eventually(|| observations.shutdowns.load(Ordering::SeqCst) != 0).await;
     assert_eq!(observations.shutdowns.load(Ordering::SeqCst), 1);
     let _ = pending.await;
     let _ = connection.disconnect().await;

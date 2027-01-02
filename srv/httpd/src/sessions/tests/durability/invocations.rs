@@ -1,8 +1,8 @@
 use super::*;
 use chaos_ipc::execution::InvocationLifecycleState;
 use chaos_journald::{
-    ExecutionAccounting, ExecutionInvocationRequest as InvocationRequest, InvocationPurpose,
-    InvocationReceipt, InvocationStart, InvocationTokenUsage,
+    ExecutionInvocationRequest as InvocationRequest, InvocationPurpose, InvocationReceipt,
+    InvocationStart, InvocationTokenUsage,
 };
 
 pub(super) fn start(
@@ -29,17 +29,6 @@ fn receipt(id: &str, usage: Option<InvocationTokenUsage>) -> InvocationReceipt {
         server_model: Some("served-model".into()),
         usage,
     }
-}
-
-async fn accounting(fixture: &Fixture, id: Uuid) -> ExecutionAccounting {
-    fixture
-        .session
-        .ledger
-        .get()
-        .unwrap()
-        .accounting(id)
-        .await
-        .unwrap()
 }
 
 async fn running(fixture: &Fixture) -> Uuid {
@@ -129,7 +118,7 @@ async fn receipts_survive_takeover_and_compaction_without_cumulative_delta_billi
             provider_request_started: false,
         }),
     });
-    let before = accounting(&fixture, id).await;
+    let before = accounting(&fixture.session, id).await;
     let summary = before.summary.as_ref().unwrap();
     assert!(!summary.billing_complete);
     assert_eq!(summary.reported_invocations, 2);
@@ -158,7 +147,7 @@ async fn receipts_survive_takeover_and_compaction_without_cumulative_delta_billi
             .await
             .is_err()
     );
-    let after = accounting(&fixture, id).await;
+    let after = accounting(&fixture.session, id).await;
     assert_eq!(
         after.summary.as_ref().unwrap().known_usage,
         summary.known_usage
@@ -180,7 +169,7 @@ async fn receipts_survive_takeover_and_compaction_without_cumulative_delta_billi
         "containment_confirmed": true, "actor": "operator", "reason": "no provider executor remains",
     })).unwrap()).await.unwrap();
     assert_eq!(
-        accounting(&fixture, id).await,
+        accounting(&fixture.session, id).await,
         after,
         "recovery cannot manufacture or erase receipts"
     );
@@ -247,7 +236,7 @@ async fn failed_begin_or_receipt_is_not_free_usage_and_failed_writers_cannot_res
         } else {
             assert!(sink.begin(request.clone()).await.is_err());
         }
-        let saved = accounting(&fixture, id).await;
+        let saved = accounting(&fixture.session, id).await;
         assert_eq!(saved.invocations.len(), usize::from(completion));
         if completion {
             assert_eq!(
@@ -265,7 +254,7 @@ async fn failed_begin_or_receipt_is_not_free_usage_and_failed_writers_cannot_res
         drop(fixture.commands.take());
         fixture.db.expire(&fixture.session.id).await;
         let (_manager, _recovered, capacity) = fixture.restored().await;
-        let saved = accounting(&fixture, id).await;
+        let saved = accounting(&fixture.session, id).await;
         assert_eq!(
             saved.summary.as_ref().unwrap().unknown_invocations,
             u64::from(completion)
@@ -316,7 +305,7 @@ async fn duplicate_provider_receipts_and_conflicting_invocation_payloads_cannot_
         .await
         .unwrap();
     sink.complete(second.invocation_id, reported).await.unwrap();
-    let saved = accounting(&fixture, id).await;
+    let saved = accounting(&fixture.session, id).await;
     assert_eq!(
         saved
             .summary
@@ -355,7 +344,7 @@ async fn duplicate_provider_receipts_and_conflicting_invocation_payloads_cannot_
         .await
         .unwrap();
     }
-    let saved = accounting(&fixture, id).await;
+    let saved = accounting(&fixture.session, id).await;
     assert!(saved.summary.as_ref().unwrap().totals_overflowed);
     assert!(
         saved.summary.as_ref().unwrap().known_usage.is_none(),
@@ -366,7 +355,7 @@ async fn duplicate_provider_receipts_and_conflicting_invocation_payloads_cannot_
             .await
             .is_err()
     );
-    assert_eq!(accounting(&fixture, id).await, saved);
+    assert_eq!(accounting(&fixture.session, id).await, saved);
     fixture.db.close().await;
 }
 
@@ -410,7 +399,7 @@ async fn invocation_limit_stops_before_dispatch_and_legacy_absence_is_not_zero()
             .await
             .is_err()
     );
-    let saved = accounting(&fixture, id).await;
+    let saved = accounting(&fixture.session, id).await;
     assert_eq!(
         saved.invocations.len(),
         chaos_journald::MAX_EXECUTION_INVOCATIONS as usize

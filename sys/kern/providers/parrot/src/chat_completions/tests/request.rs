@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::endpoint::test_support::text_message;
 use chaos_abi::ContentItem;
 use chaos_abi::ResponseItem;
 use chaos_abi::TurnRequest;
@@ -105,10 +106,7 @@ fn build_request_body_merges_every_system_message_into_the_leading_block() {
     );
     let body = build_request_body(&request, TEST_MODEL, true).expect("body should build");
     let messages = body["messages"].as_array().expect("messages");
-    let roles: Vec<&str> = messages
-        .iter()
-        .map(|m| m["role"].as_str().unwrap_or(""))
-        .collect();
+    let roles = roles(messages);
     assert_eq!(roles, vec!["system", "user"]);
     assert_eq!(
         messages[0]["content"],
@@ -129,10 +127,7 @@ fn build_request_body_hoists_a_lone_later_system_message_without_instructions() 
     );
     let body = build_request_body(&request, TEST_MODEL, true).expect("body should build");
     let messages = body["messages"].as_array().expect("messages");
-    let roles: Vec<&str> = messages
-        .iter()
-        .map(|m| m["role"].as_str().unwrap_or(""))
-        .collect();
+    let roles = roles(messages);
     assert_eq!(roles, vec!["system", "user"]);
     assert_eq!(messages[0]["content"], "tools reminder");
     assert_eq!(messages[1]["content"], "hello");
@@ -213,14 +208,11 @@ fn stop_hook_request(input: Vec<ResponseItem>) -> TurnRequest {
     turn_request(TEST_MODEL, "base", input)
 }
 
-fn text_message(role: &str, text: &str) -> ResponseItem {
-    ResponseItem::Message {
-        id: None,
-        role: role.into(),
-        content: vec![ContentItem::InputText { text: text.into() }],
-        end_turn: None,
-        phase: None,
-    }
+fn roles(messages: &[Value]) -> Vec<&str> {
+    messages
+        .iter()
+        .map(|m| m["role"].as_str().unwrap_or(""))
+        .collect()
 }
 
 #[test]
@@ -243,10 +235,7 @@ fn stop_hook_continuation_stays_in_place_as_user_so_the_wire_never_ends_on_assis
     ]);
     let body = build_request_body(&request, TEST_MODEL, true).expect("body should build");
     let messages = body["messages"].as_array().expect("messages");
-    let roles: Vec<&str> = messages
-        .iter()
-        .map(|m| m["role"].as_str().unwrap_or(""))
-        .collect();
+    let roles = roles(messages);
     assert_eq!(roles, vec!["system", "user", "assistant", "user"]);
     assert_eq!(messages[0]["content"], "base\n\npermissions");
     assert_eq!(messages[3]["content"], continuation_text.as_str());
@@ -267,10 +256,7 @@ fn only_an_exact_stop_hook_block_is_kept_as_user() {
     ]);
     let body = build_request_body(&request, TEST_MODEL, true).expect("body should build");
     let messages = body["messages"].as_array().expect("messages");
-    let roles: Vec<&str> = messages
-        .iter()
-        .map(|m| m["role"].as_str().unwrap_or(""))
-        .collect();
+    let roles = roles(messages);
     assert_eq!(roles, vec!["system", "user", "assistant"]);
     assert_eq!(
         messages[0]["content"],
@@ -293,10 +279,7 @@ fn stop_hook_continuation_quoting_its_close_tag_still_stays_in_place_as_user() {
     ]);
     let body = build_request_body(&request, TEST_MODEL, true).expect("body should build");
     let messages = body["messages"].as_array().expect("messages");
-    let roles: Vec<&str> = messages
-        .iter()
-        .map(|m| m["role"].as_str().unwrap_or(""))
-        .collect();
+    let roles = roles(messages);
     assert_eq!(roles, vec!["system", "user", "assistant", "user"]);
     assert_eq!(messages[0]["content"], "base");
 }

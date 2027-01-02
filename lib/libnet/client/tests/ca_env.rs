@@ -57,6 +57,13 @@ fn assert_probe_succeeded(output: &std::process::Output) {
     );
 }
 
+fn assert_probe_rejected(output: &std::process::Output, reason: &str) {
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(reason));
+    assert!(stderr.contains("SSL_CERT_FILE"));
+}
+
 #[test]
 fn uses_ssl_cert_file() {
     let output = probe_with_cert_file("ca.pem", TEST_CERT_1);
@@ -76,20 +83,14 @@ fn handles_multi_certificate_bundle() {
 fn rejects_empty_pem_file_with_hint() {
     let output = probe_with_cert_file("empty.pem", "");
 
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("no certificates found in PEM file"));
-    assert!(stderr.contains("SSL_CERT_FILE"));
+    assert_probe_rejected(&output, "no certificates found in PEM file");
 }
 
 #[test]
 fn rejects_malformed_pem_with_hint() {
     let output = probe_with_cert_file("malformed.pem", "-----BEGIN CERTIFICATE-----\nMIIBroken");
 
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("failed to parse PEM file"));
-    assert!(stderr.contains("SSL_CERT_FILE"));
+    assert_probe_rejected(&output, "failed to parse PEM file");
 }
 
 #[test]

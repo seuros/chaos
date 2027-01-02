@@ -10,6 +10,7 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
+use std::path::PathBuf;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::app_event::AppEvent;
@@ -198,6 +199,36 @@ pub(crate) fn loose_vs_tight_deltas() -> Vec<&'static str> {
         " bullet",
         "\n\n",
     ]
+}
+
+/// Plain rendering of [`loose_vs_tight_deltas`].
+pub(crate) fn loose_vs_tight_rendered_lines() -> Vec<String> {
+    vec![
+        "Loose vs. tight list items:".to_string(),
+        "".to_string(),
+        "1. Tight item".to_string(),
+        "2. Another tight item".to_string(),
+        "3. Loose item with its own paragraph.".to_string(),
+        "".to_string(),
+        "   This paragraph belongs to the same list item.".to_string(),
+        "4. Second loose item with a nested list after a blank line.".to_string(),
+        "    - Nested bullet under a loose item".to_string(),
+        "    - Another nested bullet".to_string(),
+    ]
+}
+
+/// Stable absolute cwd for tests that only need one.
+pub(crate) fn test_cwd() -> PathBuf {
+    // These tests only need a stable absolute cwd; using temp_dir() avoids baking Unix- or
+    // Windows-specific root semantics into the fixtures.
+    std::env::temp_dir()
+}
+
+/// Render `source` in one pass with [`test_cwd`] as the cwd.
+pub(crate) fn full_markdown_render(source: &str) -> Vec<Line<'static>> {
+    let mut rendered = Vec::new();
+    crate::markdown::append_markdown(source, None, Some(test_cwd().as_path()), &mut rendered);
+    rendered
 }
 
 /// Convert a rendered buffer into per-row strings.

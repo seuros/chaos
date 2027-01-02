@@ -162,7 +162,15 @@ impl RequestUserInputOverlay {
 
     fn has_options(&self) -> bool {
         self.current_question()
-            .and_then(|question| question.options.as_ref())
+            .is_some_and(Self::question_has_options)
+    }
+
+    fn question_has_options(
+        question: &chaos_ipc::request_user_input::RequestUserInputQuestion,
+    ) -> bool {
+        question
+            .options
+            .as_ref()
             .is_some_and(|options| !options.is_empty())
     }
 
@@ -312,9 +320,7 @@ impl RequestUserInputOverlay {
             return;
         };
         let draft = answer.draft.clone();
-        self.composer
-            .set_text_content(draft.text, draft.text_elements, draft.local_image_paths);
-        self.composer.set_pending_pastes(draft.pending_pastes);
+        draft.restore_into(&mut self.composer);
         self.composer.move_cursor_to_end();
     }
 
@@ -420,11 +426,7 @@ impl RequestUserInputOverlay {
     fn other_option_enabled_for_question(
         question: &chaos_ipc::request_user_input::RequestUserInputQuestion,
     ) -> bool {
-        question.is_other
-            && question
-                .options
-                .as_ref()
-                .is_some_and(|options| !options.is_empty())
+        question.is_other && Self::question_has_options(question)
     }
 
     fn option_label_for_index(

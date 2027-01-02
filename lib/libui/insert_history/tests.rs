@@ -51,6 +51,22 @@ pub(crate) fn insert_history_suite() {
     }
 }
 #[cfg(test)]
+fn write_spans_to_string(osc8_enabled: bool, spans: &[Span<'static>]) -> String {
+    crate::osc8::with_enabled(osc8_enabled, || {
+        let mut buf: Vec<u8> = Vec::new();
+        write_spans(&mut buf, spans.iter()).unwrap();
+        String::from_utf8(buf).unwrap()
+    })
+}
+
+#[cfg(feature = "vt100-tests")]
+fn row_position(rows: &[String], needle: &str, what: &str) -> usize {
+    rows.iter()
+        .position(|row| row.contains(needle))
+        .unwrap_or_else(|| panic!("expected {what} in screen rows: {rows:?}"))
+}
+
+#[cfg(test)]
 fn write_spans_emits_osc8_envelope_for_linked_spans() {
     use ratatui::style::Style;
 
@@ -69,11 +85,7 @@ fn write_spans_emits_osc8_envelope_for_linked_spans() {
         " end".into(),
     ];
 
-    let actual = crate::osc8::with_enabled(true, || {
-        let mut buf: Vec<u8> = Vec::new();
-        write_spans(&mut buf, spans.iter()).unwrap();
-        String::from_utf8(buf).unwrap()
-    });
+    let actual = write_spans_to_string(true, &spans);
 
     let open_alpha = "\x1b]8;;https://example.com/alpha\x1b\\";
     let open_beta = "\x1b]8;;https://example.com/beta\x1b\\";
@@ -110,11 +122,7 @@ fn write_spans_skips_osc8_when_disabled() {
         Span::styled("world", Style::new().underline_color(sentinel)),
     ];
 
-    let actual = crate::osc8::with_enabled(false, || {
-        let mut buf: Vec<u8> = Vec::new();
-        write_spans(&mut buf, spans.iter()).unwrap();
-        String::from_utf8(buf).unwrap()
-    });
+    let actual = write_spans_to_string(false, &spans);
 
     assert!(!actual.contains("\x1b]8;"));
     assert!(actual.contains("hello world"));
@@ -410,10 +418,7 @@ fn vt100_unwrapped_url_like_clears_continuation_rows() {
     insert_history_lines(&mut term, vec![url_line]).expect("insert url-like history");
 
     let rows: Vec<String> = term.backend().vt100().screen().rows(0, width).collect();
-    let first_row = rows
-        .iter()
-        .position(|row| row.contains("│ example.test/api"))
-        .unwrap_or_else(|| panic!("expected url-like first row in screen rows: {rows:?}"));
+    let first_row = row_position(&rows, "│ example.test/api", "url-like first row");
     assert!(
         first_row + 1 < rows.len(),
         "expected a continuation row for wrapped URL-like line, rows: {rows:?}"
@@ -447,14 +452,12 @@ fn vt100_long_unwrapped_url_does_not_insert_extra_blank_gap_before_content() {
     insert_history_lines(&mut term, vec![url_line]).expect("insert long url line");
 
     let rows: Vec<String> = term.backend().vt100().screen().rows(0, width).collect();
-    let prompt_row = rows
-        .iter()
-        .position(|row| row.contains("Write a long URL as output for testing"))
-        .unwrap_or_else(|| panic!("expected prompt row in screen rows: {rows:?}"));
-    let url_row = rows
-        .iter()
-        .position(|row| row.contains("• https://example.test/api"))
-        .unwrap_or_else(|| panic!("expected URL first row in screen rows: {rows:?}"));
+    let prompt_row = row_position(
+        &rows,
+        "Write a long URL as output for testing",
+        "prompt row",
+    );
+    let url_row = row_position(&rows, "• https://example.test/api", "URL first row");
 
     assert!(
         url_row <= prompt_row + 2,

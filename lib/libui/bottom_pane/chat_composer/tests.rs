@@ -8,6 +8,7 @@ use crate::test_support::make_app_event_sender_with_rx;
 use crate::test_support::renderable_buffer;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
+use crossterm::event::KeyEventKind;
 use crossterm::event::KeyModifiers;
 use image::ImageBuffer;
 use image::Rgba;
@@ -22,6 +23,7 @@ use crate::bottom_pane::chat_composer::AttachedImage;
 use crate::bottom_pane::chat_composer::LARGE_PASTE_CHAR_THRESHOLD;
 use crate::bottom_pane::prompt_args::PromptArg;
 use crate::bottom_pane::prompt_args::extract_positional_args_for_prompt_line;
+use crate::bottom_pane::tests::custom_prompt;
 use crate::bottom_pane::textarea::TextArea;
 use crate::render::renderable::Renderable;
 use crate::test_support::render_test_backend_debug;
@@ -239,16 +241,6 @@ fn footer_flash_expires_and_falls_back_to_hint_override() {
     );
 }
 
-fn custom_prompt(name: &str, content: &str) -> CustomPrompt {
-    CustomPrompt {
-        name: name.to_string(),
-        path: format!("/tmp/{name}.md").into(),
-        content: content.to_string(),
-        description: None,
-        argument_hint: None,
-    }
-}
-
 fn first_history_cell_text(
     rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
 ) -> Option<String> {
@@ -282,6 +274,34 @@ fn default_composer(sender: AppEventSender) -> ChatComposer {
         "Ask FreeChaOS to do anything".to_string(),
         false,
     )
+}
+
+fn submitted(result: InputResult) -> (String, Vec<TextElement>) {
+    match result {
+        InputResult::Submitted {
+            text,
+            text_elements,
+        } => (text, text_elements),
+        _ => panic!("expected Submitted"),
+    }
+}
+
+fn assert_single_image_element(text: &str, text_elements: &[TextElement], start: usize) {
+    assert_eq!(text_elements.len(), 1);
+    assert_eq!(text_elements[0].placeholder(text), Some("[Image #1]"));
+    assert_eq!(
+        text_elements[0].byte_range,
+        ByteRange {
+            start,
+            end: start + "[Image #1]".len()
+        }
+    );
+}
+
+fn begin_paste_burst(composer: &mut ChatComposer) {
+    composer
+        .paste_burst
+        .begin_with_retro_grabbed(String::new(), Instant::now());
 }
 
 fn snapshot_composer_state_with_width<F>(
@@ -321,10 +341,6 @@ where
 }
 
 fn footer_mode_snapshots() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     snapshot_composer_state("footer_mode_shortcut_overlay", true, |composer| {
         composer.set_esc_backtrack_hint(true);
         let _ = composer.handle_key_event(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
@@ -422,10 +438,6 @@ fn footer_collapse_snapshots() {
 }
 
 fn esc_hint_stays_hidden_with_draft_content() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = ChatComposer::new(
         true,
@@ -449,8 +461,6 @@ fn esc_hint_stays_hidden_with_draft_content() {
 }
 
 fn base_footer_mode_tracks_empty_state_after_quit_hint_expires() {
-    use crossterm::event::KeyCode;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -541,10 +551,6 @@ fn clear_for_ctrl_c_records_cleared_draft() {
 }
 
 fn clear_for_ctrl_c_preserves_pending_paste_history_entry() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -586,16 +592,9 @@ fn clear_for_ctrl_c_preserves_pending_paste_history_entry() {
 
     let (result, _needs_redraw) =
         composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match result {
-        InputResult::Submitted {
-            text,
-            text_elements,
-        } => {
-            assert_eq!(text, "x".repeat(LARGE_PASTE_CHAR_THRESHOLD + 5));
-            assert!(text_elements.is_empty());
-        }
-        _ => panic!("expected Submitted"),
-    }
+    let (text, text_elements) = submitted(result);
+    assert_eq!(text, "x".repeat(LARGE_PASTE_CHAR_THRESHOLD + 5));
+    assert!(text_elements.is_empty());
 }
 
 fn clear_for_ctrl_c_preserves_image_draft_state() {
@@ -699,10 +698,6 @@ fn apply_history_entry_preserves_local_placeholders_after_remote_prefix() {
 /// Behavior: `?` toggles the shortcut overlay only when the composer is otherwise empty. After
 /// any typing has occurred, `?` should be inserted as a literal character.
 fn question_mark_only_toggles_on_first_char() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -733,17 +728,11 @@ fn question_mark_only_toggles_on_first_char() {
 /// Behavior: while a paste-like burst is being captured, `?` must not toggle the shortcut
 /// overlay; it should be treated as part of the pasted content.
 fn question_mark_does_not_toggle_during_paste_burst() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
     // Force an active paste burst so this test doesn't depend on tight timing.
-    composer
-        .paste_burst
-        .begin_with_retro_grabbed(String::new(), Instant::now());
+    begin_paste_burst(&mut composer);
 
     for ch in ['h', 'i', '?', 't', 'h', 'e', 'r', 'e'] {
         let _ = composer.handle_key_event(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
@@ -758,10 +747,6 @@ fn question_mark_does_not_toggle_during_paste_burst() {
 }
 
 fn shortcut_overlay_persists_while_task_running() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -901,10 +886,6 @@ fn current_at_token_covers_unicode_boundaries_cursor_positions_and_embedded_at()
 }
 
 fn enter_submits_when_file_popup_has_no_selection() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -918,17 +899,10 @@ fn enter_submits_when_file_popup_has_no_selection() {
     let (result, consumed) =
         composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(consumed);
-    match result {
-        InputResult::Submitted { text, .. } => assert_eq!(text, input),
-        _ => panic!("expected Submitted"),
-    }
+    assert_eq!(submitted(result).0, input);
 }
 
 fn paste_burst_handles_non_ascii_immediate_input_and_buffered_unicode_payloads() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     const LARGE_MIXED_PAYLOAD: &str = "天地玄黄 宇宙洪荒\n\
 日月盈昃 辰宿列张\n\
 寒来暑往 秋收冬藏\n\
@@ -946,10 +920,7 @@ fn paste_burst_handles_non_ascii_immediate_input_and_buffered_unicode_payloads()
     assert!(composer.is_in_paste_burst());
     let _ = composer.handle_key_event(KeyEvent::new(KeyCode::Char('あ'), KeyModifiers::NONE));
     let (result, _) = composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match result {
-        InputResult::Submitted { text, .. } => assert_eq!(text, "1あ"),
-        _ => panic!("expected Submitted"),
-    }
+    assert_eq!(submitted(result).0, "1あ");
 
     let mut composer = default_composer(make_app_event_sender());
     let _ = composer.handle_key_event(KeyEvent::new(KeyCode::Char('あ'), KeyModifiers::NONE));
@@ -961,9 +932,7 @@ fn paste_burst_handles_non_ascii_immediate_input_and_buffered_unicode_payloads()
         (&['你', '　', '好', '\n', 'h', 'i'][..], "你　好\nhi"),
     ] {
         let mut composer = default_composer(make_app_event_sender());
-        composer
-            .paste_burst
-            .begin_with_retro_grabbed(String::new(), Instant::now());
+        begin_paste_burst(&mut composer);
         for ch in chars {
             let code = if *ch == '\n' {
                 KeyCode::Enter
@@ -978,9 +947,7 @@ fn paste_burst_handles_non_ascii_immediate_input_and_buffered_unicode_payloads()
     }
 
     let mut composer = default_composer(make_app_event_sender());
-    composer
-        .paste_burst
-        .begin_with_retro_grabbed(String::new(), Instant::now());
+    begin_paste_burst(&mut composer);
 
     for ch in LARGE_MIXED_PAYLOAD.chars() {
         let code = if ch == '\n' {
@@ -999,10 +966,6 @@ fn paste_burst_handles_non_ascii_immediate_input_and_buffered_unicode_payloads()
 /// Behavior: while a paste-like burst is active, Enter should not submit; it should insert a
 /// newline into the buffered payload and flush as a single paste later.
 fn ascii_burst_treats_enter_as_newline() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -1042,18 +1005,13 @@ fn ascii_burst_treats_enter_as_newline() {
 /// still dispatch a built-in slash command when the first line begins with `/`.
 fn slash_context_enter_ignores_paste_burst_enter_suppression() {
     use crate::slash_command::SlashCommand;
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
 
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
     composer.textarea.set_text_clearing_elements("/diff");
     composer.textarea.set_cursor("/diff".len());
-    composer
-        .paste_burst
-        .begin_with_retro_grabbed(String::new(), Instant::now());
+    begin_paste_burst(&mut composer);
 
     let (result, _) = composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     std::assert_matches!(result, InputResult::Command(SlashCommand::Diff));
@@ -1062,18 +1020,12 @@ fn slash_context_enter_ignores_paste_burst_enter_suppression() {
 /// Behavior: if a burst is buffering text and the user presses a non-char key, flush the
 /// buffered burst *before* applying that key so the buffer cannot get stuck.
 fn non_char_key_flushes_active_burst_before_input() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
     // Force an active burst so we can deterministically buffer characters without relying on
     // timing.
-    composer
-        .paste_burst
-        .begin_with_retro_grabbed(String::new(), Instant::now());
+    begin_paste_burst(&mut composer);
 
     let _ = composer.handle_key_event(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
     let _ = composer.handle_key_event(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
@@ -1089,10 +1041,6 @@ fn non_char_key_flushes_active_burst_before_input() {
 /// Behavior: enabling `disable_paste_burst` flushes any held first character (flicker
 /// suppression) and then inserts subsequent chars immediately without creating burst state.
 fn disable_paste_burst_flushes_pending_first_char_and_inserts_immediately() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -1114,10 +1062,6 @@ fn disable_paste_burst_flushes_pending_first_char_and_inserts_immediately() {
 /// Behavior: a small explicit paste inserts text directly (no placeholder), and the submitted
 /// text matches what is visible in the textarea.
 fn handle_paste_small_inserts_text() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -1127,17 +1071,10 @@ fn handle_paste_small_inserts_text() {
     assert!(composer.pending_pastes.is_empty());
 
     let (result, _) = composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match result {
-        InputResult::Submitted { text, .. } => assert_eq!(text, "hello"),
-        _ => panic!("expected Submitted"),
-    }
+    assert_eq!(submitted(result).0, "hello");
 }
 
 fn empty_enter_returns_none() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -1155,10 +1092,6 @@ fn empty_enter_returns_none() {
 /// Behavior: a large explicit paste inserts a placeholder into the textarea, stores the full
 /// content in `pending_pastes`, and expands the placeholder to the full content on submit.
 fn handle_paste_large_uses_placeholder_and_replaces_on_submit() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -1172,18 +1105,11 @@ fn handle_paste_large_uses_placeholder_and_replaces_on_submit() {
     assert_eq!(composer.pending_pastes[0].1, large);
 
     let (result, _) = composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match result {
-        InputResult::Submitted { text, .. } => assert_eq!(text, large),
-        _ => panic!("expected Submitted"),
-    }
+    assert_eq!(submitted(result).0, large);
     assert!(composer.pending_pastes.is_empty());
 }
 
 fn submit_at_character_limit_succeeds() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
     let input = "x".repeat(MAX_USER_INPUT_TEXT_CHARS);
@@ -1199,10 +1125,6 @@ fn submit_at_character_limit_succeeds() {
 }
 
 fn oversized_submit_reports_error_and_restores_draft() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let (sender, mut rx) = make_app_event_sender_with_rx();
     let mut composer = default_composer(sender);
     let input = "x".repeat(MAX_USER_INPUT_TEXT_CHARS + 1);
@@ -1220,10 +1142,6 @@ fn oversized_submit_reports_error_and_restores_draft() {
 }
 
 fn oversized_queued_submission_reports_error_and_restores_draft() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let (sender, mut rx) = make_app_event_sender_with_rx();
     let mut composer = default_composer(sender);
     composer.set_task_running(true);
@@ -1244,10 +1162,6 @@ fn oversized_queued_submission_reports_error_and_restores_draft() {
 /// Behavior: editing that removes a paste placeholder should also clear the associated
 /// `pending_pastes` entry so it cannot be submitted accidentally.
 fn edit_clears_pending_paste() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let large = "y".repeat(LARGE_PASTE_CHAR_THRESHOLD + 1);
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
@@ -1261,18 +1175,7 @@ fn edit_clears_pending_paste() {
 }
 
 fn ui_snapshots() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-
     let sender = make_app_event_sender();
-    let mut terminal = match Terminal::new(TestBackend::new(100, 10)) {
-        Ok(t) => t,
-        Err(e) => panic!("Failed to create terminal: {e}"),
-    };
-
     let test_cases = vec![
         ("empty", None),
         ("small", Some("short".to_string())),
@@ -1304,11 +1207,10 @@ fn ui_snapshots() {
             composer.handle_key_event(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         }
 
-        terminal
-            .draw(|f| composer.render(f.area(), f.buffer_mut()))
-            .unwrap_or_else(|e| panic!("Failed to draw {name} composer: {e}"));
-
-        insta::assert_snapshot!(name, terminal.backend());
+        insta::assert_snapshot!(
+            name,
+            render_test_backend_debug(100, 10, |f| composer.render(f.area(), f.buffer_mut()))
+        );
     }
 }
 
@@ -1324,10 +1226,6 @@ fn image_placeholder_snapshots() {
 }
 
 fn remote_image_rows_snapshots() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     snapshot_composer_state("remote_image_rows", false, |composer| {
         composer.set_remote_image_urls(vec![
             "https://example.com/one.png".to_string(),
@@ -1360,9 +1258,6 @@ fn remote_image_rows_snapshots() {
 }
 
 fn slash_popup_model_first_for_mo_ui() {
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-
     let sender = make_app_event_sender();
 
     let mut composer = default_composer(sender);
@@ -1370,16 +1265,11 @@ fn slash_popup_model_first_for_mo_ui() {
     // Type "/mo" humanlike so paste-burst doesn’t interfere.
     type_chars_humanlike(&mut composer, &['/', 'm', 'o']);
 
-    let mut terminal = match Terminal::new(TestBackend::new(60, 5)) {
-        Ok(t) => t,
-        Err(e) => panic!("Failed to create terminal: {e}"),
-    };
-    terminal
-        .draw(|f| composer.render(f.area(), f.buffer_mut()))
-        .unwrap_or_else(|e| panic!("Failed to draw composer: {e}"));
-
     // Visual snapshot should show the slash popup with /model as the first entry.
-    insta::assert_snapshot!("slash_popup_mo", terminal.backend());
+    insta::assert_snapshot!(
+        "slash_popup_mo",
+        render_test_backend_debug(60, 5, |f| composer.render(f.area(), f.buffer_mut()))
+    );
 }
 
 fn assert_slash_popup_selects(chars: &[char], typed: &str, expected: &str) {
@@ -1407,9 +1297,6 @@ fn slash_popup_model_first_for_mo_logic() {
 }
 
 fn slash_popup_resume_for_res_ui() {
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-
     let sender = make_app_event_sender();
 
     let mut composer = default_composer(sender);
@@ -1417,13 +1304,11 @@ fn slash_popup_resume_for_res_ui() {
     // Type "/res" humanlike so paste-burst doesn’t interfere.
     type_chars_humanlike(&mut composer, &['/', 'r', 'e', 's']);
 
-    let mut terminal = Terminal::new(TestBackend::new(60, 6)).expect("terminal");
-    terminal
-        .draw(|f| composer.render(f.area(), f.buffer_mut()))
-        .expect("draw composer");
-
     // Snapshot should show /resume as the first entry for /res.
-    insta::assert_snapshot!("slash_popup_res", terminal.backend());
+    insta::assert_snapshot!(
+        "slash_popup_res",
+        render_test_backend_debug(60, 6, |f| composer.render(f.area(), f.buffer_mut()))
+    );
 }
 
 fn slash_popup_resume_for_res_logic() {
@@ -1436,10 +1321,6 @@ fn flush_after_paste_burst(composer: &mut ChatComposer) -> bool {
 
 // Test helper: simulate human typing with a brief delay and flush the paste-burst buffer
 fn type_chars_humanlike(composer: &mut ChatComposer, chars: &[char]) {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyEventKind;
-    use crossterm::event::KeyModifiers;
     for &ch in chars {
         let _ = composer.handle_key_event(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
         let _ = composer.handle_paste_burst_flush(
@@ -1474,10 +1355,6 @@ fn assert_dispatched_command(result: InputResult, name: &str) {
 }
 
 fn slash_command_dispatches_and_does_not_submit_literal_text() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -1497,10 +1374,6 @@ fn slash_command_dispatches_and_does_not_submit_literal_text() {
 }
 
 fn kill_buffer_persists_after_submit() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
     composer.textarea.insert_str("restore me");
@@ -1522,10 +1395,6 @@ fn kill_buffer_persists_after_submit() {
 }
 
 fn kill_buffer_persists_after_slash_command_dispatch() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
     composer.textarea.insert_str("restore me");
@@ -1552,10 +1421,6 @@ fn kill_buffer_persists_after_slash_command_dispatch() {
 }
 
 fn slash_command_disabled_while_task_running_keeps_text() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let (sender, mut rx) = make_app_event_sender_with_rx();
     let mut composer = default_composer(sender);
     composer.set_task_running(true);
@@ -1607,10 +1472,6 @@ fn extract_args_supports_mixed_quoted_and_unquoted() {
 }
 
 fn slash_tab_completion_moves_cursor_to_end() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -1701,10 +1562,6 @@ fn slash_command_element_removed_when_not_at_start() {
 }
 
 fn tab_submits_when_no_task_running() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -1721,10 +1578,6 @@ fn tab_submits_when_no_task_running() {
 }
 
 fn tab_does_not_submit_for_bang_shell_command() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
     composer.set_task_running(false);
@@ -1742,10 +1595,6 @@ fn tab_does_not_submit_for_bang_shell_command() {
 }
 
 fn slash_mention_dispatches_command_and_inserts_at() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -1761,10 +1610,6 @@ fn slash_mention_dispatches_command_and_inserts_at() {
 }
 
 fn slash_plan_args_preserve_text_elements() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
     composer.set_collaboration_modes_enabled(true);
@@ -1807,10 +1652,6 @@ fn goal_multiline_and_large_paste_are_prepared_as_arguments() {
     assert!(elements.is_empty());
 }
 fn file_completion_preserves_large_paste_placeholder_elements() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -1841,25 +1682,14 @@ fn file_completion_preserves_large_paste_placeholder_elements() {
     let (result, _needs_redraw) =
         composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
-    match result {
-        InputResult::Submitted {
-            text,
-            text_elements,
-        } => {
-            assert_eq!(text, format!("{large} src/main.rs"));
-            assert!(text_elements.is_empty());
-        }
-        _ => panic!("expected Submitted"),
-    }
+    let (text, text_elements) = submitted(result);
+    assert_eq!(text, format!("{large} src/main.rs"));
+    assert!(text_elements.is_empty());
 }
 
 /// Behavior: multiple paste operations can coexist; placeholders should be expanded to their
 /// original content on submission.
 fn test_multiple_pastes_submission() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -1918,18 +1748,13 @@ fn test_multiple_pastes_submission() {
 
     // Submit and verify final expansion
     let (result, _) = composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    if let InputResult::Submitted { text, .. } = result {
-        assert_eq!(text, format!("{} and {}", test_cases[0].0, test_cases[2].0));
-    } else {
-        panic!("expected Submitted");
-    }
+    assert_eq!(
+        submitted(result).0,
+        format!("{} and {}", test_cases[0].0, test_cases[2].0)
+    );
 }
 
 fn test_placeholder_deletion() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -1992,10 +1817,6 @@ fn test_placeholder_deletion() {
 /// Behavior: if multiple large pastes share the same placeholder label (same char count),
 /// deleting one placeholder removes only its corresponding `pending_pastes` entry.
 fn deleting_duplicate_length_pastes_removes_only_target() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -2023,10 +1844,6 @@ fn deleting_duplicate_length_pastes_removes_only_target() {
 /// Behavior: large-paste placeholder numbering does not get reused after deletion, so a new
 /// paste of the same length gets a new unique placeholder label.
 fn large_paste_numbering_does_not_reuse_after_deletion() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -2055,10 +1872,6 @@ fn large_paste_numbering_does_not_reuse_after_deletion() {
 }
 
 fn test_partial_placeholder_deletion() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -2105,24 +1918,9 @@ fn attach_image_and_submit_includes_local_image_paths() {
     composer.attach_image(path.clone());
     composer.handle_paste(" hi".into());
     let (result, _) = composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match result {
-        InputResult::Submitted {
-            text,
-            text_elements,
-        } => {
-            assert_eq!(text, "[Image #1] hi");
-            assert_eq!(text_elements.len(), 1);
-            assert_eq!(text_elements[0].placeholder(&text), Some("[Image #1]"));
-            assert_eq!(
-                text_elements[0].byte_range,
-                ByteRange {
-                    start: 0,
-                    end: "[Image #1]".len()
-                }
-            );
-        }
-        _ => panic!("expected Submitted"),
-    }
+    let (text, text_elements) = submitted(result);
+    assert_eq!(text, "[Image #1] hi");
+    assert_single_image_element(&text, &text_elements, 0);
     let imgs = composer.take_recent_submission_images();
     assert_eq!(vec![path], imgs);
 }
@@ -2261,25 +2059,10 @@ fn large_paste_preserves_image_text_elements_on_submit() {
     composer.attach_image(path.clone());
 
     let (result, _) = composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match result {
-        InputResult::Submitted {
-            text,
-            text_elements,
-        } => {
-            let expected = format!("{large_content} [Image #1]");
-            assert_eq!(text, expected);
-            assert_eq!(text_elements.len(), 1);
-            assert_eq!(text_elements[0].placeholder(&text), Some("[Image #1]"));
-            assert_eq!(
-                text_elements[0].byte_range,
-                ByteRange {
-                    start: large_content.len() + 1,
-                    end: large_content.len() + 1 + "[Image #1]".len(),
-                }
-            );
-        }
-        _ => panic!("expected Submitted"),
-    }
+    let (text, text_elements) = submitted(result);
+    let expected = format!("{large_content} [Image #1]");
+    assert_eq!(text, expected);
+    assert_single_image_element(&text, &text_elements, large_content.len() + 1);
     let imgs = composer.take_recent_submission_images();
     assert_eq!(vec![path], imgs);
 }
@@ -2295,25 +2078,10 @@ fn large_paste_with_leading_whitespace_trims_and_shifts_elements() {
     composer.attach_image(path.clone());
 
     let (result, _) = composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match result {
-        InputResult::Submitted {
-            text,
-            text_elements,
-        } => {
-            let trimmed = large_content.trim().to_string();
-            assert_eq!(text, format!("{trimmed} [Image #1]"));
-            assert_eq!(text_elements.len(), 1);
-            assert_eq!(text_elements[0].placeholder(&text), Some("[Image #1]"));
-            assert_eq!(
-                text_elements[0].byte_range,
-                ByteRange {
-                    start: trimmed.len() + 1,
-                    end: trimmed.len() + 1 + "[Image #1]".len(),
-                }
-            );
-        }
-        _ => panic!("expected Submitted"),
-    }
+    let (text, text_elements) = submitted(result);
+    let trimmed = large_content.trim().to_string();
+    assert_eq!(text, format!("{trimmed} [Image #1]"));
+    assert_single_image_element(&text, &text_elements, trimmed.len() + 1);
     let imgs = composer.take_recent_submission_images();
     assert_eq!(vec![path], imgs);
 }
@@ -2329,25 +2097,10 @@ fn pasted_crlf_normalizes_newlines_for_elements() {
     composer.attach_image(path.clone());
 
     let (result, _) = composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match result {
-        InputResult::Submitted {
-            text,
-            text_elements,
-        } => {
-            assert_eq!(text, "line1\nline2\n [Image #1]");
-            assert!(!text.contains('\r'));
-            assert_eq!(text_elements.len(), 1);
-            assert_eq!(text_elements[0].placeholder(&text), Some("[Image #1]"));
-            assert_eq!(
-                text_elements[0].byte_range,
-                ByteRange {
-                    start: "line1\nline2\n ".len(),
-                    end: "line1\nline2\n [Image #1]".len(),
-                }
-            );
-        }
-        _ => panic!("expected Submitted"),
-    }
+    let (text, text_elements) = submitted(result);
+    assert_eq!(text, "line1\nline2\n [Image #1]");
+    assert!(!text.contains('\r'));
+    assert_single_image_element(&text, &text_elements, "line1\nline2\n ".len());
     let imgs = composer.take_recent_submission_images();
     assert_eq!(vec![path], imgs);
 }
@@ -2375,16 +2128,9 @@ fn suppressed_submission_restores_pending_paste_payload() {
     composer.textarea.set_cursor(0);
     composer.textarea.insert_str(" ");
     let (result, _) = composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match result {
-        InputResult::Submitted {
-            text,
-            text_elements,
-        } => {
-            assert_eq!(text, format!("/unknown {large_content}"));
-            assert!(text_elements.is_empty());
-        }
-        _ => panic!("expected Submitted"),
-    }
+    let (text, text_elements) = submitted(result);
+    assert_eq!(text, format!("/unknown {large_content}"));
+    assert!(text_elements.is_empty());
     assert!(composer.pending_pastes.is_empty());
 }
 
@@ -2394,24 +2140,9 @@ fn attach_image_without_text_submits_empty_text_and_images() {
     let path = PathBuf::from("/tmp/image2.png");
     composer.attach_image(path.clone());
     let (result, _) = composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match result {
-        InputResult::Submitted {
-            text,
-            text_elements,
-        } => {
-            assert_eq!(text, "[Image #1]");
-            assert_eq!(text_elements.len(), 1);
-            assert_eq!(text_elements[0].placeholder(&text), Some("[Image #1]"));
-            assert_eq!(
-                text_elements[0].byte_range,
-                ByteRange {
-                    start: 0,
-                    end: "[Image #1]".len()
-                }
-            );
-        }
-        _ => panic!("expected Submitted"),
-    }
+    let (text, text_elements) = submitted(result);
+    assert_eq!(text, "[Image #1]");
+    assert_single_image_element(&text, &text_elements, 0);
     let imgs = composer.take_recent_submission_images();
     assert_eq!(imgs.len(), 1);
     assert_eq!(imgs[0], path);
@@ -2462,10 +2193,6 @@ fn image_placeholder_backspace_behaves_like_text_placeholder() {
 }
 
 fn backspace_with_multibyte_text_before_placeholder_does_not_panic() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -2532,10 +2259,6 @@ fn deleting_one_of_duplicate_image_placeholders_removes_one_entry() {
 }
 
 fn deleting_reordered_image_one_renumbers_text_in_place() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -2587,10 +2310,6 @@ fn deleting_reordered_image_one_renumbers_text_in_place() {
 }
 
 fn deleting_first_text_element_renumbers_following_text_element() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -2690,34 +2409,27 @@ fn custom_prompt_submission_accepts_quoted_values() {
     );
 }
 
+fn assert_review_image_element(text_elements: Vec<TextElement>, placeholder: String) {
+    assert_eq!(
+        text_elements,
+        vec![TextElement::new(
+            ByteRange {
+                start: "Review ".len(),
+                end: "Review ".len() + placeholder.len(),
+            },
+            Some(placeholder),
+        )]
+    );
+}
+
 fn assert_submitted_review_with_image_placeholder(result: InputResult) {
-    match result {
-        InputResult::Submitted {
-            text,
-            text_elements,
-        } => {
-            let placeholder = local_image_label_text(1);
-            assert_eq!(text, format!("Review {placeholder}"));
-            assert_eq!(
-                text_elements,
-                vec![TextElement::new(
-                    ByteRange {
-                        start: "Review ".len(),
-                        end: "Review ".len() + placeholder.len(),
-                    },
-                    Some(placeholder),
-                )]
-            );
-        }
-        _ => panic!("expected Submitted"),
-    }
+    let (text, text_elements) = submitted(result);
+    let placeholder = local_image_label_text(1);
+    assert_eq!(text, format!("Review {placeholder}"));
+    assert_review_image_element(text_elements, placeholder);
 }
 
 fn custom_prompt_submission_preserves_image_placeholder_unquoted() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -2736,10 +2448,6 @@ fn custom_prompt_submission_preserves_image_placeholder_unquoted() {
 }
 
 fn custom_prompt_submission_preserves_image_placeholder_quoted() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -2759,10 +2467,6 @@ fn custom_prompt_submission_preserves_image_placeholder_quoted() {
 }
 
 fn custom_prompt_submission_drops_unused_image_arg() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -2777,26 +2481,15 @@ fn custom_prompt_submission_drops_unused_image_arg() {
 
     let (result, _needs_redraw) =
         composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match result {
-        InputResult::Submitted {
-            text,
-            text_elements,
-        } => {
-            assert_eq!(text, "Review changes");
-            assert!(text_elements.is_empty());
-        }
-        _ => panic!("expected Submitted"),
-    }
+    let (text, text_elements) = submitted(result);
+    assert_eq!(text, "Review changes");
+    assert!(text_elements.is_empty());
     assert!(composer.take_recent_submission_images().is_empty());
 }
 
 /// Behavior: selecting a custom prompt that includes a large paste placeholder should expand
 /// to the full pasted content before submission.
 fn custom_prompt_with_large_paste_expands_correctly() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -2846,10 +2539,6 @@ fn custom_prompt_with_large_paste_expands_correctly() {
 }
 
 fn custom_prompt_with_large_paste_and_image_preserves_elements() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -2867,26 +2556,10 @@ fn custom_prompt_with_large_paste_and_image_preserves_elements() {
 
     let (result, _needs_redraw) =
         composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match result {
-        InputResult::Submitted {
-            text,
-            text_elements,
-        } => {
-            let placeholder = local_image_label_text(1);
-            assert_eq!(text, format!("Review {placeholder}\n\n{large_content}"));
-            assert_eq!(
-                text_elements,
-                vec![TextElement::new(
-                    ByteRange {
-                        start: "Review ".len(),
-                        end: "Review ".len() + placeholder.len(),
-                    },
-                    Some(placeholder),
-                )]
-            );
-        }
-        _ => panic!("expected Submitted"),
-    }
+    let (text, text_elements) = submitted(result);
+    let placeholder = local_image_label_text(1);
+    assert_eq!(text, format!("Review {placeholder}\n\n{large_content}"));
+    assert_review_image_element(text_elements, placeholder);
 }
 
 fn assert_submits_as_text_without_events(input: &str, expected: &str) {
@@ -2898,11 +2571,7 @@ fn assert_submits_as_text_without_events(input: &str, expected: &str) {
     let (result, _needs_redraw) =
         composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
-    if let InputResult::Submitted { text, .. } = result {
-        assert_eq!(text, expected);
-    } else {
-        panic!("expected Submitted");
-    }
+    assert_eq!(submitted(result).0, expected);
     assert!(composer.textarea.is_empty());
     assert_no_app_event(&mut rx);
 }
@@ -3222,10 +2891,6 @@ fn custom_prompt_reuses_arguments_join() {
 /// Behavior: the first fast ASCII character is held briefly to avoid flicker; if no burst
 /// follows, it should eventually flush as normal typed input (not as a paste).
 fn pending_first_ascii_char_flushes_as_typed() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -3243,10 +2908,6 @@ fn pending_first_ascii_char_flushes_as_typed() {
 /// Behavior: fast "paste-like" ASCII input should buffer and then flush as a single paste. If
 /// the payload is small, it should insert directly (no placeholder).
 fn burst_paste_fast_small_buffers_and_flushes_on_stop() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -3329,10 +2990,6 @@ fn humanlike_typing_1000_chars_appears_live_no_placeholder() {
 }
 
 fn slash_popup_not_activated_for_slash_space_text_history_like_input() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 
@@ -3393,7 +3050,7 @@ fn slash_popup_activated_for_bare_slash_and_valid_prefixes() {
     );
 }
 
-fn external_edit_rebuilds_attachments_and_pending_placeholder_state() {
+fn composer_with_image_placeholder() -> (ChatComposer, String) {
     let mut composer = default_composer(make_app_event_sender());
     let placeholder = local_image_label_text(1);
     composer.textarea.insert_element(&placeholder);
@@ -3401,6 +3058,11 @@ fn external_edit_rebuilds_attachments_and_pending_placeholder_state() {
         placeholder: placeholder.clone(),
         path: PathBuf::from("img.png"),
     });
+    (composer, placeholder)
+}
+
+fn external_edit_rebuilds_attachments_and_pending_placeholder_state() {
+    let (mut composer, placeholder) = composer_with_image_placeholder();
     composer
         .pending_pastes
         .push(("[Pasted]".to_string(), "data".to_string()));
@@ -3416,13 +3078,7 @@ fn external_edit_rebuilds_attachments_and_pending_placeholder_state() {
     assert_eq!(composer.attached_images[0].placeholder, placeholder);
     assert_eq!(composer.textarea.cursor(), composer.current_text().len());
 
-    let mut composer = default_composer(make_app_event_sender());
-    let placeholder = local_image_label_text(1);
-    composer.textarea.insert_element(&placeholder);
-    composer.attached_images.push(AttachedImage {
-        placeholder: placeholder.clone(),
-        path: PathBuf::from("img.png"),
-    });
+    let (mut composer, _) = composer_with_image_placeholder();
     composer.apply_external_edit("No images here".to_string());
     assert_eq!(composer.current_text(), "No images here".to_string());
     assert!(composer.attached_images.is_empty());
@@ -3453,13 +3109,7 @@ fn external_edit_rebuilds_attachments_and_pending_placeholder_state() {
         "placeholder should expand to actual text"
     );
 
-    let mut composer = default_composer(make_app_event_sender());
-    let placeholder = local_image_label_text(1);
-    composer.textarea.insert_element(&placeholder);
-    composer.attached_images.push(AttachedImage {
-        placeholder: placeholder.clone(),
-        path: PathBuf::from("img.png"),
-    });
+    let (mut composer, placeholder) = composer_with_image_placeholder();
     composer.apply_external_edit(format!("{placeholder} extra {placeholder}"));
     assert_eq!(
         composer.current_text(),
@@ -3564,10 +3214,6 @@ fn delete_selected_remote_image_relabels_local_placeholders() {
 }
 
 fn input_disabled_ignores_keypresses_and_hides_cursor() {
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-
     let sender = make_app_event_sender();
     let mut composer = default_composer(sender);
 

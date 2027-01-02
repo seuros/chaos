@@ -309,7 +309,10 @@ WHERE id = ? AND status = ?
         Ok(result.rows_affected() > 0)
     }
 
-    async fn get_minion_job_status(&self, job_id: &str) -> anyhow::Result<MinionJobStatus> {
+    async fn stored_minion_job_status(
+        &self,
+        job_id: &str,
+    ) -> anyhow::Result<Option<MinionJobStatus>> {
         let row = sqlx::query(
             r#"
 SELECT status FROM agent_jobs WHERE id = ?
@@ -318,27 +321,21 @@ SELECT status FROM agent_jobs WHERE id = ?
         .bind(job_id)
         .fetch_optional(self.pool.as_ref())
         .await?;
-        let row = row.ok_or_else(|| anyhow::anyhow!("minion job {job_id} not found"))?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
         let status: String = row.try_get("status")?;
-        MinionJobStatus::parse(status.as_str())
+        MinionJobStatus::parse(status.as_str()).map(Some)
+    }
+
+    async fn get_minion_job_status(&self, job_id: &str) -> anyhow::Result<MinionJobStatus> {
+        self.stored_minion_job_status(job_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("minion job {job_id} not found"))
     }
 
     pub(crate) async fn is_minion_job_cancelled(&self, job_id: &str) -> anyhow::Result<bool> {
-        let row = sqlx::query(
-            r#"
-SELECT status
-FROM agent_jobs
-WHERE id = ?
-            "#,
-        )
-        .bind(job_id)
-        .fetch_optional(self.pool.as_ref())
-        .await?;
-        let Some(row) = row else {
-            return Ok(false);
-        };
-        let status: String = row.try_get("status")?;
-        Ok(MinionJobStatus::parse(status.as_str())? == MinionJobStatus::Cancelled)
+        Ok(self.stored_minion_job_status(job_id).await? == Some(MinionJobStatus::Cancelled))
     }
 
     pub(crate) async fn mark_minion_job_item_running_with_thread(

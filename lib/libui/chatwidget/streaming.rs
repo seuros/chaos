@@ -334,11 +334,7 @@ impl ChatWidget {
 
         if self.stream_controller.is_none() {
             if self.needs_final_message_separator && self.had_work_activity {
-                let elapsed_seconds = self
-                    .bottom_pane
-                    .status_widget()
-                    .map(crate::status_indicator_widget::StatusIndicatorWidget::elapsed_seconds)
-                    .map(|current| self.worked_elapsed_from(current));
+                let elapsed_seconds = self.worked_elapsed_now();
                 self.add_to_history(history_cell::FinalMessageSeparator::new(
                     elapsed_seconds,
                     /*runtime_metrics*/ None,
@@ -360,6 +356,13 @@ impl ChatWidget {
             self.run_catch_up_commit_tick();
         }
         self.request_redraw();
+    }
+
+    pub(super) fn worked_elapsed_now(&mut self) -> Option<u64> {
+        self.bottom_pane
+            .status_widget()
+            .map(crate::status_indicator_widget::StatusIndicatorWidget::elapsed_seconds)
+            .map(|current| self.worked_elapsed_from(current))
     }
 
     pub(super) fn worked_elapsed_from(&mut self, current_elapsed: u64) -> u64 {

@@ -26,6 +26,13 @@ fn limits(
     }
 }
 
+fn latest_limit_id(state: &SessionState) -> Option<String> {
+    state
+        .latest_rate_limits
+        .as_ref()
+        .and_then(|v| v.limit_id.clone())
+}
+
 #[tokio::test]
 async fn set_rate_limits_defaults_limit_id_to_codex_when_missing() {
     let session_configuration = make_session_configuration_for_tests().await;
@@ -36,13 +43,7 @@ async fn set_rate_limits_defaults_limit_id_to_codex_when_missing() {
         limits(None, Some(window(12.0, 60, 100)), None),
     );
 
-    assert_eq!(
-        state
-            .latest_rate_limits
-            .as_ref()
-            .and_then(|v| v.limit_id.clone()),
-        Some("chaos".to_string())
-    );
+    assert_eq!(latest_limit_id(&state), Some("chaos".to_string()));
 }
 
 #[tokio::test]
@@ -62,13 +63,7 @@ async fn set_rate_limits_defaults_to_codex_when_limit_id_missing_after_other_buc
         limits(None, Some(window(30.0, 60, 300)), None),
     );
 
-    assert_eq!(
-        state
-            .latest_rate_limits
-            .as_ref()
-            .and_then(|v| v.limit_id.clone()),
-        Some("chaos".to_string())
-    );
+    assert_eq!(latest_limit_id(&state), Some("chaos".to_string()));
 }
 
 #[tokio::test]

@@ -1,13 +1,10 @@
 use anyhow::Context;
 use anyhow::Result;
 use chaos_test_fixtures::TEST_MODEL;
-use core_test_support::responses::ev_assistant_message;
-use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
-use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_sequence;
-use core_test_support::responses::sse;
 use core_test_support::skip_if_no_network;
+use core_test_support::sse_final_message;
+use core_test_support::sse_function_call;
 use core_test_support::test_chaos::TestChaosHarness;
 use core_test_support::test_chaos::test_chaos;
 use serde_json::json;
@@ -21,15 +18,8 @@ async fn run_tool_turn(
     args: serde_json::Value,
 ) -> Result<String> {
     let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, tool_name, &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, tool_name, &args)?,
+        sse_final_message("msg-1", "done", "resp-2"),
     ];
     mount_sse_sequence(harness.server(), responses).await;
 

@@ -1,58 +1,11 @@
 use super::*;
-use chaos_ipc::protocol::{Op, Submission};
 use rama::futures::FutureExt;
-use serde_json::json;
-
-async fn runner(
-    session: &Arc<Session>,
-) -> (
-    async_channel::Sender<crate::chaos::Submitted>,
-    AbortOnDropHandle<()>,
-) {
-    let (tx, rx) = async_channel::bounded(8);
-    let task = AbortOnDropHandle::new(tokio::spawn(
-        crate::chaos::submission_loop::submission_loop(
-            session.clone(),
-            session.get_config().await,
-            rx,
-        ),
-    ));
-    (tx, task)
-}
-
-async fn shutdown(tx: async_channel::Sender<crate::chaos::Submitted>, task: AbortOnDropHandle<()>) {
-    tx.send(crate::chaos::Submitted::from(Submission {
-        id: "shutdown".into(),
-        op: Op::Shutdown,
-        trace: None,
-    }))
-    .await
-    .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), task)
-        .await
-        .unwrap()
-        .unwrap();
-}
-
-async fn idle(session: &Arc<Session>) {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while session.active_turn.lock().await.is_some() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
-}
 
 #[tokio::test]
 async fn idle_admission_registers_real_policy_context_without_model_turn() -> anyhow::Result<()> {
     let (session, base) = make_session_and_context().await;
     let session = Arc::new(session);
-    session.services.tool_group_catalog.set_groups_enabled(
-        &session.services.tool_group_state,
-        [crate::tools::groups::WORKFLOWS],
-        true,
-    )?;
+    enable_workflows(&session)?;
     let (tx, task) = runner(&session).await;
     let scope = session.services.workflow_control.open("owner").await?;
     let turn = &scope.0.invocation.turn;
@@ -72,16 +25,7 @@ async fn idle_admission_registers_real_policy_context_without_model_turn() -> an
     let server = Server::builder("test", "1").build();
     let logger = server.logger_for_session("owner");
     for _ in 0..2 {
-        let result = scope
-            .run(ExecutionContext::new(
-                json!({"tree":{
-                    "type":"condition","id":"check","pointer":"/input","predicate":{"op":"exists"}
-                }}),
-                &owner,
-                &logger,
-            ))
-            .await?
-            .into_payload();
+        let result = run_condition(&scope, &owner, &logger).await?.into_payload();
         assert_eq!(result["status"]["outcome"], "success");
         let retained = scope
             .status(ExecutionContext::new(

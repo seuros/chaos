@@ -29,6 +29,7 @@ use mcp_test_support::create_mock_responses_server;
 
 use super::DEFAULT_READ_TIMEOUT;
 use super::request;
+use super::response;
 
 /// Test that patch approval triggers an elicitation request to the MCP and that
 /// sending the approval applies the patch, as expected.
@@ -156,11 +157,8 @@ async fn chaos_tool_passes_base_instructions() -> anyhow::Result<()> {
         })
         .await?;
 
-    let chaos_response = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp_process.read_stream_until_response_message(RequestId::Number(chaos_request_id.into())),
-    )
-    .await??;
+    let chaos_response =
+        response(&mut mcp_process, RequestId::Number(chaos_request_id.into())).await?;
     let result = chaos_response
         .result
         .as_ref()
@@ -303,11 +301,7 @@ async fn assert_tool_response_content(
     process_id: chaos_ipc::ProcessId,
     content: &str,
 ) -> anyhow::Result<()> {
-    let chaos_response = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp_process.read_stream_until_response_message(RequestId::Number(chaos_request_id.into())),
-    )
-    .await??;
+    let chaos_response = response(mcp_process, RequestId::Number(chaos_request_id.into())).await?;
     assert_eq!(serde_json::to_value(chaos_response.jsonrpc)?, json!("2.0"));
     assert_eq!(chaos_response.id, Some(json!(chaos_request_id)));
     assert!(chaos_response.error.is_none());

@@ -137,18 +137,23 @@ pub(super) fn approval_footer_hint(request: &ApprovalRequest) -> Line<'static> {
     Line::from(spans)
 }
 
+fn process_label_lines(process_label: &Option<String>) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    if let Some(process_label) = process_label {
+        lines.push(Line::from(vec![
+            "Process: ".into(),
+            process_label.clone().bold(),
+        ]));
+        lines.push(Line::from(""));
+    }
+    lines
+}
+
 fn process_and_reason_lines(
     process_label: &Option<String>,
     reason: &Option<String>,
 ) -> Vec<Line<'static>> {
-    let mut header: Vec<Line<'static>> = Vec::new();
-    if let Some(process_label) = process_label {
-        header.push(Line::from(vec![
-            "Process: ".into(),
-            process_label.clone().bold(),
-        ]));
-        header.push(Line::from(""));
-    }
+    let mut header = process_label_lines(process_label);
     if let Some(reason) = reason {
         header.push(Line::from(vec!["Reason: ".into(), reason.clone().italic()]));
         header.push(Line::from(""));
@@ -238,14 +243,7 @@ pub(super) fn build_header(request: &ApprovalRequest) -> Box<dyn Renderable> {
             url,
             ..
         } => {
-            let mut lines = Vec::new();
-            if let Some(process_label) = process_label {
-                lines.push(Line::from(vec![
-                    "Process: ".into(),
-                    process_label.clone().bold(),
-                ]));
-                lines.push(Line::from(""));
-            }
+            let mut lines = process_label_lines(process_label);
             lines.extend([
                 Line::from(vec!["Server: ".into(), server_name.clone().bold()]),
                 Line::from(""),
@@ -409,47 +407,32 @@ pub(super) fn permissions_options() -> Vec<ApprovalOption> {
 }
 
 pub(super) fn elicitation_options(is_url_mode: bool) -> Vec<ApprovalOption> {
-    if is_url_mode {
-        vec![
-            ApprovalOption {
-                label: "Yes, open the link in my browser".to_string(),
-                decision: ApprovalDecision::McpElicitation(ElicitationAction::Accept),
-                display_shortcut: None,
-                additional_shortcuts: vec![key_hint::plain(KeyCode::Char('y'))],
-            },
-            ApprovalOption {
-                label: "No, don't open it".to_string(),
-                decision: ApprovalDecision::McpElicitation(ElicitationAction::Decline),
-                display_shortcut: None,
-                additional_shortcuts: vec![key_hint::plain(KeyCode::Char('n'))],
-            },
-            ApprovalOption {
-                label: "Cancel this request".to_string(),
-                decision: ApprovalDecision::McpElicitation(ElicitationAction::Cancel),
-                display_shortcut: Some(key_hint::plain(KeyCode::Esc)),
-                additional_shortcuts: vec![key_hint::plain(KeyCode::Char('c'))],
-            },
-        ]
+    let (accept_label, decline_label) = if is_url_mode {
+        ("Yes, open the link in my browser", "No, don't open it")
     } else {
-        vec![
-            ApprovalOption {
-                label: "Yes, provide the requested info".to_string(),
-                decision: ApprovalDecision::McpElicitation(ElicitationAction::Accept),
-                display_shortcut: None,
-                additional_shortcuts: vec![key_hint::plain(KeyCode::Char('y'))],
-            },
-            ApprovalOption {
-                label: "No, but continue without it".to_string(),
-                decision: ApprovalDecision::McpElicitation(ElicitationAction::Decline),
-                display_shortcut: None,
-                additional_shortcuts: vec![key_hint::plain(KeyCode::Char('n'))],
-            },
-            ApprovalOption {
-                label: "Cancel this request".to_string(),
-                decision: ApprovalDecision::McpElicitation(ElicitationAction::Cancel),
-                display_shortcut: Some(key_hint::plain(KeyCode::Esc)),
-                additional_shortcuts: vec![key_hint::plain(KeyCode::Char('c'))],
-            },
-        ]
-    }
+        (
+            "Yes, provide the requested info",
+            "No, but continue without it",
+        )
+    };
+    vec![
+        ApprovalOption {
+            label: accept_label.to_string(),
+            decision: ApprovalDecision::McpElicitation(ElicitationAction::Accept),
+            display_shortcut: None,
+            additional_shortcuts: vec![key_hint::plain(KeyCode::Char('y'))],
+        },
+        ApprovalOption {
+            label: decline_label.to_string(),
+            decision: ApprovalDecision::McpElicitation(ElicitationAction::Decline),
+            display_shortcut: None,
+            additional_shortcuts: vec![key_hint::plain(KeyCode::Char('n'))],
+        },
+        ApprovalOption {
+            label: "Cancel this request".to_string(),
+            decision: ApprovalDecision::McpElicitation(ElicitationAction::Cancel),
+            display_shortcut: Some(key_hint::plain(KeyCode::Esc)),
+            additional_shortcuts: vec![key_hint::plain(KeyCode::Char('c'))],
+        },
+    ]
 }

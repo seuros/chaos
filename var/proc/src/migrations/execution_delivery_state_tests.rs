@@ -5,7 +5,7 @@ use outbox_machines::{Claimed, Outbox, State, Stored};
 use pretty_assertions::assert_eq;
 use sqlx::Connection;
 
-use super::{POSTGRES_STATE_MIGRATOR, STATE_MIGRATOR, postgres_schema_before, sqlite_before};
+use super::{STATE_MIGRATOR, postgres_schema_before, postgres_upgrade_step, sqlite_before};
 
 const SQLITE_VERSION: i64 = 42;
 const POSTGRES_VERSION: i64 = 41;
@@ -184,14 +184,7 @@ async fn postgres_legacy_deliveries_load_as_outbox_records() -> anyhow::Result<(
             .execute(&mut *tx)
             .await?;
     }
-    let upgrade = POSTGRES_STATE_MIGRATOR
-        .migrations
-        .iter()
-        .find(|step| step.version == POSTGRES_VERSION)
-        .expect("upgrade migration");
-    sqlx::raw_sql(upgrade.sql.as_str())
-        .execute(&mut *tx)
-        .await?;
+    postgres_upgrade_step(&mut tx, POSTGRES_VERSION).await?;
     let rows: Vec<Migrated> = sqlx::query_as(SELECT).fetch_all(&mut *tx).await?;
     check(&rows);
     tx.rollback().await?;

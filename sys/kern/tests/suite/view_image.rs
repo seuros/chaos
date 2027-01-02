@@ -13,27 +13,34 @@ use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::SandboxPolicy;
 use chaos_ipc::user_input::UserInput;
 use chaos_kern::ChaosAuth;
-use chaos_kern::test_support::text_input;
+use chaos_kern::Process;
+use core_test_support::mount_call_then_done;
 use core_test_support::responses;
+use core_test_support::responses::ResponseMock;
+use core_test_support::responses::ResponsesRequest;
 use core_test_support::responses::ev_assistant_message;
-use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
-use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_models_once;
-use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
+use core_test_support::sse_with_event;
+use core_test_support::submit_root_turn;
 use core_test_support::test_chaos::TestChaos;
 use core_test_support::test_chaos::test_chaos;
 use core_test_support::user_turn;
 use core_test_support::wait_for_completion;
+use core_test_support::wait_for_completion_within;
 use core_test_support::wait_for_event_with_timeout;
+use image::DynamicImage;
 use image::GenericImageView;
 use image::ImageBuffer;
 use image::Rgba;
 use image::load_from_memory;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
+use std::path::Path;
+use std::path::PathBuf;
+use tempfile::TempDir;
 use tokio::time::Duration;
 use wiremock::BodyPrintLimit;
 use wiremock::MockServer;
@@ -69,6 +76,102 @@ fn find_image_message(body: &Value) -> Option<&Value> {
     image_messages(body).into_iter().next()
 }
 
+fn workspace_file_path(cwd: &TempDir, rel_path: &str) -> std::io::Result<PathBuf> {
+    let abs_path = cwd.path().join(rel_path);
+    if let Some(parent) = abs_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    Ok(abs_path)
+}
+
+fn save_large_image(
+    cwd: &TempDir,
+    rel_path: &str,
+    rgba: [u8; 4],
+) -> anyhow::Result<(PathBuf, u32, u32)> {
+    let (width, height) = (2304, 864);
+    Ok((
+        save_image(cwd, rel_path, width, height, rgba)?,
+        width,
+        height,
+    ))
+}
+
+fn save_image(
+    cwd: &TempDir,
+    rel_path: &str,
+    width: u32,
+    height: u32,
+    rgba: [u8; 4],
+) -> anyhow::Result<PathBuf> {
+    let abs_path = workspace_file_path(cwd, rel_path)?;
+    let image = ImageBuffer::from_pixel(width, height, Rgba(rgba));
+    image.save(&abs_path)?;
+    Ok(abs_path)
+}
+
+async fn mount_view_image_call(
+    server: &MockServer,
+    call_id: &str,
+    arguments: &str,
+) -> ResponseMock {
+    mount_call_then_done(
+        server,
+        ev_function_call(call_id, "view_image", arguments),
+        ["resp-1", "msg-1", "resp-2"],
+    )
+    .await
+}
+
+async fn submit_local_image_turn(
+    chaos: &Process,
+    path: PathBuf,
+    cwd: &Path,
+    model: String,
+) -> chaos_kern::error::Result<String> {
+    chaos
+        .submit(user_turn(
+            vec![UserInput::LocalImage { path }],
+            cwd,
+            &SandboxPolicy::RootAccess,
+            model,
+        ))
+        .await
+}
+
+fn content_items(function_output: &Value) -> &Vec<Value> {
+    function_output
+        .get("output")
+        .and_then(Value::as_array)
+        .expect("function_call_output should be a content item array")
+}
+
+fn image_url_of(item: &Value) -> &str {
+    item.get("image_url")
+        .and_then(Value::as_str)
+        .expect("image_url present")
+}
+
+fn decode_image_url(image_url: &str) -> (&str, DynamicImage) {
+    let (prefix, encoded) = image_url
+        .split_once(',')
+        .expect("image url contains data prefix");
+    let decoded = BASE64_STANDARD
+        .decode(encoded)
+        .expect("image data decodes from base64 for request");
+    (
+        prefix,
+        load_from_memory(&decoded).expect("load resized image"),
+    )
+}
+
+fn output_text(request: &ResponsesRequest, call_id: &str) -> String {
+    request
+        .function_call_output_content_and_success(call_id)
+        .and_then(|(content, _)| content)
+        .expect("output text present")
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn user_turn_with_local_image_attaches_image() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
@@ -84,42 +187,22 @@ async fn user_turn_with_local_image_attaches_image() -> anyhow::Result<()> {
     } = test_chaos().build(&server).await?;
 
     let rel_path = "user-turn/example.png";
-    let abs_path = cwd.path().join(rel_path);
-    if let Some(parent) = abs_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let original_width = 2304;
-    let original_height = 864;
-    let image = ImageBuffer::from_pixel(original_width, original_height, Rgba([20u8, 40, 60, 255]));
-    image.save(&abs_path)?;
+    let (abs_path, original_width, original_height) =
+        save_large_image(&cwd, rel_path, [20, 40, 60, 255])?;
 
-    let response = sse(vec![
-        ev_response_created("resp-1"),
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-1"),
-    ]);
+    let response = sse_with_event("resp-1", ev_assistant_message("msg-1", "done"));
     let mock = responses::mount_sse_once(&server, response).await;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            vec![UserInput::LocalImage {
-                path: abs_path.clone(),
-            }],
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
-
-    wait_for_event_with_timeout(
+    submit_local_image_turn(
         &chaos,
-        |event| matches!(event, EventMsg::TurnComplete(_)),
-        // Empirically, image attachment can be slow in CI.
-        Duration::from_secs(10),
+        abs_path.clone(),
+        cwd.path(),
+        session_configured.model.clone(),
     )
-    .await;
+    .await?;
+
+    // Empirically, image attachment can be slow in CI.
+    wait_for_completion_within(&chaos, Duration::from_secs(10)).await;
 
     let body = mock.single_request().body_json();
     let image_message =
@@ -138,15 +221,8 @@ async fn user_turn_with_local_image_attaches_image() -> anyhow::Result<()> {
         })
         .expect("image_url present");
 
-    let (prefix, encoded) = image_url
-        .split_once(',')
-        .expect("image url contains data prefix");
+    let (prefix, resized) = decode_image_url(image_url);
     assert_eq!(prefix, "data:image/png;base64");
-
-    let decoded = BASE64_STANDARD
-        .decode(encoded)
-        .expect("image data decodes from base64 for request");
-    let resized = load_from_memory(&decoded).expect("load resized image");
     let (width, height) = resized.dimensions();
     assert!(width <= 2048);
     assert!(height <= 768);
@@ -171,41 +247,21 @@ async fn view_image_tool_attaches_local_image() -> anyhow::Result<()> {
     } = test_chaos().build(&server).await?;
 
     let rel_path = "assets/example.png";
-    let abs_path = cwd.path().join(rel_path);
-    if let Some(parent) = abs_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let original_width = 2304;
-    let original_height = 864;
-    let image = ImageBuffer::from_pixel(original_width, original_height, Rgba([255u8, 0, 0, 255]));
-    image.save(&abs_path)?;
+    let (abs_path, original_width, original_height) =
+        save_large_image(&cwd, rel_path, [255, 0, 0, 255])?;
 
     let call_id = "view-image-call";
     let arguments = serde_json::json!({ "path": rel_path }).to_string();
 
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
-        ev_function_call(call_id, "view_image", &arguments),
-        ev_completed("resp-1"),
-    ]);
-    responses::mount_sse_once(&server, first_response).await;
+    let mock = mount_view_image_call(&server, call_id, &arguments).await;
 
-    let second_response = sse(vec![
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-2"),
-    ]);
-    let mock = responses::mount_sse_once(&server, second_response).await;
-
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("please add the screenshot"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "please add the screenshot",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     let mut tool_event = None;
     wait_for_event_with_timeout(
@@ -238,10 +294,7 @@ async fn view_image_tool_attaches_local_image() -> anyhow::Result<()> {
     );
 
     let function_output = req.function_call_output(call_id);
-    let output_items = function_output
-        .get("output")
-        .and_then(Value::as_array)
-        .expect("function_call_output should be a content item array");
+    let output_items = content_items(&function_output);
     assert_eq!(
         output_items.len(),
         1,
@@ -252,20 +305,10 @@ async fn view_image_tool_attaches_local_image() -> anyhow::Result<()> {
         Some("input_image"),
         "view_image should return only an input_image content item"
     );
-    let image_url = output_items[0]
-        .get("image_url")
-        .and_then(Value::as_str)
-        .expect("image_url present");
+    let image_url = image_url_of(&output_items[0]);
 
-    let (prefix, encoded) = image_url
-        .split_once(',')
-        .expect("image url contains data prefix");
+    let (prefix, resized) = decode_image_url(image_url);
     assert_eq!(prefix, "data:image/png;base64");
-
-    let decoded = BASE64_STANDARD
-        .decode(encoded)
-        .expect("image data decodes from base64 for request");
-    let resized = load_from_memory(&decoded).expect("load resized image");
     let (resized_width, resized_height) = resized.dimensions();
     assert!(resized_width <= 2048);
     assert!(resized_height <= 768);
@@ -290,48 +333,26 @@ async fn view_image_tool_errors_clearly_for_unsupported_detail_values() -> anyho
     } = builder.build(&server).await?;
 
     let rel_path = "assets/unsupported-detail.png";
-    let abs_path = cwd.path().join(rel_path);
-    if let Some(parent) = abs_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let image = ImageBuffer::from_pixel(256, 128, Rgba([0u8, 80, 255, 255]));
-    image.save(&abs_path)?;
+    save_image(&cwd, rel_path, 256, 128, [0, 80, 255, 255])?;
 
     let call_id = "view-image-unsupported-detail";
     let arguments = serde_json::json!({ "path": rel_path, "detail": "low" }).to_string();
 
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
-        ev_function_call(call_id, "view_image", &arguments),
-        ev_completed("resp-1"),
-    ]);
-    responses::mount_sse_once(&server, first_response).await;
+    let mock = mount_view_image_call(&server, call_id, &arguments).await;
 
-    let second_response = sse(vec![
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-2"),
-    ]);
-    let mock = responses::mount_sse_once(&server, second_response).await;
-
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("please attach the image at low detail"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "please attach the image at low detail",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     wait_for_completion(&chaos).await;
 
     let req = mock.single_request();
     let body_with_tool_output = req.body_json();
-    let output_text = req
-        .function_call_output_content_and_success(call_id)
-        .and_then(|(content, _)| content)
-        .expect("output text present");
+    let output_text = output_text(&req, call_id);
     assert_eq!(
         output_text,
         "view_image.detail only supports `original`; omit `detail` for default resized behavior, got `low`"
@@ -360,64 +381,31 @@ async fn view_image_tool_treats_null_detail_as_omitted() -> anyhow::Result<()> {
     } = builder.build(&server).await?;
 
     let rel_path = "assets/null-detail.png";
-    let abs_path = cwd.path().join(rel_path);
-    if let Some(parent) = abs_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let original_width = 2304;
-    let original_height = 864;
-    let image = ImageBuffer::from_pixel(original_width, original_height, Rgba([0u8, 80, 255, 255]));
-    image.save(&abs_path)?;
+    let (_, original_width, original_height) = save_large_image(&cwd, rel_path, [0, 80, 255, 255])?;
 
     let call_id = "view-image-null-detail";
     let arguments = serde_json::json!({ "path": rel_path, "detail": null }).to_string();
 
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
-        ev_function_call(call_id, "view_image", &arguments),
-        ev_completed("resp-1"),
-    ]);
-    responses::mount_sse_once(&server, first_response).await;
+    let mock = mount_view_image_call(&server, call_id, &arguments).await;
 
-    let second_response = sse(vec![
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-2"),
-    ]);
-    let mock = responses::mount_sse_once(&server, second_response).await;
-
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("please attach the image with a null detail"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "please attach the image with a null detail",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     wait_for_completion(&chaos).await;
 
     let req = mock.single_request();
     let function_output = req.function_call_output(call_id);
-    let output_items = function_output
-        .get("output")
-        .and_then(Value::as_array)
-        .expect("function_call_output should be a content item array");
+    let output_items = content_items(&function_output);
     assert_eq!(output_items.len(), 1);
     assert_eq!(output_items[0].get("detail"), None);
-    let image_url = output_items[0]
-        .get("image_url")
-        .and_then(Value::as_str)
-        .expect("image_url present");
+    let image_url = image_url_of(&output_items[0]);
 
-    let (_, encoded) = image_url
-        .split_once(',')
-        .expect("image url contains data prefix");
-    let decoded = BASE64_STANDARD
-        .decode(encoded)
-        .expect("image data decodes from base64 for request");
-    let resized = load_from_memory(&decoded).expect("load resized image");
+    let (_, resized) = decode_image_url(image_url);
     let (width, height) = resized.dimensions();
     assert!(width <= 2048);
     assert!(height <= 768);
@@ -442,72 +430,33 @@ async fn view_image_tool_resizes_when_model_lacks_original_detail_support() -> a
     } = builder.build(&server).await?;
 
     let rel_path = "assets/original-example-lower-model.png";
-    let abs_path = cwd.path().join(rel_path);
-    if let Some(parent) = abs_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let original_width = 2304;
-    let original_height = 864;
-    let image = ImageBuffer::from_pixel(original_width, original_height, Rgba([0u8, 80, 255, 255]));
-    image.save(&abs_path)?;
+    let (_, original_width, original_height) = save_large_image(&cwd, rel_path, [0, 80, 255, 255])?;
 
     let call_id = "view-image-original-lower-model";
     let arguments = serde_json::json!({ "path": rel_path }).to_string();
 
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
-        ev_function_call(call_id, "view_image", &arguments),
-        ev_completed("resp-1"),
-    ]);
-    responses::mount_sse_once(&server, first_response).await;
+    let mock = mount_view_image_call(&server, call_id, &arguments).await;
 
-    let second_response = sse(vec![
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-2"),
-    ]);
-    let mock = responses::mount_sse_once(&server, second_response).await;
-
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("please add the screenshot"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
-
-    wait_for_event_with_timeout(
+    submit_root_turn(
         &chaos,
-        |event| matches!(event, EventMsg::TurnComplete(_)),
-        Duration::from_secs(10),
+        "please add the screenshot",
+        cwd.path(),
+        session_configured.model.clone(),
     )
-    .await;
+    .await?;
+
+    wait_for_completion_within(&chaos, Duration::from_secs(10)).await;
 
     let req = mock.single_request();
     let function_output = req.function_call_output(call_id);
-    let output_items = function_output
-        .get("output")
-        .and_then(Value::as_array)
-        .expect("function_call_output should be a content item array");
+    let output_items = content_items(&function_output);
     assert_eq!(output_items.len(), 1);
     assert_eq!(output_items[0].get("detail"), None);
 
-    let image_url = output_items[0]
-        .get("image_url")
-        .and_then(Value::as_str)
-        .expect("image_url present");
+    let image_url = image_url_of(&output_items[0]);
 
-    let (prefix, encoded) = image_url
-        .split_once(',')
-        .expect("image url contains data prefix");
+    let (prefix, resized) = decode_image_url(image_url);
     assert_eq!(prefix, "data:image/png;base64");
-
-    let decoded = BASE64_STANDARD
-        .decode(encoded)
-        .expect("image data decodes from base64 for request");
-    let resized = load_from_memory(&decoded).expect("load resized image");
     let (resized_width, resized_height) = resized.dimensions();
     assert!(resized_width <= 2048);
     assert!(resized_height <= 768);
@@ -533,69 +482,31 @@ async fn view_image_tool_does_not_force_original_resolution_with_capability_feat
     } = builder.build(&server).await?;
 
     let rel_path = "assets/original-example-capability-only.png";
-    let abs_path = cwd.path().join(rel_path);
-    if let Some(parent) = abs_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let original_width = 2304;
-    let original_height = 864;
-    let image = ImageBuffer::from_pixel(original_width, original_height, Rgba([0u8, 80, 255, 255]));
-    image.save(&abs_path)?;
+    let (_, original_width, original_height) = save_large_image(&cwd, rel_path, [0, 80, 255, 255])?;
 
     let call_id = "view-image-capability-only";
     let arguments = serde_json::json!({ "path": rel_path }).to_string();
 
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
-        ev_function_call(call_id, "view_image", &arguments),
-        ev_completed("resp-1"),
-    ]);
-    responses::mount_sse_once(&server, first_response).await;
+    let mock = mount_view_image_call(&server, call_id, &arguments).await;
 
-    let second_response = sse(vec![
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-2"),
-    ]);
-    let mock = responses::mount_sse_once(&server, second_response).await;
-
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("please add the screenshot"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
-
-    wait_for_event_with_timeout(
+    submit_root_turn(
         &chaos,
-        |event| matches!(event, EventMsg::TurnComplete(_)),
-        Duration::from_secs(10),
+        "please add the screenshot",
+        cwd.path(),
+        session_configured.model.clone(),
     )
-    .await;
+    .await?;
+
+    wait_for_completion_within(&chaos, Duration::from_secs(10)).await;
 
     let req = mock.single_request();
     let function_output = req.function_call_output(call_id);
-    let output_items = function_output
-        .get("output")
-        .and_then(Value::as_array)
-        .expect("function_call_output should be a content item array");
+    let output_items = content_items(&function_output);
     assert_eq!(output_items.len(), 1);
     assert_eq!(output_items[0].get("detail"), None);
-    let image_url = output_items[0]
-        .get("image_url")
-        .and_then(Value::as_str)
-        .expect("image_url present");
+    let image_url = image_url_of(&output_items[0]);
 
-    let (_, encoded) = image_url
-        .split_once(',')
-        .expect("image url contains data prefix");
-    let decoded = BASE64_STANDARD
-        .decode(encoded)
-        .expect("image data decodes from base64 for request");
-    let resized = load_from_memory(&decoded).expect("load resized image");
+    let (_, resized) = decode_image_url(image_url);
     let (resized_width, resized_height) = resized.dimensions();
     assert!(resized_width <= 2048);
     assert!(resized_height <= 768);
@@ -626,38 +537,21 @@ async fn view_image_tool_errors_when_path_is_directory() -> anyhow::Result<()> {
     let call_id = "view-image-directory";
     let arguments = serde_json::json!({ "path": rel_path }).to_string();
 
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
-        ev_function_call(call_id, "view_image", &arguments),
-        ev_completed("resp-1"),
-    ]);
-    responses::mount_sse_once(&server, first_response).await;
+    let mock = mount_view_image_call(&server, call_id, &arguments).await;
 
-    let second_response = sse(vec![
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-2"),
-    ]);
-    let mock = responses::mount_sse_once(&server, second_response).await;
-
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("please attach the folder"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "please attach the folder",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     wait_for_completion(&chaos).await;
 
     let req = mock.single_request();
     let body_with_tool_output = req.body_json();
-    let output_text = req
-        .function_call_output_content_and_success(call_id)
-        .and_then(|(content, _)| content)
-        .expect("output text present");
+    let output_text = output_text(&req, call_id);
     let expected_message = format!("image path `{}` is not a file", abs_path.display());
     assert_eq!(output_text, expected_message);
 
@@ -684,38 +578,21 @@ async fn view_image_tool_placeholder_for_non_image_files() -> anyhow::Result<()>
     } = test_chaos().build(&server).await?;
 
     let rel_path = "assets/example.json";
-    let abs_path = cwd.path().join(rel_path);
-    if let Some(parent) = abs_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+    let abs_path = workspace_file_path(&cwd, rel_path)?;
     std::fs::write(&abs_path, br#"{ "message": "hello" }"#)?;
 
     let call_id = "view-image-non-image";
     let arguments = serde_json::json!({ "path": rel_path }).to_string();
 
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
-        ev_function_call(call_id, "view_image", &arguments),
-        ev_completed("resp-1"),
-    ]);
-    responses::mount_sse_once(&server, first_response).await;
+    let mock = mount_view_image_call(&server, call_id, &arguments).await;
 
-    let second_response = sse(vec![
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-2"),
-    ]);
-    let mock = responses::mount_sse_once(&server, second_response).await;
-
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("please use the view_image tool to read the json file"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "please use the view_image tool to read the json file",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     wait_for_completion(&chaos).await;
 
@@ -763,38 +640,21 @@ async fn view_image_tool_errors_when_file_missing() -> anyhow::Result<()> {
     let call_id = "view-image-missing";
     let arguments = serde_json::json!({ "path": rel_path }).to_string();
 
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
-        ev_function_call(call_id, "view_image", &arguments),
-        ev_completed("resp-1"),
-    ]);
-    responses::mount_sse_once(&server, first_response).await;
+    let mock = mount_view_image_call(&server, call_id, &arguments).await;
 
-    let second_response = sse(vec![
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-2"),
-    ]);
-    let mock = responses::mount_sse_once(&server, second_response).await;
-
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            text_input("please attach the missing image"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "please attach the missing image",
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     wait_for_completion(&chaos).await;
 
     let req = mock.single_request();
     let body_with_tool_output = req.body_json();
-    let output_text = req
-        .function_call_output_content_and_success(call_id)
-        .and_then(|(content, _)| content)
-        .expect("output text present");
+    let output_text = output_text(&req, call_id);
     let expected_prefix = format!("unable to locate image at `{}`:", abs_path.display());
     assert!(
         output_text.starts_with(&expected_prefix),
@@ -876,44 +736,23 @@ async fn view_image_tool_returns_unsupported_message_for_text_only_model() -> an
         .await?;
 
     let rel_path = "assets/example.png";
-    let abs_path = cwd.path().join(rel_path);
-    if let Some(parent) = abs_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let image = ImageBuffer::from_pixel(20, 20, Rgba([255u8, 0, 0, 255]));
-    image.save(&abs_path)?;
+    save_image(&cwd, rel_path, 20, 20, [255, 0, 0, 255])?;
 
     let call_id = "view-image-unsupported-model";
     let arguments = serde_json::json!({ "path": rel_path }).to_string();
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
-        ev_function_call(call_id, "view_image", &arguments),
-        ev_completed("resp-1"),
-    ]);
-    responses::mount_sse_once(&server, first_response).await;
+    let mock = mount_view_image_call(&server, call_id, &arguments).await;
 
-    let second_response = sse(vec![
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-2"),
-    ]);
-    let mock = responses::mount_sse_once(&server, second_response).await;
-
-    chaos
-        .submit(user_turn(
-            text_input("please attach the image"),
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            model_slug.to_string(),
-        ))
-        .await?;
+    submit_root_turn(
+        &chaos,
+        "please attach the image",
+        cwd.path(),
+        model_slug.to_string(),
+    )
+    .await?;
 
     wait_for_completion(&chaos).await;
 
-    let output_text = mock
-        .single_request()
-        .function_call_output_content_and_success(call_id)
-        .and_then(|(content, _)| content)
-        .expect("output text present");
+    let output_text = output_text(&mock.single_request(), call_id);
     assert_eq!(
         output_text,
         "view_image is not allowed because you do not support image inputs"
@@ -941,11 +780,7 @@ async fn replaces_invalid_local_image_after_bad_request() -> anyhow::Result<()> 
     )
     .await;
 
-    let success_response = sse(vec![
-        ev_response_created("resp-2"),
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-2"),
-    ]);
+    let success_response = sse_with_event("resp-2", ev_assistant_message("msg-1", "done"));
 
     let completion_mock = responses::mount_sse_once(&server, success_response).await;
 
@@ -958,25 +793,15 @@ async fn replaces_invalid_local_image_after_bad_request() -> anyhow::Result<()> 
     } = test_chaos().build(&server).await?;
 
     let rel_path = "assets/poisoned.png";
-    let abs_path = cwd.path().join(rel_path);
-    if let Some(parent) = abs_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let image = ImageBuffer::from_pixel(1024, 512, Rgba([10u8, 20, 30, 255]));
-    image.save(&abs_path)?;
+    let abs_path = save_image(&cwd, rel_path, 1024, 512, [10, 20, 30, 255])?;
 
-    let session_model = session_configured.model.clone();
-
-    chaos
-        .submit(user_turn(
-            vec![UserInput::LocalImage {
-                path: abs_path.clone(),
-            }],
-            cwd.path(),
-            &SandboxPolicy::RootAccess,
-            session_model,
-        ))
-        .await?;
+    submit_local_image_turn(
+        &chaos,
+        abs_path.clone(),
+        cwd.path(),
+        session_configured.model.clone(),
+    )
+    .await?;
 
     wait_for_completion(&chaos).await;
 

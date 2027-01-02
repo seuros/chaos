@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde::Serialize;
 
 use crate::error::ReflexError;
+use crate::judgment::Verdict;
 
 const CHAT_COMPLETIONS_PATH: &str = "/chat/completions";
 const TOP_LOGPROBS: u8 = 5;
@@ -117,6 +118,15 @@ impl LocalChat {
 
     pub fn model(&self) -> &str {
         &self.model
+    }
+
+    pub(crate) async fn binary_verdict(
+        &self,
+        backend: &str,
+        messages: &[ChatMessage],
+    ) -> Result<Verdict, ReflexError> {
+        let answer = self.yes_no(backend, messages).await?;
+        Verdict::binary(backend, answer.probability)
     }
 
     /// Send `messages` to a Yes/No classifier and read the first token.

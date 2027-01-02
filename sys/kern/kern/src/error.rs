@@ -357,6 +357,12 @@ impl UnexpectedResponseError {
 
         let status = self.status;
         let mut message = format!("{CLOUDFLARE_BLOCKED_MESSAGE} (status {status})");
+        self.push_request_details(&mut message);
+
+        Some(message)
+    }
+
+    fn push_request_details(&self, message: &mut String) {
         if let Some(url) = &self.url {
             message.push_str(&format!(", url: {url}"));
         }
@@ -372,8 +378,6 @@ impl UnexpectedResponseError {
         if let Some(error_code) = &self.identity_error_code {
             message.push_str(&format!(", auth error code: {error_code}"));
         }
-
-        Some(message)
     }
 }
 
@@ -385,21 +389,7 @@ impl std::fmt::Display for UnexpectedResponseError {
             let status = self.status;
             let body = self.display_body();
             let mut message = format!("unexpected status {status}: {body}");
-            if let Some(url) = &self.url {
-                message.push_str(&format!(", url: {url}"));
-            }
-            if let Some(cf_ray) = &self.cf_ray {
-                message.push_str(&format!(", cf-ray: {cf_ray}"));
-            }
-            if let Some(id) = &self.request_id {
-                message.push_str(&format!(", request id: {id}"));
-            }
-            if let Some(auth_error) = &self.identity_authorization_error {
-                message.push_str(&format!(", auth error: {auth_error}"));
-            }
-            if let Some(error_code) = &self.identity_error_code {
-                message.push_str(&format!(", auth error code: {error_code}"));
-            }
+            self.push_request_details(&mut message);
             write!(f, "{message}")
         }
     }

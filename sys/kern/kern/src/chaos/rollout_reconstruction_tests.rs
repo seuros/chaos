@@ -1,8 +1,8 @@
+use super::tests::resume_history;
 use super::*;
 
 use crate::protocol::CompactedItem;
 use crate::protocol::InitialHistory;
-use crate::protocol::ResumedHistory;
 use crate::test_support::assistant_msg;
 use crate::test_support::turn_complete;
 use crate::test_support::turn_started;
@@ -208,15 +208,6 @@ fn assert_reference_context_item(actual: Option<TurnContextItem>, expected: Turn
         serde_json::to_value(actual).expect("serialize reference context item"),
         serde_json::to_value(Some(expected)).expect("serialize expected reference context item")
     );
-}
-
-async fn resume_history(session: &Session, conversation_id: ProcessId, history: Vec<RolloutItem>) {
-    session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            conversation_id,
-            history,
-        }))
-        .await;
 }
 
 async fn snapshot_rollout(session: &Session) -> Vec<RolloutItem> {
@@ -1149,17 +1140,7 @@ async fn configure_bounded_million_window_session(
 }
 
 fn set_active_tokens(state: &mut crate::state::SessionState, active_tokens: i64) {
-    use chaos_ipc::protocol::TokenUsage;
-    use chaos_ipc::protocol::TokenUsageInfo;
-
-    state.set_token_info(Some(TokenUsageInfo {
-        total_token_usage: TokenUsage::default(),
-        last_token_usage: TokenUsage {
-            total_tokens: active_tokens,
-            ..Default::default()
-        },
-        model_context_window: Some(950_000),
-    }));
+    state.set_token_info(Some(super::tests::last_usage(active_tokens, 950_000)));
 }
 
 fn extract_latest_compaction_reflex_window_id(items: &[ResponseItem]) -> Option<String> {

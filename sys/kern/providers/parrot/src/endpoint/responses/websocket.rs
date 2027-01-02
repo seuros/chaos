@@ -202,11 +202,11 @@ impl ResponsesWebSocket {
                 let message = match message {
                     Ok(Some(Ok(message))) => message,
                     _ => {
-                        let _ = tx
-                            .send(Err(ApiError::Stream(
-                                "websocket closed or timed out before response.completed".into(),
-                            )))
-                            .await;
+                        fail(
+                            &tx,
+                            "websocket closed or timed out before response.completed",
+                        )
+                        .await;
                         return;
                     }
                 };
@@ -214,20 +214,18 @@ impl ResponsesWebSocket {
                     Message::Text(text) => text,
                     Message::Ping(_) | Message::Pong(_) => continue,
                     _ => {
-                        let _ = tx
-                            .send(Err(ApiError::Stream(
-                                "unexpected websocket message before response.completed".into(),
-                            )))
-                            .await;
+                        fail(
+                            &tx,
+                            "unexpected websocket message before response.completed",
+                        )
+                        .await;
                         return;
                     }
                 };
                 let value: serde_json::Value = match serde_json::from_str(text.as_str()) {
                     Ok(value) => value,
                     Err(_) => {
-                        let _ = tx
-                            .send(Err(ApiError::Stream("invalid websocket JSON event".into())))
-                            .await;
+                        fail(&tx, "invalid websocket JSON event").await;
                         return;
                     }
                 };
@@ -263,11 +261,7 @@ impl ResponsesWebSocket {
                 let event: ResponsesStreamEvent = match serde_json::from_value(value) {
                     Ok(event) => event,
                     Err(_) => {
-                        let _ = tx
-                            .send(Err(ApiError::Stream(
-                                "malformed websocket response event".into(),
-                            )))
-                            .await;
+                        fail(&tx, "malformed websocket response event").await;
                         return;
                     }
                 };
@@ -362,6 +356,10 @@ async fn connect(connection: Connection) -> Result<ClientWebSocket, ApiError> {
 
 fn elapsed_since(start: Instant) -> SignedDuration {
     SignedDuration::try_from(start.elapsed()).unwrap_or(SignedDuration::MAX)
+}
+
+async fn fail(tx: &mpsc::Sender<Result<ResponseEvent, ApiError>>, message: &str) {
+    let _ = tx.send(Err(ApiError::Stream(message.into()))).await;
 }
 
 fn handshake_events(headers: &HeaderMap) -> Vec<ResponseEvent> {

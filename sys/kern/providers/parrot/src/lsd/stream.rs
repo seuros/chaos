@@ -196,11 +196,7 @@ impl ChunkFolder {
             events.push(TurnEvent::OutputItemDone(ResponseItem::FunctionCall {
                 id: None,
                 name: call.name,
-                arguments: if call.arguments.is_empty() {
-                    "{}".to_string()
-                } else {
-                    call.arguments
-                },
+                arguments: crate::common::tool_arguments(call.arguments),
                 call_id: call.id,
                 namespace: None,
                 provider_metadata: None,

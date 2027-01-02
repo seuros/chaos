@@ -1,9 +1,13 @@
 use chaos_test_fixtures::TEST_MODEL;
+use core_test_support::responses::ResponseMock;
+use core_test_support::sse_with_event;
 use core_test_support::submit_text_turn;
+use core_test_support::test_chaos::TestChaos;
 use core_test_support::wait_for_completion;
 use std::assert_matches;
 use std::sync::Arc;
 use std::time::Duration;
+use wiremock::MockServer;
 
 use chaos_ipc::protocol::EventMsg;
 use chaos_ipc::protocol::Op;
@@ -19,17 +23,62 @@ use core_test_support::wait_for_event;
 use regex_lite::Regex;
 use serde_json::json;
 
+fn sleep_call_args() -> String {
+    let command = "sleep 60";
+
+    json!({
+        "command": command,
+        "timeout_ms": 60_000
+    })
+    .to_string()
+}
+
+async fn interrupt_sleep_then_follow_up(
+    call_id: &str,
+    response_id: &str,
+    prompt: &str,
+) -> (MockServer, TestChaos, ResponseMock) {
+    let args = sleep_call_args();
+    let first_body = sse_with_event(
+        response_id,
+        ev_function_call(call_id, "shell_command", &args),
+    );
+    let follow_up_body = sse(vec![
+        ev_response_created("resp-followup"),
+        ev_completed("resp-followup"),
+    ]);
+
+    let server = start_mock_server().await;
+    let response_mock = mount_sse_sequence(&server, vec![first_body, follow_up_body]).await;
+
+    let fixture = test_chaos()
+        .with_model(TEST_MODEL)
+        .build(&server)
+        .await
+        .unwrap();
+    let chaos = Arc::clone(&fixture.process);
+
+    submit_text_turn(&chaos, prompt).await.unwrap();
+
+    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::ExecCommandBegin(_))).await;
+
+    tokio::time::sleep(Duration::from_secs_f32(0.1)).await;
+    chaos.submit(Op::Interrupt).await.unwrap();
+
+    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnAborted(_))).await;
+
+    submit_text_turn(&chaos, "follow up").await.unwrap();
+
+    wait_for_completion(&chaos).await;
+
+    (server, fixture, response_mock)
+}
+
 /// Integration test: spawn a long‑running shell_command tool via a mocked Responses SSE
 /// function call, then interrupt the session and expect TurnAborted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn interrupt_long_running_tool_emits_turn_aborted() {
-    let command = "sleep 60";
-
-    let args = json!({
-        "command": command,
-        "timeout_ms": 60_000
-    })
-    .to_string();
+    let args = sleep_call_args();
     let body = sse(vec![
         ev_function_call("call_sleep", "shell_command", &args),
         ev_completed("done"),
@@ -67,48 +116,9 @@ async fn interrupt_tool_records_history_entries() {
     // where the sandbox helper fails closed the tool exits immediately and
     // races the abort.
     core_test_support::skip_if_sandbox_unenforceable!();
-    let command = "sleep 60";
     let call_id = "call-history";
-
-    let args = json!({
-        "command": command,
-        "timeout_ms": 60_000
-    })
-    .to_string();
-    let first_body = sse(vec![
-        ev_response_created("resp-history"),
-        ev_function_call(call_id, "shell_command", &args),
-        ev_completed("resp-history"),
-    ]);
-    let follow_up_body = sse(vec![
-        ev_response_created("resp-followup"),
-        ev_completed("resp-followup"),
-    ]);
-
-    let server = start_mock_server().await;
-    let response_mock = mount_sse_sequence(&server, vec![first_body, follow_up_body]).await;
-
-    let fixture = test_chaos()
-        .with_model(TEST_MODEL)
-        .build(&server)
-        .await
-        .unwrap();
-    let chaos = Arc::clone(&fixture.process);
-
-    submit_text_turn(&chaos, "start history recording")
-        .await
-        .unwrap();
-
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::ExecCommandBegin(_))).await;
-
-    tokio::time::sleep(Duration::from_secs_f32(0.1)).await;
-    chaos.submit(Op::Interrupt).await.unwrap();
-
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnAborted(_))).await;
-
-    submit_text_turn(&chaos, "follow up").await.unwrap();
-
-    wait_for_completion(&chaos).await;
+    let (_server, _fixture, response_mock) =
+        interrupt_sleep_then_follow_up(call_id, "resp-history", "start history recording").await;
 
     let requests = response_mock.requests();
     assert!(
@@ -149,48 +159,9 @@ async fn interrupt_tool_records_history_entries() {
 /// history. This test asserts that the marker is included in the next `/responses` request.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn interrupt_persists_turn_aborted_marker_in_next_request() {
-    let command = "sleep 60";
     let call_id = "call-turn-aborted-marker";
-
-    let args = json!({
-        "command": command,
-        "timeout_ms": 60_000
-    })
-    .to_string();
-    let first_body = sse(vec![
-        ev_response_created("resp-marker"),
-        ev_function_call(call_id, "shell_command", &args),
-        ev_completed("resp-marker"),
-    ]);
-    let follow_up_body = sse(vec![
-        ev_response_created("resp-followup"),
-        ev_completed("resp-followup"),
-    ]);
-
-    let server = start_mock_server().await;
-    let response_mock = mount_sse_sequence(&server, vec![first_body, follow_up_body]).await;
-
-    let fixture = test_chaos()
-        .with_model(TEST_MODEL)
-        .build(&server)
-        .await
-        .unwrap();
-    let chaos = Arc::clone(&fixture.process);
-
-    submit_text_turn(&chaos, "start interrupt marker")
-        .await
-        .unwrap();
-
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::ExecCommandBegin(_))).await;
-
-    tokio::time::sleep(Duration::from_secs_f32(0.1)).await;
-    chaos.submit(Op::Interrupt).await.unwrap();
-
-    wait_for_event(&chaos, |ev| matches!(ev, EventMsg::TurnAborted(_))).await;
-
-    submit_text_turn(&chaos, "follow up").await.unwrap();
-
-    wait_for_completion(&chaos).await;
+    let (_server, _fixture, response_mock) =
+        interrupt_sleep_then_follow_up(call_id, "resp-marker", "start interrupt marker").await;
 
     let requests = response_mock.requests();
     assert_eq!(requests.len(), 2, "expected two calls to the responses API");

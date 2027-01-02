@@ -12,7 +12,7 @@ use chaos_kern::test_support::{
 use rama::bytes::Bytes;
 use rama::futures::stream;
 use rama::http::body::util::BodyExt;
-use rama::http::{Body, Response};
+use rama::http::{Body, Request, Response};
 use tokio::sync::Semaphore;
 
 use crate::{ServeCli, ServerState, monitor, sessions::SessionManager};
@@ -29,6 +29,16 @@ pub(crate) fn serve_cli() -> ServeCli {
         mcp_max_streams: 4,
         ..Default::default()
     }
+}
+
+pub(crate) fn trigger(body: Body) -> Request {
+    Request::builder()
+        .method("POST")
+        .uri("/api/trigger")
+        .header("authorization", "Bearer test-token")
+        .header("content-type", "application/json")
+        .body(body)
+        .unwrap()
 }
 
 pub(crate) async fn server_state(

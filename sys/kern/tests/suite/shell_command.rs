@@ -1,14 +1,12 @@
+use core_test_support::sse_final_message;
+use core_test_support::sse_with_event;
 use std::time::Duration;
 
 use anyhow::Result;
 use chaos_test_fixtures::TEST_MODEL;
 use core_test_support::assert_regex_match;
-use core_test_support::responses::ev_assistant_message;
-use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_response_created;
 use core_test_support::responses::ev_shell_command_call_with_args;
 use core_test_support::responses::mount_sse_sequence;
-use core_test_support::responses::sse;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_chaos::TestChaosHarness;
 use core_test_support::test_chaos::test_chaos;
@@ -31,15 +29,8 @@ async fn mount_shell_responses(
     mount_sse_sequence(
         harness.server(),
         vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_shell_command_call_with_args(call_id, &args),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_assistant_message("msg-1", "done"),
-                ev_completed("resp-2"),
-            ]),
+            sse_with_event("resp-1", ev_shell_command_call_with_args(call_id, &args)),
+            sse_final_message("msg-1", "done", "resp-2"),
         ],
     )
     .await;

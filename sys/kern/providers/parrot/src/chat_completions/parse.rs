@@ -180,11 +180,7 @@ pub(crate) fn parse_chunk(
                 events.push(TurnEvent::OutputItemDone(ResponseItem::FunctionCall {
                     id: None,
                     name: acc.name,
-                    arguments: if acc.arguments.is_empty() {
-                        "{}".to_string()
-                    } else {
-                        acc.arguments
-                    },
+                    arguments: crate::common::tool_arguments(acc.arguments),
                     call_id: acc.id,
                     namespace: None,
                     provider_metadata: acc.provider_metadata,

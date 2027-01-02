@@ -673,19 +673,11 @@ impl ChatComposer {
     }
 
     pub fn set_status_line(&mut self, status_line: Option<Line<'static>>) -> bool {
-        if self.status_line_value == status_line {
-            return false;
-        }
-        self.status_line_value = status_line;
-        true
+        super::replace_if_changed(&mut self.status_line_value, status_line)
     }
 
     pub fn set_status_line_enabled(&mut self, enabled: bool) -> bool {
-        if self.status_line_enabled == enabled {
-            return false;
-        }
-        self.status_line_enabled = enabled;
-        true
+        super::replace_if_changed(&mut self.status_line_enabled, enabled)
     }
 
     /// Replaces the contextual footer label for the currently viewed agent.
@@ -694,11 +686,7 @@ impl ChatComposer {
     /// field is intentionally just cached presentation state; `ChatComposer` does not infer which
     /// thread is active on its own.
     pub fn set_active_agent_label(&mut self, active_agent_label: Option<String>) -> bool {
-        if self.active_agent_label == active_agent_label {
-            return false;
-        }
-        self.active_agent_label = active_agent_label;
-        true
+        super::replace_if_changed(&mut self.active_agent_label, active_agent_label)
     }
 }
 

@@ -73,6 +73,13 @@ pub(crate) async fn process_json_response(
     Ok(())
 }
 
+fn has_text(message: &Value, key: &str) -> bool {
+    message
+        .get(key)
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty())
+}
+
 pub(crate) fn parse_completion(json: &Value) -> Result<Vec<TurnEvent>, AbiError> {
     let choices = json
         .get("choices")
@@ -84,11 +91,7 @@ pub(crate) fn parse_completion(json: &Value) -> Result<Vec<TurnEvent>, AbiError>
         .get("message")
         .filter(|message| message.is_object())
         .ok_or_else(|| AbiError::Stream("chat completion is missing its message".to_string()))?;
-    if message
-        .get("refusal")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.is_empty())
-    {
+    if has_text(message, "refusal") {
         return Err(AbiError::Stream(
             "chat completion refused structured output".to_string(),
         ));
@@ -101,10 +104,7 @@ pub(crate) fn parse_completion(json: &Value) -> Result<Vec<TurnEvent>, AbiError>
             )));
         }
     }
-    if !message
-        .get("content")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.is_empty())
+    if !has_text(message, "content")
         && !message
             .get("tool_calls")
             .and_then(Value::as_array)

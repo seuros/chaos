@@ -168,19 +168,13 @@ pub fn format_response_items_snapshot(items: &[Value], options: &ContextSnapshot
                         .and_then(Value::as_str)
                         .map(|text| format_snapshot_text(text, options))
                         .unwrap_or_else(|| "<NO_SUMMARY>".to_string());
-                    let has_encrypted_content = item
-                        .get("encrypted_content")
-                        .and_then(Value::as_str)
-                        .is_some_and(|value| !value.is_empty());
+                    let has_encrypted_content = has_encrypted_content(item);
                     format!(
                         "{idx:02}:reasoning:summary={summary_text}:encrypted={has_encrypted_content}"
                     )
                 }
                 "compaction" => {
-                    let has_encrypted_content = item
-                        .get("encrypted_content")
-                        .and_then(Value::as_str)
-                        .is_some_and(|value| !value.is_empty());
+                    let has_encrypted_content = has_encrypted_content(item);
                     format!("{idx:02}:compaction:encrypted={has_encrypted_content}")
                 }
                 other => format!("{idx:02}:{other}"),
@@ -190,22 +184,20 @@ pub fn format_response_items_snapshot(items: &[Value], options: &ContextSnapshot
         .join("\n")
 }
 
+fn has_encrypted_content(item: &Value) -> bool {
+    item.get("encrypted_content")
+        .and_then(Value::as_str)
+        .is_some_and(|value| !value.is_empty())
+}
+
 pub fn format_labeled_requests_snapshot(
     scenario: &str,
     sections: &[(&str, &ResponsesRequest)],
     options: &ContextSnapshotOptions,
 ) -> String {
-    let sections = sections
-        .iter()
-        .map(|(title, request)| {
-            format!(
-                "## {title}\n{}",
-                format_request_input_snapshot(request, options)
-            )
-        })
-        .collect::<Vec<String>>()
-        .join("\n\n");
-    format!("Scenario: {scenario}\n\n{sections}")
+    format_labeled_snapshot(scenario, sections, |request| {
+        format_request_input_snapshot(request, options)
+    })
 }
 
 pub fn format_labeled_items_snapshot(
@@ -213,14 +205,19 @@ pub fn format_labeled_items_snapshot(
     sections: &[(&str, &[Value])],
     options: &ContextSnapshotOptions,
 ) -> String {
+    format_labeled_snapshot(scenario, sections, |items| {
+        format_response_items_snapshot(items, options)
+    })
+}
+
+fn format_labeled_snapshot<T: Copy>(
+    scenario: &str,
+    sections: &[(&str, T)],
+    render: impl Fn(T) -> String,
+) -> String {
     let sections = sections
         .iter()
-        .map(|(title, items)| {
-            format!(
-                "## {title}\n{}",
-                format_response_items_snapshot(items, options)
-            )
-        })
+        .map(|(title, section)| format!("## {title}\n{}", render(*section)))
         .collect::<Vec<String>>()
         .join("\n\n");
     format!("Scenario: {scenario}\n\n{sections}")

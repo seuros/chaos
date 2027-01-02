@@ -3,15 +3,13 @@
 use anyhow::Result;
 use chaos_ipc::protocol::SandboxPolicy;
 use core_test_support::assert_regex_match;
-use core_test_support::responses::ev_assistant_message;
-use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_local_shell_call;
-use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_sequence;
-use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
+use core_test_support::sse_final_message;
+use core_test_support::sse_function_call;
+use core_test_support::sse_with_event;
 use core_test_support::test_chaos::ApplyPatchModelOutput;
 use core_test_support::test_chaos::ShellModelOutput;
 use core_test_support::test_chaos::TestChaosBuilder;
@@ -50,19 +48,8 @@ fn shell_responses(
                 "timeout_ms": 2_000,
             });
             Ok(vec![
-                sse(vec![
-                    ev_response_created("resp-1"),
-                    ev_function_call(
-                        call_id,
-                        "shell_command",
-                        &serde_json::to_string(&parameters)?,
-                    ),
-                    ev_completed("resp-1"),
-                ]),
-                sse(vec![
-                    ev_assistant_message("msg-1", "done"),
-                    ev_completed("resp-2"),
-                ]),
+                sse_function_call("resp-1", call_id, "shell_command", &parameters)?,
+                sse_final_message("msg-1", "done", "resp-2"),
             ])
         }
         ShellModelOutput::Shell => {
@@ -71,27 +58,13 @@ fn shell_responses(
                 "timeout_ms": 2_000,
             });
             Ok(vec![
-                sse(vec![
-                    ev_response_created("resp-1"),
-                    ev_function_call(call_id, "shell", &serde_json::to_string(&parameters)?),
-                    ev_completed("resp-1"),
-                ]),
-                sse(vec![
-                    ev_assistant_message("msg-1", "done"),
-                    ev_completed("resp-2"),
-                ]),
+                sse_function_call("resp-1", call_id, "shell", &parameters)?,
+                sse_final_message("msg-1", "done", "resp-2"),
             ])
         }
         ShellModelOutput::LocalShell => Ok(vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_local_shell_call(call_id, "completed", command),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_assistant_message("msg-1", "done"),
-                ev_completed("resp-2"),
-            ]),
+            sse_with_event("resp-1", ev_local_shell_call(call_id, "completed", command)),
+            sse_final_message("msg-1", "done", "resp-2"),
         ]),
     }
 }
@@ -406,15 +379,8 @@ async fn shell_command_output_is_freeform() -> Result<()> {
         "timeout_ms": 1_000,
     });
     let responses = vec![
-        sse(vec![
-            json!({"type": "response.created", "response": {"id": "resp-1"}}),
-            ev_function_call(call_id, "shell_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "shell_command done"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, "shell_command", &args)?,
+        sse_final_message("msg-1", "shell_command done", "resp-2"),
     ];
     let mock = mount_sse_sequence(&server, responses).await;
 
@@ -460,15 +426,8 @@ async fn shell_command_output_at_byte_limit(bytes: usize, truncated: bool) -> Re
         "timeout_ms": 1000,
     });
     let responses = vec![
-        sse(vec![
-            json!({"type": "response.created", "response": {"id": "resp-1"}}),
-            ev_function_call(call_id, "shell_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "shell_command done"),
-            ev_completed("resp-2"),
-        ]),
+        sse_function_call("resp-1", call_id, "shell_command", &args)?,
+        sse_final_message("msg-1", "shell_command done", "resp-2"),
     ];
     let mock = mount_sse_sequence(&server, responses).await;
 

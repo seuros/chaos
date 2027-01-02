@@ -1,3 +1,5 @@
+use core_test_support::mount_call_then_message;
+use core_test_support::test_chaos::TestChaosBuilder;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
@@ -7,6 +9,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
+use tempfile::TempDir;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
@@ -91,23 +94,57 @@ async fn mount_tool_call_turn(
     arguments: &str,
     final_message: &str,
 ) -> ResponseMock {
-    mount_sse_once(
+    mount_call_then_message(
         server,
-        responses::sse(vec![
-            responses::ev_response_created("resp-1"),
-            responses::ev_function_call(call_id, tool_name, arguments),
-            responses::ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-    mount_sse_once(
-        server,
-        responses::sse(vec![
-            responses::ev_assistant_message("msg-1", final_message),
-            responses::ev_completed("resp-2"),
-        ]),
+        responses::ev_function_call(call_id, tool_name, arguments),
+        ["resp-1", "msg-1", "resp-2"],
+        final_message,
     )
     .await
+}
+
+fn run_on_large_stack<F>(
+    name: &str,
+    worker_threads: usize,
+    panic_message: &'static str,
+    body: fn() -> F,
+) -> anyhow::Result<()>
+where
+    F: Future<Output = anyhow::Result<()>> + 'static,
+{
+    std::thread::Builder::new()
+        .name(name.to_string())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || -> anyhow::Result<()> {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(worker_threads)
+                .enable_all()
+                .build()?
+                .block_on(body())
+        })?
+        .join()
+        .map_err(|_| anyhow::anyhow!(panic_message))?
+}
+
+fn isolated_chaos_home() -> anyhow::Result<(Arc<TempDir>, EnvVarGuard)> {
+    let home = Arc::new(tempdir()?);
+    let chaos_home_guard = EnvVarGuard::set("CHAOS_HOME", home.path().as_os_str());
+    chaos_vault::testing::isolate();
+    Ok((home, chaos_home_guard))
+}
+
+fn streamable_http_builder(
+    server_name: &'static str,
+    url: String,
+    startup_timeout: Duration,
+) -> TestChaosBuilder {
+    test_chaos().with_config(move |config| {
+        insert_mcp_server(
+            config,
+            server_name,
+            streamable_http_server_config(url, startup_timeout),
+        );
+    })
 }
 
 async fn start_read_only_turn(fixture: &TestChaos, prompt: &str) -> anyhow::Result<()> {
@@ -309,9 +346,12 @@ impl wiremock::Respond for EchoMcpResponder {
     }
 }
 
+fn post_mcp() -> wiremock::MockBuilder {
+    wiremock::Mock::given(wiremock::matchers::method("POST")).and(wiremock::matchers::path("/mcp"))
+}
+
 async fn mount_authorized_echo(mcp: &wiremock::MockServer, authorization: &str) {
-    wiremock::Mock::given(wiremock::matchers::method("POST"))
-        .and(wiremock::matchers::path("/mcp"))
+    post_mcp()
         .and(wiremock::matchers::header("authorization", authorization))
         .respond_with(EchoMcpResponder)
         .with_priority(1)
@@ -321,8 +361,7 @@ async fn mount_authorized_echo(mcp: &wiremock::MockServer, authorization: &str) 
 
 async fn mount_bearer_echo(mcp: &wiremock::MockServer, authorization: &str) {
     mount_authorized_echo(mcp, authorization).await;
-    wiremock::Mock::given(wiremock::matchers::method("POST"))
-        .and(wiremock::matchers::path("/mcp"))
+    post_mcp()
         .respond_with(wiremock::ResponseTemplate::new(401))
         .with_priority(10)
         .mount(mcp)

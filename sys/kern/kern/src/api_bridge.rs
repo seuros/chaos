@@ -1,4 +1,3 @@
-use base64::Engine;
 use chaos_abi::AbiError;
 use chaos_parrot::AuthProvider as ApiAuthProvider;
 use chaos_parrot::TransportError;
@@ -9,7 +8,6 @@ use jiff::Timestamp;
 use rama::http;
 use rama::http::{HeaderMap, StatusCode};
 use serde::Deserialize;
-use serde_json::Value;
 
 use crate::auth::ChaosAuth;
 use crate::error::ChaosErr;
@@ -22,6 +20,11 @@ use crate::model_provider_info::ModelProviderInfo;
 use crate::model_provider_info::OPENAI_PROVIDER_ID;
 use crate::model_provider_info::XAI_PROVIDER_ID;
 use crate::model_provider_info::is_anthropic_wire;
+use crate::response_debug_context::AUTH_ERROR_HEADER;
+use crate::response_debug_context::CF_RAY_HEADER;
+use crate::response_debug_context::extract_header;
+use crate::response_debug_context::extract_request_id;
+use crate::response_debug_context::extract_x_error_json_code;
 
 pub(crate) fn map_api_error(err: ApiError) -> ChaosErr {
     match err {
@@ -126,7 +129,7 @@ pub(crate) fn map_api_error(err: ApiError) -> ChaosErr {
                         request_id: extract_request_id(headers.as_ref()),
                         identity_authorization_error: extract_header(
                             headers.as_ref(),
-                            X_OPENAI_AUTHORIZATION_ERROR_HEADER,
+                            AUTH_ERROR_HEADER,
                         ),
                         identity_error_code: extract_x_error_json_code(headers.as_ref()),
                     })
@@ -177,40 +180,9 @@ pub(crate) fn abi_error_to_api_error(err: AbiError) -> ApiError {
 }
 
 const ACTIVE_LIMIT_HEADER: &str = "x-chaos-active-limit";
-const REQUEST_ID_HEADER: &str = "x-request-id";
-const OAI_REQUEST_ID_HEADER: &str = "x-oai-request-id";
-const CF_RAY_HEADER: &str = "cf-ray";
-const X_OPENAI_AUTHORIZATION_ERROR_HEADER: &str = "x-openai-authorization-error";
-const X_ERROR_JSON_HEADER: &str = "x-error-json";
 
 fn extract_request_tracking_id(headers: Option<&HeaderMap>) -> Option<String> {
     extract_request_id(headers).or_else(|| extract_header(headers, CF_RAY_HEADER))
-}
-
-fn extract_request_id(headers: Option<&HeaderMap>) -> Option<String> {
-    extract_header(headers, REQUEST_ID_HEADER)
-        .or_else(|| extract_header(headers, OAI_REQUEST_ID_HEADER))
-}
-
-fn extract_header(headers: Option<&HeaderMap>, name: &str) -> Option<String> {
-    headers.and_then(|map| {
-        map.get(name)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_string)
-    })
-}
-
-fn extract_x_error_json_code(headers: Option<&HeaderMap>) -> Option<String> {
-    let encoded = extract_header(headers, X_ERROR_JSON_HEADER)?;
-    let decoded = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .ok()?;
-    let parsed = serde_json::from_slice::<Value>(&decoded).ok()?;
-    parsed
-        .get("error")
-        .and_then(|error| error.get("code"))
-        .and_then(Value::as_str)
-        .map(str::to_string)
 }
 
 pub(crate) fn auth_provider_from_auth(

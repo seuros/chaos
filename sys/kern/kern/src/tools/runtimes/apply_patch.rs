@@ -375,6 +375,15 @@ fn nix_pipe() -> std::io::Result<(i32, i32)> {
     Ok((fds[0], fds[1]))
 }
 
+#[cfg(target_os = "linux")]
+fn exit_code(status: i32) -> i32 {
+    if libc::WIFEXITED(status) {
+        libc::WEXITSTATUS(status)
+    } else {
+        1
+    }
+}
+
 /// Wait for a child process, optionally with a deadline. Returns
 /// `(exit_code, timed_out)`. If the deadline expires, the child is
 /// killed with SIGKILL.
@@ -384,12 +393,7 @@ fn wait_for_child(pid: i32, deadline: Option<Instant>) -> (i32, bool) {
         // No timeout — blocking wait.
         let mut status: i32 = 0;
         unsafe { libc::waitpid(pid, &mut status, 0) };
-        let code = if libc::WIFEXITED(status) {
-            libc::WEXITSTATUS(status)
-        } else {
-            1
-        };
-        return (code, false);
+        return (exit_code(status), false);
     };
 
     // Poll with WNOHANG until the child exits or the deadline passes.
@@ -397,12 +401,7 @@ fn wait_for_child(pid: i32, deadline: Option<Instant>) -> (i32, bool) {
         let mut status: i32 = 0;
         let ret = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
         if ret > 0 {
-            let code = if libc::WIFEXITED(status) {
-                libc::WEXITSTATUS(status)
-            } else {
-                1
-            };
-            return (code, false);
+            return (exit_code(status), false);
         }
         if Instant::now() >= deadline {
             // Timeout — kill the child.

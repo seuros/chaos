@@ -176,59 +176,28 @@ pub fn log_inbound_app_event(event: &AppEvent) {
         // Struct variants that carry payloads — log variant name only to avoid
         // leaking cwd, review instructions, or persona details into session records.
         AppEvent::OpenReviewBranchPicker { .. } => {
-            let value = json!({
-                "ts": now_ts(),
-                "dir": "to_tui",
-                "kind": "app_event",
-                "variant": "OpenReviewBranchPicker",
-            });
-            LOGGER.write_json_line(value);
+            write_app_event_variant("OpenReviewBranchPicker");
         }
         AppEvent::OpenReviewCommitPicker { .. } => {
-            let value = json!({
-                "ts": now_ts(),
-                "dir": "to_tui",
-                "kind": "app_event",
-                "variant": "OpenReviewCommitPicker",
-            });
-            LOGGER.write_json_line(value);
+            write_app_event_variant("OpenReviewCommitPicker");
         }
         AppEvent::OpenReviewCustomPrompt { .. } => {
-            let value = json!({
-                "ts": now_ts(),
-                "dir": "to_tui",
-                "kind": "app_event",
-                "variant": "OpenReviewCustomPrompt",
-            });
-            LOGGER.write_json_line(value);
+            write_app_event_variant("OpenReviewCustomPrompt");
         }
         AppEvent::OpenReviewMinionPicker { .. } => {
-            let value = json!({
-                "ts": now_ts(),
-                "dir": "to_tui",
-                "kind": "app_event",
-                "variant": "OpenReviewMinionPicker",
-            });
-            LOGGER.write_json_line(value);
+            write_app_event_variant("OpenReviewMinionPicker");
         }
         AppEvent::OpenReviewPopup { .. } => {
-            let value = json!({
-                "ts": now_ts(),
-                "dir": "to_tui",
-                "kind": "app_event",
-                "variant": "OpenReviewPopup",
-            });
-            LOGGER.write_json_line(value);
+            write_app_event_variant("OpenReviewPopup");
         }
         // Noise or control flow – record variant only
         other => {
-            let value = json!({
-                "ts": now_ts(),
-                "dir": "to_tui",
-                "kind": "app_event",
-                "variant": format!("{other:?}").split('(').next().unwrap_or("app_event"),
-            });
-            LOGGER.write_json_line(value);
+            write_app_event_variant(
+                format!("{other:?}")
+                    .split('(')
+                    .next()
+                    .unwrap_or("app_event"),
+            );
         }
     }
 }
@@ -248,6 +217,16 @@ pub fn log_session_end() {
         "ts": now_ts(),
         "dir": "meta",
         "kind": "session_end",
+    });
+    LOGGER.write_json_line(value);
+}
+
+fn write_app_event_variant(variant: &str) {
+    let value = json!({
+        "ts": now_ts(),
+        "dir": "to_tui",
+        "kind": "app_event",
+        "variant": variant,
     });
     LOGGER.write_json_line(value);
 }

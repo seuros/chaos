@@ -1,7 +1,6 @@
 use super::*;
 use anyhow::Result;
 use chaos_ipc::models::{ResponseInputItem, ResponseItem};
-use chaos_ipc::protocol::{Op, Submission};
 use chaos_synopsis::runs::{RunError, RunKind, RunOutcome, RunStatus, StepOutcome};
 use serde_json::json;
 
@@ -16,14 +15,7 @@ impl NativeProcess {
     async fn new() -> anyhow::Result<Self> {
         let (session, _) = make_session_and_context().await;
         let session = Arc::new(session);
-        let (tx, rx) = async_channel::bounded(8);
-        let task = AbortOnDropHandle::new(tokio::spawn(
-            crate::chaos::submission_loop::submission_loop(
-                session.clone(),
-                session.get_config().await,
-                rx,
-            ),
-        ));
+        let (tx, task) = runner(&session).await;
         Ok(Self { session, tx, task })
     }
 
@@ -55,36 +47,62 @@ impl NativeProcess {
     }
 
     async fn idle(&self) {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while self.session.active_turn.lock().await.is_some() {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("operation turn ends");
+        idle(&self.session).await;
     }
 
     async fn shutdown(self) {
-        self.tx
-            .send(crate::chaos::Submitted::from(Submission {
-                id: "shutdown".into(),
-                op: Op::Shutdown,
-                trace: None,
-            }))
-            .await
-            .unwrap();
-        tokio::time::timeout(Duration::from_secs(5), self.task)
-            .await
-            .expect("submission loop shuts down")
-            .unwrap();
+        shutdown(self.tx, self.task).await;
     }
 }
 
-fn condition() -> Value {
+fn unused_job_synopsis() -> Value {
     json!({
-        "type":"condition", "id":"check", "pointer":"/input",
-        "predicate":{"op":"exists"}
+        "tree":{"type":"fallback","id":"root","children":[
+            condition(), {"type":"job","id":"unused","job_id":"work"}
+        ]},
+        "jobs":[{"id":"work","message":"must not execute"}]
     })
+}
+
+async fn assert_workflows_disabled(
+    scope: &WorkflowScope,
+    session: &McpSession,
+    logger: &McpLogger,
+) {
+    assert!(matches!(
+        run_condition(scope, session, logger).await,
+        Err(ToolError::Execution(message)) if message.contains("workflows are not enabled")
+    ));
+}
+
+async fn set_group(
+    scope: &WorkflowScope,
+    group: &str,
+    enabled: bool,
+    session: &McpSession,
+    logger: &McpLogger,
+) -> Result<ToolOutput, ToolError> {
+    scope
+        .configure_groups(
+            ExecutionContext::new(json!({"groups":[group]}), session, logger),
+            enabled,
+        )
+        .await
+}
+
+fn owner_status(
+    owner: &WorkflowOwner,
+    run_id: impl serde::Serialize,
+    session: &McpSession,
+    logger: &McpLogger,
+) -> Result<Value, ToolError> {
+    Ok(owner
+        .status(ExecutionContext::new(
+            json!({"run_id":run_id}),
+            session,
+            logger,
+        ))?
+        .into_payload())
 }
 
 #[tokio::test]
@@ -252,31 +270,16 @@ async fn dispatched_group_controls_share_only_the_owner_and_revoke_sibling_roots
         assert!(!model_sees(scope, "run_synopsis").await?);
     }
     for scope in [&first_scope, &sibling] {
-        assert!(matches!(
-            scope.run(ExecutionContext::new(json!({"tree":condition()}), &sdk, &logger)).await,
-            Err(ToolError::Execution(message)) if message.contains("workflows are not enabled")
-        ));
+        assert_workflows_disabled(scope, &sdk, &logger).await;
     }
 
     // No direct catalog writes: this is the real top-level enable_tools
     // dispatcher running on the first dedicated operation process.
-    first_scope
-        .configure_groups(
-            ExecutionContext::new(json!({"groups":["workflows"]}), &sdk, &logger),
-            true,
-        )
-        .await?;
+    set_group(&first_scope, "workflows", true, &sdk, &logger).await?;
     assert!(model_sees(&first_scope, "run_workflow").await?);
     assert!(model_sees(&sibling, "run_workflow").await?);
     assert!(!model_sees(&sibling, "run_synopsis").await?);
-    let result = sibling
-        .run(ExecutionContext::new(
-            json!({"tree":condition()}),
-            &sdk,
-            &logger,
-        ))
-        .await?
-        .into_payload();
+    let result = run_condition(&sibling, &sdk, &logger).await?.into_payload();
     assert_eq!(result["status"]["outcome"], "success");
     assert_eq!(
         native_workflow(&sibling).await?["status"]["outcome"],
@@ -284,43 +287,21 @@ async fn dispatched_group_controls_share_only_the_owner_and_revoke_sibling_roots
     );
     for (scope, session) in [(&same_id_scope, &sdk), (&foreign_scope, &foreign_sdk)] {
         assert!(!model_sees(scope, "run_workflow").await?);
-        assert!(matches!(
-            scope.run(ExecutionContext::new(json!({"tree":condition()}), session, &logger)).await,
-            Err(ToolError::Execution(message)) if message.contains("workflows are not enabled")
-        ));
+        assert_workflows_disabled(scope, session, &logger).await;
     }
     assert!(!model_sees(&native_scope, "run_workflow").await?);
     assert!(native_workflow(&native_scope).await.is_err());
 
-    first_scope
-        .configure_groups(
-            ExecutionContext::new(json!({"groups":["workflows"]}), &sdk, &logger),
-            false,
-        )
-        .await?;
+    set_group(&first_scope, "workflows", false, &sdk, &logger).await?;
     assert!(!model_sees(&sibling, "run_workflow").await?);
-    assert!(matches!(
-        sibling.run(ExecutionContext::new(json!({"tree":condition()}), &sdk, &logger)).await,
-        Err(ToolError::Execution(message)) if message.contains("workflows are not enabled")
-    ));
+    assert_workflows_disabled(&sibling, &sdk, &logger).await;
     assert!(native_workflow(&sibling).await.is_err());
     // Revocation changes future dispatch, not retained status or native tasks.
-    let retained = owner
-        .status(ExecutionContext::new(
-            json!({"run_id":result["run_id"]}),
-            &sdk,
-            &logger,
-        ))?
-        .into_payload();
+    let retained = owner_status(&owner, &result["run_id"], &sdk, &logger)?;
     assert_eq!(retained["status"]["outcome"], "success");
     assert!(!sibling.0.lifetime.is_cancelled());
 
-    first_scope
-        .configure_groups(
-            ExecutionContext::new(json!({"groups":["agents"]}), &sdk, &logger),
-            true,
-        )
-        .await?;
+    set_group(&first_scope, "agents", true, &sdk, &logger).await?;
     assert!(model_sees(&sibling, "run_synopsis").await?);
     assert!(!model_sees(&sibling, "run_workflow").await?);
     for scope in [&same_id_scope, &foreign_scope, &native_scope] {
@@ -328,24 +309,14 @@ async fn dispatched_group_controls_share_only_the_owner_and_revoke_sibling_roots
         assert!(!model_sees(scope, "run_workflow").await?);
     }
     // The validated job is never visited; synopsis itself remains model-free.
-    let synopsis_args = json!({
-        "tree":{"type":"fallback","id":"root","children":[
-            condition(), {"type":"job","id":"unused","job_id":"work"}
-        ]},
-        "jobs":[{"id":"work","message":"must not execute"}]
-    });
+    let synopsis_args = unused_job_synopsis();
     let synopsis = sibling
         .run_synopsis(ExecutionContext::new(synopsis_args.clone(), &sdk, &logger))
         .await?
         .into_payload();
     assert_eq!(synopsis["outcome"], "success");
     assert_eq!(synopsis["jobs"][0]["state"], "pending");
-    first_scope
-        .configure_groups(
-            ExecutionContext::new(json!({"groups":["agents"]}), &sdk, &logger),
-            false,
-        )
-        .await?;
+    set_group(&first_scope, "agents", false, &sdk, &logger).await?;
     assert!(!model_sees(&sibling, "run_synopsis").await?);
     assert!(matches!(
         sibling
@@ -410,23 +381,13 @@ async fn owner_shares_four_slots_across_dedicated_native_processes() -> anyhow::
     }
     let server = Server::builder("owner-tests", "1").build();
     let logger = server.logger_for_session(sdk.id());
-    let error = second_scope
-        .run(ExecutionContext::new(
-            json!({"tree":condition()}),
-            &sdk,
-            &logger,
-        ))
+    let error = run_condition(&second_scope, &sdk, &logger)
         .await
         .expect_err("fifth workflow refused");
     assert!(error.to_string().contains("four active runs"), "{error}");
 
     drop(leases.pop());
-    let completed = second_scope
-        .run(ExecutionContext::new(
-            json!({"tree":condition()}),
-            &sdk,
-            &logger,
-        ))
+    let completed = run_condition(&second_scope, &sdk, &logger)
         .await?
         .into_payload();
     assert_eq!(completed["status"]["outcome"], "success");
@@ -487,14 +448,7 @@ async fn scope_close_drop_and_process_shutdown_leave_sibling_owner_work_alive() 
     );
     let server = Server::builder("owner-tests", "1").build();
     let logger = server.logger_for_session(sdk.id());
-    let result = sibling
-        .run(ExecutionContext::new(
-            json!({"tree":condition()}),
-            &sdk,
-            &logger,
-        ))
-        .await?
-        .into_payload();
+    let result = run_condition(&sibling, &sdk, &logger).await?.into_payload();
     assert_eq!(result["status"]["outcome"], "success");
     // Reserving another slot after the first process is gone proves shutdown
     // did not close the shared registry while a sibling lease survives.
@@ -619,12 +573,7 @@ async fn native_workflow_and_synopsis_publish_into_external_owner_registry() -> 
     let logger = server.logger_for_session(sdk.id());
     // Every job is declared and validated, but the successful first branch
     // prevents agent spawning and therefore any provider/model request.
-    let synopsis_args = json!({
-        "tree":{"type":"fallback","id":"root","children":[
-            condition(), {"type":"job","id":"unused","job_id":"work"}
-        ]},
-        "jobs":[{"id":"work","message":"must not execute"}]
-    });
+    let synopsis_args = unused_job_synopsis();
     let occupied = (0..4)
         .map(|_| owner.registry().start(RunKind::Workflow))
         .collect::<Result<Vec<_>, _>>()?;
@@ -660,13 +609,7 @@ async fn native_workflow_and_synopsis_publish_into_external_owner_registry() -> 
             ),
             "bound dispatch must not use the native fallback registry"
         );
-        let status = owner
-            .status(ExecutionContext::new(
-                json!({"run_id":run_id}),
-                &sdk,
-                &logger,
-            ))?
-            .into_payload();
+        let status = owner_status(&owner, run_id, &sdk, &logger)?;
         assert_eq!(status["run_id"], result["run_id"]);
     }
     assert!(process.session.total_token_usage().await.is_none());
@@ -718,13 +661,7 @@ async fn owner_dashboard_is_bounded_metadata_only_and_status_retains_payloads() 
     seen.sort();
     ids.sort();
     assert_eq!(seen, ids);
-    let status = owner
-        .status(ExecutionContext::new(
-            json!({"run_id":ids[0]}),
-            &sdk,
-            &logger,
-        ))?
-        .into_payload();
+    let status = owner_status(&owner, ids[0], &sdk, &logger)?;
     assert_eq!(status["result"]["secret"], "root");
     assert_eq!(status["steps"][0]["detail"]["secret"], "detail");
     Ok(())

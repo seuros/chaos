@@ -18,21 +18,10 @@ async fn streamable_http_tool_call_round_trip() -> anyhow::Result<()> {
     .await;
 
     let mcp = wiremock::MockServer::start().await;
-    wiremock::Mock::given(wiremock::matchers::method("POST"))
-        .and(wiremock::matchers::path("/mcp"))
-        .respond_with(EchoMcpResponder)
-        .mount(&mcp)
-        .await;
+    post_mcp().respond_with(EchoMcpResponder).mount(&mcp).await;
     let server_url = format!("{}/mcp", mcp.uri());
 
-    let fixture = test_chaos()
-        .with_config(move |config| {
-            insert_mcp_server(
-                config,
-                server_name,
-                streamable_http_server_config(server_url, Duration::from_secs(10)),
-            );
-        })
+    let fixture = streamable_http_builder(server_name, server_url, Duration::from_secs(10))
         .build(&server)
         .await?;
 

@@ -125,17 +125,8 @@ fn tool(tool: &ToolDef) -> Tool {
         },
         ToolDef::Freeform(f) => Tool::Function {
             name: f.name.clone(),
-            description: format!("{}\n\nFormat: {}", f.description, f.definition),
-            parameters: serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "input": {
-                        "type": "string",
-                        "description": format!("Input in {} format: {}", f.format_type, f.syntax),
-                    }
-                },
-                "required": ["input"],
-            }),
+            description: crate::common::freeform_tool_description(f),
+            parameters: crate::common::freeform_tool_parameters(f),
             strict: false,
         },
     }

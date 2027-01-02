@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use sqlx::{Connection, Row};
 
-use super::{POSTGRES_STATE_MIGRATOR, STATE_MIGRATOR, postgres_schema_before, sqlite_before};
+use super::{STATE_MIGRATOR, postgres_schema_before, postgres_upgrade_step, sqlite_before};
 
 const SQLITE_VERSION: i64 = 41;
 const POSTGRES_VERSION: i64 = 40;
@@ -142,14 +142,7 @@ async fn postgres_spool_sagas_gain_a_settlement_or_fail() -> anyhow::Result<()> 
             .execute(&mut *tx)
             .await?;
     }
-    let upgrade = POSTGRES_STATE_MIGRATOR
-        .migrations
-        .iter()
-        .find(|step| step.version == POSTGRES_VERSION)
-        .expect("upgrade migration");
-    sqlx::raw_sql(upgrade.sql.as_str())
-        .execute(&mut *tx)
-        .await?;
+    postgres_upgrade_step(&mut tx, POSTGRES_VERSION).await?;
     let rows = sqlx::query(SELECT).fetch_all(&mut *tx).await?;
     check_rows(rows.iter().map(migrated).collect());
     tx.rollback().await?;

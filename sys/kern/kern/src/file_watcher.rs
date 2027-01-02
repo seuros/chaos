@@ -344,21 +344,13 @@ fn classify_event(event: &Event, state: &RwLock<WatchState>) -> Vec<PathBuf> {
         return Vec::new();
     }
 
-    let roots = match state.read() {
-        Ok(state) => state
-            .roots_ref_counts
-            .keys()
-            .cloned()
-            .collect::<HashSet<_>>(),
-        Err(err) => {
-            let state = err.into_inner();
-            state
-                .roots_ref_counts
-                .keys()
-                .cloned()
-                .collect::<HashSet<_>>()
-        }
-    };
+    let roots = state
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .roots_ref_counts
+        .keys()
+        .cloned()
+        .collect::<HashSet<_>>();
 
     event
         .paths

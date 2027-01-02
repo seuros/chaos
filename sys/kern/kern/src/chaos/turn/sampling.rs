@@ -223,10 +223,7 @@ pub(super) async fn run_sampling_request(
         }
         append_runtime_instructions(
             &mut prompt,
-            ToolGroupFilter {
-                catalog: &sess.services.tool_group_catalog,
-                state: sess.tool_group_state(),
-            },
+            ToolGroupFilter::for_session(&sess),
             turn_context.mode_capabilities,
             &turn_context.session_source,
             turn_context.config.tui_output,

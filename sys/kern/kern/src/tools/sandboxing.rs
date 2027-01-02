@@ -197,8 +197,8 @@ impl ExecApprovalRequirement {
             Self::NeedsApproval {
                 proposed_execpolicy_amendment: Some(prefix),
                 ..
-            } => Some(prefix),
-            Self::Skip {
+            }
+            | Self::Skip {
                 proposed_execpolicy_amendment: Some(prefix),
                 ..
             } => Some(prefix),

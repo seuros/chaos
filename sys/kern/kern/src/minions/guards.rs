@@ -85,12 +85,15 @@ impl Guards {
         })
     }
 
+    fn lock_active_agents(&self) -> std::sync::MutexGuard<'_, ActiveAgents> {
+        self.active_agents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub(crate) fn release_spawned_thread(&self, process_id: ProcessId) {
         let removed = {
-            let mut active_agents = self
-                .active_agents
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut active_agents = self.lock_active_agents();
             let removed = active_agents.threads_set.remove(&process_id);
             active_agents.process_agent_nicknames.remove(&process_id);
             removed
@@ -101,10 +104,7 @@ impl Guards {
     }
 
     fn register_spawned_thread(&self, process_id: ProcessId, agent_nickname: Option<String>) {
-        let mut active_agents = self
-            .active_agents
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut active_agents = self.lock_active_agents();
         active_agents.threads_set.insert(process_id);
         if let Some(agent_nickname) = agent_nickname {
             active_agents
@@ -117,10 +117,7 @@ impl Guards {
     }
 
     fn reserve_agent_nickname(&self, names: &[&str], preferred: Option<&str>) -> Option<String> {
-        let mut active_agents = self
-            .active_agents
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut active_agents = self.lock_active_agents();
         let agent_nickname = if let Some(preferred) = preferred {
             preferred.to_string()
         } else {

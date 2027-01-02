@@ -142,22 +142,15 @@ impl TurnContext {
             .iter()
             .map(|preset| preset.effort)
             .collect::<Vec<_>>();
-        let reasoning_effort = if let Some(current_reasoning_effort) = config.model_reasoning_effort
-        {
-            if supported_reasoning_levels.contains(&current_reasoning_effort) {
-                Some(current_reasoning_effort)
-            } else {
+        let reasoning_effort = config
+            .model_reasoning_effort
+            .filter(|effort| supported_reasoning_levels.contains(effort))
+            .or_else(|| {
                 supported_reasoning_levels
                     .get(supported_reasoning_levels.len().saturating_sub(1) / 2)
                     .copied()
                     .or(model_info.default_reasoning_level)
-            }
-        } else {
-            supported_reasoning_levels
-                .get(supported_reasoning_levels.len().saturating_sub(1) / 2)
-                .copied()
-                .or(model_info.default_reasoning_level)
-        };
+            });
         config.model_reasoning_effort = reasoning_effort;
         config.mode_policy_override = Some(self.mode_policy.clone());
 

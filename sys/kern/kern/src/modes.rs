@@ -327,6 +327,17 @@ impl ModePolicy {
             })
             .cloned()
             .collect::<BTreeSet<_>>();
+        let require_parent_allows = |mode: &str| {
+            registry
+                .get(mode)
+                .ok_or_else(|| format!("unknown child mode `{mode}`"))?;
+            if !capability_limited_parent_modes.contains(mode) {
+                return Err(format!(
+                    "child mode `{mode}` is not allowed by the active parent mode"
+                ));
+            }
+            Ok(())
+        };
         let allowed_modes = match requested_allowed_modes {
             Some(requested) => {
                 if requested.is_empty() {
@@ -334,14 +345,7 @@ impl ModePolicy {
                 }
                 let requested = requested.iter().cloned().collect::<BTreeSet<_>>();
                 for mode in &requested {
-                    registry
-                        .get(mode)
-                        .ok_or_else(|| format!("unknown child mode `{mode}`"))?;
-                    if !capability_limited_parent_modes.contains(mode) {
-                        return Err(format!(
-                            "child mode `{mode}` is not allowed by the active parent mode"
-                        ));
-                    }
+                    require_parent_allows(mode)?;
                 }
                 requested
             }
@@ -353,14 +357,7 @@ impl ModePolicy {
 
         let active_mode = match requested_mode {
             Some(mode) => {
-                registry
-                    .get(mode)
-                    .ok_or_else(|| format!("unknown child mode `{mode}`"))?;
-                if !capability_limited_parent_modes.contains(mode) {
-                    return Err(format!(
-                        "child mode `{mode}` is not allowed by the active parent mode"
-                    ));
-                }
+                require_parent_allows(mode)?;
                 if !allowed_modes.contains(mode) {
                     return Err(format!(
                         "requested child mode `{mode}` is not present in allowed_modes"

@@ -2,6 +2,20 @@ use super::super::*;
 use super::fixtures::*;
 use vitals_machines::probe::*;
 
+fn low_internal_battery() -> PowerInfo {
+    PowerInfo {
+        source: PowerSource::Battery,
+        external_power: Some(false),
+        batteries: Some(vec![BatteryInfo {
+            name: "InternalBattery-0".into(),
+            kind: BatteryKind::System,
+            present: Some(true),
+            charge_percent: Some(5),
+            state: BatteryState::Discharging,
+        }]),
+    }
+}
+
 #[test]
 fn power_recovers_on_external_power_or_observed_battery_headroom() {
     let config = MachineWarningsConfig::default();
@@ -48,17 +62,7 @@ fn power_recovers_on_external_power_or_observed_battery_headroom() {
     assert_eq!(verdict(&warning, &status, &config), Ok(true));
 
     let mut recovery = Recovery::default();
-    status.machine.power = PowerInfo {
-        source: PowerSource::Battery,
-        external_power: Some(false),
-        batteries: Some(vec![BatteryInfo {
-            name: "InternalBattery-0".into(),
-            kind: BatteryKind::System,
-            present: Some(true),
-            charge_percent: Some(5),
-            state: BatteryState::Discharging,
-        }]),
-    };
+    status.machine.power = low_internal_battery();
     status.warnings = crate::machine_warnings::evaluate(&config, &status.machine, &status.storage);
     sample(&mut recovery, &config, status.clone(), 0);
     assert_eq!(recovery.phase(), Phase::Warning);
@@ -97,17 +101,7 @@ fn an_unreachable_battery_target_blocks_and_names_the_battery() {
         ..MachineWarningsConfig::default()
     };
     let mut status = snapshot(&config, 70.0, 20 << 30);
-    status.machine.power = PowerInfo {
-        source: PowerSource::Battery,
-        external_power: Some(false),
-        batteries: Some(vec![BatteryInfo {
-            name: "InternalBattery-0".into(),
-            kind: BatteryKind::System,
-            present: Some(true),
-            charge_percent: Some(5),
-            state: BatteryState::Discharging,
-        }]),
-    };
+    status.machine.power = low_internal_battery();
     status.warnings = crate::machine_warnings::evaluate(&config, &status.machine, &status.storage);
     let mut recovery = Recovery::default();
     sample(&mut recovery, &config, status.clone(), 0);

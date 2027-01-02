@@ -431,7 +431,7 @@ async fn recompute_token_usage_uses_session_base_instructions() {
         state.session_configuration.base_instructions = override_instructions.clone();
     }
 
-    let item = user_message("hello");
+    let item = user_msg("hello");
     session
         .record_into_history(std::slice::from_ref(&item), &turn_context)
         .await;
@@ -705,13 +705,7 @@ async fn record_initial_history_forked_hydrates_previous_turn_settings() {
         .clone()
         .expect("turn context should have turn_id");
     let rollout_items = vec![
-        RolloutItem::EventMsg(EventMsg::TurnStarted(
-            chaos_ipc::protocol::TurnStartedEvent {
-                turn_id: turn_id.clone(),
-                model_context_window: Some(128_000),
-                collaboration_mode_kind: ModeKind::Default,
-            },
-        )),
+        turn_started(turn_id.clone(), 128_000),
         RolloutItem::EventMsg(EventMsg::UserMessage(
             chaos_ipc::protocol::UserMessageEvent {
                 message: "forked seed".to_string(),
@@ -721,12 +715,7 @@ async fn record_initial_history_forked_hydrates_previous_turn_settings() {
             },
         )),
         RolloutItem::TurnContext(previous_context_item),
-        RolloutItem::EventMsg(EventMsg::TurnComplete(
-            chaos_ipc::protocol::TurnCompleteEvent {
-                turn_id,
-                last_agent_message: None,
-            },
-        )),
+        turn_complete(turn_id),
     ];
 
     session
@@ -747,7 +736,7 @@ async fn process_rollback_clears_history_when_num_turns_exceeds_existing_turns()
     attach_rollout_recorder(&sess).await;
 
     let initial_context = sess.build_initial_context(tc.as_ref()).await;
-    let turn_1 = vec![user_message("turn 1 user")];
+    let turn_1 = vec![user_msg("turn 1 user")];
     let mut full_history = Vec::new();
     full_history.extend(initial_context.clone());
     full_history.extend(turn_1);
@@ -807,19 +796,13 @@ async fn process_rollback_recomputes_previous_turn_settings_and_reference_contex
         .turn_id
         .clone()
         .expect("turn context should have turn_id");
-    let turn_one_user = user_message("turn 1 user");
-    let turn_one_assistant = assistant_message("turn 1 assistant");
-    let turn_two_user = user_message("turn 2 user");
-    let turn_two_assistant = assistant_message("turn 2 assistant");
+    let turn_one_user = user_msg("turn 1 user");
+    let turn_one_assistant = assistant_msg("turn 1 assistant");
+    let turn_two_user = user_msg("turn 2 user");
+    let turn_two_assistant = assistant_msg("turn 2 assistant");
 
     sess.persist_rollout_items(&[
-        RolloutItem::EventMsg(EventMsg::TurnStarted(
-            chaos_ipc::protocol::TurnStartedEvent {
-                turn_id: first_turn_id.clone(),
-                model_context_window: Some(128_000),
-                collaboration_mode_kind: ModeKind::Default,
-            },
-        )),
+        turn_started(first_turn_id.clone(), 128_000),
         RolloutItem::EventMsg(EventMsg::UserMessage(
             chaos_ipc::protocol::UserMessageEvent {
                 message: "turn 1 user".to_string(),
@@ -831,17 +814,8 @@ async fn process_rollback_recomputes_previous_turn_settings_and_reference_contex
         RolloutItem::TurnContext(first_context_item.clone()),
         RolloutItem::ResponseItem(turn_one_user.clone()),
         RolloutItem::ResponseItem(turn_one_assistant.clone()),
-        RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
-            turn_id: first_turn_id,
-            last_agent_message: None,
-        })),
-        RolloutItem::EventMsg(EventMsg::TurnStarted(
-            chaos_ipc::protocol::TurnStartedEvent {
-                turn_id: rolled_back_turn_id.clone(),
-                model_context_window: Some(128_000),
-                collaboration_mode_kind: ModeKind::Default,
-            },
-        )),
+        turn_complete(first_turn_id),
+        turn_started(rolled_back_turn_id.clone(), 128_000),
         RolloutItem::EventMsg(EventMsg::UserMessage(
             chaos_ipc::protocol::UserMessageEvent {
                 message: "turn 2 user".to_string(),
@@ -853,14 +827,11 @@ async fn process_rollback_recomputes_previous_turn_settings_and_reference_contex
         RolloutItem::TurnContext(rolled_back_context_item),
         RolloutItem::ResponseItem(turn_two_user),
         RolloutItem::ResponseItem(turn_two_assistant),
-        RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
-            turn_id: rolled_back_turn_id,
-            last_agent_message: None,
-        })),
+        turn_complete(rolled_back_turn_id),
     ])
     .await;
     sess.replace_history(
-        vec![assistant_message("stale history")],
+        vec![assistant_msg("stale history")],
         Some(first_context_item.clone()),
     )
     .await;
@@ -904,18 +875,12 @@ async fn process_rollback_restores_cleared_reference_context_item_after_compacti
     let compact_turn_id = "compact-turn".to_string();
     let rolled_back_turn_id = "rolled-back-turn".to_string();
     let compacted_history = vec![
-        user_message("turn 1 user"),
-        user_message("summary after compaction"),
+        user_msg("turn 1 user"),
+        user_msg("summary after compaction"),
     ];
 
     sess.persist_rollout_items(&[
-        RolloutItem::EventMsg(EventMsg::TurnStarted(
-            chaos_ipc::protocol::TurnStartedEvent {
-                turn_id: first_turn_id.clone(),
-                model_context_window: Some(128_000),
-                collaboration_mode_kind: ModeKind::Default,
-            },
-        )),
+        turn_started(first_turn_id.clone(), 128_000),
         RolloutItem::EventMsg(EventMsg::UserMessage(UserMessageEvent {
             message: "turn 1 user".to_string(),
             images: None,
@@ -923,34 +888,16 @@ async fn process_rollback_restores_cleared_reference_context_item_after_compacti
             text_elements: Vec::new(),
         })),
         RolloutItem::TurnContext(first_context_item.clone()),
-        RolloutItem::ResponseItem(user_message("turn 1 user")),
-        RolloutItem::ResponseItem(assistant_message("turn 1 assistant")),
-        RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
-            turn_id: first_turn_id,
-            last_agent_message: None,
-        })),
-        RolloutItem::EventMsg(EventMsg::TurnStarted(
-            chaos_ipc::protocol::TurnStartedEvent {
-                turn_id: compact_turn_id.clone(),
-                model_context_window: Some(128_000),
-                collaboration_mode_kind: ModeKind::Default,
-            },
-        )),
+        RolloutItem::ResponseItem(user_msg("turn 1 user")),
+        RolloutItem::ResponseItem(assistant_msg("turn 1 assistant")),
+        turn_complete(first_turn_id),
+        turn_started(compact_turn_id.clone(), 128_000),
         RolloutItem::Compacted(CompactedItem {
             message: "summary after compaction".to_string(),
             replacement_history: compacted_history.clone(),
         }),
-        RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
-            turn_id: compact_turn_id,
-            last_agent_message: None,
-        })),
-        RolloutItem::EventMsg(EventMsg::TurnStarted(
-            chaos_ipc::protocol::TurnStartedEvent {
-                turn_id: rolled_back_turn_id.clone(),
-                model_context_window: Some(128_000),
-                collaboration_mode_kind: ModeKind::Default,
-            },
-        )),
+        turn_complete(compact_turn_id),
+        turn_started(rolled_back_turn_id.clone(), 128_000),
         RolloutItem::EventMsg(EventMsg::UserMessage(UserMessageEvent {
             message: "turn 2 user".to_string(),
             images: None,
@@ -962,16 +909,13 @@ async fn process_rollback_restores_cleared_reference_context_item_after_compacti
             model: "rolled-back-model".to_string(),
             ..first_context_item.clone()
         }),
-        RolloutItem::ResponseItem(user_message("turn 2 user")),
-        RolloutItem::ResponseItem(assistant_message("turn 2 assistant")),
-        RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
-            turn_id: rolled_back_turn_id,
-            last_agent_message: None,
-        })),
+        RolloutItem::ResponseItem(user_msg("turn 2 user")),
+        RolloutItem::ResponseItem(assistant_msg("turn 2 assistant")),
+        turn_complete(rolled_back_turn_id),
     ])
     .await;
     sess.replace_history(
-        vec![assistant_message("stale history")],
+        vec![assistant_msg("stale history")],
         Some(first_context_item),
     )
     .await;
@@ -1186,7 +1130,7 @@ async fn protected_context_is_restored_once_after_each_compaction() {
     );
 
     let mut history = initial;
-    history.push(user_message("first request"));
+    history.push(user_msg("first request"));
     for round in 0..2 {
         let user_messages = crate::distill::collect_user_messages(&history);
         let compacted = build_compacted_history(Vec::new(), &user_messages, "summary");

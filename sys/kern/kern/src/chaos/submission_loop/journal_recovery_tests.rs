@@ -1,5 +1,6 @@
 use super::*;
 use crate::tasks::{SessionTask, SessionTaskContext};
+use crate::test_support::text_input;
 use chaos_ipc::models::{ContentItem, ResponseInputItem};
 use chaos_ipc::user_input::UserInput;
 use std::future::Future;
@@ -61,10 +62,7 @@ async fn journal_recovery_preserves_unrecorded_and_steered_input() {
     let (session, context) = crate::chaos::make_session_and_context().await;
     let session = Arc::new(session);
     let context = Arc::new(context);
-    let input = vec![UserInput::Text {
-        text: "original request".into(),
-        text_elements: Vec::new(),
-    }];
+    let input = text_input("original request");
     session
         .spawn_task(context.clone(), input.clone(), PausedTask(true))
         .await;
@@ -189,10 +187,7 @@ async fn journal_recovery_does_not_duplicate_recorded_input() {
     let (session, context) = crate::chaos::make_session_and_context().await;
     let session = Arc::new(session);
     let context = Arc::new(context);
-    let input = vec![UserInput::Text {
-        text: "already recorded".into(),
-        text_elements: Vec::new(),
-    }];
+    let input = text_input("already recorded");
     session
         .spawn_task(context.clone(), input.clone(), PausedTask(true))
         .await;

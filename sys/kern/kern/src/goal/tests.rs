@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::user_msg;
 use chaos_ipc::models::FunctionCallOutputPayload;
 use chaos_ipc::protocol::{GoalCheckpointItem, RolloutItem};
 
@@ -218,18 +219,11 @@ fn goal_status_and_claims_are_not_evidence() {
     assert!(serde_json::to_vec(gate.evidence.entries()).unwrap().len() <= 49_152);
 }
 
-fn user_message(text: &str) -> ResponseItem {
-    serde_json::from_value(json!({
-        "type":"message","role":"user","content":[{"type":"input_text","text":text}],
-    }))
-    .unwrap()
-}
-
 #[test]
 fn original_user_input_is_not_an_interruption_but_later_input_is() {
     let mut gate = gate();
     gate.begin_turn("turn", "fix");
-    let user = user_message("fix");
+    let user = user_msg("fix");
     gate.record(&user);
     assert!(gate.context().eligible);
     gate.record(&user);
@@ -243,7 +237,7 @@ fn original_user_input_is_not_an_interruption_but_later_input_is() {
 #[tokio::test]
 async fn a_model_warning_is_not_later_user_input() {
     let (session, turn, _rx) = crate::chaos::make_session_and_context_with_rx().await;
-    let user = user_message("fix");
+    let user = user_msg("fix");
     session
         .state
         .lock()

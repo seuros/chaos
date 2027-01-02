@@ -3,23 +3,6 @@ use super::*;
 const REROUTE_WARNING: &str = "Upstream rerouted this request from a to b. \
     The vendor did not honor your model selection.";
 
-fn turn_started_item(turn_id: String) -> RolloutItem {
-    RolloutItem::EventMsg(EventMsg::TurnStarted(
-        chaos_ipc::protocol::TurnStartedEvent {
-            turn_id,
-            model_context_window: Some(128_000),
-            collaboration_mode_kind: ModeKind::Default,
-        },
-    ))
-}
-
-fn turn_complete_item(turn_id: String) -> RolloutItem {
-    RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
-        turn_id,
-        last_agent_message: None,
-    }))
-}
-
 #[tokio::test]
 async fn shutdown_and_wait_allows_multiple_waiters() {
     let (session, _turn_context) = make_session_and_context().await;
@@ -145,18 +128,18 @@ async fn process_rollback_ignores_model_warnings_and_preserves_warning_prefixed_
     second_context_item.turn_id = Some("turn-2".to_string());
     let second_turn_id = "turn-2".to_string();
 
-    let turn_one_user = user_message("Warning: user typed warning");
-    let turn_one_assistant = assistant_message("reply 1");
-    let turn_two_user = user_message("turn 2 user");
-    let turn_two_assistant = assistant_message("reply 2");
+    let turn_one_user = user_msg("Warning: user typed warning");
+    let turn_one_assistant = assistant_msg("reply 1");
+    let turn_two_user = user_msg("turn 2 user");
+    let turn_two_assistant = assistant_msg("reply 2");
 
     sess.persist_rollout_items(&[
-        turn_started_item(first_turn_id.clone()),
+        turn_started(first_turn_id.clone(), 128_000),
         RolloutItem::TurnContext(first_context_item),
         RolloutItem::ResponseItem(turn_one_user.clone()),
         RolloutItem::ResponseItem(turn_one_assistant.clone()),
-        turn_complete_item(first_turn_id),
-        turn_started_item(second_turn_id.clone()),
+        turn_complete(first_turn_id),
+        turn_started(second_turn_id.clone(), 128_000),
         RolloutItem::TurnContext(second_context_item),
         RolloutItem::ResponseItem(turn_two_user),
     ])
@@ -170,7 +153,7 @@ async fn process_rollback_ignores_model_warnings_and_preserves_warning_prefixed_
     .await;
     sess.persist_rollout_items(&[
         RolloutItem::ResponseItem(turn_two_assistant),
-        turn_complete_item(second_turn_id),
+        turn_complete(second_turn_id),
     ])
     .await;
 
@@ -206,10 +189,10 @@ async fn model_warning_is_not_replayed_as_user_message_or_counted_in_truncation(
         .cloned()
         .expect("warning recorded");
 
-    let first_user = user_message("Warning: typed by user");
-    let first_assistant = assistant_message("reply 1");
-    let second_user = user_message("second user");
-    let second_assistant = assistant_message("reply 2");
+    let first_user = user_msg("Warning: typed by user");
+    let first_assistant = assistant_msg("reply 1");
+    let second_user = user_msg("second user");
+    let second_assistant = assistant_msg("reply 2");
 
     let rollout = vec![
         RolloutItem::ResponseItem(first_user.clone()),
@@ -267,20 +250,7 @@ async fn model_warning_is_not_replayed_as_user_message_or_counted_in_truncation(
 async fn spawn_task_does_not_update_previous_turn_settings_for_non_run_turn_tasks() {
     let (sess, tc, _rx) = make_session_and_context_with_rx().await;
     sess.set_previous_turn_settings(None).await;
-    let input = vec![UserInput::Text {
-        text: "hello".to_string(),
-        text_elements: Vec::new(),
-    }];
-
-    sess.spawn_task(
-        Arc::clone(&tc),
-        input,
-        NeverEndingTask {
-            kind: TaskKind::Regular,
-            listen_to_cancellation_token: true,
-        },
-    )
-    .await;
+    spawn_never_ending_task(&sess, &tc, text_input("hello"), true).await;
 
     sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
     assert_eq!(sess.previous_turn_settings().await, None);

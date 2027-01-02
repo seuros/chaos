@@ -1,29 +1,5 @@
 use super::*;
 
-fn text_input(text: &str) -> Vec<UserInput> {
-    vec![UserInput::Text {
-        text: text.to_string(),
-        text_elements: Vec::new(),
-    }]
-}
-
-async fn spawn_never_ending_task(
-    sess: &Arc<Session>,
-    tc: &Arc<TurnContext>,
-    input: Vec<UserInput>,
-    listen_to_cancellation_token: bool,
-) {
-    sess.spawn_task(
-        Arc::clone(tc),
-        input,
-        NeverEndingTask {
-            kind: TaskKind::Regular,
-            listen_to_cancellation_token,
-        },
-    )
-    .await;
-}
-
 async fn process_with_submission_loop(
     sess: &Arc<Session>,
     tc: &TurnContext,
@@ -140,10 +116,7 @@ async fn task_finish_emits_turn_item_lifecycle_for_leftover_pending_user_input()
         EventMsg::ItemStarted(ItemStartedEvent {
             item: TurnItem::UserMessage(UserMessageItem { content, .. }),
             ..
-        }) if content == vec![UserInput::Text {
-            text: "late pending input".to_string(),
-            text_elements: Vec::new(),
-        }]
+        }) if content == text_input("late pending input")
     );
 
     let third = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
@@ -155,10 +128,7 @@ async fn task_finish_emits_turn_item_lifecycle_for_leftover_pending_user_input()
         EventMsg::ItemCompleted(ItemCompletedEvent {
             item: TurnItem::UserMessage(UserMessageItem { content, .. }),
             ..
-        }) if content == vec![UserInput::Text {
-            text: "late pending input".to_string(),
-            text_elements: Vec::new(),
-        }]
+        }) if content == text_input("late pending input")
     );
 
     let fourth = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())

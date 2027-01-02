@@ -7,6 +7,7 @@ use crate::config::Config;
 use crate::config::ConfigBuilder;
 use crate::config_loader::LoaderOverrides;
 use crate::minions::agent_status_from_event;
+use crate::test_support::text_input;
 use chaos_ipc::config_types::ModeKind;
 use chaos_ipc::models::ContentItem;
 use chaos_ipc::models::ResponseItem;
@@ -52,13 +53,6 @@ async fn test_config_with_cli_overrides(
 
 async fn test_config() -> (TempDir, Config) {
     test_config_with_cli_overrides(Vec::new()).await
-}
-
-fn text_input(text: &str) -> Vec<UserInput> {
-    vec![UserInput::Text {
-        text: text.to_string(),
-        text_elements: Vec::new(),
-    }]
 }
 
 struct AgentControlHarness {
@@ -183,13 +177,7 @@ async fn attach_test_plan(
 async fn send_input_errors_when_manager_dropped() {
     let control = AgentControl::for_tests();
     let err = control
-        .send_input(
-            ProcessId::new(),
-            vec![UserInput::Text {
-                text: "hello".to_string(),
-                text_elements: Vec::new(),
-            }],
-        )
+        .send_input(ProcessId::new(), text_input("hello"))
         .await
         .expect_err("send_input should fail without a manager");
     assert_eq!(
@@ -275,13 +263,7 @@ async fn send_input_errors_when_thread_missing() {
     let process_id = ProcessId::new();
     let err = harness
         .control
-        .send_input(
-            process_id,
-            vec![UserInput::Text {
-                text: "hello".to_string(),
-                text_elements: Vec::new(),
-            }],
-        )
+        .send_input(process_id, text_input("hello"))
         .await
         .expect_err("send_input should fail for missing thread");
     assert_matches!(err, ChaosErr::ProcessNotFound(id) if id == process_id);
@@ -341,26 +323,14 @@ async fn send_input_submits_user_message() {
 
     let submission_id = harness
         .control
-        .send_input(
-            process_id,
-            vec![UserInput::Text {
-                text: "hello from tests".to_string(),
-                text_elements: Vec::new(),
-            }],
-        )
+        .send_input(process_id, text_input("hello from tests"))
         .await
         .expect("send_input should succeed");
     assert!(!submission_id.is_empty());
     let expected = (
         process_id,
         _thread
-            .user_turn(
-                vec![UserInput::Text {
-                    text: "hello from tests".to_string(),
-                    text_elements: Vec::new(),
-                }],
-                None,
-            )
+            .user_turn(text_input("hello from tests"), None)
             .await,
     );
     let captured = harness
@@ -386,15 +356,7 @@ async fn spawn_agent_creates_process_and_sends_prompt() {
         .expect("thread should be registered");
     let expected = (
         process_id,
-        _thread
-            .user_turn(
-                vec![UserInput::Text {
-                    text: "spawned".to_string(),
-                    text_elements: Vec::new(),
-                }],
-                None,
-            )
-            .await,
+        _thread.user_turn(text_input("spawned"), None).await,
     );
     let captured = harness
         .manager
@@ -547,13 +509,7 @@ async fn spawn_agent_options_attach_the_final_output_schema_to_initial_input() {
             .get_process(process_id)
             .await
             .unwrap()
-            .user_turn(
-                vec![UserInput::Text {
-                    text: "review".to_string(),
-                    text_elements: Vec::new(),
-                }],
-                Some(schema),
-            )
+            .user_turn(text_input("review"), Some(schema))
             .await,
     );
 
@@ -646,15 +602,7 @@ async fn spawn_agent_can_fork_parent_thread_history() {
 
     let expected = (
         child_process_id,
-        child_thread
-            .user_turn(
-                vec![UserInput::Text {
-                    text: "child task".to_string(),
-                    text_elements: Vec::new(),
-                }],
-                None,
-            )
-            .await,
+        child_thread.user_turn(text_input("child task"), None).await,
     );
     let captured = harness
         .manager

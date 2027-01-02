@@ -1,6 +1,6 @@
 use super::request_permissions_test_support::wait_for_completion;
 use chaos_ipc::protocol::EventMsg;
-use chaos_ipc::user_input::UserInput;
+use chaos_kern::test_support::text_input;
 use chaos_test_fixtures::TEST_MODEL;
 use core_test_support::responses;
 use core_test_support::responses::ev_completed;
@@ -62,13 +62,6 @@ fn reply_chunks(response_id: &str, message_id: &str, text: &str) -> Vec<Streamin
         ungated(ev_message_item_done(message_id, text)),
         ungated(ev_completed(response_id)),
     ]
-}
-
-fn text_input(text: &str) -> Vec<UserInput> {
-    vec![UserInput::Text {
-        text: text.into(),
-        text_elements: Vec::new(),
-    }]
 }
 
 async fn build_test(server: &StreamingSseServer) -> TestChaos {

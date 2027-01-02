@@ -46,6 +46,11 @@ use crate::rollout::recorder::RolloutRecorderParams;
 use crate::state::TaskKind;
 use crate::tasks::SessionTask;
 use crate::tasks::SessionTaskContext;
+use crate::test_support::assistant_msg;
+use crate::test_support::text_input;
+use crate::test_support::turn_complete;
+use crate::test_support::turn_started;
+use crate::test_support::user_msg;
 use crate::tools::ToolRouter;
 use crate::tools::router::ToolCallSource;
 use crate::turn_diff_tracker::TurnDiffTracker;
@@ -82,30 +87,6 @@ use std::time::Duration as StdDuration;
 
 struct InstructionsTestCase {
     slug: &'static str,
-}
-
-fn user_message(text: &str) -> ResponseItem {
-    ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: text.to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    }
-}
-
-fn assistant_message(text: &str) -> ResponseItem {
-    ResponseItem::Message {
-        id: None,
-        role: "assistant".to_string(),
-        content: vec![ContentItem::OutputText {
-            text: text.to_string(),
-        }],
-        end_turn: None,
-        phase: None,
-    }
 }
 
 fn developer_input_texts(items: &[ResponseItem]) -> Vec<&str> {
@@ -186,8 +167,8 @@ fn initial_replay_event_msgs_converts_response_items_for_resume() {
     let initial_history = InitialHistory::Resumed(ResumedHistory {
         conversation_id: process_id,
         history: vec![
-            RolloutItem::ResponseItem(user_message("hello from user")),
-            RolloutItem::ResponseItem(assistant_message("assistant reply")),
+            RolloutItem::ResponseItem(user_msg("hello from user")),
+            RolloutItem::ResponseItem(assistant_msg("assistant reply")),
         ],
     });
 
@@ -231,7 +212,7 @@ fn initial_replay_event_msgs_keeps_user_content_after_contextual_fragment() {
                 end_turn: None,
                 phase: None,
             }),
-            RolloutItem::ResponseItem(assistant_message("assistant reply")),
+            RolloutItem::ResponseItem(assistant_msg("assistant reply")),
         ],
     });
 
@@ -829,6 +810,23 @@ impl SessionTask for NeverEndingTask {
             }
         })
     }
+}
+
+pub(crate) async fn spawn_never_ending_task(
+    sess: &Arc<Session>,
+    tc: &Arc<TurnContext>,
+    input: Vec<UserInput>,
+    listen_to_cancellation_token: bool,
+) {
+    sess.spawn_task(
+        Arc::clone(tc),
+        input,
+        NeverEndingTask {
+            kind: TaskKind::Regular,
+            listen_to_cancellation_token,
+        },
+    )
+    .await;
 }
 
 async fn sample_rollout(

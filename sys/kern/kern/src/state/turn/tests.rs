@@ -99,3 +99,29 @@ fn try_close_steering_blocks_while_pending_input_exists_and_closes_when_empty() 
     forced.close_steering();
     assert!(forced.is_steering_closed());
 }
+
+#[test]
+fn pop_pending_input_drains_fifo_and_preserves_remaining_items() {
+    let mut ts = TurnState::default();
+    assert!(!ts.has_pending_input());
+    assert!(ts.pop_pending_input().is_none());
+
+    let make_named = |text: &str| ResponseInputItem::Message {
+        role: "user".to_string(),
+        content: vec![chaos_ipc::models::ContentItem::InputText {
+            text: text.to_string(),
+        }],
+    };
+    let first = make_named("first");
+    let second = make_named("second");
+    let third = make_named("third");
+    ts.push_pending_input(first.clone());
+    ts.push_pending_input(second.clone());
+    ts.push_pending_input(third.clone());
+    assert!(ts.has_pending_input());
+
+    assert_eq!(ts.pop_pending_input(), Some(first));
+    assert!(ts.has_pending_input());
+    assert_eq!(ts.take_pending_input(), vec![second, third]);
+    assert!(!ts.has_pending_input());
+}

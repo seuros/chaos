@@ -197,6 +197,90 @@ impl Session {
         self.emit_user_prompt_turn_item(turn_context, input).await;
     }
 
+    /// Pop and record one pending item for `turn_context` while keeping any
+    /// remaining queued items in `turn_state` until their own turn to record.
+    pub(crate) async fn record_next_pending_input(&self, turn_context: &TurnContext) -> bool {
+        let response_item = {
+            let active = self.active_turn.lock().await;
+            let Some(at) = active
+                .as_ref()
+                .filter(|at| at.tasks.contains_key(&turn_context.sub_id))
+            else {
+                return false;
+            };
+            let mut ts = at.turn_state.lock().await;
+            if !ts.has_pending_input() {
+                return false;
+            }
+            let mut state = self.state.lock().await;
+            let Some(pending) = ts.pop_pending_input() else {
+                return false;
+            };
+            let response_item = ResponseItem::from(pending);
+            state.record_items(
+                std::iter::once(&response_item),
+                turn_context.truncation_policy,
+            );
+            response_item
+        };
+        if matches!(
+            response_item,
+            ResponseItem::FunctionCallOutput { .. } | ResponseItem::CustomToolCallOutput { .. }
+        ) {
+            self.persist_task_responses(std::slice::from_ref(&response_item))
+                .await;
+        } else {
+            self.persist_rollout_response_items(std::slice::from_ref(&response_item))
+                .await;
+        }
+        self.send_raw_response_items(turn_context, std::slice::from_ref(&response_item))
+            .await;
+        if let Some(TurnItem::UserMessage(user_message)) = parse_turn_item(&response_item) {
+            // TODO: move pending input to be UserInput only to keep TextElements.
+            self.emit_user_prompt_turn_item(turn_context, &user_message.content)
+                .await;
+        }
+        true
+    }
+
+    /// Atomically take and record a valid pending host notice for `turn_context`
+    /// so an abort before history recording never consumes a one-shot notice id.
+    pub(crate) async fn record_pending_host_notice(&self, turn_context: &TurnContext) {
+        if !self.host_notice.has_pending() {
+            return;
+        }
+        let (input, response_item) = {
+            let active = self.active_turn.lock().await;
+            if !active
+                .as_ref()
+                .is_some_and(|at| at.tasks.contains_key(&turn_context.sub_id))
+            {
+                return;
+            }
+            let mut state = self.state.lock().await;
+            let Some(text) = self.host_notice.take(crate::host_notice::now_unix()) else {
+                return;
+            };
+            let input = vec![UserInput::Text {
+                text,
+                text_elements: Vec::new(),
+            }];
+            let response_item = ResponseItem::from(
+                crate::prompt_images::response_input_item_from_user_input(input.clone()),
+            );
+            state.record_items(
+                std::iter::once(&response_item),
+                turn_context.truncation_policy,
+            );
+            (input, response_item)
+        };
+        self.persist_rollout_response_items(std::slice::from_ref(&response_item))
+            .await;
+        self.send_raw_response_items(turn_context, std::slice::from_ref(&response_item))
+            .await;
+        self.emit_user_prompt_turn_item(turn_context, &input).await;
+    }
+
     async fn emit_user_prompt_turn_item(&self, turn_context: &TurnContext, input: &[UserInput]) {
         let turn_item = TurnItem::UserMessage(UserMessageItem::new(input));
         self.emit_turn_item_started(turn_context, &turn_item).await;

@@ -58,6 +58,141 @@ async fn journal_recovery_does_not_replay_standalone_tasks() {
 }
 
 #[tokio::test]
+async fn journal_recovery_preserves_remaining_queued_input_when_recording_stalls() {
+    let (session, context) = crate::chaos::make_session_and_context().await;
+    let session = Arc::new(session);
+    let context = Arc::new(context);
+    assert!(session.host_notice.post(crate::host_notice::HostNotice {
+        id: "notice-1".into(),
+        text: "host notice".into(),
+        expires_at: None,
+    }));
+
+    let first = ResponseInputItem::Message {
+        role: "user".into(),
+        content: vec![ContentItem::InputText {
+            text: "queued first".into(),
+        }],
+    };
+    let second = ResponseInputItem::Message {
+        role: "user".into(),
+        content: vec![ContentItem::InputText {
+            text: "queued second".into(),
+        }],
+    };
+
+    let user_markers = |session: &Arc<Session>| {
+        let session = Arc::clone(session);
+        async move {
+            session
+                .clone_history()
+                .await
+                .raw_items()
+                .iter()
+                .filter_map(|item| {
+                    let chaos_ipc::models::ResponseItem::Message { role, content, .. } = item
+                    else {
+                        return None;
+                    };
+                    if role != "user" {
+                        return None;
+                    }
+                    let Some(ContentItem::InputText { text }) = content.first() else {
+                        return None;
+                    };
+                    matches!(
+                        text.as_str(),
+                        "queued first" | "queued second" | "host notice"
+                    )
+                    .then(|| text.clone())
+                })
+                .collect::<Vec<_>>()
+        }
+    };
+
+    session
+        .spawn_task(
+            context.clone(),
+            Vec::new(),
+            crate::tasks::RegularTask::JournalRecovery,
+        )
+        .await;
+    // Hold `active_turn` while `prepare_turn_context` finishes its own rollout
+    // writes, then hold `services.rollout` before releasing `active_turn` so
+    // the drain stalls right after recording `first` into history.
+    let active = session.active_turn.lock().await;
+    {
+        let mut ts = active.as_ref().unwrap().turn_state.lock().await;
+        ts.push_pending_input(first);
+        ts.push_pending_input(second.clone());
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while session
+            .state
+            .lock()
+            .await
+            .reference_context_item()
+            .is_none()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("turn preparation should finish before pending-input drain");
+    let hold_rollout = session.services.rollout.lock().await;
+    let task_dropped = Arc::clone(&active.as_ref().unwrap().tasks[&context.sub_id].done);
+    let task_dropped = task_dropped.notified();
+    tokio::pin!(task_dropped);
+    task_dropped.as_mut().enable();
+    drop(active);
+
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while user_markers(&session).await.is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("first queued item should enter history before stalling on rollout");
+
+    // Recording stays stalled until the task is gone. Reporting the abort then
+    // needs the rollout itself, so release it only at that point.
+    let continuation = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(pause_for_journal_recovery(&session), async {
+            task_dropped.await;
+            drop(hold_rollout);
+        })
+        .0
+    })
+    .await
+    .expect("the pause should not wait for the stalled recording")
+    .expect("stalled turn should pause for journal recovery");
+    assert!(continuation.input.is_empty());
+    assert_eq!(continuation.pending, vec![second]);
+    assert!(session.host_notice.has_pending());
+
+    // Park the resumed turn at `deliver_task_completions` right after it
+    // records the preserved pending input and host notice, before sampling.
+    let hold_serial = session.completions.journal_serial.lock().await;
+    resume_after_journal_recovery(&session, continuation).await;
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while user_markers(&session).await.len() < 3 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("resumed turn should record remaining queued input and host notice");
+    drop(hold_serial);
+    session
+        .abort_all_tasks(chaos_ipc::protocol::TurnAbortReason::Replaced)
+        .await;
+
+    assert_eq!(
+        user_markers(&session).await,
+        vec!["queued first", "queued second", "host notice"]
+    );
+}
+
+#[tokio::test]
 async fn journal_recovery_preserves_unrecorded_and_steered_input() {
     let (session, context) = crate::chaos::make_session_and_context().await;
     let session = Arc::new(session);

@@ -875,6 +875,17 @@ async fn waiting_turn_handoff_stays_non_quiescent_and_retains_recovery_links() {
         assert!(turn.tasks.contains_key("waiting-owner"));
         assert_eq!(turn.recovery.len(), 2);
     }
+    // A caller that joins once the turn runs is added to those before it.
+    let (_sub3, recovery3) = crate::TurnSubmission::new("waiting-owner".into());
+    sess.track_recovery("waiting-owner", recovery3).await;
+    assert_eq!(
+        sess.active_turn
+            .lock()
+            .await
+            .as_ref()
+            .map(|turn| turn.recovery.len()),
+        Some(3)
+    );
 
     sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
 }
@@ -1018,7 +1029,10 @@ async fn journal_recovery_during_an_operation_preserves_or_cancels_waiting_turn(
         let turn = active
             .as_ref()
             .expect("waiting turn started after recovery");
-        assert!(turn.tasks.contains_key("waiting-resume"));
+        assert!(
+            Arc::ptr_eq(&turn.tasks["waiting-resume"].turn_context, &waiting_resume),
+            "the turn keeps the settings it was submitted with"
+        );
         assert_eq!(turn.recovery.len(), 1);
     }
 
@@ -1152,4 +1166,101 @@ async fn journal_pause_as_an_operation_ends_does_not_start_its_waiting_turn() {
             .is_some_and(|turn| turn.tasks.contains_key("waiting-owner"))
     );
     sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
+}
+
+#[tokio::test]
+async fn refused_input_does_not_leave_its_context_registered() {
+    let (sess, tc, _rx) = make_session_and_context_with_rx().await;
+    spawn_never_ending_task(&sess, &tc, text_input("hello"), false).await;
+
+    let local_audio = vec![UserInput::LocalAudio {
+        path: std::path::PathBuf::from("/nonexistent/clip.wav"),
+    }];
+    for (id, input) in [("unsupported", local_audio), ("empty", Vec::new())] {
+        let op = sess
+            .state
+            .lock()
+            .await
+            .session_configuration
+            .user_turn(input, None);
+        std::assert_matches!(
+            crate::chaos::submission_loop::handlers::user_turn(
+                &sess,
+                id.into(),
+                op,
+                crate::TurnScope::never(),
+                None,
+            )
+            .await,
+            Err(crate::error::ChaosErr::InvalidRequest(_))
+        );
+        assert!(
+            sess.permission_actor.snapshot(id.into()).await.is_err(),
+            "{id} input must not leak in permission_actor"
+        );
+    }
+    sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
+}
+
+/// Ends a session while the journal is unavailable and a turn is kept for its
+/// recovery. Whoever follows that turn has to hear that it will not run.
+async fn ending_while_paused_aborts_the_waiting_turn(disconnect: bool) {
+    let (sess, tc, rx) = make_session_and_context_with_rx().await;
+    let (status, writer_status) =
+        tokio::sync::watch::channel(crate::rollout::recorder::JournalWriterStatus::Ready);
+    *sess.services.rollout.lock().await = Some(
+        crate::rollout::RolloutRecorder::with_writer_status(writer_status),
+    );
+    let process = process_with_submission_loop(&sess, &tc, rx.clone(), 4).await;
+    sess.spawn_task(
+        Arc::clone(&tc),
+        Vec::new(),
+        GatedOperation(Arc::new(tokio::sync::Notify::new())),
+    )
+    .await;
+    let waiting = process
+        .submit_or_steer(process.user_turn(text_input("held"), None).await)
+        .await
+        .expect("held behind the operation");
+
+    let next = async || {
+        tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+            .await
+            .expect("timeout waiting for an event")
+            .expect("event")
+    };
+    status.send_replace(crate::rollout::recorder::JournalWriterStatus::Recovering);
+    loop {
+        let event = next().await;
+        match event.msg {
+            EventMsg::Warning(_) if event.id == "journal-ownership" => break,
+            EventMsg::TurnAborted(aborted) => assert_eq!(aborted.turn_id, tc.sub_id),
+            _ => {}
+        }
+    }
+
+    if disconnect {
+        drop(process);
+    } else {
+        process.submit(Op::Shutdown).await.expect("shutdown");
+    }
+    let mut aborted = Vec::new();
+    loop {
+        match next().await.msg {
+            EventMsg::TurnAborted(event) => aborted.push((event.turn_id, event.reason)),
+            EventMsg::ShutdownComplete => break,
+            _ => {}
+        }
+    }
+    assert_eq!(aborted, vec![(waiting.id, TurnAbortReason::Interrupted)]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_while_the_journal_is_paused_aborts_the_waiting_turn() {
+    ending_while_paused_aborts_the_waiting_turn(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn disconnect_while_the_journal_is_paused_aborts_the_waiting_turn() {
+    ending_while_paused_aborts_the_waiting_turn(true).await;
 }
